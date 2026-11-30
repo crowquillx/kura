@@ -1,0 +1,129 @@
+{
+  "version": 2,
+  "generated_at": "2026-11-30T00:00:00Z",
+  "sources": {"note": "hand-written fixture in the animap.json version 2 format; not a copy of the dataset"},
+  "attribution": {"license": "ODbL-1.0"},
+  "anime": [
+    {"anidb_id": 153, "type": "TV", "tvdb_id": 78923, "mal_ids": [1],
+     "last": {"regular": 2, "special": 1},
+     "episodes": [
+       {"kind": "regular", "start": 1, "end": 2, "tvdb": [{"season": 1, "episode": 1}]},
+       {"kind": "special", "start": 1, "end": 1, "anidb_episode_ids": [224576],
+        "tvdb": [{"series": 330514, "season": 0, "episode": 1, "episode_ids": [8121285]}]}
+     ]},
+    {"anidb_id": 239, "type": "TV", "tvdb_id": 78857, "mal_ids": [20, 594, 761],
+     "last": {"regular": 220, "special": 2, "credit": 30, "promotion": 2},
+     "episodes_listed": true,
+     "episodes": [
+       {"kind": "regular", "start": 1, "end": 35, "tvdb": [{"season": 1, "episode": 1}]},
+       {"kind": "regular", "start": 36, "end": 83, "tvdb": [{"season": 2, "episode": 1}]},
+       {"kind": "regular", "start": 84, "end": 131, "tvdb": [{"season": 3, "episode": 1}]},
+       {"kind": "regular", "start": 132, "end": 179, "tvdb": [{"season": 4, "episode": 1}]},
+       {"kind": "regular", "start": 180, "end": 220, "tvdb": [{"season": 5, "episode": 1}]},
+       {"kind": "credit", "start": 1, "end": 30, "tvdb": []}
+     ]},
+    {"anidb_id": 249, "type": "OVA", "tvdb_id": 349691, "mal_ids": [2],
+     "last": {"regular": 3, "special": 3},
+     "episodes": [
+       {"kind": "regular", "start": 1, "end": 3, "tvdb": [{"season": 1, "episode": 1, "episode_ids": [6743472, 6743488, 6743516]}]},
+       {"kind": "special", "start": 1, "end": 3, "tvdb": []}
+     ]},
+    {"anidb_id": 422, "type": "MOVIE", "tvdb_id": 70863, "mal_ids": [46],
+     "last": {"regular": 3, "promotion": 1},
+     "episodes": [
+       {"kind": "regular", "start": 1, "end": 1, "anidb_episode_ids": [4996], "tvdb": [{"season": 0, "episode": 1, "episode_ids": [355666]}], "tmdb_movies": [39977]},
+       {"kind": "regular", "start": 2, "end": 2, "anidb_episode_ids": [9490], "tvdb": [{"season": 0, "episode": 1, "episode_ids": [355666]}], "tmdb_movies": [39977]},
+       {"kind": "regular", "start": 3, "end": 3, "anidb_episode_ids": [9489], "tvdb": [{"season": 0, "episode": 1, "episode_ids": [355666]}], "tmdb_movies": [39977]},
+       {"kind": "promotion", "start": 1, "end": 1, "anidb_episode_ids": [45391], "tvdb": []}
+     ]},
+    {"anidb_id": 6327, "type": "TV", "tvdb_id": 102261, "mal_ids": [5081],
+     "last": {"regular": 12, "special": 6},
+     "episodes": [
+       {"kind": "regular", "start": 1, "end": 1, "tvdb": [{"season": 1, "episode": 1}]},
+       {"kind": "regular", "start": 2, "end": 2, "tvdb": [{"season": 1, "episode": 2, "default": true}]},
+       {"kind": "regular", "start": 3, "end": 12, "tvdb": [{"season": 1, "episode": 3}]},
+       {"kind": "special", "start": 1, "end": 3, "tvdb": [{"season": 1, "episode": 13, "episode_ids": [1124541, 1327321, 2409291]}]},
+       {"kind": "special", "start": 4, "end": 4, "tvdb": [{"season": 0, "episode": 1, "episode_ids": [3406651]}]},
+       {"kind": "special", "start": 5, "end": 6, "tvdb": []}
+     ]},
+    {"anidb_id": 8357, "type": "MOVIE", "tvdb_id": 102261, "mal_ids": [9260, 31757, 31758],
+     "last": {"regular": 3},
+     "episodes": [
+       {"kind": "regular", "start": 1, "end": 1, "tvdb": [{"season": 0, "episode": 2, "episode_ids": [4139150]}], "tmdb_movies": [357786, 362584, 362585]},
+       {"kind": "regular", "start": 2, "end": 3, "tvdb": [{"season": 0, "episode": 19, "episode_ids": [5356163, 5356165]}], "tmdb_movies": [357786, 362584, 362585]}
+     ]},
+    {"anidb_id": 9453, "type": "SPECIAL", "tvdb_id": 102261, "mal_ids": [15689],
+     "last": {"regular": 5, "special": 3},
+     "episodes": [
+       {"kind": "regular", "start": 1, "end": 1, "anidb_episode_ids": [162558],
+        "tvdb": [{"season": 0, "episode": 3, "episode_ids": [4450835]}, {"season": 0, "episode": 4, "episode_ids": [4450836]},
+                 {"season": 0, "episode": 5, "episode_ids": [4450837]}, {"season": 0, "episode": 6, "episode_ids": [4450838]}]},
+       {"kind": "regular", "start": 2, "end": 5, "anidb_episode_ids": [145828, 145829, 145830, 145831],
+        "tvdb": [{"season": 0, "episode": 3, "episode_ids": [4450835, 4450836, 4450837, 4450838]}]},
+       {"kind": "special", "start": 1, "end": 3, "anidb_episode_ids": [148582, 189332, 189331], "tvdb": []}
+     ]},
+    {"anidb_id": 9977, "type": "TV", "tvdb_id": 278626, "mal_ids": [22297, 27821],
+     "last": {"regular": 13, "special": 1},
+     "episodes": [
+       {"kind": "regular", "start": 1, "end": 1, "tvdb": [{"season": 0, "episode": 1, "episode_ids": [4800275]}]},
+       {"kind": "regular", "start": 2, "end": 13, "tvdb": [{"season": 1, "episode": 1}]}
+     ]},
+    {"anidb_id": 10760, "type": "TV", "tvdb_id": 278626, "mal_ids": [28701],
+     "last": {"regular": 13, "special": 1},
+     "episodes": [
+       {"kind": "regular", "start": 1, "end": 13, "tvdb": [{"season": 1, "episode": 13}]},
+       {"kind": "special", "start": 1, "end": 1, "tvdb": [{"season": 0, "episode": 2, "episode_ids": [5305883]}]}
+     ]},
+    {"anidb_id": 11827, "type": "ONA", "tvdb_id": 102261, "mal_ids": [32268],
+     "last": {"regular": 12, "credit": 1},
+     "episodes": [
+       {"kind": "regular", "start": 1, "end": 12,
+        "anidb_episode_ids": [174165, 174524, 174713, 174840, 174945, 175011, 175556, 175813, 175957, 176044, 176065, 176064],
+        "tvdb": [{"season": 0, "episode": 21, "episode_ids": [5442151, 5474009, 5483454, 5484971, 5484972, 5484973, 5484974, 5484976, 5484977, 5484978, 5484979, 5484980]}]},
+       {"kind": "credit", "start": 1, "end": 1, "anidb_episode_ids": [184538], "tvdb": []}
+     ]},
+    {"anidb_id": 12661, "type": "TV", "tvdb_id": 321285, "mal_ids": [34566],
+     "last": {"regular": 293},
+     "episodes": [
+       {"kind": "regular", "start": 1, "end": 293, "tvdb": [{"season": 1, "episode": 1, "default": true}]}
+     ]},
+    {"anidb_id": 13033, "type": "SPECIAL", "tvdb_id": 102261, "mal_ids": [35247],
+     "last": {"regular": 2, "other": 9},
+     "episodes": [
+       {"kind": "regular", "start": 1, "end": 1, "anidb_episode_ids": [188748],
+        "tvdb": [{"season": 5, "episode": 1, "episode_ids": [6253102]}, {"season": 5, "episode": 2, "episode_ids": [6277681]},
+                 {"season": 5, "episode": 3, "episode_ids": [6253103]}, {"season": 5, "episode": 4, "episode_ids": [6277689]}]},
+       {"kind": "regular", "start": 2, "end": 2, "anidb_episode_ids": [188747],
+        "tvdb": [{"season": 5, "episode": 5, "episode_ids": [6277745]}, {"season": 5, "episode": 6, "episode_ids": [6277744]},
+                 {"season": 5, "episode": 7, "episode_ids": [6253482]}]}
+     ]},
+    {"anidb_id": 900010, "type": "TV", "tvdb_id": 999010, "last": {"regular": 24},
+     "episodes": [
+       {"kind": "regular", "start": 1, "end": 12, "tvdb": [{"season": 1, "episode": 1}]},
+       {"kind": "regular", "start": 13, "end": 24, "tvdb": [{"season": 2, "episode": 1}]}
+     ]},
+    {"anidb_id": 900011, "type": "TV", "tvdb_id": 999010, "last": {"regular": 10},
+     "episodes": [
+       {"kind": "regular", "start": 1, "end": 10, "tvdb": [{"season": 3, "episode": 1}]}
+     ]},
+    {"anidb_id": 900020, "type": "WEIRD", "tvdb_id": 999020, "last": {"regular": 3, "bogus": 1},
+     "episodes": [
+       {"kind": "regular", "start": 3, "end": 1, "tvdb": []},
+       {"kind": "sidestory", "start": 1, "end": 1},
+       {"kind": "regular", "start": 1, "end": 2, "anidb_episode_ids": [7, 8, 9], "tvdb": [{"season": 1, "episode": 1, "episode_ids": [1]}]},
+       {"kind": "regular", "start": 3, "end": 3, "tvdb": [{"season": -1, "episode": 1}]}
+     ]},
+    {"anidb_id": "not a number"},
+    {"anidb_id": 0}
+  ],
+  "entries": [
+    {"anilist_id": 20, "type": "TV", "ids": {"anidb": [239], "mal": [20]}, "parts": [{"anidb_id": 239, "kind": "regular"}]},
+    {"anilist_id": 594, "type": "SPECIAL", "ids": {"anidb": [239], "mal": [594]}, "parts": [{"anidb_id": 239, "kind": "special", "start": 2, "end": 2}]},
+    {"anilist_id": 395, "type": "TV", "ids": {"anidb": [2400], "mal": [395]}, "parts": [{"anidb_id": 2400, "kind": "regular", "start": 14, "end": 26}]},
+    {"anilist_id": 2269, "type": "SPECIAL", "ids": {"anidb": [4165, 4168], "mal": [2269]},
+     "parts": [{"anidb_id": 4168, "kind": "regular", "combined": true}, {"anidb_id": 4165, "kind": "regular", "combined": true}]},
+    {"anilist_id": 19603, "type": "TV", "ids": {"anidb": [9977], "mal": [22297]}, "parts": [{"anidb_id": 9977, "kind": "regular"}]},
+    {"anilist_id": 756, "type": "ONA", "ids": {"mal": [756]}},
+    {"anilist_id": 0, "ids": {}}
+  ]
+}

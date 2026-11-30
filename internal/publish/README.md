@@ -1,0 +1,56 @@
+# publish
+
+Materialises Kura's virtual library: leaf symlinks into remote mounts plus small regular sidecar files (`.nfo`, images), under a library root on local disk that Kura owns.
+
+```go
+pub, _ := publish.New(publish.Config{Root: "/srv/kura/library", AllowedTargets: []string{"/mnt/remote"}})
+_, _ = pub.Recover(ctx, journal)                 // at startup, before planning
+plan, _ := pub.Plan(ctx, desired, owned)         // reads the tree, changes nothing
+res, err := pub.Apply(ctx, plan, journal, publish.Options{})
+```
+
+## Guarantees
+
+- **Only owned entries change.** The caller supplies the `Owned` manifest (links, files and directories Kura created). Anything else on disk is foreign: it is listed in `Plan.Foreign`, a desired path it blocks is listed in `Plan.Conflicts`, and it is never modified or removed. A foreign link identical to a desired one is still foreign.
+- **Targets are never touched.** The publisher does not stat, open or delete a target. Its default filesystem view is an `fsmeta.OSFS` confined to the root. Targets need not exist.
+- **Every mutation stays inside the root.** All changes go through one type (`mutator`) whose `guard` checks that the path is a clean relative path, lies strictly inside the root and outside every allowed target prefix, and has only real directories as parents (`Lstat`; a symlinked parent is refused even if it points inside the root). The changes are then made through an `os.Root` handle, so the kernel also refuses a path that resolves outside the root.
+- **Removals come only from the desired set.** Whether a target exists is not judged. `Config.TargetHealthy` can only withhold work: a link operation that involves a target on a mount that is not healthy goes to `Plan.Held` and is skipped again at apply time if the mount drops in between.
+- **Retargeting is atomic.** A new link is created under a unique `.kura-tmp-` name in the same directory and renamed over the old one. A reader sees the old target or the new one.
+- **Moves keep the link present.** The same key at a new path becomes a `rename`, followed by a retarget if the target changed too.
+- **New before old.** Order: removals that free a path another op needs, `mkdir`, `move_link`, `retarget_link`, `create_link`, `write_file`, `remove_file`, `remove_link`, `rmdir_empty`.
+- **Identity-checked removal.** Immediately before an unlink the link must still point at the recorded target (a file must still be a regular file of the recorded size). Otherwise the op is reported `drifted` and the entry stays.
+- **Mass-removal gate.** `Apply` refuses, before any change, a plan that removes more than `MaxRemoveFraction` (default 0.2) of the owned links, unless `Force` is set.
+- **Sidecars** are written to a temporary file, fsynced and renamed. Changed directories are fsynced at the end of `Apply` (`NoDirSync` turns that off).
+
+## What is and is not checked
+
+Checked: relative paths (clean, no `..`, not absolute, no reserved prefix), targets (clean, absolute, under an allowed prefix), duplicate paths and keys, a path used both as entry and as directory, the plan again before it runs, link targets by `readlink` after creation, and link or file identity before removal.
+
+Not checked:
+
+- Whether a target exists or is readable. That is the caller's job, with `fsmeta.MountProbe`.
+- Sidecar content on disk. Plan compares the file size and the checksum stored in the manifest; it never reads the file. A file edited to the same size is not noticed.
+- Concurrent writers. One process may run `Apply` or `Recover` on a root at a time.
+- Between the pre-check and the `rename` of a move or a sidecar there is a short window in which another process could create the destination; `rename` would replace it.
+
+## Recovery model
+
+Each operation is: `Journal.Begin` → one atomic filesystem change → `Journal.Commit`. The journal's `Commit` must update the owned manifest in the same transaction (`Owned.Record` is the reference; `MemJournal` does it in memory).
+
+After a crash, at most one operation is pending. `Recover` inspects the tree with metadata calls and decides:
+
+| Pending op | Committed when | Otherwise |
+|---|---|---|
+| `mkdir` | the directory exists | failed |
+| `create_link`, `retarget_link` | the link points at the new target | failed |
+| `move_link` | the new path holds the link and the old path is gone | failed |
+| `remove_link`, `remove_file`, `rmdir_empty` | the path is gone | failed |
+| `write_file` | a regular file of the new size is there, and its inode is not the one recorded before the write | failed |
+
+It then deletes leftover `.kura-tmp-` entries in the directories those operations touched. Recover does not redo or undo a change; a failed operation simply appears again in the next `Plan`. Recover is idempotent, and `Apply` refuses to run while the journal has pending operations. `CleanTemps` sweeps the whole root for a periodic repair.
+
+`Apply` commits before the directory fsync, so a power loss during an apply can leave the manifest ahead of the disk. Such entries show up in `Plan.Drifted`. `Config.RepairDrift` lets the planner act on them when they still look like Kura's own (a symlink whose target is under an allowed prefix, a regular file of another size).
+
+## Result
+
+`Result.Ops` has one outcome per operation (`done`, `skipped`, `drifted`, `failed` with the error), `Result.Counts` the totals, and `Result.ChangedDirs` the smallest set of directories (relative and absolute) that covers every change, for targeted scan requests: the parent of each changed link or file, each created or removed directory itself, minus any directory whose ancestor is already listed.
