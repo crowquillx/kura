@@ -396,7 +396,7 @@ func (s *Server) handleDeletePresentation(w http.ResponseWriter, r *http.Request
 }
 
 func presentationDTO(p db.Presentation) M {
-	return M{"id": p.ID, "name": p.Name, "root_path": p.RootPath, "mode": p.Mode, "naming_options": rawJSON(p.NamingOptions), "created_at": p.CreatedAt}
+	return M{"id": p.ID, "name": p.Name, "root_path": p.RootPath, "mode": p.Mode, "show_id_mode": p.ShowIDMode, "naming_options": rawJSON(p.NamingOptions), "created_at": p.CreatedAt}
 }
 
 func (s *Server) presentationByID(r *http.Request) (db.Presentation, error) {
@@ -517,11 +517,20 @@ func (s *Server) handleUpdatePresentation(w http.ResponseWriter, r *http.Request
 		return err
 	}
 	var in struct {
-		Name     *string `json:"name"`
-		RootPath *string `json:"root_path"`
+		Name       *string `json:"name"`
+		RootPath   *string `json:"root_path"`
+		ShowIDMode *string `json:"show_id_mode"`
 	}
 	if err := decode(r, &in); err != nil {
 		return err
+	}
+	if in.ShowIDMode != nil {
+		switch {
+		case !library.ValidShowIDMode(*in.ShowIDMode):
+			return errField("show_id_mode", "one of none, synthetic_imdb, tmdb")
+		case *in.ShowIDMode != library.ShowIDNone && p.Mode != library.ModeFranchise:
+			return layoutError(app.ErrNotFranchise)
+		}
 	}
 	before := p
 	if in.Name != nil {
@@ -551,6 +560,13 @@ func (s *Server) handleUpdatePresentation(w http.ResponseWriter, r *http.Request
 	})
 	if err != nil {
 		return err
+	}
+	// The show ID mode last: it is the part that can assign IDs, and it
+	// must not be half of a change whose other half was refused.
+	if in.ShowIDMode != nil {
+		if p, err = s.app.SetShowIDMode(ctx, p, *in.ShowIDMode); err != nil {
+			return layoutError(err)
+		}
 	}
 	return writeJSON(w, http.StatusOK, presentationDTO(p))
 }
@@ -626,6 +642,8 @@ func (s *Server) handlePlan(w http.ResponseWriter, r *http.Request) error {
 		// may want to act on (renumber a show, rename a show).
 		"new_shows": orEmpty(lib.NewShows), "new_seasons": orEmpty(lib.NewSeasons),
 		"out_of_order_seasons": orEmpty(lib.OutOfOrder), "title_changes": orEmpty(lib.TitleChanges),
+		// Shows whose show ID mode gives their tvshow.nfo no ID, and why.
+		"show_id_errors": orEmpty(lib.ShowIDErrors),
 	})
 }
 

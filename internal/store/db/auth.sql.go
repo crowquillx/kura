@@ -65,7 +65,7 @@ func (q *Queries) DeleteSession(ctx context.Context, id int64) error {
 }
 
 const getAPIKeyByHash = `-- name: GetAPIKeyByHash :one
-SELECT id, user_id, name, prefix, key_hash, created_at, last_used_at, revoked_at FROM api_keys WHERE key_hash = ? AND revoked_at IS NULL
+SELECT id, user_id, name, prefix, key_hash, created_at, last_used_at, revoked_at, scopes FROM api_keys WHERE key_hash = ? AND revoked_at IS NULL
 `
 
 func (q *Queries) GetAPIKeyByHash(ctx context.Context, keyHash string) (ApiKey, error) {
@@ -80,6 +80,7 @@ func (q *Queries) GetAPIKeyByHash(ctx context.Context, keyHash string) (ApiKey, 
 		&i.CreatedAt,
 		&i.LastUsedAt,
 		&i.RevokedAt,
+		&i.Scopes,
 	)
 	return i, err
 }
@@ -139,7 +140,7 @@ func (q *Queries) GetUserByUsername(ctx context.Context, username string) (User,
 }
 
 const insertAPIKey = `-- name: InsertAPIKey :one
-INSERT INTO api_keys (user_id, name, prefix, key_hash, created_at) VALUES (?, ?, ?, ?, ?)
+INSERT INTO api_keys (user_id, name, prefix, key_hash, scopes, created_at) VALUES (?, ?, ?, ?, ?, ?)
 RETURNING id
 `
 
@@ -148,6 +149,7 @@ type InsertAPIKeyParams struct {
 	Name      string
 	Prefix    string
 	KeyHash   string
+	Scopes    string
 	CreatedAt string
 }
 
@@ -157,6 +159,7 @@ func (q *Queries) InsertAPIKey(ctx context.Context, arg InsertAPIKeyParams) (int
 		arg.Name,
 		arg.Prefix,
 		arg.KeyHash,
+		arg.Scopes,
 		arg.CreatedAt,
 	)
 	var id int64
@@ -215,7 +218,7 @@ func (q *Queries) InsertUser(ctx context.Context, arg InsertUserParams) (int64, 
 }
 
 const listAPIKeys = `-- name: ListAPIKeys :many
-SELECT id, user_id, name, prefix, created_at, last_used_at, revoked_at FROM api_keys WHERE user_id = ? ORDER BY id
+SELECT id, user_id, name, prefix, scopes, created_at, last_used_at, revoked_at FROM api_keys WHERE user_id = ? ORDER BY id
 `
 
 type ListAPIKeysRow struct {
@@ -223,6 +226,7 @@ type ListAPIKeysRow struct {
 	UserID     int64
 	Name       string
 	Prefix     string
+	Scopes     string
 	CreatedAt  string
 	LastUsedAt sql.NullString
 	RevokedAt  sql.NullString
@@ -242,6 +246,7 @@ func (q *Queries) ListAPIKeys(ctx context.Context, userID int64) ([]ListAPIKeysR
 			&i.UserID,
 			&i.Name,
 			&i.Prefix,
+			&i.Scopes,
 			&i.CreatedAt,
 			&i.LastUsedAt,
 			&i.RevokedAt,

@@ -703,7 +703,22 @@ export interface PresentationShow {
   out_of_order: boolean;
   title_changed: boolean;
   seasons: PresentationShowSeason[];
+  /** The show's own show ID mode; empty when it follows the presentation. */
+  show_id_mode: ShowIdMode | "";
+  effective_show_id_mode: ShowIdMode;
+  /** Stored once and kept; empty until one was assigned. */
+  synthetic_imdb_id: string;
+  /** What mode tmdb writes; empty when the mode cannot be used for the show. */
+  tmdb_id: string;
+  tmdb_problem: string;
+  /** The provider ID the show's tvshow.nfo carries under the effective mode. */
+  nfo_id: { type: "imdb" | "tmdb"; value: string } | null;
+  show_id_error: string;
 }
+
+/** Which provider ID the tvshow.nfo of a franchise show carries. */
+export type ShowIdMode = S["ShowIDMode"];
+export type ApiKeyScope = S["APIKeyScope"];
 
 export interface LayoutMove {
   kind: string;

@@ -4,7 +4,9 @@ Last updated: 2026-12-01 (second session).
 
 This file is the hand-over between sessions. It is updated in the same commit as any behaviour change. If you are starting cold, read [AGENTS.md](../AGENTS.md), then this file, then go to "Next steps for a cold start" at the bottom.
 
-**Summary of the second session of 2026-12-01 (latest).** Four items, back end and web interface together. (1) The gaps the interface had reported were closed on both sides: stills and season posters from the image cache, a library-wide metadata refresh, server-side previews of the layout actions, the list of event kinds, a draft test of AniDB settings, by-AID lookups, the franchise override control and presentation conversion in the interface. (2) Outbound webhooks: `internal/notify`, signed `v1` messages and a Discord format, coalescing, retries, a delivery log, Settings → Notifications. (3) The AniList account: OAuth connect, a rule per list, dry run, scheduled sync, sequel and prequel suggestions, Settings → AniList; outbound has a switch that cannot be switched on. (4) A pass on the store: the synthetic library's database went from 269 MB to 154 MB, with the routes timed on it. Migrations `0012` to `0015`, ADRs 0019 to 0021, 150 API operations. **Nothing in it was run against a live service**: no message reached a real receiver, no account was connected to AniList, and the deployed instance was not upgraded. See "Second session of 2026-12-01" below.
+**Summary of the show ID session of 2026-12-01 (latest).** Silo asks marker providers only about shows that carry a TMDB, TVDB or IMDb ID; Kura's shows carried none, so the owner's marker plugin was never asked. Added: a show ID mode per franchise presentation with an override per show (`none`, the default; `synthetic_imdb`, an IMDb-shaped ID no real title has, assigned once and stored; `tmdb`, refused for a franchise a reference library holds), in the planner, the API, the command line and the Shows view; `GET /episodes/resolve`, a normalised placement of an AniDB episode at TMDB and TVDB as a pure function over the mapping index; `GET /presentations/resolve-episode`, from a synthetic show ID and a media server's numbers to the AniDB episode; and API key scopes with one scope, `read:mapping`. Migration `0016`, ADR 0022, 153 API operations. **Nothing in it was published to, or read by, a running Silo**: what Silo does with an ID in `tvshow.nfo` was read in its source. See "Show IDs, episode resolution and key scopes" below.
+
+**Summary of the second session of 2026-12-01.** Four items, back end and web interface together. (1) The gaps the interface had reported were closed on both sides: stills and season posters from the image cache, a library-wide metadata refresh, server-side previews of the layout actions, the list of event kinds, a draft test of AniDB settings, by-AID lookups, the franchise override control and presentation conversion in the interface. (2) Outbound webhooks: `internal/notify`, signed `v1` messages and a Discord format, coalescing, retries, a delivery log, Settings → Notifications. (3) The AniList account: OAuth connect, a rule per list, dry run, scheduled sync, sequel and prequel suggestions, Settings → AniList; outbound has a switch that cannot be switched on. (4) A pass on the store: the synthetic library's database went from 269 MB to 154 MB, with the routes timed on it. Migrations `0012` to `0015`, ADRs 0019 to 0021, 150 API operations. **Nothing in it was run against a live service**: no message reached a real receiver, no account was connected to AniList, and the deployed instance was not upgraded. See "Second session of 2026-12-01" below.
 
 **Summary of the backend session of 2026-12-01.** Eight items, all on the back end; `web/`, `.github/`, `deploy/`, `Dockerfile`, `compose.yaml` and `Makefile` were not touched. Added: storage roots of kind `reference` and an ownership guard (an anime whose franchise another library already holds is reported, and by default not acquired); a release-folder consensus and tie-breaking by every stored title, which take the reference library's review queue from 5 files to 1 without sizes and from 6 to 2 with them; `kura settings`; backup, restore and library rebuild with a scheduled backup job; encryption of stored secrets under a key file; reading Decypharr's repair report; and the API gaps the web interface had listed. Migration `0011`. Two new packages, `internal/secretbox` and `internal/backup`. **Nothing in it was run against a live service**: not Decypharr's repair route, not AniList for the tie candidates, not a real deployment's backup. See "Backend improvements added on 2026-12-01" below.
 
@@ -63,7 +65,7 @@ This file is the hand-over between sessions. It is updated in the same commit as
 - `flake.nix` dev shell; `Makefile` that works without Go on `PATH`.
 - README, AGENTS, ROADMAP, CHANGELOG, CONTRIBUTING and the documents under `docs/`.
 - `Dockerfile` (distroless, non-root, health check through `kura healthcheck`), `compose.yaml` example, `.dockerignore`. Built and started once on 2026-11-30, `linux/amd64` only: the image is 26.5 MB. Multi-architecture builds have not been run.
-- `api/openapi.yaml`: hand-written OpenAPI 3.1 for the 150 operations on 120 paths, kept in step with the route table by a test (methods and paths only).
+- `api/openapi.yaml`: hand-written OpenAPI 3.1 for the 153 operations on 123 paths, kept in step with the route table by a test (methods and paths only).
 
 ## Current work
 
@@ -75,7 +77,7 @@ What the HTTP server session of 2026-11-30 added, and did not add:
 |---|---|
 | `kura serve`, `kura healthcheck`; the web interface | Artwork (covers were generated in the browser; since the franchise session the poster is shown when Kura has it) |
 | REST API v1 with OpenAPI, SSE, Prometheus metrics | Validation of request and response bodies against the OpenAPI schemas |
-| First-run setup with a setup token, password login and change, sessions, API keys, CSRF check, Host allow-list, login rate limit | User management, roles, API-key scopes, TLS listener |
+| First-run setup with a setup token, password login and change, sessions, API keys, CSRF check, Host allow-list, login rate limit | User management, roles, TLS listener (one API-key scope, `read:mapping`, was added on 2026-12-01) |
 | Job worker and scheduler; `scan_root`, `identify_rerun`, `publish`, `datasets_update`, `notify_media_server`, `prune` | Pruning of `io_counters` |
 | Silo scan client with coalescing, retries and an outbound address guard | Any run against a real Silo; sidecars beyond `tvshow.nfo` (added since: see the franchise session); any plugin |
 | Review through the API: confirm (with a remembered rule, or as a provisional anime), reject, ignore, bulk by release folder, candidate search; list and delete match rules; scoped re-identification; source findings | A way to edit or disable a match rule; a way to dismiss a source finding |
@@ -252,6 +254,33 @@ Three decisions of that session were made without an ADR and have one since 2026
 - **Strict YAML.** `api` `TestDocumentIsStrictYAML` is a line check of the YAML subset the document uses, not a parser: it refuses a plain scalar with `: ` or ` #`, a line it does not recognise, a tab and a repeated key (`TestLintYAML` shows each). `scripts/check-openapi.py` does the real parse with PyYAML, also refusing repeated keys; `scripts/check.sh` runs it (and skips with a notice without PyYAML), CI runs it with `--require`. Run locally with PyYAML 6.0.3: 103 paths, 129 operations.
 - **Records.** ADRs 0016 to 0018 for three defaults of the session above. `CHANGELOG.md` has a `0.1.0` section dated 2026-12-01; no tag exists and nothing was published.
 - `web/src/api/schema.d.ts` was not regenerated here (`pnpm gen:api`) after the two additions to `api/openapi.yaml`: `web/` was being edited by another session.
+
+### Show IDs, episode resolution and key scopes, added on 2026-12-01
+
+Why: Silo calls marker providers for a file only when its show has a TMDB, TVDB or IMDb ID, Kura's shows had none by design, and so the owner's marker plugin (`silo-kura-plugin`, a private repository) was never asked. ADR 0022 amends the rule.
+
+| Item | What exists | Tests | State |
+|---|---|---|---|
+| 1 | **Show ID mode.** `presentations.show_id_mode` (`none`, `synthetic_imdb`, `tmdb`) and a per-show override (`presentation_shows.show_id_mode`), migration `0016`. `library.Plan` writes the `<uniqueid>` into a franchise show's `tvshow.nfo` (`internal/library/showid.go`); `app.SetShowIDMode`, `SetShowIDModeOfShow`, `assignShowIDs`. `PATCH /presentations/{id}`, `PUT /presentations/{id}/shows/{show_id}/show-id`, `kura presentation show-id`, and the Shows view of the interface | `library` `TestShowIDModes`, `TestSyntheticIMDb`; `api` `TestShowIDModeThroughTheAPI`, `TestNewShowCarriesItsSyntheticID`, `TestTMDBShowIDRefusedForAnOwnedFranchise`; `web` `shows.test.tsx` | **Never published to a running Silo** |
+| 2 | **Synthetic ID.** `tt9`, the salt (`publish.show_id_salt`, drawn with `crypto/rand` at first use) and the show's row ID. Stored in `presentation_shows.synthetic_imdb`, unique, written once | The API test changes the salt and the mode and reads the same ID back | |
+| 3 | **`GET /episodes/resolve`.** `mapping.Index.ResolveEpisode`, pure, over the index | `mapping` `TestResolveEpisode` (16 cases); `api` `TestResolveEpisodeRoute` against the fixtures | |
+| 4 | **`GET /presentations/resolve-episode`.** `app.ResolvePublishedEpisode`; `library.DecodeSeasonZero` is the inverse of `SeasonZeroNumber` | `library` `TestDecodeSeasonZero` (every number of four blocks round-trips); the API test | |
+| 5 | **API key scopes.** `api_keys.scopes`; `Route.Scopes`; scope `read:mapping`; a selector in Settings → API keys | `api` `TestScopedKeyRouteTable` walks all 153 routes; `web` `Settings.test.tsx` | |
+
+What was read in Silo's source for this, and where, is in `docs/silo-integration.md`, "Markers and the show ID".
+
+Weaknesses found or accepted:
+
+- **Nothing here ran against Silo.** That an already-scanned show is renamed in place and keeps its watch state when its `tvshow.nfo` gains an ID is a reading of `internal/metadata/canonicalize.go` and `local_reapply.go` at commit `a78b690`, for the Postgres user store. Try it on one show first.
+- `tmdb` under a presentation-wide mode does not fail the plan for a show it is refused for: the show is listed under `show_id_errors` and gets no ID, and the rest of the plan applies. Failing the whole plan would stop auto-publish for every show the day a reference library gains one franchise. The per-show action does fail (`409 show_id_refused`).
+- "First member" is the lowest published season in the planner and the lowest stored season in `GET /presentations/{id}/shows`. They differ only for a show whose first season has no published file.
+- SQLite can give a new show the row ID of a deleted one, and with it the same synthetic ID (ADR 0022).
+- A presentation in mode `anidb` has no show ID mode: it has no stored shows. A presentation converted to `anidb` keeps its stored option, unused.
+- `GET /presentations/resolve-episode` answers from the stored layout. It does not check that a file of the episode is published.
+- `ResolveEpisode` reads the aired order only. An episode placed only in an absolute numbering gets a state and no placement.
+- The scope check also refuses public routes to a scoped key. A plugin's connection test must use a route inside its scope.
+- No scope other than `read:mapping`; a key's scopes cannot be changed after creation.
+- Of the plugin's `KURA_API_REQUESTS.md`: item 1 (the ID), item 2 (`/episodes/resolve`) and item 4 (the scope, as `read:mapping` and without `/auth/me`) are built; item 3 is built in another shape (`/presentations/resolve-episode`, by show ID instead of by file size); item 5 (a mapping revision on `/health`, `ETag`) and item 6 (episode runtime) are not. `dataset_version` in both mapping answers already changes with a dataset update and with an override.
 
 ### Vanished files behind replaced links, fixed on 2026-12-01
 
@@ -435,7 +464,8 @@ The full list, with owners, is in [research.md](research.md#unresolved-questions
 |---|---|
 | Where do AniDB titles, episode titles and air dates come from for sidecars? (I4, I5) Since 2026-11-30: AniDB's HTTP API, per anime, with a client the operator registers. The questions about the title dump and the licence stand. | The title dump may not be downloadable automatically, AniDB needs a registered client, and the unofficial mirrors have no terms. Phase 1 can publish with dataset titles only. |
 | Does an NFO-only show with no provider ID reach a stable state in Silo? (S1) | The whole metadata plan assumes it does. |
-| Should the one AniDB entry that matches TVDB season 1 carry a TVDB tag? (S4) | It would give deterministic Silo IDs and request presence for those shows, at the risk of merges. |
+| Should the one AniDB entry that matches TVDB season 1 carry a TVDB tag? (S4) | It would give deterministic Silo IDs and request presence for those shows, at the risk of merges. Since 2026-12-01 a show can carry a synthetic IMDb ID or its first member's TMDB series by an explicit mode (ADR 0022); a TVDB ID is still never written. |
+| What does Silo do with an already-scanned show whose `tvshow.nfo` gains an ID? | Read in the source: renamed in place, episodes and watch state kept (`docs/silo-integration.md`, "Markers and the show ID"). Not tried. It decides whether `synthetic_imdb` can be switched on for a library that has watch state. |
 | How does Silo present a film as a one-episode show, multi-episode files and large season 0 numbers? (S9, S11) | Decides the naming contract. |
 | Will upstream accept a "defer probe" flag, and do unprobed rows display correctly? (S8) | Without it, Silo reads part of every new file. |
 | Will AniDB register a hashless client? (I1) | Without it, the `verified` tier needs an unofficial mirror or does not exist. The client is built; the question has not been asked. |
@@ -518,6 +548,11 @@ Things Kura cannot fix from its side.
 | AniList account on a fake (`internal/anilist`, `internal/app` `TestAniList*`, `internal/api` `TestAniList*`) | Pass: a forged, reused or expired state reaches no token endpoint; the dry run equals the sync; removal stops one rule-made monitor and deletes nothing; a grab keeps the monitor; an empty answer stops nothing; nothing is sent to AniList | Run on 2026-12-01 |
 | Synthetic library, 1,000 anime, 25,000 episodes, 50,000 files (`internal/importer` `TestPerformanceSynthetic`) | Before the store pass: import 21.0 s, no-op scan 2.03 s, 269.3 MB. After: 18.7 s, 0.68 s, 154.0 MB. Zero content opens | Run on 2026-12-01 |
 | API routes on that library (`internal/api` `TestRoutePerformance`) | Scan 20.0 s, publish of 25,000 links 5.4 s; heaviest: plan 489 ms, identifications at offset 40,000 182 ms, identifications `auto` 93 ms, dashboard 83 ms, anime list of 500 61 ms; anime detail 10 ms, wanted 14 ms | Run on 2026-12-01 |
+| Show ID session of 2026-12-01: `gofmt -l`, `go vet ./...`, `go test ./... -race`, `golangci-lint run ./...` | Clean; pass, 31 packages with tests; 0 issues; 153 routes, 153 documented operations | Run on 2026-12-01 |
+| Web after the show ID session: `pnpm gen:api`, `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm build` | Pass; 20 test files, 186 tests | Run on 2026-12-01. The Playwright journeys were not run |
+| Show ID modes on fakes (`internal/library` `TestShowIDModes`, `internal/api` `TestShowIDModeThroughTheAPI`, `TestNewShowCarriesItsSyntheticID`, `TestTMDBShowIDRefusedForAnOwnedFranchise`) | Pass: every mode change plans exactly one `write_file` and no removal; the synthetic ID survives a mode change and a changed salt; a new show's first `tvshow.nfo` carries its ID; `tmdb` is refused for a franchise a reference root holds | Run on 2026-12-01 |
+| A scoped key against every route (`internal/api` `TestScopedKeyRouteTable`) | Pass: 5 routes answer, 148 answer `403 insufficient_scope`, public routes included | Run on 2026-12-01 |
+| A `tvshow.nfo` with a synthetic IMDb ID or a TMDB ID read by a running Silo; an already-scanned show gaining an ID; the marker plugin asked by Silo | Not run | — |
 | A webhook to a real receiver or to Discord, an AniList account connected to the live service, an upgrade of the deployed instance to migrations `0012` to `0015` | Not run | — |
 | Decypharr's repair route, AniList for tie candidates, a backup or restore of the deployed instance, the owner's second library as a reference root | Not run | — |
 | Playback, watch state across a retarget, mount-down behaviour, bytes read per probe in Silo | Not run | — |

@@ -14,6 +14,12 @@ type StoredShow struct {
 	Folder string
 	Title  string
 	Year   int
+	// IDMode overrides the presentation's show ID mode for this show; ""
+	// means "as the presentation says".
+	IDMode string
+	// SyntheticIMDb is the show's stored synthetic IMDb ID, "" until one
+	// was assigned.
+	SyntheticIMDb string
 }
 
 // StoredSeason is the stored placement of one anime.
@@ -159,6 +165,9 @@ type fshow struct {
 	folder string
 	title  string
 	year   int
+	// idMode and synthetic are the stored show ID mode and synthetic ID.
+	idMode    string
+	synthetic string
 	// season number -> anime row ID, for every anime placed in the show,
 	// published now or not.
 	seasons map[int]int64
@@ -178,7 +187,7 @@ func planFranchise(in Inputs, ids []int64, animeByID map[int64]*Anime, sels map[
 	var all []*fshow
 	takenFolders := map[string]bool{}
 	for _, s := range in.Layout.Shows {
-		sh := &fshow{id: s.ID, folder: s.Folder, title: s.Title, year: s.Year, seasons: map[int]int64{}}
+		sh := &fshow{id: s.ID, folder: s.Folder, title: s.Title, year: s.Year, idMode: s.IDMode, synthetic: s.SyntheticIMDb, seasons: map[int]int64{}}
 		shows[s.ID] = sh
 		all = append(all, sh)
 		takenFolders[s.Folder] = true
@@ -328,7 +337,15 @@ func planFranchise(in Inputs, ids []int64, animeByID map[int64]*Anime, sels map[
 			members[i] = m.a
 		}
 		key := "show:" + sh.folder
-		des.Files = append(des.Files, publish.Sidecar{RelPath: sh.folder + "/tvshow.nfo", Content: FranchiseNFO(sh.title, sh.year, members, in.Now), Key: "nfo:" + key})
+		ids, problem := showUniqueIDs(in.ShowIDMode, sh, members)
+		if problem != "" {
+			mode := sh.idMode
+			if mode == "" {
+				mode = in.ShowIDMode
+			}
+			rep.ShowIDErrors = append(rep.ShowIDErrors, ShowIDError{ShowID: sh.id, Show: sh.folder, Mode: mode, Error: problem})
+		}
+		des.Files = append(des.Files, publish.Sidecar{RelPath: sh.folder + "/tvshow.nfo", Content: FranchiseNFO(sh.title, sh.year, members, in.Now, ids...), Key: "nfo:" + key})
 		lead := members[0].Meta
 		for _, art := range []struct {
 			name string

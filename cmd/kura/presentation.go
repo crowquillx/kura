@@ -12,7 +12,7 @@ import (
 	"github.com/crowquillx/kura/internal/library"
 )
 
-const presentationUsage = "usage: kura presentation list | shows | convert | renumber | rename | place  (each with --presentation NAME)"
+const presentationUsage = "usage: kura presentation list | shows | convert | renumber | rename | place | show-id  (each with --presentation NAME)"
 
 // cmdPresentation is "kura presentation …": the stored layout of a
 // franchise presentation and the explicit actions that change it. Every
@@ -29,9 +29,9 @@ func (a *env) cmdPresentation(args []string) error {
 			return err
 		}
 		w := a.table()
-		fmt.Fprintln(w, "ID\tNAME\tMODE\tROOT")
+		fmt.Fprintln(w, "ID\tNAME\tMODE\tSHOW IDS\tROOT")
 		for _, p := range rows {
-			fmt.Fprintf(w, "%d\t%s\t%s\t%s\n", p.ID, p.Name, p.Mode, p.RootPath)
+			fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\n", p.ID, p.Name, p.Mode, p.ShowIDMode, p.RootPath)
 		}
 		return w.Flush()
 	}
@@ -39,7 +39,7 @@ func (a *env) cmdPresentation(args []string) error {
 	name := fs.String("presentation", "", "presentation name (required)")
 	asJSON := fs.Bool("json", false, "print JSON")
 	show := fs.Int64("show", 0, "show ID, from: kura presentation shows")
-	mode := fs.String("mode", "", "convert: the new mode, franchise or anidb")
+	mode := fs.String("mode", "", "convert: the new mode, franchise or anidb; show-id: none, synthetic_imdb or tmdb, and with --show also inherit")
 	dryRun := fs.Bool("dry-run", false, "convert: plan only; change nothing on disk or in the database")
 	force := fs.Bool("force", false, "convert: apply even when the plan removes more than 20% of the published links")
 	title := fs.String("title", "", "rename: the show title; place: the title in the anime's file names")
@@ -103,6 +103,44 @@ func (a *env) cmdPresentation(args []string) error {
 		if res.Result.Counts.Failed > 0 {
 			return fmt.Errorf("%d operations failed", res.Result.Counts.Failed)
 		}
+		return nil
+	case "show-id":
+		// Which provider ID the tvshow.nfo files carry: for the whole
+		// presentation, or with --show for one show. Only the stored
+		// option changes here; the next publish rewrites the files.
+		if *mode == "" {
+			return errors.New("presentation show-id needs --mode none, synthetic_imdb or tmdb (with --show also inherit)")
+		}
+		if *show != 0 {
+			sh, err := a.app.SetShowIDModeOfShow(ctx, pres, *show, *mode)
+			if err != nil {
+				return err
+			}
+			if *asJSON {
+				return a.printJSON(sh)
+			}
+			a.printShows([]app.ShowView{sh})
+			fmt.Fprintf(a.out, "stored; publish to rewrite the show's tvshow.nfo: kura publish --presentation %s --dry-run\n", pres.Name)
+			return nil
+		}
+		if *mode == app.ShowIDInherit {
+			return errors.New("inherit is a mode of one show; give --show ID")
+		}
+		pres, err = a.app.SetShowIDMode(ctx, pres, *mode)
+		if err != nil {
+			return err
+		}
+		if *asJSON {
+			return a.printJSON(map[string]any{"presentation": pres.Name, "show_id_mode": pres.ShowIDMode})
+		}
+		fmt.Fprintf(a.out, "presentation %s: show ID mode %s\n", pres.Name, pres.ShowIDMode)
+		switch pres.ShowIDMode {
+		case library.ShowIDSyntheticIMDb:
+			fmt.Fprintln(a.out, "each show carries an IMDb-shaped ID no real title has; the media server will ask ID-keyed integrations about it, and stock ones will find nothing")
+		case library.ShowIDTMDB:
+			fmt.Fprintln(a.out, "each show carries the TMDB series of its first member; the media server may merge it with the same TMDB show in any other library")
+		}
+		fmt.Fprintf(a.out, "stored; publish to rewrite the tvshow.nfo files: kura publish --presentation %s --dry-run\n", pres.Name)
 		return nil
 	case "renumber":
 		if *show == 0 {
@@ -179,6 +217,15 @@ func (a *env) printShows(shows []app.ShowView) {
 		}
 		if sh.Renamed {
 			flags += fmt.Sprintf("  [metadata now gives %q or other season titles]", sh.CurrentFolder)
+		}
+		switch {
+		case sh.NFOID != nil:
+			flags += fmt.Sprintf("  [%s %s]", sh.NFOID.Type, sh.NFOID.Value)
+		case sh.ShowIDError != "":
+			flags += fmt.Sprintf("  [show ID mode %s: %s]", sh.EffectiveShowIDMode, sh.ShowIDError)
+		}
+		if sh.ShowIDMode != "" {
+			flags += "  [show ID mode set on the show]"
 		}
 		fmt.Fprintf(a.out, "show %d: %s%s\n", sh.ID, sh.Folder, flags)
 		for _, s := range sh.Seasons {

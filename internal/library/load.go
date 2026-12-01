@@ -227,7 +227,7 @@ func LoadLayout(ctx context.Context, st *store.Store, presentationID int64) (Lay
 		return l, err
 	}
 	for _, s := range shows {
-		l.Shows = append(l.Shows, StoredShow{ID: s.ID, Folder: s.FolderName, Title: s.Title, Year: int(s.Year)})
+		l.Shows = append(l.Shows, StoredShow{ID: s.ID, Folder: s.FolderName, Title: s.Title, Year: int(s.Year), IDMode: s.ShowIDMode, SyntheticIMDb: s.SyntheticImdb})
 	}
 	seasons, err := q.ListPresentationSeasons(ctx, presentationID)
 	if err != nil {

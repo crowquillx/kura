@@ -131,6 +131,10 @@ type Route struct {
 	// before the router: the fixed word wins, and its wildcard takes
 	// exactly one path segment.
 	Literal bool
+	// Scopes are the API key scopes that may call the route. A key without
+	// scopes may call every route its access rule allows; a key with
+	// scopes may call only the routes that name one of them.
+	Scopes  []string
 	handler func(http.ResponseWriter, *http.Request) error
 }
 
@@ -530,6 +534,13 @@ func (s *Server) wrap(rt Route) http.Handler {
 			if need && p == nil {
 				return &Error{Status: http.StatusUnauthorized, Code: "unauthenticated", Message: "sign in or send an API key in X-Api-Key"}
 			}
+			// A scoped key is held to its scopes on every route, a public
+			// one included: what it may do is the list, not the list plus
+			// whatever needs no credential.
+			if p != nil && len(p.Scopes) > 0 && !scopeAllows(p.Scopes, rt.Scopes) {
+				return &Error{Status: http.StatusForbidden, Code: "insufficient_scope",
+					Message: "this API key is limited to the scopes " + strings.Join(p.Scopes, ", ") + ", which do not cover this route"}
+			}
 			if err := s.checkCSRF(r, p); err != nil {
 				return err
 			}
@@ -549,9 +560,14 @@ func (s *Server) table() []Route {
 	auth := func(m, p string, h func(http.ResponseWriter, *http.Request) error) Route {
 		return Route{Method: m, Path: p, Access: Authenticated, handler: h}
 	}
+	// mapping marks a route the scope read:mapping may call.
+	mapping := func(rt Route) Route {
+		rt.Scopes = append(rt.Scopes, ScopeReadMapping)
+		return rt
+	}
 	const get, post, patch, put, del = http.MethodGet, http.MethodPost, http.MethodPatch, http.MethodPut, http.MethodDelete
 	return []Route{
-		pub(get, "/health", s.handleHealth),
+		mapping(pub(get, "/health", s.handleHealth)),
 		pub(get, "/openapi.yaml", s.handleOpenAPI),
 		pub(get, "/setup/status", s.handleSetupStatus),
 		pub(post, "/setup", s.handleSetup),
@@ -575,6 +591,7 @@ func (s *Server) table() []Route {
 		auth(get, "/metadata/status", s.handleMetadataStatus),
 		auth(post, "/metadata/refresh", s.handleRefreshAllMetadata),
 		auth(get, "/episodes/{id}/still", s.handleEpisodeStill),
+		mapping(auth(get, "/episodes/resolve", s.handleResolveEpisode)),
 		auth(put, "/anime/{id}/franchise", s.handlePutFranchise),
 		auth(del, "/anime/{id}/franchise", s.handleDeleteFranchise),
 		auth(get, "/anidb/status", s.handleAniDBStatus),
@@ -597,7 +614,7 @@ func (s *Server) table() []Route {
 		auth(get, "/match-rules", s.handleListMatchRules),
 		auth(del, "/match-rules/{id}", s.handleDeleteMatchRule),
 
-		auth(get, "/mapping/lookup", s.handleMappingLookup),
+		mapping(auth(get, "/mapping/lookup", s.handleMappingLookup)),
 		auth(get, "/mapping/overrides", s.handleListOverrides),
 		auth(post, "/mapping/overrides", s.handleCreateOverride),
 		auth(patch, "/mapping/overrides/{id}", s.handleUpdateOverride),
@@ -619,7 +636,9 @@ func (s *Server) table() []Route {
 		auth(post, "/presentations/{id}/plan", s.handlePlan),
 		auth(post, "/presentations/{id}/publish", s.handlePublish),
 		auth(post, "/presentations/{id}/convert", s.handleConvert),
-		auth(get, "/presentations/{id}/shows", s.handleListShows),
+		mapping(auth(get, "/presentations/resolve-episode", s.handleResolvePublishedEpisode)),
+		mapping(auth(get, "/presentations/{id}/shows", s.handleListShows)),
+		auth(put, "/presentations/{id}/shows/{show_id}/show-id", s.handleSetShowID),
 		auth(post, "/presentations/{id}/shows/{show_id}/renumber", s.handleRenumberShow),
 		auth(post, "/presentations/{id}/shows/{show_id}/rename", s.handleRenameShow),
 		auth(post, "/presentations/{id}/shows/{show_id}/place", s.handlePlaceInShow),

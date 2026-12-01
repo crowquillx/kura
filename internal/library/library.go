@@ -47,6 +47,13 @@ type Anime struct {
 	// non-zero Group form one show in mode "franchise". 0 means the anime
 	// is a show of its own.
 	Group int
+	// TMDBSeries is the TMDB series the datasets tie the anime to, "" when
+	// they name none. Only show ID mode "tmdb" reads it.
+	TMDBSeries string
+	// OwnedBy names the reference library that holds the anime or a member
+	// of its franchise, "" when none does. Only show ID mode "tmdb" reads
+	// it.
+	OwnedBy string
 }
 
 // Item is one (asset, episode) pair with a current auto or confirmed
@@ -93,6 +100,10 @@ type Inputs struct {
 	// Layout is what a franchise presentation has stored: its shows and
 	// the season of every anime placed so far.
 	Layout Layout
+	// ShowIDMode is the presentation's show ID mode (ShowIDNone,
+	// ShowIDSyntheticIMDb or ShowIDTMDB); "" means ShowIDNone. Only mode
+	// "franchise" reads it.
+	ShowIDMode string
 }
 
 // Alternate lists the assets that cover an episode but are not published.
@@ -153,6 +164,10 @@ type Report struct {
 	// TitleChanges lists stored show and season titles that differ from
 	// what the metadata gives now. Renaming is an explicit action.
 	TitleChanges []TitleChange `json:"title_changes,omitempty"`
+	// ShowIDErrors lists the shows whose show ID mode could not be
+	// honoured: their tvshow.nfo carries no provider ID, and Error says
+	// why.
+	ShowIDErrors []ShowIDError `json:"show_id_errors,omitempty"`
 }
 
 // SanitizeTitle makes a title safe as one path component on common

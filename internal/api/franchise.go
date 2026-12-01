@@ -32,8 +32,76 @@ func layoutError(err error) error {
 		return errConflict("folder_taken", err.Error())
 	case errors.Is(err, app.ErrInvalidLayout):
 		return errField("layout", err.Error())
+	case errors.Is(err, app.ErrInvalidShowIDMode):
+		return errField("mode", "one of none, synthetic_imdb, tmdb, inherit")
+	}
+	var refused *app.ShowIDRefused
+	if errors.As(err, &refused) {
+		return errConflict("show_id_refused", refused.Error())
 	}
 	return err
+}
+
+// handleSetShowID sets the show ID mode of one show: which provider ID its
+// tvshow.nfo carries. "inherit" makes the show follow its presentation. It
+// changes the stored option only; the next publish rewrites the show's
+// tvshow.nfo and nothing else.
+func (s *Server) handleSetShowID(w http.ResponseWriter, r *http.Request) error {
+	p, err := s.presentationByID(r)
+	if err != nil {
+		return err
+	}
+	show, err := pathID(r, "show_id")
+	if err != nil {
+		return err
+	}
+	var in struct {
+		Mode string `json:"mode"`
+	}
+	if err := decode(r, &in); err != nil {
+		return err
+	}
+	if in.Mode == "" {
+		return errField("mode", "one of none, synthetic_imdb, tmdb, inherit")
+	}
+	out, err := s.app.SetShowIDModeOfShow(r.Context(), p, show, in.Mode)
+	if err != nil {
+		return layoutError(err)
+	}
+	return writeJSON(w, http.StatusOK, out)
+}
+
+// handleResolvePublishedEpisode translates a show's synthetic IMDb ID and
+// the season and episode number of a published file name to the AniDB
+// episode. It is what a media-server plugin asks when all it has is the
+// media server's own numbers.
+func (s *Server) handleResolvePublishedEpisode(w http.ResponseWriter, r *http.Request) error {
+	imdb := r.URL.Query().Get("show_imdb")
+	if !library.IsSyntheticIMDb(imdb) {
+		return errField("show_imdb", "a synthetic show ID: tt9 and nine digits")
+	}
+	season, ok, err := queryInt(r, "season", 0, 10_000)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errField("season", "required: the season number in the published file name")
+	}
+	episode, ok, err := queryInt(r, "episode", 1, 1_000_000)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errField("episode", "required: the episode number in the published file name")
+	}
+	ep, err := s.app.ResolvePublishedEpisode(r.Context(), imdb, season, episode)
+	if errors.Is(err, app.ErrNoPublishedShow) {
+		return errNotFound("a published episode with this show ID, season and episode")
+	}
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusOK, ep)
 }
 
 // handleListShows lists the stored shows and seasons of a franchise

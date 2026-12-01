@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"regexp"
 	"strconv"
+	"strings"
 
 	"github.com/crowquillx/kura/internal/domain"
 	"github.com/crowquillx/kura/internal/mapping"
@@ -122,6 +124,98 @@ func (s *Server) handleMappingLookup(w http.ResponseWriter, r *http.Request) err
 	}
 	return writeJSON(w, http.StatusOK, M{"direction": "from_provider", "coordinate": coord, "anime": data.Index.AnimeByExternal(provider, ext),
 		"matches": items, "dataset_version": data.Version})
+}
+
+var episodeLabel = regexp.MustCompile(`^([SCTPOsctpo]?)([0-9]{1,7})$`)
+
+// parseEpisodeLabel reads an AniDB episode label as file names carry it:
+// "250" is regular episode 250, "S2" special 2.
+func parseEpisodeLabel(label string) (domain.EpKind, int, bool) {
+	m := episodeLabel.FindStringSubmatch(label)
+	if m == nil {
+		return "", 0, false
+	}
+	n, err := strconv.Atoi(m[2])
+	if err != nil || n < 1 || n > 1_000_000 {
+		return "", 0, false
+	}
+	kind := domain.EpKind(strings.ToUpper(m[1]))
+	if kind == "" {
+		kind = domain.KindRegular
+	}
+	return kind, n, true
+}
+
+func placementDTO(p mapping.Placement) M {
+	out := M{"external_id": p.ExternalID, "season": p.Season, "number": p.Number, "episode_id": nil}
+	if p.EpisodeID != "" {
+		out["episode_id"] = p.EpisodeID
+	}
+	return out
+}
+
+// handleResolveEpisode gives one normalised answer per provider to "where
+// is this AniDB episode, and does it stand alone there". All the judgement
+// is in mapping.Index.ResolveEpisode; this is its JSON.
+func (s *Server) handleResolveEpisode(w http.ResponseWriter, r *http.Request) error {
+	_, data, err := s.engine(r.Context())
+	if err != nil {
+		return err
+	}
+	q := r.URL.Query()
+	aid, ok, err := queryInt(r, "aid", 1, 1<<31-1)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errField("aid", "required: the AniDB anime ID")
+	}
+	kind, number, ok := parseEpisodeLabel(q.Get("label"))
+	if !ok {
+		return errField("label", "required: the AniDB episode label, such as 250 or S2")
+	}
+	providers := q["provider"]
+	if len(providers) == 0 {
+		providers = []string{"tmdb", "tvdb"}
+	}
+	seen := map[string]bool{}
+	for _, p := range providers {
+		if p != "tmdb" && p != "tvdb" {
+			return errField("provider", "tmdb or tvdb; repeat the parameter for both")
+		}
+		if seen[p] {
+			return errField("provider", "each provider once")
+		}
+		seen[p] = true
+	}
+	if _, found := data.Index.Anime(aid); !found {
+		return errNotFound("AniDB anime in the loaded datasets")
+	}
+	ref := domain.EpisodeRef{AID: aid, Kind: kind, Number: number}
+	results := make([]M, 0, len(providers))
+	for _, p := range providers {
+		res := data.Index.ResolveEpisode(ref, p)
+		item := M{"provider": res.Provider, "state": res.State, "confidence": res.Confidence, "shape": res.Shape, "series": nil, "movie": nil, "sources": res.Sources}
+		if res.Series != nil {
+			item["series"] = placementDTO(*res.Series)
+		}
+		if res.MovieID != "" {
+			item["movie"] = M{"external_id": res.MovieID}
+		}
+		if len(res.Episodes) > 0 {
+			eps := make([]M, 0, len(res.Episodes))
+			for _, e := range res.Episodes {
+				eps = append(eps, placementDTO(e))
+			}
+			item["episodes"] = eps
+		}
+		if res.PartCount > 0 {
+			item["part_index"], item["part_count"] = res.PartIndex, res.PartCount
+		}
+		results = append(results, item)
+	}
+	return writeJSON(w, http.StatusOK, M{"episode": M{"aid": ref.AID, "kind": ref.Kind, "number": ref.Number, "label": ref.Label()},
+		"results": results, "dataset_version": data.Version})
 }
 
 func overrideDTO(o db.MappingOverride) M {

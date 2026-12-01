@@ -129,6 +129,9 @@ func (a *env) printPublish(verb string, pres db.Presentation, res app.PublishOut
 		fmt.Fprintf(a.out, "  out of order: %s: season %d is aid %d (%s), number %d by first airing; to renumber: kura presentation renumber --presentation %s --show %d\n",
 			o.Show, o.Season, o.AID, o.Title, o.Position, pres.Name, o.ShowID)
 	}
+	for _, e := range lrep.ShowIDErrors {
+		fmt.Fprintf(a.out, "show ID: %s carries no %s ID: %s\n", e.Show, e.Mode, e.Error)
+	}
 	for _, c := range lrep.TitleChanges {
 		fmt.Fprintf(a.out, "  title changed: %s %q is now %q; to rename: kura presentation rename --presentation %s --show %d\n", c.What, c.Stored, c.Current, pres.Name, c.ShowID)
 	}

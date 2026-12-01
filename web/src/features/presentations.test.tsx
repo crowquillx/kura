@@ -8,7 +8,7 @@ import { Toaster } from "../ui/Toast";
 import { ConvertDialog, forcePhrase, PlanPreview, PresentationForm } from "./presentations";
 
 const base: Plan = {
-  presentation: { id: 1, name: "anidb", root_path: "/srv/lib", mode: "anidb", naming_options: {}, created_at: "2026-01-01T00:00:00Z" },
+  presentation: { id: 1, name: "anidb", root_path: "/srv/lib", mode: "anidb", show_id_mode: "none", naming_options: {}, created_at: "2026-01-01T00:00:00Z" },
   dry_run: true,
   desired: { shows: 6, links: 1096, sidecars: 6, new_folder_names: 6 },
   op_counts: { create_link: 1096, mkdir: 12, write_file: 6 },
@@ -111,7 +111,7 @@ interface Call {
 function server() {
   const calls: Call[] = [];
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
-  const show: PresentationShow = { id: 7, folder_name: "Naruto (2002)", title: "Naruto", year: 2002, current_folder_name: "Naruto (2002)", out_of_order: false, title_changed: false, seasons: [] };
+  const show: PresentationShow = { id: 7, folder_name: "Naruto (2002)", title: "Naruto", year: 2002, current_folder_name: "Naruto (2002)", out_of_order: false, title_changed: false, seasons: [], show_id_mode: "", effective_show_id_mode: "none", synthetic_imdb_id: "", tmdb_id: "", tmdb_problem: "", nfo_id: null, show_id_error: "" };
   vi.stubGlobal(
     "fetch",
     vi.fn<typeof fetch>(async (input, init) => {

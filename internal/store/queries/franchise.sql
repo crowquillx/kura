@@ -1,6 +1,22 @@
 -- name: SetPresentationMode :exec
 UPDATE presentations SET mode = ? WHERE id = ?;
 
+-- name: SetPresentationShowIDMode :exec
+UPDATE presentations SET show_id_mode = ? WHERE id = ?;
+
+-- name: SetShowIDModeOfShow :exec
+UPDATE presentation_shows SET show_id_mode = ?, updated_at = ? WHERE id = ?;
+
+-- name: SetShowSyntheticIMDb :execrows
+-- Written once: a show that has an ID keeps it.
+UPDATE presentation_shows SET synthetic_imdb = ?, updated_at = ? WHERE id = ? AND synthetic_imdb = '';
+
+-- name: GetPresentationShowBySyntheticIMDb :one
+SELECT * FROM presentation_shows WHERE synthetic_imdb = ?;
+
+-- name: ListSeasonsOfShow :many
+SELECT * FROM presentation_seasons WHERE show_id = ? ORDER BY season;
+
 -- name: ListPresentationShows :many
 SELECT * FROM presentation_shows WHERE presentation_id = ? ORDER BY id;
 

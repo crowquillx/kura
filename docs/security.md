@@ -41,6 +41,7 @@ Everything Kura did not write is untrusted: file and folder names on a mount, sy
 | Password storage | `internal/api`; ADR 0011 | argon2id (46 MiB, 1 pass), PHC strings, random salt, constant-time comparison. At most four hashes at once. An unknown username costs a hash too. |
 | Sessions | `internal/api`; `sessions` table | 256-bit random token; only its SHA-256 is stored. Cookie `HttpOnly`, `SameSite=Lax`, `Secure` when the request came over TLS or through a trusted proxy that says so. Ends after 24 h idle and 30 days absolute. Logout deletes the row. |
 | API keys | `internal/api`; `api_keys` table | 256-bit random, shown once, stored as SHA-256, sent as `X-Api-Key`. Revocation is immediate. |
+| API key scopes | `internal/api` (`Route.Scopes`, `scopeAllows`); `api_keys.scopes` | A key may be limited to scopes when it is created; the list cannot be changed afterwards. One scope exists, `read:mapping`: `GET /episodes/resolve`, `GET /mapping/lookup`, `GET /presentations/resolve-episode`, `GET /presentations/{id}/shows` and `GET /health`. A scoped key is answered `403 insufficient_scope` on every other route, public routes included, before the handler runs. A key without scopes has full access, as every key had before scopes. Stored scopes that cannot be read limit a key to nothing. `TestScopedKeyRouteTable` walks the route table with a scoped key and pins the list of routes in the scope. |
 | CSRF | `internal/api`, `checkCSRF` | A cookie-authenticated request that changes state needs `Sec-Fetch-Site: same-origin` (or `none`), or an `Origin` whose host is this server's. One with neither header is refused. API-key requests are exempt. |
 | Login rate limit | `internal/api` | 5 failed attempts per username and 20 per client address in 10 minutes, then `429`. |
 | Manual decisions are final | `internal/importer`, `persist` | An automatic result is written only after the asset's current identification was read again inside the same write transaction; a manual one is never replaced, also by a run that started before the person decided. |
@@ -89,7 +90,7 @@ A page on any site can make a browser send requests to a name the attacker contr
 Known gaps in the server, as built on 2026-11-30:
 
 - **No TLS listener.** The session cookie is sent in clear unless a TLS reverse proxy is in front and is listed in `--trusted-proxy` (otherwise the cookie is not even marked `Secure`).
-- **One administrator, one role.** No user management, no API-key scopes. Every API key has full access, so the "separate key for a Silo plugin" below is not yet possible in a meaningful way. A password change ends the other sessions and does not revoke API keys.
+- **One administrator, one role.** No user management. One API-key scope exists (`read:mapping`, for a media-server plugin); every key without it has full access, and there is no scope for anything that writes. A password change ends the other sessions and does not revoke API keys.
 - **No list of common passwords.** The only deny-list is the username. `correcthorse` passes.
 - **No rehash at login** when the argon2 cost changes; a hash is renewed only by a password change.
 - **The Host check and the setup token have been exercised only by tests**, like the CSRF rule: no browser and no real reverse proxy has gone through them.
@@ -108,7 +109,7 @@ Nothing in this section exists. Each item is a requirement from specification se
 Built: see "Controls that exist". Still planned:
 
 - More than one user, rehash at login when the cost changes, a check against a list of common passwords.
-- Scoped API keys. The key a Silo plugin uses must be separate from an administrator's and limited to what the plugin needs.
+- More API-key scopes. The key a Silo plugin uses can be limited to `read:mapping` (built, see "Controls that exist"); a key for a script that only publishes or only reads the library cannot be limited yet.
 
 ### Request handling
 
@@ -246,7 +247,8 @@ As built: a backend's manifest, SeaDex's file lists and the index's file lists a
 
 - Kura holds a Silo admin API key in order to request scans. It is the most privileged secret Kura stores. Use a key with the narrowest scope Silo offers. (The client exists. It sends the key only to the configured base URL, as `Authorization: Bearer`, and does not follow redirects. Not validated against a live Silo.)
 - A Silo plugin is a native binary that runs as the Silo OS user with no filesystem or network sandbox (`research/silo.md`, section 1). Kura's plugin is therefore limited to metadata capabilities and performs no file operations (ADR 0008).
-- The plugin authenticates to Kura with its own API key over a versioned API.
+- The plugin authenticates to Kura with its own API key over a versioned API. Create that key with the scope `read:mapping`: the key sits in Silo's plugin settings, and with the scope it can read mappings and the stored shows and can change nothing. What it can read is not secret in the usual sense, but it does name what the library holds: `GET /presentations/{id}/shows` lists show titles and AniDB IDs.
+- A show ID mode other than `none` puts a provider ID into `tvshow.nfo` (ADR 0022). The synthetic IMDb ID is not a secret and identifies nothing outside the installation; it is sent by Silo to every ID-keyed integration it has, as any show's ID is.
 - Webhooks out of Kura are signed, and carry an event ID for idempotency.
 
 ### Supply chain (Phase 5)

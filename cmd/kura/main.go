@@ -49,6 +49,8 @@ Commands:
                                      name a show and its seasons from the metadata again, or as given
   presentation place --presentation NAME --aid N [--show ID | --own-show] [--season N] [--title T]
                                      move an anime to another show, make it its own show, set its season or title
+  presentation show-id --presentation NAME [--show ID] --mode none|synthetic_imdb|tmdb|inherit
+                                     which provider ID the tvshow.nfo files carry: for the presentation, or for one show
   metadata refresh [--aid N] [--force] [--ties] [--thumbs N]
                                      fetch metadata from AniList and ani.zip for library anime that are due;
                                      --ties: for the candidates of open ties between anime, then identify those files again

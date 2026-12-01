@@ -122,6 +122,20 @@ On the 2026-11-30 files the two datasets disagree on 2,051 ranges: 1,923 on TVDB
 - `FromEntry` addresses movies and AniList/MAL entries, which have no seasons.
 - `AnimeByExternal`, `AnimeByExternalKind`, `Links`, `Anime`.
 
+### `ResolveEpisode`: one normalised answer (added 2026-12-01)
+
+`Index.ResolveEpisode(ref, provider)` (`episode.go`) answers, for `tmdb` or `tvdb`, "where is this AniDB episode in the aired order, and does it stand alone there". It reads the index only and returns a `Resolution`: a state (`mapped`, `default`, `absent`, or `unknown` when no segment covers the episode), the confidence of the segment it rests on (the weakest when several agree), the sources, and a shape:
+
+| Shape | Meaning |
+|---|---|
+| `one_to_one` | Exactly one provider episode, or one movie, and no other AniDB episode shares it. Only then is `Series` set |
+| `one_to_many` | The AniDB episode spans several provider episodes |
+| `many_to_one` | It is part of one provider episode or movie. The other parts are found with `FromProvider` (or `FromEntry` for a movie), so parts that belong to **another anime** count |
+| `ambiguous` | The segments name different places, or more than one movie |
+| `none` | No aired episode to name: absent, unknown, or placed only in an absolute or entry numbering |
+
+It never picks between two places. `Index.TMDBSeries(aid)` returns the TMDB series an anime's links name, which is what show ID mode `tmdb` writes. Tests: `TestResolveEpisode` (16 cases over a synthetic index), `TestTMDBSeries`.
+
 ## Known gaps
 
 - No default is emitted for AniDB specials without a row. Consumers such as HAMA assume "special N is S00EN"; Animap does emit such defaults, so they appear when Animap is merged.

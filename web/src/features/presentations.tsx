@@ -2,7 +2,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { type FormEvent, useState } from "react";
 import { api, ApiError, buildUrl, describeError, request } from "../api/client";
 import { presentationShowsQuery, presentationsQuery, qk } from "../api/queries";
-import type { Conversion, Enqueued, ItemList, LayoutPreview, Plan, Presentation, PresentationMode, PresentationShow, PresentationShowSeason } from "../api/types";
+import type { Conversion, Enqueued, ItemList, LayoutPreview, Plan, Presentation, PresentationMode, PresentationShow, PresentationShowSeason, ShowIdMode } from "../api/types";
 import { cx, humanize, num, percent } from "../lib/format";
 import { useDebounced } from "../lib/useDebounced";
 import { Dialog } from "../ui/Dialog";
@@ -545,6 +545,133 @@ export function PlanDialog({ presentation, onClose }: { presentation: Presentati
   );
 }
 
+/* ---------- Show IDs: which provider ID a show's tvshow.nfo carries ---------- */
+
+/** The show ID modes, each explained in two sentences: what it does, and what it costs. */
+export const SHOW_ID_MODES: { value: ShowIdMode; label: string; explanation: string }[] = [
+  {
+    value: "none",
+    label: "No ID",
+    explanation:
+      "The show's tvshow.nfo carries no provider ID, so the media server keeps the show apart from every other library. It then asks no marker provider and no other ID-keyed integration about the show's episodes.",
+  },
+  {
+    value: "synthetic_imdb",
+    label: "Synthetic IMDb ID",
+    explanation:
+      "The tvshow.nfo carries an IMDb-shaped ID that no real title has, so the media server asks its marker providers and the Kura plugin can recognise the show. The ID shows in the media server and goes to every ID-keyed integration, which will find nothing for it, and a show that was already scanned is re-keyed to the new ID.",
+  },
+  {
+    value: "tmdb",
+    label: "TMDB series ID",
+    explanation:
+      "The tvshow.nfo carries the real TMDB series of the show's first member, which lets stock integrations work. The media server may merge the show with the same TMDB show in any other library, and stock integrations will read a franchise show's seasons as TMDB's, which they are not.",
+  },
+];
+
+export function showIdLabel(mode: string): string {
+  return SHOW_ID_MODES.find((m) => m.value === mode)?.label ?? mode;
+}
+
+const SHOW_ID_ERRORS: Record<string, string> = {
+  not_franchise: "Only a franchise presentation stores shows that can carry an ID.",
+};
+
+function showIdProblem(e: unknown): string {
+  if (e instanceof ApiError) return SHOW_ID_ERRORS[e.code] ?? describeError(e);
+  return describeError(e);
+}
+
+/** The presentation's show ID mode: the three modes with what each costs, and the choice. */
+function ShowIdModeCard({ presentation, onChanged }: { presentation: Presentation; onChanged: () => void }) {
+  const client = useQueryClient();
+  const set = useMutation({
+    mutationFn: (mode: ShowIdMode) => api.patch<Presentation>("/presentations/{id}", { params: { id: presentation.id }, body: { show_id_mode: mode } }),
+    onSuccess: (p) => {
+      toast.ok("Show ID mode set", showIdLabel(p.show_id_mode));
+      client.setQueryData<ItemList<Presentation>>(presentationsQuery.queryKey, (old) => (old ? { ...old, items: old.items.map((x) => (x.id === p.id ? p : x)) } : old));
+      void client.invalidateQueries({ queryKey: qk.presentations });
+      void client.invalidateQueries({ queryKey: presentationShowsQuery(presentation.id).queryKey });
+      onChanged();
+    },
+    onError: (e) => toast.error("The show ID mode was not changed", showIdProblem(e)),
+  });
+  return (
+    <Card data-testid="show-id-mode">
+      <div className="flex flex-col gap-3 p-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h3 className="font-semibold">Show IDs</h3>
+            <p className="mt-0.5 max-w-[75ch] text-sm text-muted">Which provider ID the tvshow.nfo of each show carries. A show below can differ from the presentation. Changing this rewrites tvshow.nfo files at the next publish and moves nothing.</p>
+          </div>
+          <Field label="Show ID mode of the presentation" className="w-full sm:w-64">
+            {(a) => (
+              <Select {...a} value={presentation.show_id_mode} disabled={set.isPending} onChange={(e) => set.mutate(e.target.value as ShowIdMode)}>
+                {SHOW_ID_MODES.map((m) => (
+                  <option key={m.value} value={m.value}>
+                    {m.value === "none" ? `${m.label} (default)` : m.label}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+        </div>
+        <dl className="grid gap-2 text-sm md:grid-cols-3">
+          {SHOW_ID_MODES.map((m) => (
+            <div key={m.value} className={cx("rounded-md border p-3", m.value === presentation.show_id_mode ? "border-accent/40 bg-accent-soft" : "border-line")} data-testid={`show-id-mode-${m.value}`}>
+              <dt className="font-medium">{m.label}</dt>
+              <dd className="mt-1 text-muted">{m.explanation}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+    </Card>
+  );
+}
+
+/** One show's own show ID mode, and the ID its tvshow.nfo carries. */
+function ShowIdControl({ presentation, show, onDone }: { presentation: Presentation; show: PresentationShow; onDone: (show: PresentationShow, what: string) => void }) {
+  const set = useMutation({
+    mutationFn: (mode: ShowIdMode | "inherit") => api.put<PresentationShow>("/presentations/{id}/shows/{show_id}/show-id", { params: { id: presentation.id, show_id: show.id }, body: { mode } }),
+    onSuccess: (s) => onDone(s, "Show ID mode set"),
+    onError: (e) => toast.error("The show ID mode was not changed", showIdProblem(e)),
+  });
+  return (
+    <div className="flex flex-wrap items-end gap-x-3 gap-y-1 border-b border-line px-4 py-3" data-testid="show-id">
+      <Field label="Show ID" className="w-full sm:w-64">
+        {(a) => (
+          <Select {...a} aria-label={`Show ID mode of ${show.title}`} value={show.show_id_mode || "inherit"} disabled={set.isPending} onChange={(e) => set.mutate(e.target.value as ShowIdMode | "inherit")}>
+            <option value="inherit">As the presentation ({showIdLabel(presentation.show_id_mode)})</option>
+            {SHOW_ID_MODES.map((m) => (
+              <option key={m.value} value={m.value} disabled={m.value === "tmdb" && show.tmdb_problem !== ""} title={m.explanation}>
+                {m.label}
+                {m.value === "tmdb" && show.tmdb_problem ? " (not available)" : ""}
+              </option>
+            ))}
+          </Select>
+        )}
+      </Field>
+      <p className="mb-1.5 min-w-0 flex-1 basis-60 text-xs text-muted wrap-anywhere">
+        {show.nfo_id ? (
+          <>
+            tvshow.nfo carries {show.nfo_id.type === "imdb" ? "IMDb" : "TMDB"} <span className="font-mono text-fg">{show.nfo_id.value}</span>
+          </>
+        ) : show.show_id_error ? (
+          <span className="text-warn">No ID is written: {show.show_id_error}</span>
+        ) : (
+          "tvshow.nfo carries no provider ID"
+        )}
+        {show.synthetic_imdb_id && show.nfo_id?.value !== show.synthetic_imdb_id ? (
+          <span className="block text-faint">
+            Stored synthetic ID, kept for when the mode asks for it: <span className="font-mono">{show.synthetic_imdb_id}</span>
+          </span>
+        ) : null}
+        {show.tmdb_problem && show.effective_show_id_mode !== "tmdb" ? <span className="block text-faint">TMDB series ID: {show.tmdb_problem}</span> : null}
+      </p>
+    </div>
+  );
+}
+
 /* ---------- Shows: the stored layout of a franchise presentation ---------- */
 
 function showLabel(s: Pick<PresentationShow, "title" | "year">): string {
@@ -948,9 +1075,11 @@ export function ShowsView({ presentation, onBack }: { presentation: Presentation
         </Button>
       </div>
 
+      {notFranchise ? null : <ShowIdModeCard presentation={presentation} onChanged={() => setChanged(true)} />}
+
       {changed ? (
         <p role="status" className="flex flex-wrap items-center gap-3 rounded-md border border-accent/30 bg-accent-soft px-3 py-2 text-sm" data-testid="layout-changed">
-          <span className="min-w-0 flex-1 basis-60">The stored layout changed. Nothing moved on disk: preview the plan to see the links a publish would move.</span>
+          <span className="min-w-0 flex-1 basis-60">The stored layout changed. Nothing moved on disk: preview the plan to see what a publish would move or rewrite.</span>
           <Button size="sm" onClick={() => setPlanning(true)}>
             Preview plan
           </Button>
@@ -1010,6 +1139,7 @@ export function ShowsView({ presentation, onBack }: { presentation: Presentation
                   </Button>
                 </div>
               </div>
+              <ShowIdControl presentation={presentation} show={show} onDone={done} />
               <table className="rtable">
                 <thead>
                   <tr>

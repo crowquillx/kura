@@ -6,7 +6,10 @@ import type { LayoutPreview, Presentation, PresentationShow } from "../api/types
 import { toast, Toaster } from "../ui/Toast";
 import { DeletePresentationDialog, ShowsView } from "./presentations";
 
-const PRESENTATION: Presentation = { id: 3, name: "main", root_path: "/srv/lib", mode: "franchise", naming_options: {}, created_at: "2026-01-01T00:00:00Z" };
+const PRESENTATION: Presentation = { id: 3, name: "main", root_path: "/srv/lib", mode: "franchise", show_id_mode: "none", naming_options: {}, created_at: "2026-01-01T00:00:00Z" };
+
+/** A show that follows its presentation, in mode none. */
+const NO_ID = { show_id_mode: "", effective_show_id_mode: "none", synthetic_imdb_id: "", tmdb_id: "", tmdb_problem: "", nfo_id: null, show_id_error: "" } as const;
 
 const season = (anime_id: number, aid: number, n: number, title: string, position: number, extra: Partial<PresentationShow["seasons"][number]> = {}) => ({
   anime_id,
@@ -30,9 +33,11 @@ const NARUTO: PresentationShow = {
   current_folder_name: "NARUTO (2002) [anidb-239]",
   out_of_order: true,
   title_changed: true,
+  ...NO_ID,
+  tmdb_id: "46260",
   seasons: [season(1, 239, 1, "Naruto", 1), season(2, 1000, 2, "Naruto Movie", 3), season(3, 4880, 3, "Shippuuden", 2, { current_title: "Naruto Shippuden" })],
 };
-const BLEACH: PresentationShow = { id: 8, folder_name: "Bleach (2004) [anidb-2369]", title: "Bleach", year: 2004, current_folder_name: "Bleach (2004) [anidb-2369]", out_of_order: false, title_changed: false, seasons: [season(31, 2369, 1, "Bleach", 1)] };
+const BLEACH: PresentationShow = { id: 8, folder_name: "Bleach (2004) [anidb-2369]", title: "Bleach", year: 2004, current_folder_name: "Bleach (2004) [anidb-2369]", out_of_order: false, title_changed: false, ...NO_ID, tmdb_problem: 'refused: the reference library "shoko" holds this franchise', seasons: [season(31, 2369, 1, "Bleach", 1)] };
 
 interface Call {
   method: string;
@@ -77,7 +82,7 @@ interface ServerOptions {
 function server(opts: ServerOptions = {}) {
   const calls: Call[] = [];
   const json = (status: number, body: unknown) => new Response(body === undefined ? null : JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
-  const shows = opts.shows ?? [NARUTO, BLEACH];
+  let shows = opts.shows ?? [NARUTO, BLEACH];
   vi.stubGlobal(
     "fetch",
     vi.fn<typeof fetch>(async (input, init) => {
@@ -99,6 +104,17 @@ function server(opts: ServerOptions = {}) {
         }
         return json(200, path.includes("/shows/8/") ? BLEACH : { ...NARUTO, out_of_order: false, title_changed: false });
       }
+      const showId = /^\/presentations\/3\/shows\/(\d+)\/show-id$/.exec(path);
+      if (method === "PUT" && showId) {
+        const mode = (body as { mode: string }).mode;
+        if (mode === "tmdb" && showId[1] === "8") return json(409, { error: { code: "show_id_refused", message: 'show ID mode tmdb: refused: the reference library "shoko" holds this franchise' } });
+        const own = mode === "inherit" ? "" : mode;
+        const stored = { ...NARUTO, show_id_mode: own, effective_show_id_mode: own || "none", synthetic_imdb_id: "tt9417000007", nfo_id: mode === "synthetic_imdb" ? { type: "imdb", value: "tt9417000007" } : null } as PresentationShow;
+        // The list is read again after the change: it answers with what was stored.
+        shows = shows.map((s) => (s.id === stored.id ? stored : s));
+        return json(200, stored);
+      }
+      if (method === "PATCH" && path === "/presentations/3") return json(200, { ...PRESENTATION, ...(body as object) });
       if (method === "DELETE" && path === "/presentations/3") {
         if (opts.inUse && !(body as { unpublish?: boolean } | undefined)?.unpublish) {
           return json(409, { error: { code: "presentation_in_use", message: "the presentation owns published entries", details: { links: 1096, sidecars: 18, directories: 12 } } });
@@ -277,7 +293,7 @@ describe("ShowsView", () => {
     const calls = server({
       preview: (path, b) =>
         b.own_show
-          ? previewOf({ id: -1, folder_name: "Naruto Shippuden (2007) [anidb-4880]", title: "Naruto Shippuden", year: 2007, current_folder_name: "Naruto Shippuden (2007) [anidb-4880]", out_of_order: false, title_changed: false, seasons: [{ ...moved, season: 1 }] }, { before: null })
+          ? previewOf({ id: -1, folder_name: "Naruto Shippuden (2007) [anidb-4880]", title: "Naruto Shippuden", year: 2007, current_folder_name: "Naruto Shippuden (2007) [anidb-4880]", out_of_order: false, title_changed: false, ...NO_ID, seasons: [{ ...moved, season: 1 }] }, { before: null })
           : path.includes("/shows/8/")
             ? previewOf({ ...BLEACH, seasons: [...BLEACH.seasons, moved] }, { before: BLEACH })
             : previewOf(RENUMBERED),
@@ -347,6 +363,51 @@ describe("ShowsView", () => {
     expect(within(dialog).getByRole("button", { name: "Place anime" })).toBeDisabled();
     expect(real(calls)).toHaveLength(0);
     expect(screen.queryByTestId("layout-changed")).not.toBeInTheDocument();
+  });
+
+  it("explains the three show ID modes with what each costs, and sets the presentation's mode", async () => {
+    const calls = server();
+    const user = userEvent.setup();
+    wrap(<ShowsView presentation={PRESENTATION} />);
+    await screen.findAllByTestId("stored-show");
+    const card = screen.getByTestId("show-id-mode");
+    // Two sentences per mode: what it does, and its risk.
+    for (const [mode, does, risk] of [
+      ["none", /keeps the show apart from every other library/, /asks no marker provider/],
+      ["synthetic_imdb", /IMDb-shaped ID that no real title has/, /will find nothing for it/],
+      ["tmdb", /real TMDB series of the show's first member/, /may merge the show with the same TMDB show in any other library/],
+    ] as const) {
+      const text = within(card).getByTestId(`show-id-mode-${mode}`).textContent ?? "";
+      expect(text).toMatch(does);
+      expect(text).toMatch(risk);
+      expect(text.split(". ").length).toBe(2);
+    }
+    const select = within(card).getByLabelText("Show ID mode of the presentation");
+    expect(select).toHaveValue("none");
+    await user.selectOptions(select, "synthetic_imdb");
+    await waitFor(() => expect(calls).toEqual([{ method: "PATCH", path: "/presentations/3", body: { show_id_mode: "synthetic_imdb" } }]));
+    expect(await screen.findByText("Show ID mode set")).toBeInTheDocument();
+    // Only files are rewritten, and only at the next publish.
+    expect(screen.getByTestId("layout-changed")).toHaveTextContent("Nothing moved on disk");
+  });
+
+  it("sets one show's own show ID mode, shows the ID its tvshow.nfo carries, and does not offer TMDB where it is refused", async () => {
+    const calls = server();
+    const user = userEvent.setup();
+    wrap(<ShowsView presentation={PRESENTATION} />);
+    const [naruto, bleach] = (await screen.findAllByTestId("stored-show")) as [HTMLElement, HTMLElement];
+    const own = within(naruto).getByLabelText("Show ID mode of Naruto");
+    expect(own).toHaveValue("inherit");
+    expect(within(own).getByRole("option", { name: "As the presentation (No ID)" })).toBeInTheDocument();
+    expect(within(naruto).getByTestId("show-id")).toHaveTextContent("tvshow.nfo carries no provider ID");
+    // A reference library holds Bleach's franchise: the reason is shown and the option is off.
+    expect(within(within(bleach).getByLabelText("Show ID mode of Bleach")).getByRole("option", { name: "TMDB series ID (not available)" })).toBeDisabled();
+    expect(within(bleach).getByTestId("show-id")).toHaveTextContent('the reference library "shoko" holds this franchise');
+    expect(within(within(naruto).getByLabelText("Show ID mode of Naruto")).getByRole("option", { name: "TMDB series ID" })).toBeEnabled();
+
+    await user.selectOptions(own, "synthetic_imdb");
+    await waitFor(() => expect(calls).toEqual([{ method: "PUT", path: "/presentations/3/shows/7/show-id", body: { mode: "synthetic_imdb" } }]));
+    await waitFor(() => expect(within(screen.getAllByTestId("stored-show")[0]!).getByTestId("show-id")).toHaveTextContent("tvshow.nfo carries IMDb tt9417000007"));
   });
 
   it("says why a presentation in AniDB mode has no shows, and when nothing is stored yet", async () => {

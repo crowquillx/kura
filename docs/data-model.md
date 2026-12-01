@@ -19,7 +19,7 @@ This page maps every entity in specification section 5 to where it lives, explai
 | Specification entity | Where it lives | Notes |
 |---|---|---|
 | Franchise | Derived; `franchise_overrides` | A connected component over relations: AniDB's (`anidb_relations`) where Kura has them, otherwise AniList's (read from `anilist_media`), of the types in `metadata.franchise_relations`, with the manual overrides applied last. It is a presentation concern; no file is keyed to a franchise, and it matters only until an anime is placed in a show. See `internal/library/README.md`, "Franchise". |
-| Presentation show | `presentation_shows` | Since 2026-11-30 (`0009_franchise_metadata.sql`). One show of a franchise presentation: `folder_name`, `title`, `year`. Written at the show's first publish; a plan never changes a row. `UNIQUE (presentation_id, folder_name)`. |
+| Presentation show | `presentation_shows` | Since 2026-11-30 (`0009_franchise_metadata.sql`). One show of a franchise presentation: `folder_name`, `title`, `year`. Written at the show's first publish; a plan never changes a row. `UNIQUE (presentation_id, folder_name)`. Since `0016_show_ids_and_key_scopes.sql` also `show_id_mode` (the show's own mode, empty when it follows `presentations.show_id_mode`) and `synthetic_imdb` (the show's synthetic IMDb ID, written once, unique). |
 | Presentation season | `presentation_seasons` | The placement of one anime in a franchise presentation: `show_id`, `season`, `title` (the title its file names carry), `manual` (a person placed it). Assigned once; `PRIMARY KEY (presentation_id, anime_id)`, `UNIQUE (show_id, season)`. Changed only by the explicit actions renumber, rename and place ([ADR 0015](adr/0015-franchise-presentation-and-frozen-names.md)). |
 | AniList record | `anilist_media` | One AniList media object as the GraphQL API returned it (JSON `body`), by AniList ID, with `fetched_at`; `not_found = 1` for an ID AniList does not know. A cache of requests, and the source of show metadata and relations when AniDB is not configured. It holds records of anime the library does not have: the franchise walk fetches them. |
 | ani.zip reply | `anizip_cache` | The reply for one AniDB anime (JSON `body`), with `fetched_at` and `finished`. The source of episode titles, air dates, overviews and stills when AniDB is not configured. |
@@ -61,7 +61,7 @@ This page maps every entity in specification section 5 to where it lives, explai
 | Settings | `settings` | Key and JSON value. The media-server configuration is one value under `media_server` and holds that server's API key. |
 | User | `users` | The administrator created by first-run setup. `password_hash` is an argon2id PHC string. (`0003_auth.sql`) |
 | Session | `sessions` | A login. `token_hash` is the SHA-256 of the cookie's random value; `expires_at` is the absolute end, and `last_seen_at` drives the idle timeout. |
-| API key | `api_keys` | `key_hash` is the SHA-256 of the key; `prefix` is its first characters, for telling keys apart; `revoked_at` ends it. |
+| API key | `api_keys` | `key_hash` is the SHA-256 of the key; `prefix` is its first characters, for telling keys apart; `revoked_at` ends it. `scopes` (since `0016`) is a JSON list; empty means no limits. |
 
 Two constraints in the schema enforce design rules directly:
 

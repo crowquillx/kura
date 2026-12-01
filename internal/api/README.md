@@ -30,7 +30,7 @@ The API is described in [`api/openapi.yaml`](../../api/openapi.yaml), served at 
 
 - **Passwords**: argon2id, PHC strings (ADR 0011).
 - **Sessions**: a 256-bit random token in the `kura_session` cookie (`HttpOnly`, `SameSite=Lax`, `Path=/`; `Secure` when the request arrived over TLS or through a trusted proxy that sent `X-Forwarded-Proto: https`). The database holds its SHA-256. A session ends after 24 h without a request and 30 days after login.
-- **API keys**: `kura_` plus a 256-bit random value, shown once, stored as SHA-256, sent as `X-Api-Key`. Revocation is immediate.
+- **API keys**: `kura_` plus a 256-bit random value, shown once, stored as SHA-256, sent as `X-Api-Key`. Revocation is immediate. A key may carry scopes (`POST /auth/api-keys` with `scopes`); a route names the scopes that may call it in the route table (`Route.Scopes`), and a scoped key is refused with `403 insufficient_scope` everywhere else, public routes included. `read:mapping` is the only scope. `TestScopedKeyRouteTable` walks the table.
 - **CSRF**: a cookie-authenticated request that changes state must carry `Sec-Fetch-Site: same-origin` (or `none`), or, when that header is absent, an `Origin` whose host is the request's `Host` or the configured base URL. A session request with neither header is refused. API-key requests are exempt. Login and setup have no session yet and are refused only on a positive cross-site signal.
 - **Login rate limit**: 5 failures per username and 20 per client address in 10 minutes, then `429` with `Retry-After`. Counters are in memory and reset at restart. The same counters limit wrong current passwords on `POST /auth/password` (5 per user) and wrong setup tokens (20 per client address).
 - **Password rules** (`passwordProblem`), for setup and for a change: at least 10 characters, at most 1024 bytes, and not the username, the username backwards or repeated, or (for a name of three characters or more) anything that contains the username, compared without case. There is no list of common passwords.
@@ -207,6 +207,19 @@ All additive.
 
 **Unchanged in meaning:** nothing was renamed or removed. `provenance` in an identification's evidence is expanded from the compact stored form, so it reads as before.
 
+## Show IDs, episode resolution and key scopes (added 2026-12-01)
+
+| Route | What |
+|---|---|
+| `GET /episodes/resolve?aid=&label=&provider=` | `mapping.Index.ResolveEpisode` as JSON: one result per provider (default `tmdb`, `tvdb`), each with `state`, `confidence`, `shape`, `series` (only for `one_to_one`), `movie`, `sources`, and for the other shapes `episodes`, `part_index`, `part_count`. `404` for an anime the datasets do not know |
+| `GET /presentations/resolve-episode?show_imdb=&season=&episode=` | The AniDB episode behind a synthetic show ID and a media server's numbers. `404` when nothing stored fits, `422` for an ID that is not of the synthetic form |
+| `PUT /presentations/{id}/shows/{show_id}/show-id` | `{"mode": "none" \| "synthetic_imdb" \| "tmdb" \| "inherit"}`. `409 show_id_refused` with the reason for `tmdb` on a show it cannot have |
+| `PATCH /presentations/{id}` | Also takes `show_id_mode`; `409 not_franchise` for a mode other than `none` on a presentation in mode `anidb` |
+
+`GET /presentations/{id}/shows` gained `show_id_mode`, `effective_show_id_mode`, `synthetic_imdb_id`, `tmdb_id`, `tmdb_problem`, `nfo_id` and `show_id_error`; a presentation gained `show_id_mode`; a plan gained `show_id_errors`; an API key gained `scopes`, and `GET /auth/me` returns the caller's.
+
+The first two routes, `GET /mapping/lookup`, `GET /presentations/{id}/shows` and `GET /health` carry the scope `read:mapping` in the route table. Tests: `showid_test.go`.
+
 ## Events
 
 `GET /events/stream` is Server-Sent Events over the `events` table. Each stream has its own cursor and reads the table itself; the in-process broadcaster (`hub`) only tells the streams that the table has grown, on a 500 ms poll and at once after a request that changed state. So an event written by any code path, in any transaction, also by the command line in another process, reaches the stream in ID order.
@@ -231,7 +244,7 @@ All additive.
 - A web interface exists under `web/` (see `docs/development-status.md`, "Web interface") and uses the routes of both sessions of 2026-12-01.
 - `GET /webhooks` says nothing about a webhook's last delivery; the interface would need one more request per row. The `convert` answer has counts and no sample of moves. `GET /anime/{id}/related` rows carry no `poster_url`.
 - `GET /identifications?status=auto&limit=100` takes about 90 ms on 50,000 files and offset paging far into it about 180 ms (`docs/testing.md`, "Store size and route timings").
-- One role (`admin`), one user created by setup. No user management, no API-key scopes. A password change does not revoke API keys.
+- One role (`admin`), one user created by setup. No user management. One API-key scope (`read:mapping`); no scope for anything that writes. A password change does not revoke API keys.
 - The login rate limiter trusts `X-Forwarded-For` only from the configured proxies; behind a proxy that is not configured, every client shares the proxy's address and its limit.
 - The Host allow-list accepts every IP address literal when the server listens on a wildcard address. That is safe against rebinding and means a name must be configured before a browser can use it.
 - The setup token is compared in constant time and wrong tokens are limited per client address, but the limit is in memory and per address.

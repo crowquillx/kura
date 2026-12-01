@@ -264,6 +264,11 @@ paths:
                   auth:
                     type: string
                     enum: [session, api_key]
+                  scopes:
+                    type: array
+                    description: The scopes of the API key; empty for a key without limits and for a session.
+                    items:
+                      $ref: "#/components/schemas/APIKeyScope"
         "401":
           $ref: "#/components/responses/Error"
   /auth/api-keys:
@@ -284,9 +289,20 @@ paths:
                       $ref: "#/components/schemas/APIKey"
                   total:
                     type: integer
+                  available_scopes:
+                    type: array
+                    description: Every scope a key can be limited to.
+                    items:
+                      $ref: "#/components/schemas/APIKeyScope"
     post:
       tags: [auth]
       summary: Create an API key. The key is returned once and stored hashed.
+      description: |
+        Without `scopes` the key may do everything its user may, as every
+        key did before scopes existed. With `scopes` it may call only the
+        routes that name one of them; every other route, public ones
+        included, answers `403 insufficient_scope`. The scopes of a key
+        cannot be changed: revoke it and create another.
       requestBody:
         required: true
         content:
@@ -300,6 +316,11 @@ paths:
                   type: string
                   minLength: 1
                   maxLength: 100
+                scopes:
+                  type: array
+                  description: Limit the key to these scopes. Left out or empty, the key has no limits.
+                  items:
+                    $ref: "#/components/schemas/APIKeyScope"
       responses:
         "201":
           description: The key. `key` is shown only in this response.
@@ -602,6 +623,75 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
         "409":
+          $ref: "#/components/responses/Error"
+  /episodes/resolve:
+    get:
+      tags: [mapping]
+      summary: Where an AniDB episode sits at TMDB and TVDB, and whether it stands alone there.
+      description: |
+        One normalised answer per provider, for a caller that needs the
+        provider episode to be the same piece of video as the AniDB episode
+        (marker timings, say): use `series` only when `shape` is
+        `one_to_one`, and judge `state` and `confidence` as you see fit. Only
+        the aired order is read. The check for sharing covers every anime:
+        an episode of another anime in the same provider episode makes the
+        shape `many_to_one`. A key with the scope `read:mapping` may call
+        this route.
+      parameters:
+        - name: aid
+          in: query
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+        - name: label
+          in: query
+          required: true
+          description: "The AniDB episode label as file names carry it: `250`, `S2`, `C1`."
+          schema:
+            type: string
+        - name: provider
+          in: query
+          description: Repeatable. Default both, TMDB first.
+          schema:
+            type: array
+            items:
+              type: string
+              enum: [tmdb, tvdb]
+          style: form
+          explode: true
+      responses:
+        "200":
+          description: One result per requested provider, always present.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [episode, results, dataset_version]
+                properties:
+                  episode:
+                    type: object
+                    required: [aid, kind, number, label]
+                    properties:
+                      aid:
+                        type: integer
+                      kind:
+                        $ref: "#/components/schemas/EpisodeKind"
+                      number:
+                        type: integer
+                      label:
+                        type: string
+                  results:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/EpisodeResolution"
+                  dataset_version:
+                    type: string
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
           $ref: "#/components/responses/Error"
   /episodes/{id}/still:
     get:
@@ -1748,7 +1838,13 @@ paths:
   /presentations/{id}:
     patch:
       tags: [presentations]
-      summary: Rename a presentation, or move its root while nothing is published under it.
+      summary: Rename a presentation, move its root while nothing is published under it, or set its show ID mode.
+      description: |
+        `show_id_mode` says which provider ID the `tvshow.nfo` of the
+        presentation's shows carries (`ShowIDMode`); a mode other than `none`
+        needs a presentation in mode `franchise` (`409 not_franchise`).
+        Setting `synthetic_imdb` assigns each stored show its ID. The next
+        publish rewrites the `tvshow.nfo` files and nothing else.
       parameters:
         - $ref: "#/components/parameters/id"
       requestBody:
@@ -1763,6 +1859,8 @@ paths:
                   type: string
                 root_path:
                   type: string
+                show_id_mode:
+                  $ref: "#/components/schemas/ShowIDMode"
       responses:
         "200":
           description: The presentation.
@@ -1940,14 +2038,115 @@ paths:
           $ref: "#/components/responses/Error"
         "422":
           $ref: "#/components/responses/Error"
+  /presentations/resolve-episode:
+    get:
+      tags: [presentations]
+      summary: The AniDB episode behind a show's synthetic ID, a season and an episode number.
+      description: |
+        For a caller that has only what a media server knows about an episode
+        of a show in show ID mode `synthetic_imdb`: the show's IMDb ID and
+        the season and episode number of the published file name. The answer
+        comes from the stored shows and seasons; Season 00 numbers are
+        decoded with the scheme the planner numbers them with. It does not
+        say that a file of the episode is published. `404` when no show has
+        the ID, the show has no such season, Season 00 does not use the
+        number, or the season's anime has no AniDB ID. A key with the scope
+        `read:mapping` may call this route.
+      parameters:
+        - name: show_imdb
+          in: query
+          required: true
+          schema:
+            type: string
+            pattern: "^tt9[0-9]{9}$"
+        - name: season
+          in: query
+          required: true
+          schema:
+            type: integer
+            minimum: 0
+        - name: episode
+          in: query
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        "200":
+          description: The AniDB episode.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [aid, label, kind, number]
+                properties:
+                  aid:
+                    type: integer
+                  label:
+                    type: string
+                  kind:
+                    $ref: "#/components/schemas/EpisodeKind"
+                  number:
+                    type: integer
+                  presentation_id:
+                    type: integer
+                  show_id:
+                    type: integer
+                  anime_id:
+                    type: integer
+        "404":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /presentations/{id}/shows/{show_id}/show-id:
+    put:
+      tags: [presentations]
+      summary: Set the show ID mode of one show.
+      description: |
+        Overrides the presentation's `show_id_mode` for one show; `inherit`
+        removes the override. `tmdb` is refused with `409 show_id_refused`
+        for a show whose franchise a reference library holds, and for one
+        whose first member the datasets tie to no TMDB series; the message
+        says which. It changes the stored option only; the next publish
+        rewrites the show's `tvshow.nfo` and nothing else.
+      parameters:
+        - $ref: "#/components/parameters/id"
+        - $ref: "#/components/parameters/show_id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [mode]
+              properties:
+                mode:
+                  type: string
+                  enum: [none, synthetic_imdb, tmdb, inherit]
+      responses:
+        "200":
+          description: The show.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PresentationShow"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
   /presentations/{id}/shows:
     get:
       tags: [presentations]
       summary: The stored shows and seasons of a franchise presentation.
       description: |
         A show and the season of each anime are assigned at the first publish
-        and stored; no later plan changes them. `409 not_franchise` for a
-        presentation in mode `anidb`.
+        and stored; no later plan changes them. Each show carries its show ID
+        mode and its stored synthetic IMDb ID, so a plugin can check an ID it
+        was sent. `409 not_franchise` for a presentation in mode `anidb`. A
+        key with the scope `read:mapping` may call this route.
       parameters:
         - $ref: "#/components/parameters/id"
       responses:
@@ -4178,12 +4377,108 @@ components:
           type: string
         prefix:
           type: string
+        scopes:
+          type: array
+          description: The scopes the key is limited to; empty for a key without limits.
+          items:
+            $ref: "#/components/schemas/APIKeyScope"
         created_at:
           type: string
         last_used_at:
           type: [string, "null"]
         revoked_at:
           type: [string, "null"]
+    APIKeyScope:
+      type: string
+      enum: ["read:mapping"]
+      description: |
+        `read:mapping` allows `GET /episodes/resolve`, `GET /mapping/lookup`,
+        `GET /presentations/resolve-episode`, `GET /presentations/{id}/shows`
+        and `GET /health`, and nothing else. It is the scope for a key that
+        is stored in a media-server plugin.
+    ShowIDMode:
+      type: string
+      enum: [none, synthetic_imdb, tmdb]
+      description: |
+        Which provider ID the `tvshow.nfo` of a franchise show carries.
+        `none`: no ID; the media server keeps the show apart from every other
+        library and asks no ID-keyed integration (marker providers among
+        them) about it. `synthetic_imdb`: an IMDb-shaped ID no real title has
+        (`tt9`, the installation's three-digit salt, the show's row ID in six
+        digits); integrations are asked, stock ones find nothing, and a
+        plugin can recognise the show as Kura's. `tmdb`: the TMDB series of
+        the show's first member; stock integrations work, but the media
+        server may merge the show with the same TMDB show in any other
+        library, and the numbering of a franchise show is not TMDB's.
+    EpisodePlacement:
+      type: object
+      description: One episode of a provider series in the aired order.
+      required: [external_id, season, number, episode_id]
+      properties:
+        external_id:
+          type: string
+          description: The provider's series ID.
+        season:
+          type: integer
+        number:
+          type: integer
+        episode_id:
+          type: [string, "null"]
+          description: The provider's own ID of the episode, when the datasets supply it.
+    EpisodeResolution:
+      type: object
+      required: [provider, state, confidence, shape, series, movie, sources]
+      properties:
+        provider:
+          type: string
+          enum: [tmdb, tvdb]
+        state:
+          type: string
+          enum: [mapped, default, absent, unknown]
+          description: "`unknown`: no segment covers the episode at the provider."
+        confidence:
+          type: string
+          enum: ["", verified, agreed, single, derived, default, conflict]
+          description: The confidence of the segment the answer rests on, the weakest when several do; empty when `state` is `unknown`.
+        shape:
+          type: string
+          enum: [one_to_one, one_to_many, many_to_one, ambiguous, none]
+          description: |
+            `one_to_one`: the AniDB episode is exactly one provider episode
+            (or one movie) and no other AniDB episode shares it.
+            `one_to_many`: it spans several provider episodes. `many_to_one`:
+            it is part of one provider episode or movie; the other parts may
+            belong to another anime. `ambiguous`: the datasets file it in two
+            places. `none`: there is no aired episode to name.
+        series:
+          oneOf:
+            - $ref: "#/components/schemas/EpisodePlacement"
+            - type: "null"
+          description: Set only for `one_to_one` on a series.
+        episodes:
+          type: array
+          description: The provider episodes involved, for `one_to_many`, `many_to_one` and `ambiguous`.
+          items:
+            $ref: "#/components/schemas/EpisodePlacement"
+        part_index:
+          type: integer
+          description: "`many_to_one`: the place of the AniDB episode among the AniDB episodes that share the provider episode. `one_to_many`: 1."
+        part_count:
+          type: integer
+          description: "`many_to_one`: how many AniDB episodes share the provider episode. `one_to_many`: how many provider episodes the AniDB episode spans."
+        movie:
+          oneOf:
+            - type: object
+              required: [external_id]
+              properties:
+                external_id:
+                  type: string
+            - type: "null"
+          description: The provider's movie, when the episode is a movie there and the datasets name exactly one.
+        sources:
+          type: array
+          items:
+            type: string
     EpisodeKind:
       type: string
       enum: [R, S, C, T, P, O]
@@ -4898,6 +5193,8 @@ components:
         mode:
           type: string
           enum: [franchise, anidb]
+        show_id_mode:
+          $ref: "#/components/schemas/ShowIDMode"
         naming_options:
           type: object
         created_at:
@@ -4922,6 +5219,33 @@ components:
           type: boolean
         title_changed:
           type: boolean
+        show_id_mode:
+          type: string
+          enum: ["", none, synthetic_imdb, tmdb]
+          description: The show's own show ID mode; empty when it follows the presentation.
+        effective_show_id_mode:
+          $ref: "#/components/schemas/ShowIDMode"
+        synthetic_imdb_id:
+          type: string
+          description: The show's stored synthetic IMDb ID; empty until one was assigned. It is kept when the mode changes and is never built again.
+        tmdb_id:
+          type: string
+          description: What mode `tmdb` writes, the TMDB series of the show's first member; empty when the mode cannot be used for the show.
+        tmdb_problem:
+          type: string
+          description: Why mode `tmdb` cannot be used for the show; empty when it can.
+        nfo_id:
+          type: [object, "null"]
+          description: The provider ID the show's `tvshow.nfo` carries under the effective mode.
+          properties:
+            type:
+              type: string
+              enum: [imdb, tmdb]
+            value:
+              type: string
+        show_id_error:
+          type: string
+          description: Why a mode other than `none` gives the `tvshow.nfo` no ID; empty otherwise.
         seasons:
           type: array
           items:
@@ -5102,6 +5426,24 @@ components:
             renames.
           items:
             $ref: "#/components/schemas/PlanTitleChange"
+        show_id_errors:
+          type: array
+          description: |
+            Mode `franchise`. Shows whose show ID mode gives their
+            `tvshow.nfo` no provider ID, and why: mode `tmdb` refused because
+            a reference library holds the franchise, or no TMDB series known.
+          items:
+            type: object
+            properties:
+              show_id:
+                type: integer
+                description: 0 for a show the plan creates.
+              show:
+                type: string
+              mode:
+                $ref: "#/components/schemas/ShowIDMode"
+              error:
+                type: string
     JobState:
       type: string
       enum: [queued, running, succeeded, failed, cancelled]

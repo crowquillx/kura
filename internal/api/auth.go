@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -100,12 +101,51 @@ const (
 	apiKeyPrefix  = "kura_"
 )
 
+// ScopeReadMapping limits an API key to reading the mapping: GET
+// /episodes/resolve, /mapping/lookup, /presentations/resolve-episode,
+// /presentations/{id}/shows and /health. It is the scope of a key handed to
+// a media-server plugin, which then cannot change Kura.
+const ScopeReadMapping = "read:mapping"
+
+// Scopes lists every API key scope.
+var Scopes = []string{ScopeReadMapping}
+
+// scopeAllows reports whether a key with the scopes held may call a route
+// that names the scopes allowed.
+func scopeAllows(held, allowed []string) bool {
+	for _, h := range held {
+		for _, a := range allowed {
+			if h == a {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// parseScopes reads the stored scopes of a key. Text that is not a list of
+// known scopes yields a scope no route names: a key whose limits cannot be
+// read is refused everywhere, never widened.
+func parseScopes(raw string) []string {
+	var list []string
+	if raw == "" || raw == "[]" {
+		return nil
+	}
+	if err := json.Unmarshal([]byte(raw), &list); err != nil {
+		return []string{"invalid"}
+	}
+	return list
+}
+
 // principal is the authenticated caller of a request.
 type principal struct {
 	UserID    int64
 	Username  string
 	Via       string // "session" or "api_key"
 	SessionID int64
+	// Scopes are the scopes of the API key; empty for a key without
+	// limits and for a session.
+	Scopes []string
 }
 
 func principalOf(r *http.Request) *principal {
@@ -186,7 +226,7 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (*principa
 		if last, perr := store.ParseTime(row.LastUsedAt.String); !row.LastUsedAt.Valid || perr != nil || now.Sub(last) > time.Minute {
 			_ = q.TouchAPIKey(ctx, db.TouchAPIKeyParams{LastUsedAt: store.NullString(store.FormatTime(now)), ID: row.ID})
 		}
-		return &principal{UserID: u.ID, Username: u.Username, Via: "api_key"}, nil
+		return &principal{UserID: u.ID, Username: u.Username, Via: "api_key", Scopes: parseScopes(row.Scopes)}, nil
 	}
 	c, err := r.Cookie(sessionCookie)
 	if err != nil || c.Value == "" {
@@ -693,11 +733,11 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) error {
 
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) error {
 	p := principalOf(r)
-	return writeJSON(w, http.StatusOK, M{"user": M{"id": p.UserID, "username": p.Username, "role": "admin"}, "auth": p.Via})
+	return writeJSON(w, http.StatusOK, M{"user": M{"id": p.UserID, "username": p.Username, "role": "admin"}, "auth": p.Via, "scopes": orEmpty(p.Scopes)})
 }
 
-func apiKeyDTO(id int64, name, prefix, created string, lastUsed, revoked sql.NullString) M {
-	out := M{"id": id, "name": name, "prefix": prefix, "created_at": created, "last_used_at": nil, "revoked_at": nil}
+func apiKeyDTO(id int64, name, prefix, scopes, created string, lastUsed, revoked sql.NullString) M {
+	out := M{"id": id, "name": name, "prefix": prefix, "scopes": orEmpty(parseScopes(scopes)), "created_at": created, "last_used_at": nil, "revoked_at": nil}
 	if lastUsed.Valid {
 		out["last_used_at"] = lastUsed.String
 	}
@@ -714,15 +754,18 @@ func (s *Server) handleListAPIKeys(w http.ResponseWriter, r *http.Request) error
 	}
 	items := make([]M, 0, len(rows))
 	for _, k := range rows {
-		items = append(items, apiKeyDTO(k.ID, k.Name, k.Prefix, k.CreatedAt, k.LastUsedAt, k.RevokedAt))
+		items = append(items, apiKeyDTO(k.ID, k.Name, k.Prefix, k.Scopes, k.CreatedAt, k.LastUsedAt, k.RevokedAt))
 	}
-	return writeJSON(w, http.StatusOK, M{"items": items, "total": len(items)})
+	return writeJSON(w, http.StatusOK, M{"items": items, "total": len(items), "available_scopes": Scopes})
 }
 
 // handleCreateAPIKey returns the key once. Only its SHA-256 is stored.
+// Without scopes the key may do everything its user may; with scopes it may
+// call only the routes that name one of them.
 func (s *Server) handleCreateAPIKey(w http.ResponseWriter, r *http.Request) error {
 	var in struct {
-		Name string `json:"name"`
+		Name   string   `json:"name"`
+		Scopes []string `json:"scopes"`
 	}
 	if err := decode(r, &in); err != nil {
 		return err
@@ -730,6 +773,19 @@ func (s *Server) handleCreateAPIKey(w http.ResponseWriter, r *http.Request) erro
 	in.Name = strings.TrimSpace(in.Name)
 	if in.Name == "" || len(in.Name) > 100 {
 		return errField("name", "1 to 100 characters")
+	}
+	scopes := []string{}
+	for _, sc := range in.Scopes {
+		if !scopeAllows([]string{sc}, Scopes) {
+			return errField("scopes", "unknown scope; the scopes are: "+strings.Join(Scopes, ", "))
+		}
+		if !scopeAllows([]string{sc}, scopes) {
+			scopes = append(scopes, sc)
+		}
+	}
+	stored, err := json.Marshal(scopes)
+	if err != nil {
+		return err
 	}
 	secret, err := newToken()
 	if err != nil {
@@ -739,14 +795,14 @@ func (s *Server) handleCreateAPIKey(w http.ResponseWriter, r *http.Request) erro
 	prefix := key[:len(apiKeyPrefix)+6]
 	st, ctx := s.app.Store, r.Context()
 	now := st.Now()
-	id, err := st.Q().InsertAPIKey(ctx, db.InsertAPIKeyParams{UserID: principalOf(r).UserID, Name: in.Name, Prefix: prefix, KeyHash: hashToken(key), CreatedAt: now})
+	id, err := st.Q().InsertAPIKey(ctx, db.InsertAPIKeyParams{UserID: principalOf(r).UserID, Name: in.Name, Prefix: prefix, KeyHash: hashToken(key), Scopes: string(stored), CreatedAt: now})
 	if err != nil {
 		return err
 	}
-	if err := st.Emit(ctx, st.Q(), "auth.api_key_created", M{"api_key_id": id, "name": in.Name}); err != nil {
+	if err := st.Emit(ctx, st.Q(), "auth.api_key_created", M{"api_key_id": id, "name": in.Name, "scopes": scopes}); err != nil {
 		return err
 	}
-	out := apiKeyDTO(id, in.Name, prefix, now, sql.NullString{}, sql.NullString{})
+	out := apiKeyDTO(id, in.Name, prefix, string(stored), now, sql.NullString{}, sql.NullString{})
 	out["key"] = key
 	return writeJSON(w, http.StatusCreated, out)
 }

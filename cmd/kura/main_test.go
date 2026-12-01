@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -209,6 +210,34 @@ func TestSmoke(t *testing.T) {
 	if out := k.run(0, "publish", "--presentation", "anidb"); !strings.Contains(out, "move_link=4") || strings.Contains(out, "remove_link") {
 		t.Errorf("publish after the rename:\n%s", out)
 	}
+	// The show ID mode, for one show and for the presentation: only the
+	// show's tvshow.nfo is rewritten, and the ID is the one first assigned.
+	out = k.run(0, "presentation", "show-id", "--presentation", "anidb", "--show", "1", "--mode", "synthetic_imdb")
+	id := regexp.MustCompile(`\[imdb (tt9\d{9})\]`).FindStringSubmatch(out)
+	if id == nil || !strings.HasSuffix(id[1], "000001") || !strings.Contains(out, "show ID mode set on the show") {
+		t.Fatalf("presentation show-id --show:\n%s", out)
+	}
+	if out := k.run(0, "publish", "--presentation", "anidb", "--dry-run"); !strings.Contains(out, "planned ops: write_file=1\n") {
+		t.Errorf("the plan after a show ID mode change:\n%s", out)
+	}
+	k.run(0, "publish", "--presentation", "anidb")
+	k.run(0, "presentation", "show-id", "--presentation", "anidb", "--show", "1", "--mode", "inherit")
+	if out := k.run(0, "presentation", "show-id", "--presentation", "anidb", "--mode", "synthetic_imdb"); !strings.Contains(out, "show ID mode synthetic_imdb") || !strings.Contains(out, "no real title") {
+		t.Errorf("presentation show-id:\n%s", out)
+	}
+	if out := k.run(0, "presentation", "shows", "--presentation", "anidb"); !strings.Contains(out, "[imdb "+id[1]+"]") || strings.Contains(out, "set on the show") {
+		t.Errorf("presentation shows after the mode change:\n%s", out)
+	}
+	if out := k.run(0, "publish", "--presentation", "anidb", "--dry-run"); !strings.Contains(out, "planned ops: none") {
+		t.Errorf("the same ID by another mode planned something:\n%s", out)
+	}
+	if out := k.run(0, "presentation", "list"); !strings.Contains(out, "synthetic_imdb") {
+		t.Errorf("presentation list:\n%s", out)
+	}
+	k.run(1, "presentation", "show-id", "--presentation", "anidb")
+	k.run(1, "presentation", "show-id", "--presentation", "anidb", "--mode", "imdb")
+	k.run(1, "presentation", "show-id", "--presentation", "anidb", "--mode", "inherit")
+	k.run(1, "presentation", "show-id", "--presentation", "anidb", "--show", "99", "--mode", "none")
 	k.run(1, "publish", "--presentation", "anidb", "--mode", "anidb")
 	k.run(1, "presentation", "convert", "--presentation", "anidb", "--mode", "tvdb")
 	// No test of this package has a metadata source.

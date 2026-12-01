@@ -62,6 +62,18 @@ Why that default: the plugin never sees a relation type; it reads Shoko's groups
 
 The AniList graph is walked through anime the library does not hold: a refresh fetches every record reachable from the anime over the included types (bounded at 300 records), and the components are computed over all stored records. `internal/app` `TestFranchiseGroups` joins two library anime through a film that neither the library nor the datasets know, and shows that a `CHARACTER` relation joins nothing until the setting includes it.
 
+### Show IDs (added 2026-12-01, ADR 0022)
+
+`Inputs.ShowIDMode` is the presentation's show ID mode and `StoredShow.IDMode` a show's own (`showid.go`). The planner writes at most one provider `<uniqueid>` into a franchise show's `tvshow.nfo`:
+
+| Mode | Written | Not written when |
+|---|---|---|
+| `none` (also the empty value) | Nothing | |
+| `synthetic_imdb` | `<uniqueid type="imdb" default="true">` with `StoredShow.SyntheticIMDb` | The show has no stored ID yet. The planner never derives one: `SyntheticIMDb(salt, showID)` builds `tt9` + three digits + six digits, and the application stores the result once |
+| `tmdb` | `<uniqueid type="tmdb" default="true">` with `Anime.TMDBSeries` of the show's first published member | A member's `Anime.OwnedBy` names a reference library (refused), or the first member has no TMDB series |
+
+A show that gets no ID under a mode other than `none` is reported in `Report.ShowIDErrors` with the reason. The mode touches the content of `tvshow.nfo` and nothing else, so a mode change is `write_file` only. `DecodeSeasonZero` is the inverse of `SeasonZeroNumber`. Tests: `TestShowIDModes`, `TestSyntheticIMDb`, `TestDecodeSeasonZero`.
+
 ## Mode `anidb`
 
 One show folder per AniDB anime.
@@ -103,7 +115,7 @@ One show folder per AniDB anime.
 
 | File | Content | When |
 |---|---|---|
-| `tvshow.nfo` | `<title>`, `<originaltitle>`, `<sorttitle>`, `<plot>`, `<year>`, `<premiered>`, `<status>`, `<genre>` (AniList's genres), `<studio>`, `<ratings><rating name="anilist" max="10">`, up to 12 `<tag>` (AniDB's tags, when AniDB supplied them). Mode `anidb` adds `<uniqueid type="anidb">`; a franchise show has none | Always; the metadata fields once fetched |
+| `tvshow.nfo` | `<title>`, `<originaltitle>`, `<sorttitle>`, `<plot>`, `<year>`, `<premiered>`, `<status>`, `<genre>` (AniList's genres), `<studio>`, `<ratings><rating name="anilist" max="10">`, up to 12 `<tag>` (AniDB's tags, when AniDB supplied them). Mode `anidb` adds `<uniqueid type="anidb">`; a franchise show has a `<uniqueid>` only when its show ID mode asks for one (`imdb` with the stored synthetic ID, or `tmdb`; `showid.go`, ADR 0022) | Always; the metadata fields once fetched |
 | `Season NN/season.nfo` | Mode `franchise`: `<title>` (the member's title), `<seasonnumber>`, `<plot>` (the member's description), `<premiered>`; `Specials` for season 0. Mode `anidb`: `<seasonnumber>`, `Specials` for season 0, `<premiered>` for season 1 | Mode `franchise`: for every season that has a folder. Mode `anidb`: with metadata |
 | `<link base name>.nfo` | `<title>`, `<season>`, `<episode>` (as the file name states them), `<aired>`, `<plot>`, `<runtime>` (minutes), `<uniqueid type="anidb">` with the AniDB episode ID when known | When a source says anything about the episode. A file of several episodes gets the first one's |
 | `poster.<ext>`, `fanart.<ext>`, `banner.<ext>` | The first member's cover, backdrop and banner | When the image is in Kura's cache |
@@ -117,7 +129,7 @@ Every sidecar is a regular file written through the publisher and tracked in its
 Read at `silo-server` commit `a78b690f137e`. On 2026-11-30 a tree written by this package through the real publisher (`TestWriteTreeForSilo`) was fed to Silo's own path parser and NFO provider in a throwaway test inside a clone of that repository; [docs/silo-integration.md](../../docs/silo-integration.md), "Checked against Silo's own code", lists what that proved. **Nothing here was validated against a running Silo.**
 
 - `internal/naming/episode.go`: `labeledEpisodeRe` reads `S01E<digits>`; `parseEpisodeNumber` accepts up to five digits (`maxEpisodeNumberDigits`), so three- and four-digit episode numbers parse. `nextEpisodeInRange` reads `-E<n>` directly after the first number as the end of a range, so `S01E01-E02` is episodes 1 to 2. `TestPlanShape` applies the same pattern to every generated name.
-- `internal/metadata/nfo`: `tvshow.nfo` is decoded into `<title>`, `<originaltitle>`, `<year>` and `<uniqueid>`. `uniqueIDKey` keeps only tmdb, tvdb and imdb types, so `<uniqueid type="anidb">` is ignored by Silo. The sidecar carries no tvdb, tmdb or imdb ID, because Silo merges shows across libraries on those.
+- `internal/metadata/nfo`: `tvshow.nfo` is decoded into `<title>`, `<originaltitle>`, `<year>` and `<uniqueid>`. `uniqueIDKey` keeps only tmdb, tvdb and imdb types, so `<uniqueid type="anidb">` is ignored by Silo. The sidecar carries no tvdb, tmdb or imdb ID unless the show's ID mode asks for one, because Silo merges shows across libraries on those; the default mode is `none` (ADR 0022).
 - `internal/naming/filename.go`: `folderTagRe` strips only tmdb, tvdb and imdb folder tags. In mode `anidb`, `[anidb-N]` stays part of the folder name Silo sees; the title in `tvshow.nfo` is what it shows. In mode `franchise` the folder is `<title> (<year>)`, which Silo parses into title and year; with a season folder present it takes both from the folder and ignores the title in the file name (`applyFilenameSeriesIdentity`), so a member's own title and the bracket tags do no harm.
 
 ### Element and file names, read in Silo's source

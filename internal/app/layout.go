@@ -51,6 +51,29 @@ type ShowView struct {
 	OutOfOrder    bool         `json:"out_of_order"`
 	Renamed       bool         `json:"title_changed"`
 	Seasons       []SeasonView `json:"seasons"`
+	// ShowIDMode is the show's own show ID mode, "" when it follows the
+	// presentation; EffectiveShowIDMode is the mode that applies.
+	ShowIDMode          string `json:"show_id_mode"`
+	EffectiveShowIDMode string `json:"effective_show_id_mode"`
+	// SyntheticIMDb is the show's stored synthetic IMDb ID, "" until one
+	// was assigned. It is kept when the mode changes.
+	SyntheticIMDb string `json:"synthetic_imdb_id"`
+	// TMDBID is what mode tmdb writes: the TMDB series of the show's first
+	// member. It is "" when mode tmdb cannot be used for the show, and
+	// TMDBProblem says why.
+	TMDBID      string `json:"tmdb_id"`
+	TMDBProblem string `json:"tmdb_problem"`
+	// NFOID is the provider ID the show's tvshow.nfo carries under the
+	// effective mode, nil when it carries none; ShowIDError says why a
+	// mode other than none gives none.
+	NFOID       *NFOID `json:"nfo_id"`
+	ShowIDError string `json:"show_id_error"`
+}
+
+// NFOID is one provider ID of a tvshow.nfo.
+type NFOID struct {
+	Type  string `json:"type"`
+	Value string `json:"value"`
 }
 
 // layoutState is the stored layout of one presentation with the anime it
@@ -59,6 +82,8 @@ type layoutState struct {
 	shows   []db.PresentationShow
 	seasons []db.PresentationSeason
 	anime   map[int64]*library.Anime
+	// showIDMode is the presentation's show ID mode.
+	showIDMode string
 }
 
 func (a *App) loadLayout(ctx context.Context, pres db.Presentation) (*layoutState, error) {
@@ -69,7 +94,7 @@ func (a *App) loadLayout(ctx context.Context, pres db.Presentation) (*layoutStat
 	if err != nil {
 		return nil, err
 	}
-	st := &layoutState{anime: map[int64]*library.Anime{}}
+	st := &layoutState{anime: map[int64]*library.Anime{}, showIDMode: pres.ShowIDMode}
 	for i := range in.Anime {
 		st.anime[in.Anime[i].ID] = &in.Anime[i]
 	}
@@ -99,9 +124,45 @@ func (st *layoutState) members(showID int64) ([]*library.Anime, []db.Presentatio
 	return anime, rows
 }
 
+// bySeason returns the anime of a show that still exist, by season number.
+func (st *layoutState) bySeason(showID int64) []*library.Anime {
+	_, rows := st.members(showID)
+	rows = append([]db.PresentationSeason(nil), rows...)
+	sort.SliceStable(rows, func(i, j int) bool { return rows[i].Season < rows[j].Season })
+	var out []*library.Anime
+	for _, r := range rows {
+		if an := st.anime[r.AnimeID]; an != nil {
+			out = append(out, an)
+		}
+	}
+	return out
+}
+
 func (st *layoutState) view(sh db.PresentationShow) ShowView {
 	v := ShowView{ID: sh.ID, Folder: sh.FolderName, Title: sh.Title, Year: int(sh.Year), Seasons: []SeasonView{}}
 	anime, rows := st.members(sh.ID)
+	v.ShowIDMode, v.EffectiveShowIDMode, v.SyntheticIMDb = sh.ShowIDMode, sh.ShowIDMode, sh.SyntheticImdb
+	if v.EffectiveShowIDMode == "" {
+		v.EffectiveShowIDMode = st.showIDMode
+	}
+	if v.EffectiveShowIDMode == "" {
+		v.EffectiveShowIDMode = library.ShowIDNone
+	}
+	// The members by season number: the first is the one mode tmdb reads.
+	v.TMDBID, v.TMDBProblem = library.TMDBShowID(st.bySeason(sh.ID))
+	switch v.EffectiveShowIDMode {
+	case library.ShowIDSyntheticIMDb:
+		if sh.SyntheticImdb != "" {
+			v.NFOID = &NFOID{Type: "imdb", Value: sh.SyntheticImdb}
+		} else {
+			v.ShowIDError = "no synthetic ID is stored for the show yet; it is assigned at the next publish"
+		}
+	case library.ShowIDTMDB:
+		if v.TMDBID != "" {
+			v.NFOID = &NFOID{Type: "tmdb", Value: v.TMDBID}
+		}
+		v.ShowIDError = v.TMDBProblem
+	}
 	title, year := library.ShowNaming(anime)
 	v.CurrentFolder = sh.FolderName
 	if len(anime) > 0 && (title != sh.Title || year != int(sh.Year)) {
@@ -239,13 +300,13 @@ type layoutEdit struct {
 }
 
 func (st *layoutState) clone() *layoutState {
-	return &layoutState{shows: append([]db.PresentationShow(nil), st.shows...), seasons: append([]db.PresentationSeason(nil), st.seasons...), anime: st.anime}
+	return &layoutState{shows: append([]db.PresentationShow(nil), st.shows...), seasons: append([]db.PresentationSeason(nil), st.seasons...), anime: st.anime, showIDMode: st.showIDMode}
 }
 
 func (st *layoutState) layout() library.Layout {
 	var l library.Layout
 	for _, s := range st.shows {
-		l.Shows = append(l.Shows, library.StoredShow{ID: s.ID, Folder: s.FolderName, Title: s.Title, Year: int(s.Year)})
+		l.Shows = append(l.Shows, library.StoredShow{ID: s.ID, Folder: s.FolderName, Title: s.Title, Year: int(s.Year), IDMode: s.ShowIDMode, SyntheticIMDb: s.SyntheticImdb})
 	}
 	for _, s := range st.seasons {
 		l.Seasons = append(l.Seasons, library.StoredSeason{AnimeID: s.AnimeID, ShowID: s.ShowID, Season: int(s.Season), Title: s.Title})

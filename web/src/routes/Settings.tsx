@@ -3,7 +3,7 @@ import { getRouteApi } from "@tanstack/react-router";
 import { useState } from "react";
 import { api, ApiError } from "../api/client";
 import { apiKeysQuery, qk, settingsQuery } from "../api/queries";
-import type { ApiKey, ApiKeyCreated } from "../api/types";
+import type { ApiKey, ApiKeyCreated, ApiKeyScope } from "../api/types";
 import { AniDBScreen } from "../features/anidb";
 import { AniListScreen } from "../features/anilist";
 import { BackendManager } from "../features/backends";
@@ -23,7 +23,7 @@ import { type ThemeChoice, useTheme } from "../lib/theme";
 import { SETTINGS_SECTIONS, type SettingsSection } from "../router";
 import { Dialog } from "../ui/Dialog";
 import { IconCheck, IconCopy, IconMonitor, IconMoon, IconSun, IconTrash } from "../ui/icons";
-import { Badge, Button, Card, CardHeader, EmptyState, ErrorState, Field, Input, Loading, PageHeader } from "../ui/primitives";
+import { Badge, Button, Card, CardHeader, EmptyState, ErrorState, Field, Input, Loading, PageHeader, Select } from "../ui/primitives";
 import { Tabs } from "../ui/Tabs";
 import { toast } from "../ui/Toast";
 
@@ -88,17 +88,34 @@ function CopyButton({ text }: { text: string }) {
   );
 }
 
-function ApiKeys() {
+/** What a key may do. The empty value is a key without limits, which is what every key was before scopes. */
+const KEY_ACCESS: { value: ApiKeyScope | ""; label: string; explanation: string }[] = [
+  { value: "", label: "Full access", explanation: "The key may do everything you may, including changing settings and publishing." },
+  {
+    value: "read:mapping",
+    label: "Mapping lookups only",
+    explanation: "The key may only resolve episodes, look up mappings and list a presentation's shows. Use it for a media-server plugin: a key stored there cannot change Kura.",
+  },
+];
+
+function accessLabel(scopes: readonly string[] | undefined): string {
+  if (!scopes || scopes.length === 0) return "Full access";
+  return scopes.map((sc) => KEY_ACCESS.find((a) => a.value === sc)?.label ?? sc).join(", ");
+}
+
+export function ApiKeys() {
   const client = useQueryClient();
   const q = useQuery(apiKeysQuery);
   const [name, setName] = useState("");
+  const [access, setAccess] = useState<ApiKeyScope | "">("");
   const [created, setCreated] = useState<ApiKeyCreated | null>(null);
   const [removing, setRemoving] = useState<ApiKey | null>(null);
   const create = useMutation({
-    mutationFn: () => api.post<ApiKeyCreated>("/auth/api-keys", { body: { name: name.trim() } }),
+    mutationFn: () => api.post<ApiKeyCreated>("/auth/api-keys", { body: access ? { name: name.trim(), scopes: [access] } : { name: name.trim() } }),
     onSuccess: (k) => {
       setCreated(k);
       setName("");
+      setAccess("");
       void client.invalidateQueries({ queryKey: qk.apiKeys });
     },
   });
@@ -127,9 +144,23 @@ function ApiKeys() {
           <Field label="Name" hint="What will use it." error={fields.name ?? (create.error && !fields.name ? (create.error instanceof Error ? create.error.message : undefined) : undefined)} className="min-w-48 flex-1 sm:max-w-sm">
             {(a) => <Input {...a} value={name} onChange={(e) => setName(e.target.value)} required maxLength={100} autoComplete="off" />}
           </Field>
+          <Field label="Access" hint="Cannot be changed later." error={fields.scopes} className="min-w-48 sm:max-w-xs">
+            {(a) => (
+              <Select {...a} value={access} onChange={(e) => setAccess(e.target.value as ApiKeyScope | "")}>
+                {KEY_ACCESS.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.value ? `${o.label} (${o.value})` : o.label}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
           <Button type="submit" variant="primary" busy={create.isPending} className="mb-5.5">
             Create key
           </Button>
+          <p className="basis-full text-xs text-muted" data-testid="key-access-explanation">
+            {KEY_ACCESS.find((o) => o.value === access)?.explanation}
+          </p>
         </form>
       </Card>
 
@@ -149,6 +180,7 @@ function ApiKeys() {
               <tr>
                 <th>Name</th>
                 <th>Prefix</th>
+                <th>Access</th>
                 <th>Created</th>
                 <th>Last used</th>
                 <th>
@@ -166,6 +198,7 @@ function ApiKeys() {
                   <td data-label="Prefix">
                     <code>{k.prefix}…</code>
                   </td>
+                  <td data-label="Access">{k.scopes && k.scopes.length > 0 ? <Badge tone="accent" title={k.scopes.join(", ")}>{accessLabel(k.scopes)}</Badge> : <span className="text-muted">Full access</span>}</td>
                   <td data-label="Created">{dateTime(k.created_at)}</td>
                   <td data-label="Last used">{relative(k.last_used_at)}</td>
                   <td data-label="">
@@ -196,7 +229,7 @@ function ApiKeys() {
         {created ? (
           <div className="flex flex-col gap-3">
             <p className="text-sm text-muted">
-              Key <strong className="text-fg">{created.name}</strong>
+              Key <strong className="text-fg">{created.name}</strong> · {accessLabel(created.scopes)}
             </p>
             <div className="flex flex-wrap items-center gap-2">
               <code className="min-w-0 flex-1 select-all rounded-md border border-line bg-raised px-3 py-2 text-sm wrap-anywhere" data-testid="api-key-secret">

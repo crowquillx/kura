@@ -4,7 +4,7 @@ Silo is Kura's primary media server. This page records what was verified about S
 
 > **Not yet validated live.** Everything under "Verified Silo behaviour" was read from Silo's source and in-repository documents at the commits listed in `research/silo.md`. Nothing was tested against a running server. No part of the integration below has been run against Silo. Items marked **[not validated live]** are design, not fact.
 
-**State.** The publisher that writes the library tree exists (`internal/publish`), and so does the naming layer (`internal/library`). A Silo scan client exists (`internal/mediaserver`) and is tested against a fake server written from Silo's source; it has **not** been run against a real Silo. Sidecar writing beyond `tvshow.nfo`, any plugin and the upstream patch do not exist.
+**State.** The publisher that writes the library tree exists (`internal/publish`), and so does the naming layer (`internal/library`). A Silo scan client exists (`internal/mediaserver`) and is tested against a fake server written from Silo's source; it has **not** been run against a real Silo. A marker plugin exists in a private repository of the owner's and is described under "Markers and the show ID"; no other plugin and no upstream patch exist.
 
 ## The integration boundary
 
@@ -117,7 +117,7 @@ The contract:
 | `Season 00` numbers in mode `franchise` are `(season - 1) * 1000 + offset + AniDB number`: offset 0 for specials, 400 credits, 600 trailers, 800 parodies, 900 others. An episode that does not fit its range is not published. | The plugin's scheme: a number is derived from the episode and so never moves when other files appear. `S00E1401` is credit 1 of the second member. Silo reads up to five digits. |
 | The link target is written in the media server's path namespace. | Silo, not Kura, resolves the link. See [deployment.md](deployment.md#path-namespaces). |
 | `.nfo` and image sidecars are regular files; an image is a copy from Kura's image cache. | Silo skips a symlinked NFO (`nfo/lookup.go`, `load`) and a symlinked image (`nfo/images.go`, `usableSource`). |
-| No `{tvdb-N}`-style tag in any path. No TVDB, TMDB or IMDb ID in any NFO. | Several AniDB entries map to one TVDB series, and Silo merges shows across libraries on those IDs. |
+| No `{tvdb-N}`-style tag in any path. No TVDB, TMDB or IMDb ID in any NFO, unless the show's ID mode asks for one ("Markers and the show ID"; the default is none). | Several AniDB entries map to one TVDB series, and Silo merges shows across libraries on those IDs. |
 | An upgrade retargets the same path: a temporary symlink is created beside it and renamed over it. | A reader sees the old target or the new one. Silo keeps the file row, the episode and the watch state, and probes the file once. |
 
 **Known edge: container changes.** The link name ends with the target's extension. If an upgrade changes the container (`.mkv` to `.mp4`), the path changes. Silo then marks the old row missing and links the new file to the existing episode by its number, so watch state survives as long as the show keeps a present file within the grace period (`research/silo.md`, section 4, "Release upgrades").
@@ -162,7 +162,7 @@ All as regular files through the publisher, tracked in its manifest (`internal/l
 
 | File | Content |
 |---|---|
-| `tvshow.nfo` | `<title>` (the stored show title), `<originaltitle>`, `<sorttitle>`, `<plot>`, `<year>`, `<premiered>`, `<status>`, `<genre>`, `<studio>`, `<ratings><rating name="anilist" max="10">`, `<tag>` (AniDB's, when AniDB supplied them). No ID in a franchise show; `<uniqueid type="anidb">` in mode `anidb` |
+| `tvshow.nfo` | `<title>` (the stored show title), `<originaltitle>`, `<sorttitle>`, `<plot>`, `<year>`, `<premiered>`, `<status>`, `<genre>`, `<studio>`, `<ratings><rating name="anilist" max="10">`, `<tag>` (AniDB's, when AniDB supplied them). In a franchise show an ID only when the show ID mode asks for one (`<uniqueid type="imdb" default="true">` or `<uniqueid type="tmdb" default="true">`); `<uniqueid type="anidb">` in mode `anidb` |
 | `Season NN/season.nfo` | Mode `franchise`: `<title>` (the member's own title), `<seasonnumber>`, `<plot>`, `<premiered>`; "Specials" for season 0 |
 | `<link base name>.nfo` | `<title>`, `<season>` and `<episode>` as in the link name, `<aired>`, `<plot>`, `<runtime>`, `<uniqueid type="anidb">` with the AniDB episode ID when known |
 | `poster.<ext>`, `fanart.<ext>`, `banner.<ext>` | The first member's cover, backdrop and banner |
@@ -267,6 +267,59 @@ No playback change is needed, because the row is filled on first detail view or 
 Mitigations available today, none of which reach zero: keep the per-library analysis switches off, lower `scanner.workers`, and publish a link only when its target is ready to be read.
 
 Kura does not provide fabricated stream metadata to bypass probing.
+
+## Markers and the show ID
+
+**[not validated live: everything in this section was read from Silo's source at commit `a78b690` or tested against fakes. No show ID mode has been published to a running Silo.]**
+
+### The gate
+
+Silo asks its marker providers (intros, credits, recaps, previews) about a file only when the file's show has a TMDB, TVDB or IMDb ID. `internal/markers/population.go` (`populate`, line 258) returns before any provider is called when `ExternalIDs.HasAnyID()` is false, and `HasAnyID` (`internal/markers/resolver.go`, line 56) is `TmdbID != "" || ImdbID != "" || TvdbID != ""`. For an episode those are the series item's IDs: `DBExternalIDResolver.ResolveForFile` (`resolver.go`, lines 123 to 188) joins the episode to `media_items` on `series_id` and reads `tmdb_id`, `imdb_id` and `tvdb_id`. A show published without an ID is never the subject of a marker request, whatever plugin is installed.
+
+### What Silo's source says about an ID in `tvshow.nfo`
+
+| Question | Finding | Source path |
+|---|---|---|
+| Which forms name an IMDb ID on a series | `<uniqueid type="imdb">` (type compared without case or punctuation; `imdbid` too), the entry with `default="true"` first; then `<imdbid>` and `<imdb_id>`; then the legacy `<id>`: its `IMDB` attribute, or its text when the text is an IMDb ID; an untyped `<uniqueid>` whose value is an IMDb ID; an IMDb link in `<episodeguide>`. `<uniqueid>` wins a slot the other forms share | `internal/metadata/nfo/ids.go` (`uniqueIDKey`, `applyUniqueIDs`, `applyIDElements`, `applyEpisodeGuide`) |
+| What is a valid IMDb ID | `tt` in any case and 7 to 10 digits that are not all zero; the value is stored lower-case. Kura's 12-character ID (`tt` and ten digits) is at the upper bound: one more digit would be dropped without a message | `internal/providerid/validate.go` (`IsIMDbID`); `nfo/ids.go` (`idSlots.set`); a second check in `internal/metadata/match_candidates.go` |
+| Other patterns | `tt\d{7,10}` in `internal/naming` reads folder and file names only, never an NFO value. The content-ID check is `^tt[0-9]+$`, without an upper bound. `media_items.imdb_id` is `text` | `internal/naming/folderid.go`, `filename.go`; `internal/contentid/contentid.go`; `migrations/sql/001_schema.sql` |
+| Is the NFO read when the series is created | No. The scanner creates the series from folder and file names (`createOrFindSkeleton`); without an ID tag the series is `local-<hash of a path>`. The NFO's IDs arrive at matching, as identity hints | `internal/metadata/service.go`; `internal/metadata/nfo/provider.go` (`IdentityHints`) |
+| Does an NFO ID change the series' identity | Yes. Once a match supplies provider IDs, a `local-` series is moved to the ID derived from them: `series-imdb-tt9…` for an IMDb-only show, by the precedence TVDB, TMDB, IMDb | `internal/metadata/canonicalize.go` (`canonicalizeLocalContentID`, `reanchorContentID`); `internal/contentid/contentid.go` (`ForSeries`, `seriesProviderPrecedence`) |
+| An already-scanned show whose `tvshow.nfo` gains an ID | The sidecar check after a scan compares path, size and modification time; a newly declared ID on a `local-` item triggers a refresh that re-anchors it. When no item has the target ID, the series row is **renamed in place** and its seasons and episodes stay its children with their own IDs | `internal/metadata/local_reapply.go` (`localItemIdentityOutcome`); `canonicalize.go` (`renameContentID`); `internal/libraryingest/executor.go` (`CheckLocalSidecars`) |
+| Watch state | Keyed on the episode's content ID, which does not change in a rename. Rows keyed on the series ID follow the rename. Read for the default (Postgres) user store; for the optional SQLite user store no rename handling was found | `migrations/sql/001_schema.sql` (`user_watch_progress`); `migrations/sql/20260614120000_content_id_online_reid.sql` |
+| Two shows with one ID | One item, in any libraries: the second is merged onto the row that holds the ID, and its own seasons and episodes are left behind for the target's. Provider IDs are unique per item type across the server | `canonicalize.go` (`reanchorContentID`); `service.go` (`rebindItemOnto`, `rebindItemByProviderIDsLocked`) |
+| What an ID does to matching | With any trusted ID the title and year are taken out of the search query: providers are asked by ID alone. The NFO's own fields still win over what a provider returns | `service.go` (`suppressTitleYearFallbackForTrustedIDs`); `internal/metadata/local_precedence.go` |
+| A later ID of another provider | A manual refresh re-anchors a provider-anchored item to the NFO's IDs (`shouldReanchorProviderContentID`), so a show that goes from `synthetic_imdb` to `tmdb` changes its series ID again | `service.go` |
+
+Not determined from the source: what a TMDB or TVDB metadata **plugin** does when it is asked for an IMDb ID it does not know. Those providers are plugins outside the server repository. Kura's NFO fields take precedence either way.
+
+### The three modes
+
+A franchise presentation has a show ID mode, and a show may have its own ([ADR 0022](adr/0022-show-id-modes.md)). It is set with `kura presentation show-id`, `PATCH /presentations/{id}` (`show_id_mode`), `PUT /presentations/{id}/shows/{show_id}/show-id`, or in the interface under Storage, Presentations, Shows.
+
+| Mode | `tvshow.nfo` carries | What you get | What it costs |
+|---|---|---|---|
+| `none` (default) | No provider ID | The show stays apart from every other library, with a `local-` identity | Silo asks no marker provider and no other ID-keyed integration about it |
+| `synthetic_imdb` | `<uniqueid type="imdb" default="true">tt9SSSNNNNNN</uniqueid>`: a 9, the installation's three-digit salt, the show's row ID in six digits | Silo asks marker providers. The Kura marker plugin recognises the show by the form of the ID and answers with markers timed for the right episode | The ID is shown in Silo and sent to every ID-keyed integration, which will find nothing for it. An already-scanned show changes its series ID once. Two Kura installations on one Silo collide if they drew the same salt |
+| `tmdb` | `<uniqueid type="tmdb" default="true">` with the TMDB series of the show's first member | Stock integrations work | Silo merges the show with the same TMDB show in any other library. Stock integrations read a franchise show's seasons as TMDB's, which they are not, so their markers, watch sync and metadata can be for another episode. Refused for a show whose franchise a reference library holds |
+
+Rules that hold in every mode:
+
+- **A mode change is `write_file` only.** No folder, season number or file name depends on the mode (`internal/api` `TestShowIDModeThroughTheAPI`).
+- **The synthetic ID is assigned once.** It is stored when the show first needs it (when the mode is set, or at the publish that creates the show, whose first `tvshow.nfo` already carries it) and is never built again. `GET /presentations/{id}/shows` returns it as `synthetic_imdb_id`.
+- **Kura stops at the file.** It does not tell Silo to re-read anything beyond the scan it already requests for a changed show folder. If Silo keeps the old identity, `POST /api/v2/admin/items/{id}/refresh-metadata` for the show is the fallback, as for any sidecar.
+
+### The plugin
+
+`silo-kura-plugin` is the owner's private Silo plugin. It adds one marker provider, "TheIntroDB (Kura numbering)", and stays inside the boundary above: it answers marker lookups and nothing else.
+
+1. Silo's request names the show by its IDs, the season and the episode number. When the IMDb ID matches `^tt9\d{9}$` the plugin asks Kura `GET /presentations/resolve-episode?show_imdb=…&season=…&episode=…`, which answers with the AniDB episode from the stored shows and seasons. `Season 00` numbers are decoded with the scheme the planner numbers them with.
+2. It asks `GET /episodes/resolve?aid=…&label=…` where that episode sits at TMDB and TVDB. Kura answers with a `shape`: only `one_to_one` means the provider's episode is the same piece of video. The check covers other anime that share the provider episode.
+3. It looks the provider episode up in TheIntroDB.
+
+For shows in mode `tmdb` or with an ID Silo got some other way, the plugin falls back to an index of Silo's catalog (file names carry `[AniDB Anime=N] [AniDB Episode=L]`), which needs a Silo API key. In mode `none` it is never asked.
+
+The plugin's key should have the scope `read:mapping` ([security.md](security.md)): it can then read the two routes above, `GET /mapping/lookup`, `GET /presentations/{id}/shows` and `GET /health`, and nothing else.
 
 ## Watch state
 

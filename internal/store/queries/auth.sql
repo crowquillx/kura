@@ -28,11 +28,11 @@ DELETE FROM sessions WHERE id = ?;
 DELETE FROM sessions WHERE expires_at < sqlc.arg(now) OR last_seen_at < sqlc.arg(idle_cutoff);
 
 -- name: InsertAPIKey :one
-INSERT INTO api_keys (user_id, name, prefix, key_hash, created_at) VALUES (?, ?, ?, ?, ?)
+INSERT INTO api_keys (user_id, name, prefix, key_hash, scopes, created_at) VALUES (?, ?, ?, ?, ?, ?)
 RETURNING id;
 
 -- name: ListAPIKeys :many
-SELECT id, user_id, name, prefix, created_at, last_used_at, revoked_at FROM api_keys WHERE user_id = ? ORDER BY id;
+SELECT id, user_id, name, prefix, scopes, created_at, last_used_at, revoked_at FROM api_keys WHERE user_id = ? ORDER BY id;
 
 -- name: GetAPIKeyByHash :one
 SELECT * FROM api_keys WHERE key_hash = ? AND revoked_at IS NULL;

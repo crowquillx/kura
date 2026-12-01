@@ -173,6 +173,14 @@ Limits: the session is per process; a lookup whose files were all decided by a p
 
 Not done: the per-minute AniList limit is per process; stills are held in memory for a plan; nothing proposes joining two published shows when relations arrive late.
 
+## Show IDs (added 2026-12-01, ADR 0022)
+
+`showid.go`. `SetShowIDMode` stores a presentation's show ID mode and `SetShowIDModeOfShow` a show's own (`inherit` removes it); both then call `assignShowIDs`, which gives every show whose mode is `synthetic_imdb` and that has no ID one, built from the salt and the show's row ID. The salt is the setting `publish.show_id_salt` (0 to 999), drawn with `crypto/rand` at first use; it is not in `SettingDefs`, because changing it changes nothing: `SetShowSyntheticIMDb` writes only where the column is empty.
+
+`Publish` calls `assignShowIDs` after `StoreLayout`. When that assigned anything (a show the plan created now has a row), the layout is read again and the tree planned a second time, so the first `tvshow.nfo` of a new show already carries its ID. A dry run assigns nothing: a show without a stored ID is reported in `show_id_errors`.
+
+`libraryInputsFor` fills `Anime.TMDBSeries` from the datasets and `Anime.OwnedBy` from the ownership index, for mode `tmdb`. `ResolvePublishedEpisode` translates a synthetic show ID, a season and an episode number to the AniDB episode from `presentation_shows` and `presentation_seasons` on the read pool.
+
 ## Webhooks (added 2026-12-01)
 
 `webhooks.go`. The job `webhooks` runs every 15 s while a webhook is on or a message is waiting. `DispatchWebhooks` reads the events after the cursor (`settings` row `webhooks.cursor`) in batches of 2,000, asks `notify.FromEvent` what each stands for, and writes a `webhook_deliveries` row per message and webhook, or merges the event into the unsent message of the same kind and subject whose 30-second window is still open; cursor and rows in one transaction. `DeliverWebhooks` sends at most 50 due messages a run and records each outcome; `notify.Backoff` schedules the next attempt. A webhook's `since_event_id` is the head of the log when it was created or switched on, and the cursor jumps to the head when the first webhook is switched on, so the past is not walked. `SaveWebhook` seals the URL and the secret; `TestWebhook` sends at once and logs nothing. The prune job deletes settled deliveries with the events.

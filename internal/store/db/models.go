@@ -209,6 +209,7 @@ type ApiKey struct {
 	CreatedAt  string
 	LastUsedAt sql.NullString
 	RevokedAt  sql.NullString
+	Scopes     string
 }
 
 type AssetEpisode struct {
@@ -516,6 +517,7 @@ type Presentation struct {
 	Mode          string
 	NamingOptions string
 	CreatedAt     string
+	ShowIDMode    string
 }
 
 type PresentationSeason struct {
@@ -537,6 +539,8 @@ type PresentationShow struct {
 	Year           int64
 	CreatedAt      string
 	UpdatedAt      string
+	ShowIDMode     string
+	SyntheticImdb  string
 }
 
 type PublishJournal struct {

@@ -142,8 +142,29 @@ func (a *App) libraryInputsFor(ctx context.Context, pres db.Presentation, images
 	if err != nil {
 		return in, err
 	}
+	// What show ID mode "tmdb" reads: the TMDB series of each anime, and
+	// whether a reference library holds its franchise.
+	in.ShowIDMode = pres.ShowIDMode
+	var owned *library.OwnershipIndex
+	if entries, err := a.ReferenceEntries(ctx); err != nil {
+		return in, err
+	} else if len(entries) > 0 {
+		owned = library.NewOwnershipIndex(groups, entries)
+	}
 	for i := range in.Anime {
-		in.Anime[i].Group = groups[in.Anime[i].AID]
+		an := &in.Anime[i]
+		an.Group = groups[an.AID]
+		if an.AID == 0 {
+			continue
+		}
+		if data != nil {
+			an.TMDBSeries = data.Index.TMDBSeries(an.AID)
+		}
+		if owned != nil {
+			if o := owned.Of(an.AID); o != nil {
+				an.OwnedBy = o.Root
+			}
+		}
 	}
 	return in, nil
 }
@@ -187,6 +208,23 @@ func (a *App) Publish(ctx context.Context, pres db.Presentation, opts PublishOpt
 		}
 		if err := library.StoreLayout(ctx, a.Store, pres.ID, lrep); err != nil {
 			return out, err
+		}
+		// A show gets its synthetic ID once it has a row, which for a new
+		// show is now. The tree is then planned again over the stored
+		// layout, so the first tvshow.nfo of a new show already carries
+		// the ID; what the first plan assigned stays in the report.
+		assigned, err := a.assignShowIDs(ctx, pres)
+		if err != nil {
+			return out, err
+		}
+		if assigned > 0 {
+			if in.Layout, err = library.LoadLayout(ctx, a.Store, pres.ID); err != nil {
+				return out, err
+			}
+			newShows, newSeasons, newFolders := lrep.NewShows, lrep.NewSeasons, lrep.NewFolderNames
+			desired, lrep = library.Plan(in)
+			lrep.NewShows, lrep.NewSeasons, lrep.NewFolderNames = newShows, newSeasons, newFolders
+			out.Library = lrep
 		}
 	}
 	owned, err := a.Store.Owned(ctx, pres.ID)

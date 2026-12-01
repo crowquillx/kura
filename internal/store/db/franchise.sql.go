@@ -165,7 +165,7 @@ func (q *Queries) GetPresentationSeason(ctx context.Context, arg GetPresentation
 }
 
 const getPresentationShow = `-- name: GetPresentationShow :one
-SELECT id, presentation_id, folder_name, title, year, created_at, updated_at FROM presentation_shows WHERE id = ? AND presentation_id = ?
+SELECT id, presentation_id, folder_name, title, year, created_at, updated_at, show_id_mode, synthetic_imdb FROM presentation_shows WHERE id = ? AND presentation_id = ?
 `
 
 type GetPresentationShowParams struct {
@@ -184,6 +184,29 @@ func (q *Queries) GetPresentationShow(ctx context.Context, arg GetPresentationSh
 		&i.Year,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ShowIDMode,
+		&i.SyntheticImdb,
+	)
+	return i, err
+}
+
+const getPresentationShowBySyntheticIMDb = `-- name: GetPresentationShowBySyntheticIMDb :one
+SELECT id, presentation_id, folder_name, title, year, created_at, updated_at, show_id_mode, synthetic_imdb FROM presentation_shows WHERE synthetic_imdb = ?
+`
+
+func (q *Queries) GetPresentationShowBySyntheticIMDb(ctx context.Context, syntheticImdb string) (PresentationShow, error) {
+	row := q.queryRow(ctx, q.getPresentationShowBySyntheticIMDbStmt, getPresentationShowBySyntheticIMDb, syntheticImdb)
+	var i PresentationShow
+	err := row.Scan(
+		&i.ID,
+		&i.PresentationID,
+		&i.FolderName,
+		&i.Title,
+		&i.Year,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ShowIDMode,
+		&i.SyntheticImdb,
 	)
 	return i, err
 }
@@ -523,7 +546,7 @@ func (q *Queries) ListPresentationSeasons(ctx context.Context, presentationID in
 }
 
 const listPresentationShows = `-- name: ListPresentationShows :many
-SELECT id, presentation_id, folder_name, title, year, created_at, updated_at FROM presentation_shows WHERE presentation_id = ? ORDER BY id
+SELECT id, presentation_id, folder_name, title, year, created_at, updated_at, show_id_mode, synthetic_imdb FROM presentation_shows WHERE presentation_id = ? ORDER BY id
 `
 
 func (q *Queries) ListPresentationShows(ctx context.Context, presentationID int64) ([]PresentationShow, error) {
@@ -543,6 +566,8 @@ func (q *Queries) ListPresentationShows(ctx context.Context, presentationID int6
 			&i.Year,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ShowIDMode,
+			&i.SyntheticImdb,
 		); err != nil {
 			return nil, err
 		}
@@ -583,6 +608,42 @@ func (q *Queries) ListPublishableEpisodesOfAID(ctx context.Context, anidbAid sql
 	for rows.Next() {
 		var i ListPublishableEpisodesOfAIDRow
 		if err := rows.Scan(&i.Kind, &i.Number); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSeasonsOfShow = `-- name: ListSeasonsOfShow :many
+SELECT presentation_id, anime_id, show_id, season, title, manual, created_at, updated_at FROM presentation_seasons WHERE show_id = ? ORDER BY season
+`
+
+func (q *Queries) ListSeasonsOfShow(ctx context.Context, showID int64) ([]PresentationSeason, error) {
+	rows, err := q.query(ctx, q.listSeasonsOfShowStmt, listSeasonsOfShow, showID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PresentationSeason{}
+	for rows.Next() {
+		var i PresentationSeason
+		if err := rows.Scan(
+			&i.PresentationID,
+			&i.AnimeID,
+			&i.ShowID,
+			&i.Season,
+			&i.Title,
+			&i.Manual,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -654,6 +715,54 @@ func (q *Queries) SetPresentationSeasonTitle(ctx context.Context, arg SetPresent
 		arg.AnimeID,
 	)
 	return err
+}
+
+const setPresentationShowIDMode = `-- name: SetPresentationShowIDMode :exec
+UPDATE presentations SET show_id_mode = ? WHERE id = ?
+`
+
+type SetPresentationShowIDModeParams struct {
+	ShowIDMode string
+	ID         int64
+}
+
+func (q *Queries) SetPresentationShowIDMode(ctx context.Context, arg SetPresentationShowIDModeParams) error {
+	_, err := q.exec(ctx, q.setPresentationShowIDModeStmt, setPresentationShowIDMode, arg.ShowIDMode, arg.ID)
+	return err
+}
+
+const setShowIDModeOfShow = `-- name: SetShowIDModeOfShow :exec
+UPDATE presentation_shows SET show_id_mode = ?, updated_at = ? WHERE id = ?
+`
+
+type SetShowIDModeOfShowParams struct {
+	ShowIDMode string
+	UpdatedAt  string
+	ID         int64
+}
+
+func (q *Queries) SetShowIDModeOfShow(ctx context.Context, arg SetShowIDModeOfShowParams) error {
+	_, err := q.exec(ctx, q.setShowIDModeOfShowStmt, setShowIDModeOfShow, arg.ShowIDMode, arg.UpdatedAt, arg.ID)
+	return err
+}
+
+const setShowSyntheticIMDb = `-- name: SetShowSyntheticIMDb :execrows
+UPDATE presentation_shows SET synthetic_imdb = ?, updated_at = ? WHERE id = ? AND synthetic_imdb = ''
+`
+
+type SetShowSyntheticIMDbParams struct {
+	SyntheticImdb string
+	UpdatedAt     string
+	ID            int64
+}
+
+// Written once: a show that has an ID keeps it.
+func (q *Queries) SetShowSyntheticIMDb(ctx context.Context, arg SetShowSyntheticIMDbParams) (int64, error) {
+	result, err := q.exec(ctx, q.setShowSyntheticIMDbStmt, setShowSyntheticIMDb, arg.SyntheticImdb, arg.UpdatedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const updatePresentationShow = `-- name: UpdatePresentationShow :exec

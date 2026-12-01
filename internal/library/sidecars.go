@@ -377,10 +377,11 @@ func (w *nfoWriter) showFacts(m *Meta) {
 // original title, the studios and the rating are the first member's; the
 // premiere date is the earliest; the status is "Continuing" while any
 // member is, "Upcoming" when none has aired, else "Ended"; the genres are
-// every member's. It carries no <uniqueid>: a franchise is not one AniDB
-// anime, Silo's reader keeps only tmdb, tvdb and imdb IDs, and Kura writes
-// none of those.
-func FranchiseNFO(title string, year int, members []*Anime, now time.Time) []byte {
+// every member's. It carries a <uniqueid> only for the IDs handed to it,
+// which is none unless the show's ID mode asks for one (ADR 0022): a
+// franchise is not one AniDB anime, and Silo's reader keeps only tmdb, tvdb
+// and imdb IDs.
+func FranchiseNFO(title string, year int, members []*Anime, now time.Time, ids ...UniqueID) []byte {
 	var w nfoWriter
 	w.open("tvshow")
 	w.el("title", title)
@@ -455,6 +456,17 @@ func FranchiseNFO(title string, year int, members []*Anime, now time.Time) []byt
 		all := *lead
 		all.Genres = genres
 		w.showFacts(&all)
+	}
+	for i, id := range ids {
+		w.b.WriteString("  <uniqueid type=\"")
+		_ = xml.EscapeText(&w.b, []byte(id.Type))
+		w.b.WriteString("\"")
+		if i == 0 {
+			w.b.WriteString(" default=\"true\"")
+		}
+		w.b.WriteString(">")
+		_ = xml.EscapeText(&w.b, []byte(id.Value))
+		w.b.WriteString("</uniqueid>\n")
 	}
 	return w.close("tvshow")
 }
