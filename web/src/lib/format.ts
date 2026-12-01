@@ -48,6 +48,20 @@ export function relative(iso: string | null | undefined, now: number = Date.now(
   return dtf.format(new Date(t));
 }
 
+/** A short age: "3d", "5mo", "8y". */
+export function age(iso: string | null | undefined, now: number = Date.now()): string {
+  if (!iso) return "–";
+  const t = new Date(iso).getTime();
+  if (Number.isNaN(t)) return "–";
+  const s = Math.max(0, Math.round((now - t) / 1000));
+  if (s < 3600) return `${Math.max(1, Math.floor(s / 60))}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h`;
+  const d = Math.floor(s / 86400);
+  if (d < 60) return `${d}d`;
+  if (d < 730) return `${Math.floor(d / 30.44)}mo`;
+  return `${Math.floor(d / 365.25)}y`;
+}
+
 export function basename(path: string): string {
   const i = path.lastIndexOf("/");
   return i < 0 ? path : path.slice(i + 1);

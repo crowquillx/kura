@@ -46,7 +46,7 @@ Rules for the standard suite: no network, no paid credentials, no dependence on 
 | Media-server client | Request shape, retries, permanent failures, outbound address guard | Yes, against `httptest`: `internal/mediaserver`. The fake was written from Silo's source, so these tests cannot catch a misreading of it |
 | Adapter contract | Each backend and indexer adapter against recorded or hand-written responses | Planned (Phase 3) |
 | Failure injection | Mount loss, provider outage, slow backend, auth failure, duplicate submit | Partly: mount loss and latency in `MemFS`; the rest planned |
-| Frontend unit and component | API client, token highlighter, review keyboard flow, plan preview, theme | Yes: Vitest and Testing Library in `web/src`, 33 tests |
+| Frontend unit and component | API client, token highlighter, review keyboard flow, plan preview, theme; quality profile editor (reordering, server validation), explain panel, search table (flags, off-target confirmation), acquisition timeline and state badges | Yes: Vitest and Testing Library in `web/src`, 79 tests |
 | Browser end-to-end | The interface against a real server under its CSP | Yes: Playwright in `web/e2e`, headless Chromium only |
 | Performance | 1,000 anime, 25,000 episodes, 50,000 assets | Partly: publishing only |
 | Live Silo | The test plan in [silo-integration.md](silo-integration.md#test-plan-against-a-real-silo) | Not run |
@@ -92,9 +92,15 @@ pnpm e2e:screenshots                       # only the screenshot run
 
 `pnpm e2e` builds the interface, builds the Go binary with it embedded into `web/.e2e/kura` (through `go` on `PATH`, or `nix shell nixpkgs#go`), seeds a temporary data directory with the command line in manifest mode, starts `kura serve --no-scheduler` on a free loopback port and drives it: setup, sign-in, dashboard totals compared with `kura report --json`, library, anime detail, the review queue by keyboard, a second tab that must follow through the event stream without a reload, and the publish plan preview. It fails on any Content-Security-Policy violation or page error.
 
+A second journey covers the acquisition screens, on the synthetic seed only: an indexer and a backend created through their forms (with the server's validation errors first), a quality profile created from the default and reordered by keyboard, "Explain a release" on `[SubsPlease] Sousou no Frieren - 03 (1080p) [8C5B2A1F].mkv`, a monitor, the Wanted page, an interactive search with the off-target confirmation, one grab, and the acquisition page it leads to.
+
+**What that journey runs against.** `internal/testfakes` holds `httptest` fakes for Go tests and has no command, so a browser test cannot start one. The indexer is `web/e2e/torznab-fake.ts`, a Torznab stand-in of about a hundred lines written from the same research section as the Go fake (`t=caps`, `t=search`, `t=tvsearch`, an `<error>` document for a wrong key); it listens on loopback, so the test turns `network.allow_private` on. The backend is of kind `manual`. Nothing takes torrents, so the grabbed release ends in `failed` with cause `no_backend`, and the test expects exactly that. The Decypharr form is driven only as far as a validation error. No Prowlarr, Newznab, Decypharr, qBittorrent, SABnzbd or SeaDex exchange happens in any browser test, and none of this says anything about a live service.
+
+The component tests of the search table, the explain panel and the acquisition page use answers captured from that same run (`web/src/test/fixtures.ts`); the cases the run cannot produce (cache misses, a multi-candidate history, SeaDex flags, assumed coverage) are written by hand in the tests.
+
 There are two seeds, one Playwright project each. `synthetic` always runs: a few links written by the test against the fixtures in `internal/mapping/testdata`. `real` uses the private manifest and datasets under `local/` and is reported as skipped when they are absent. Expected counts come from `kura report`, not from constants, so the suite follows the identifier; on 2026-11-30 the real seed gave 6 anime and 6 review items (18 before wrong links became findings).
 
-Environment: `KURA_E2E_BIN` tests an existing binary, `KURA_E2E_SKIP_UI_BUILD` reuses `web/dist`, `KURA_E2E_CHROME` names another Chrome executable, `KURA_E2E_LOCAL` points at another private directory. Screenshots (dark and light, 1440 and 390 wide) go to `local/screenshots/`, which Git ignores; the screenshot run also fails when a page scrolls sideways.
+Environment: `KURA_E2E_BIN` tests an existing binary, `KURA_E2E_SKIP_UI_BUILD` reuses `web/dist`, `KURA_E2E_CHROME` names another Chrome executable, `KURA_E2E_LOCAL` points at another private directory. Screenshots (dark and light, 1440 and 390 wide) go to `local/screenshots/`, which Git ignores; the screenshot run also fails when a page scrolls sideways. The acquisition screens (profile editor, explain panel, search results, acquisition detail and seven more) are taken in the dark theme only, always from the synthetic seed and the stand-in indexer.
 
 ## Fixtures policy
 

@@ -4,12 +4,13 @@ import { useMemo, useState } from "react";
 import { api, ApiError } from "../api/client";
 import { animeDetailQuery, qk } from "../api/queries";
 import type { Anime, AnimeLink, Episode, EpisodeAsset } from "../api/types";
+import { MonitorControl } from "../features/monitor";
 import { WhyDrawer } from "../features/why";
 import { basename, bytes, cx, KIND_NAMES, KIND_ORDER, num } from "../lib/format";
 import { Cover } from "../ui/Cover";
-import { IconChevronLeft, IconExternal, IconHelp, IconLink } from "../ui/icons";
+import { IconChevronLeft, IconExternal, IconHelp, IconLink, IconSearch } from "../ui/icons";
 import { Dialog } from "../ui/Dialog";
-import { Badge, Button, Card, ErrorState, Field, Input, NotAvailable, Select, Skeleton, StateBadge } from "../ui/primitives";
+import { Badge, Button, buttonClass, Card, CardHeader, ErrorState, Field, Input, NotAvailable, Select, Skeleton, StateBadge } from "../ui/primitives";
 import { toast } from "../ui/Toast";
 import { Completeness } from "./Library";
 
@@ -85,17 +86,31 @@ function AssetLine({ asset, role, onWhy }: { asset: EpisodeAsset; role: "publish
   );
 }
 
-function EpisodeRow({ ep, onWhy }: { ep: Episode; onWhy: (id: number) => void }) {
+function EpisodeRow({ ep, aid, onWhy }: { ep: Episode; aid: number | null; onWhy: (id: number) => void }) {
   const alternates = new Set(ep.alternates);
+  const search =
+    aid !== null ? (
+      <Link to="/search/$aid" params={{ aid: String(aid) }} search={{ kind: ep.kind, number: ep.number }} className={buttonClass("ghost", "sm", "-my-1")} aria-label={`Search for episode ${ep.label}`} data-testid="episode-search">
+        <IconSearch size={14} /> Search
+      </Link>
+    ) : null;
   return (
     <li className="grid grid-cols-[2.75rem_minmax(0,1fr)] gap-x-3 px-4 py-2.5" data-testid="episode-row" data-available={ep.available}>
       <div className="pt-0.5">
         <span className={cx("text-sm font-semibold tnum", ep.available ? "text-fg" : "text-faint")}>{ep.label}</span>
       </div>
       <div className="flex min-w-0 flex-col gap-1.5">
-        {ep.title ? <p className="text-sm">{ep.title}</p> : null}
+        {ep.title || search ? (
+          <div className="flex items-start justify-between gap-2">
+            <p className="min-w-0 text-sm">{ep.title}</p>
+            {ep.assets.length > 0 ? search : null}
+          </div>
+        ) : null}
         {ep.assets.length === 0 ? (
-          <p className="text-sm text-faint">Not in the library</p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-sm text-faint">Not in the library</p>
+            {search}
+          </div>
         ) : (
           ep.assets.map((a) => <AssetLine key={a.asset_id} asset={a} role={alternates.has(a.asset_id) ? "alternate" : a.published ? "published" : "asset"} onWhy={onWhy} />)
         )}
@@ -162,6 +177,7 @@ export function AnimeDetailPage() {
   const [why, setWhy] = useState<number | null>(null);
   const [show, setShow] = useState<Show>("all");
   const [promoting, setPromoting] = useState(false);
+  const navigate = route.useNavigate();
 
   const groups = useMemo(() => {
     const by = new Map<string, Episode[]>();
@@ -276,6 +292,19 @@ export function AnimeDetailPage() {
         </div>
       </header>
 
+      {a.aid !== null ? (
+        <Card className="mb-6" data-testid="monitor-card">
+          <CardHeader title="Monitoring" description="What Kura looks for by itself for this anime, and under which quality profile." />
+          <div className="p-4">
+            <MonitorControl
+              aid={a.aid}
+              title={a.title}
+              onSearch={() => void navigate({ to: "/search/$aid", params: { aid: String(a.aid) } })}
+            />
+          </div>
+        </Card>
+      ) : null}
+
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-lg font-semibold">Episodes</h2>
         <Select aria-label="Show episodes" className="w-auto" value={show} onChange={(e) => setShow(e.target.value as Show)}>
@@ -315,7 +344,7 @@ export function AnimeDetailPage() {
                 ) : (
                   <ol className="divide-y divide-line">
                     {visible.map((e) => (
-                      <EpisodeRow key={`${e.kind}:${e.number}`} ep={e} onWhy={setWhy} />
+                      <EpisodeRow key={`${e.kind}:${e.number}`} ep={e} aid={a.aid} onWhy={setWhy} />
                     ))}
                   </ol>
                 )}

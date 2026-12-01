@@ -1,5 +1,6 @@
 import { test as base, expect, type Page } from "@playwright/test";
 import { ADMIN, realSeedAvailable, type Running, seed, type SeedName, start } from "./harness";
+import { startTorznabFake, type TorznabFake } from "./torznab-fake";
 
 export interface Options {
   seedName: SeedName;
@@ -9,7 +10,7 @@ export interface Options {
  * `server` is one seeded Kura process per worker and seed. Tests that ask
  * for the real seed are skipped when local/ is absent.
  */
-export const test = base.extend<{ violations: string[]; server: Running }, Options & { maybeServer: Running | null }>({
+export const test = base.extend<{ violations: string[]; server: Running }, Options & { maybeServer: Running | null; indexer: TorznabFake }>({
   seedName: ["synthetic", { option: true, scope: "worker" }],
   maybeServer: [
     async ({ seedName }, use) => {
@@ -22,6 +23,17 @@ export const test = base.extend<{ violations: string[]; server: Running }, Optio
       await running.stop();
     },
     { scope: "worker", timeout: 120_000 },
+  ],
+  // A stand-in Torznab indexer on loopback (see torznab-fake.ts). Not a live indexer.
+  indexer: [
+    // Playwright reads the fixtures a function needs from this pattern, and this one needs none.
+    // eslint-disable-next-line no-empty-pattern
+    async ({}, use) => {
+      const fake = await startTorznabFake();
+      await use(fake);
+      await fake.stop();
+    },
+    { scope: "worker" },
   ],
   server: async ({ maybeServer }, use) => {
     test.skip(maybeServer === null, "the private manifest under local/ is absent");
@@ -60,6 +72,15 @@ export async function signInByApi(page: Page, baseURL: string): Promise<void> {
     expect((await page.request.post("/api/v1/setup", { data: ADMIN, headers })).status()).toBe(201);
   }
   expect((await page.request.post("/api/v1/auth/login", { data: ADMIN, headers })).ok()).toBe(true);
+}
+
+/**
+ * The fake indexer listens on loopback, which Kura's outbound rule refuses
+ * unless `network.allow_private` is on.
+ */
+export async function allowLoopback(page: Page, baseURL: string): Promise<void> {
+  const res = await page.request.patch("/api/v1/settings", { data: { "network.allow_private": true }, headers: { Origin: baseURL } });
+  expect(res.ok()).toBe(true);
 }
 
 export function count(text: string | null): number {

@@ -25,6 +25,15 @@ export const qk = {
   events: ["events"] as const,
   settings: ["settings"] as const,
   mediaServer: ["media-server"] as const,
+  indexers: ["indexers"] as const,
+  backends: ["backends"] as const,
+  backendAudit: ["backend-audit"] as const,
+  profiles: ["quality-profiles"] as const,
+  monitors: ["monitors"] as const,
+  acquisitions: ["acquisitions"] as const,
+  blocklist: ["blocklist"] as const,
+  rss: ["rss"] as const,
+  seadex: ["seadex"] as const,
 };
 
 export const setupStatusQuery = queryOptions({
@@ -212,3 +221,119 @@ export const mediaServerQuery = queryOptions({
   queryKey: qk.mediaServer,
   queryFn: ({ signal }) => api.get<T.MediaServer>("/settings/media-server", { signal }),
 });
+
+/* ---------- acquisition ---------- */
+
+export const indexersQuery = queryOptions({
+  queryKey: [...qk.indexers, "list"] as const,
+  queryFn: ({ signal }) => api.get<T.ItemList<T.Indexer>>("/indexers", { signal }),
+});
+
+export const indexerCapsQuery = (id: number | null) =>
+  queryOptions({
+    queryKey: [...qk.indexers, "caps", id] as const,
+    queryFn: ({ signal }) => api.get<T.IndexerCaps>("/indexers/{id}/capabilities", { params: { id: id ?? 0 }, signal }),
+    enabled: id !== null,
+    retry: false,
+    staleTime: 60_000,
+  });
+
+export const backendsQuery = queryOptions({
+  queryKey: [...qk.backends, "list"] as const,
+  queryFn: ({ signal }) => api.get<T.ItemList<T.Backend> & { kinds: T.BackendKind[] }>("/backends", { signal }),
+});
+
+export const backendAuditQuery = queryOptions({
+  queryKey: [...qk.backendAudit, 200] as const,
+  queryFn: ({ signal }) => api.get<T.ItemList<T.BackendAuditRow>>("/backend-audit", { query: { limit: 200 }, signal }),
+});
+
+export const profilesQuery = queryOptions({
+  queryKey: [...qk.profiles, "list"] as const,
+  queryFn: ({ signal }) => api.get<T.ItemList<T.QualityProfile>>("/quality-profiles", { signal }),
+});
+
+export const profileDefaultQuery = queryOptions({
+  queryKey: [...qk.profiles, "default"] as const,
+  queryFn: ({ signal }) => api.get<T.ProfileDefault>("/quality-profiles/default", { signal }),
+  staleTime: Infinity,
+});
+
+export const seadexQuery = queryOptions({
+  queryKey: qk.seadex,
+  queryFn: ({ signal }) => api.get<T.SeaDexConfig>("/settings/seadex", { signal }),
+});
+
+export const monitorsQuery = queryOptions({
+  queryKey: [...qk.monitors, "list"] as const,
+  queryFn: ({ signal }) => api.get<T.MonitorList>("/monitors", { signal }),
+});
+
+export const wantedQuery = (monitorId: number) =>
+  queryOptions({
+    queryKey: [...qk.monitors, "wanted", monitorId] as const,
+    queryFn: ({ signal }) => api.get<T.Wanted>("/monitors/{id}/wanted", { params: { id: monitorId }, signal }),
+    retry: false,
+  });
+
+export interface AcquisitionListParams {
+  state?: T.AcquisitionState | undefined;
+  aid?: number | undefined;
+  limit: number;
+  offset: number;
+}
+
+export const acquisitionsQuery = (p: AcquisitionListParams) =>
+  queryOptions({
+    queryKey: [...qk.acquisitions, "list", p] as const,
+    queryFn: ({ signal }) => api.get<T.AcquisitionPage>("/acquisitions", { query: { ...p }, signal }),
+    placeholderData: keepPreviousData,
+  });
+
+export const acquisitionQuery = (id: number) =>
+  queryOptions({
+    queryKey: [...qk.acquisitions, "detail", id] as const,
+    queryFn: ({ signal }) => api.get<T.AcquisitionDetail>("/acquisitions/{id}", { params: { id }, signal }),
+  });
+
+export const blocklistQuery = (limit: number, offset: number) =>
+  queryOptions({
+    queryKey: [...qk.blocklist, "list", limit, offset] as const,
+    queryFn: ({ signal }) => api.get<T.Page<T.BlocklistEntry>>("/blocklist", { query: { limit, offset }, signal }),
+    placeholderData: keepPreviousData,
+  });
+
+export const rssQuery = queryOptions({
+  queryKey: qk.rss,
+  queryFn: ({ signal }) => api.get<T.RssStatus>("/rss", { signal }),
+  refetchInterval: (q) => (q.state.data?.last_job && ACTIVE.has(q.state.data.last_job.state) ? 1500 : false),
+});
+
+/**
+ * Cache misses of the last day, counted from the event log: `not_cached` is
+ * a state an acquisition passes through, so no list of acquisitions holds
+ * it for long. `complete` is false when the page of events was full before
+ * it reached a day back; the count is then a lower bound.
+ */
+export const DAY_MS = 86_400_000;
+export const notCachedQuery = queryOptions({
+  queryKey: [...qk.acquisitions, "not-cached-day"] as const,
+  queryFn: async ({ signal }) => {
+    const page = await api.get<T.Page<T.EventRow>>("/events", { query: { kind: "acquisition.transition", limit: 500, order: "desc" }, signal });
+    return countNotCached(page.items, Date.now(), 500);
+  },
+});
+
+export function countNotCached(events: T.EventRow[], now: number, pageSize: number): { count: number; complete: boolean } {
+  const since = now - DAY_MS;
+  let count = 0;
+  let reachedBack = events.length < pageSize;
+  for (const e of events) {
+    if (new Date(e.ts).getTime() < since) {
+      reachedBack = true;
+      continue;
+    }
+    if (e.payload?.to === "not_cached") count++;
+  }
+  return { count, complete: reachedBack };
+}

@@ -4,7 +4,9 @@ import { useState } from "react";
 import { api } from "../api/client";
 import { EVENT_KINDS, useEventStream } from "../api/events";
 import { jobsQuery, qk } from "../api/queries";
-import type { EventRow, Job, JobState, Page } from "../api/types";
+import type { AcquisitionState, EventRow, Job, JobState, Page } from "../api/types";
+import { ACQUISITION_STATES } from "../api/types";
+import { AcquisitionList, Blocklist, RssStatusView } from "../features/acquisitions";
 import { EventList, mergeEvents } from "../features/EventList";
 import { dateTime, humanize, num, relative } from "../lib/format";
 import type { ActivityTab } from "../router";
@@ -219,19 +221,33 @@ export function ActivityPage() {
   const navigate = route.useNavigate();
   const tab: ActivityTab = search.tab ?? "jobs";
   const state = JOB_STATES.find((s) => s === search.state);
+  const acquisitionState: AcquisitionState | undefined = ACQUISITION_STATES.find((s) => s === search.state);
   return (
     <>
-      <PageHeader title="Activity" description="Background jobs and the event log." />
+      <PageHeader title="Activity" description="Background jobs, acquisitions, the blocklist, RSS and the event log." />
       <Tabs
         label="Activity"
         value={tab}
         onChange={(t) => void navigate({ search: t === "jobs" ? {} : { tab: t } })}
         items={[
           { value: "jobs", label: "Jobs" },
+          { value: "acquisitions", label: "Acquisitions" },
+          { value: "blocklist", label: "Blocklist" },
+          { value: "rss", label: "RSS" },
           { value: "events", label: "Events" },
         ]}
       >
-        {tab === "jobs" ? <Jobs state={state} /> : <Events kind={search.kind} />}
+        {tab === "jobs" ? (
+          <Jobs state={state} />
+        ) : tab === "acquisitions" ? (
+          <AcquisitionList state={acquisitionState} status={<ConnectionState />} onState={(s) => void navigate({ search: { tab: "acquisitions", ...(s ? { state: s } : {}) } })} />
+        ) : tab === "blocklist" ? (
+          <Blocklist />
+        ) : tab === "rss" ? (
+          <RssStatusView />
+        ) : (
+          <Events kind={search.kind} />
+        )}
       </Tabs>
     </>
   );

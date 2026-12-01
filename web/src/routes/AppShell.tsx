@@ -6,14 +6,15 @@ import { getEventStream, type StreamState, useEventStream } from "../api/events"
 import { dashboardQuery, healthQuery, meQuery } from "../api/queries";
 import { cx } from "../lib/format";
 import { type ThemeChoice, useTheme } from "../lib/theme";
-import { IconActivity, IconHome, IconLibrary, IconLogout, IconMap, IconMonitor, IconMoon, IconReview, IconSettings, IconSun } from "../ui/icons";
+import { IconActivity, IconHome, IconLibrary, IconLogout, IconMap, IconMonitor, IconMoon, IconReview, IconSettings, IconSun, IconWanted } from "../ui/icons";
 import { IconButton } from "../ui/primitives";
 import { toast } from "../ui/Toast";
 import { Brand } from "./Auth";
 
-const NAV: { to: "/" | "/library" | "/review" | "/mapping" | "/activity" | "/settings"; label: string; icon: ComponentType<{ size?: number }>; exact?: boolean }[] = [
-  { to: "/", label: "Dashboard", icon: IconHome, exact: true },
+const NAV: { to: "/" | "/library" | "/wanted" | "/review" | "/mapping" | "/activity" | "/settings"; label: string; short?: string; icon: ComponentType<{ size?: number }>; exact?: boolean }[] = [
+  { to: "/", label: "Dashboard", short: "Home", icon: IconHome, exact: true },
   { to: "/library", label: "Library", icon: IconLibrary },
+  { to: "/wanted", label: "Wanted", icon: IconWanted },
   { to: "/review", label: "Review", icon: IconReview },
   { to: "/mapping", label: "Mapping", icon: IconMap },
   { to: "/activity", label: "Activity", icon: IconActivity },
@@ -159,7 +160,7 @@ export function AppShell() {
       </main>
 
       {/* Phone and tablet bottom navigation */}
-      <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-6 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] lg:hidden">
+      <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-7 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] lg:hidden">
         {NAV.map((n) => (
           <Link
             key={n.to}
@@ -169,7 +170,10 @@ export function AppShell() {
             activeProps={{ className: "!text-accent font-medium", "aria-current": "page" }}
           >
             <n.icon size={18} />
-            <span className="max-w-full truncate px-0.5">{n.label}</span>
+            <span className="max-w-full truncate px-0.5" aria-hidden={n.short ? true : undefined}>
+              {n.short ?? n.label}
+            </span>
+            {n.short ? <span className="sr-only">{n.label}</span> : null}
             {n.to === "/review" ? (
               <span className="absolute right-[calc(50%-1.5rem)] top-1.5">
                 <ReviewCount />

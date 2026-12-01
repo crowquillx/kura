@@ -44,6 +44,18 @@ export const EVENT_KINDS = [
   "auth.api_key_created",
   "auth.api_key_revoked",
   "auth.password_changed",
+  "acquisition.transition",
+  "acquisition.imported",
+  "acquisition.candidate_skipped",
+  "monitor.searched",
+  "monitor.changed",
+  "rss.synced",
+  "blocklist.added",
+  "blocklist.removed",
+  "backend.destructive_call",
+  "indexer.changed",
+  "backend.changed",
+  "quality_profile.changed",
 ] as const;
 
 const LIBRARY: QueryKey[] = [qk.dashboard, qk.anime, qk.assets, qk.identifications];
@@ -77,11 +89,28 @@ export function invalidationKeys(kind: string): QueryKey[] {
     case "match_rule":
       return [...always, qk.rules, qk.identifications, qk.jobs];
     case "settings":
-      return [...always, qk.settings, qk.mediaServer];
+      return [...always, qk.settings, qk.mediaServer, qk.seadex, qk.rss];
     case "media_server":
       return [...always, qk.jobs];
     case "auth":
       return [...always, qk.apiKeys];
+    case "acquisition":
+      // An import adds files and episodes; a transition changes what a monitor still wants.
+      return kind === "acquisition.imported"
+        ? [...always, qk.acquisitions, qk.monitors, ...LIBRARY, qk.jobs]
+        : [...always, qk.acquisitions, qk.monitors, qk.blocklist];
+    case "monitor":
+      return [...always, qk.monitors, qk.acquisitions, qk.jobs];
+    case "rss":
+      return [...always, qk.rss, qk.indexers, qk.acquisitions, qk.jobs];
+    case "blocklist":
+      return [...always, qk.blocklist];
+    case "backend":
+      return kind === "backend.destructive_call" ? [...always, qk.backendAudit] : [...always, qk.backends];
+    case "indexer":
+      return [...always, qk.indexers, qk.rss];
+    case "quality_profile":
+      return [...always, qk.profiles, qk.monitors];
     default:
       return always;
   }

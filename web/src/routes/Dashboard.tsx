@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useEventStream } from "../api/events";
-import { dashboardQuery } from "../api/queries";
+import { acquisitionsQuery, dashboardQuery, notCachedQuery } from "../api/queries";
 import type { Dashboard } from "../api/types";
 import { EventList, mergeEvents } from "../features/EventList";
 import { bytes, humanize, num, relative } from "../lib/format";
@@ -51,6 +51,91 @@ function ReviewCard({ d }: { d: Dashboard }) {
           Open the review queue <IconChevronRight />
         </Link>
       </div>
+    </Card>
+  );
+}
+
+const IN_FLIGHT = ["pending", "searching", "submitted", "processing", "not_cached"] as const;
+
+/**
+ * Acquisition counts. GET /dashboard has none, so they are derived: the
+ * states from the `by_state` totals of GET /acquisitions, and the cache
+ * misses of the last day from the event log.
+ */
+export function AcquisitionsCard() {
+  const q = useQuery(acquisitionsQuery({ limit: 1, offset: 0 }));
+  const missed = useQuery(notCachedQuery);
+  if (q.isPending) return <Skeleton className="h-24" />;
+  if (q.isError)
+    return (
+      <Card className="p-4">
+        <ErrorState error={q.error} retry={() => void q.refetch()} title="The acquisition counts could not be loaded" />
+      </Card>
+    );
+  const by = q.data.by_state;
+  const total = Object.values(by).reduce((n, v) => n + v, 0);
+  const inFlight = IN_FLIGHT.reduce((n, s) => n + (by[s] ?? 0), 0);
+  const failed = by.failed ?? 0;
+  const replacing = by.replacement_pending ?? 0;
+  const link = "underline decoration-line-strong underline-offset-2 hover:text-fg";
+  return (
+    <Card data-testid="acquisitions-card">
+      <CardHeader
+        title="Acquisitions"
+        actions={
+          <Link to="/activity" search={{ tab: "acquisitions" }} className={buttonClass("ghost", "sm")}>
+            All acquisitions
+          </Link>
+        }
+      />
+      <div className="grid grid-cols-2 gap-x-4 gap-y-5 p-4 sm:grid-cols-4">
+        <Stat label="In flight" value={<span data-testid="stat-acq-in-flight">{num(inFlight)}</span>} hint={inFlight > 0 ? "pending, searching, submitted, processing or not cached" : `${num(total)} in all`} />
+        <Stat
+          label="Failed"
+          value={<span data-testid="stat-acq-failed">{num(failed)}</span>}
+          tone={failed > 0 ? "danger" : undefined}
+          hint={
+            failed > 0 ? (
+              <Link to="/activity" search={{ tab: "acquisitions", state: "failed" }} className={link}>
+                can be retried
+              </Link>
+            ) : (
+              "none gave up"
+            )
+          }
+        />
+        <Stat
+          label="Not cached, last 24 h"
+          value={
+            <span data-testid="stat-acq-not-cached">
+              {missed.isPending ? "…" : missed.isError ? "–" : `${missed.data.complete ? "" : "≥ "}${num(missed.data.count)}`}
+            </span>
+          }
+          tone={missed.data && missed.data.count > 0 ? "warn" : undefined}
+          hint={missed.isError ? "the event log could not be read" : missed.data && !missed.data.complete ? "a lower bound: only the newest 500 transitions were read" : "cache misses, from the event log"}
+        />
+        <Stat
+          label="Upgrades under way"
+          value={<span data-testid="stat-acq-upgrades">{num(replacing)}</span>}
+          hint={
+            replacing > 0 ? (
+              <Link to="/activity" search={{ tab: "acquisitions", state: "replacement_pending" }} className={link}>
+                releases being replaced by a better one
+              </Link>
+            ) : (
+              "no release is being replaced"
+            )
+          }
+        />
+      </div>
+      <p className="border-t border-line px-4 py-2.5 text-xs text-faint">
+        Counted here from the acquisition list and the event log: the dashboard endpoint does not report acquisitions. “Upgrades under way” counts releases in the state
+        “replacement pending”; upgrades that are wanted and not yet grabbed are on the{" "}
+        <Link to="/wanted" className={link}>
+          Wanted
+        </Link>{" "}
+        page.
+      </p>
     </Card>
   );
 }
@@ -200,6 +285,7 @@ export function DashboardPage() {
 
         <div className="grid gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
           <div className="flex min-w-0 flex-col gap-4">
+            <AcquisitionsCard />
             <Card data-testid="storage-health">
               <CardHeader
                 title="Storage roots"

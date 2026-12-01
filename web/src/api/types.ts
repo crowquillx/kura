@@ -653,3 +653,543 @@ export interface Dashboard {
   io: { roots: RootIo[]; metadata_calls: number; content_opens: number; content_bytes_read: number };
   datasets: DatasetState;
 }
+
+/* ---------- acquisition ---------- */
+
+/*
+ * Written from the handlers in internal/api/acquire.go and the Go types
+ * they marshal (internal/quality, internal/release, internal/indexer,
+ * internal/acquire), checked on 2026-11-30.
+ */
+
+export const INDEXER_KINDS = ["prowlarr", "torznab", "newznab"] as const;
+export type IndexerKind = (typeof INDEXER_KINDS)[number];
+
+export interface Indexer {
+  id: number;
+  name: string;
+  kind: IndexerKind;
+  base_url: string;
+  /** The key itself is write-only and never returned. */
+  api_key_set: boolean;
+  enabled: boolean;
+  rss: boolean;
+  priority: number;
+  categories: number[] | null;
+  rate_per_minute: number;
+  rss_last_at: string | null;
+  rss_last_error: string;
+  rss_last_items: number;
+  rss_last_matched: number;
+  rss_last_grabbed: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface IndexerInput {
+  name?: string;
+  kind?: IndexerKind;
+  base_url?: string;
+  api_key?: string;
+  enabled?: boolean;
+  rss?: boolean;
+  priority?: number;
+  categories?: number[];
+  rate_per_minute?: number;
+}
+
+export interface IndexerUpstream {
+  id: number;
+  name: string;
+  protocol: string;
+  enabled: boolean;
+  privacy?: string;
+}
+
+export interface IndexerCaps {
+  search_available: boolean;
+  tv_search_params: string[] | null;
+  limit_max: number;
+  limit_default: number;
+  categories: number[] | null;
+  indexers?: IndexerUpstream[];
+  rss: boolean;
+}
+
+export interface IndexerTest {
+  ok: boolean;
+  code?: string;
+  detail?: string;
+  capabilities?: IndexerCaps;
+}
+
+export const BACKEND_KINDS = ["decypharr-torrent", "decypharr-usenet", "sabnzbd", "qbittorrent", "manual"] as const;
+export type BackendKind = (typeof BACKEND_KINDS)[number];
+
+export interface BackendCaps {
+  protocols: string[] | null;
+  submit: boolean;
+  manifest_api: boolean;
+  manifest_full_paths: boolean;
+  manifest_may_be_filtered: boolean;
+  file_selection: boolean;
+  cache_probe: "none" | "by_submit" | (string & {});
+  idempotent_submit: boolean;
+  remove_content: boolean;
+  symlink_tree: boolean;
+}
+
+export interface Backend {
+  id: number;
+  name: string;
+  kind: BackendKind;
+  base_url: string;
+  username: string;
+  /** The secret itself is write-only and never returned. */
+  secret_set: boolean;
+  category: string;
+  download_dir: string;
+  enabled: boolean;
+  uncached: boolean;
+  priority: number;
+  capabilities?: BackendCaps;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BackendInput {
+  name?: string;
+  kind?: BackendKind;
+  base_url?: string;
+  username?: string;
+  secret?: string;
+  category?: string;
+  download_dir?: string;
+  enabled?: boolean;
+  uncached?: boolean;
+  priority?: number;
+}
+
+export interface BackendTest {
+  ok: boolean;
+  version?: string;
+  code?: "auth" | "busy" | "unsupported" | "unavailable";
+  detail?: string;
+  capabilities?: BackendCaps;
+}
+
+export interface BackendAuditRow {
+  id: number;
+  ts: string;
+  backend_id: number | null;
+  backend: string;
+  acquisition_id: number | null;
+  action: "cancel" | "forget" | "remove" | (string & {});
+  job_id: string;
+  info_hash: string;
+  reason: string;
+  outcome: "requested" | "ok" | "error" | "refused" | (string & {});
+  error: string;
+}
+
+export type Level3 = "ignore" | "prefer" | "avoid";
+
+/** The quality profile document, schema version 1 (internal/quality/profile.go). */
+export interface ProfileDocument {
+  schema_version: number;
+  sources: string[];
+  source_strict: boolean;
+  resolution: { min: number; max: number; preferred: number; strict: boolean };
+  video: { prefer_codecs: string[] | null; reject_codecs: string[] | null; ten_bit: Level3; hdr: Level3 };
+  audio: {
+    required_languages: string[] | null;
+    strict: boolean;
+    dual_audio: "ignore" | "wanted" | "required" | "unwanted";
+    dual_audio_strict: boolean;
+    codec_ranks: string[] | null;
+  };
+  subtitles: {
+    required_languages: string[] | null;
+    strict: boolean;
+    ass: "ignore" | "prefer" | "require";
+    ass_strict: boolean;
+    reject_signs_only: boolean;
+  };
+  groups: { tiers: Record<string, string[][]> | null; rejected: string[] | null };
+  prefer_higher_version: boolean;
+  size: { min_mb_per_minute: number; max_mb_per_minute: number; min_mb_per_episode: number; max_mb_per_episode: number };
+  preferred_indexers: string[] | null;
+  preferred_backends: string[] | null;
+  batch: "prefer" | "neutral" | "avoid";
+  seadex: "ignore" | "prefer" | "require" | "upgrade_target";
+  uncensored: "ignore" | "prefer";
+  cutoff: { source: string; resolution: number };
+  upgrades: { allowed: boolean; min_increment: number };
+  uncached: "never" | "fallback" | "prefer_best";
+  comparable_margin: number;
+}
+
+export interface QualityProfile {
+  id: number;
+  name: string;
+  schema_version: number;
+  document: ProfileDocument;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProfileDefault {
+  schema_version: number;
+  document: ProfileDocument;
+  source_tiers: string[];
+}
+
+export interface ProfileValidation {
+  valid: boolean;
+  /** Keyed `document.<path>`, for example `document.resolution.preferred`. */
+  fields: Record<string, string>;
+  document?: ProfileDocument;
+}
+
+export type Provenance = "confirmed" | "declared" | "parsed" | "inferred" | "";
+
+export interface Attr<V = string | number | boolean | string[] | null> {
+  value: V;
+  provenance: Provenance;
+  source?: string;
+}
+
+export type ReleaseAttrs = Record<string, Attr>;
+
+export interface Rejection {
+  code: string;
+  detail: string;
+  attr?: string;
+  provenance?: Provenance;
+}
+
+export interface Contribution {
+  rule: string;
+  points: number;
+  attr: string;
+  provenance: Provenance;
+  band: string;
+  note?: string;
+}
+
+export interface Decision {
+  accepted: boolean;
+  rejections: Rejection[] | null;
+  score: number;
+  contributions: Contribution[] | null;
+  meets_cutoff: boolean;
+}
+
+export interface ExplainInput {
+  title: string;
+  size?: number;
+  indexer?: string;
+  episodes?: number;
+  seadex?: "best" | "alt";
+  seadex_listed?: boolean;
+}
+
+export interface Explanation {
+  title: string;
+  attrs: ReleaseAttrs;
+  source_tier: string;
+  source_class: string;
+  parsed: Partial<ParsedName> | null;
+  decision: Decision;
+  profile: { id: number; name: string };
+}
+
+export const MONITOR_MODES = ["all", "future", "missing", "existing_upgrades", "selected", "specials", "none"] as const;
+export type MonitorMode = (typeof MONITOR_MODES)[number];
+
+export interface IndexerFailure {
+  indexer: string;
+  query: string;
+  code: string;
+  detail: string;
+}
+
+/** The result of a monitor's search job, also kept as `last_search`. */
+export interface SearchReport {
+  monitor_id: number;
+  aid: number;
+  skipped?: string;
+  wanted: number;
+  in_flight: number;
+  queries: number;
+  candidates: number;
+  accepted: number;
+  grabbed: number[] | null;
+  duplicates_prevented: number;
+  uncovered: number;
+  failures: IndexerFailure[] | null;
+  explanation: string[] | null;
+}
+
+export interface Monitor {
+  id: number;
+  aid: number;
+  title: string;
+  mode: MonitorMode;
+  profile_id: number;
+  episodes: EpisodeRef[] | null;
+  baseline: Record<string, number> | null;
+  enabled: boolean;
+  last_search_at: string | null;
+  last_search: Partial<SearchReport> | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MonitorList extends ItemList<Monitor> {
+  modes: MonitorMode[];
+}
+
+export interface WantedItem extends EpisodeRef {
+  label: string;
+  reason: "missing" | "upgrade";
+  in_flight: boolean;
+}
+
+export interface Wanted {
+  monitor_id: number;
+  aid: number;
+  mode: MonitorMode;
+  items: WantedItem[];
+  total: number;
+  missing: number;
+  upgrades: number;
+  in_flight: number;
+  episodes_in_library: number;
+}
+
+export interface SearchQuery {
+  text: string;
+  type: string;
+  season?: number;
+  episode?: number;
+  why: string;
+}
+
+export type CandidateFlag =
+  | "seadex_best"
+  | "seadex_alt"
+  | "off_target"
+  | "blocklisted"
+  | "in_library"
+  | "coverage_assumed"
+  | "low_confidence"
+  | "no_payload"
+  | "chosen";
+
+export interface Resolution {
+  coverage: EpisodeRef[] | null;
+  confidence: number;
+  aid: number;
+  off_target: boolean;
+  coverage_assumed: boolean;
+  reason?: string;
+  summary: string;
+}
+
+export interface CandidateVerdict {
+  action: "grab" | "upgrade" | "skip";
+  reason: string;
+  grab: EpisodeRef[] | null;
+  upgrade: EpisodeRef[] | null;
+  needless: EpisodeRef[] | null;
+}
+
+/** One release of POST /search. The magnet and the download URL never leave the server. */
+export interface SearchCandidate {
+  key: string;
+  title: string;
+  protocol: string;
+  indexer: string;
+  indexer_id: string;
+  info_hash?: string;
+  info_url?: string;
+  size: number;
+  files?: number;
+  seeders?: number;
+  leechers?: number;
+  /** Go's zero time ("0001-01-01T00:00:00Z") when the indexer gave none. */
+  published_at?: string;
+  source_ids?: Record<string, string> | null;
+  attrs: ReleaseAttrs;
+  coverage: EpisodeRef[] | null;
+  confidence: number;
+  resolution: Resolution;
+  queries: string[] | null;
+  flags: CandidateFlag[] | null;
+  decision: Decision;
+  verdict: CandidateVerdict;
+  chosen: boolean;
+}
+
+export interface PlanChoice {
+  index: number;
+  key: string;
+  covers: EpisodeRef[] | null;
+  needless: EpisodeRef[] | null;
+  action: string;
+  cost: number;
+  alternatives: number[] | null;
+  reason?: string;
+}
+
+export interface SearchResult {
+  search_id: string;
+  aid: number;
+  wanted: EpisodeRef[] | null;
+  queries: SearchQuery[] | null;
+  candidates: SearchCandidate[];
+  plan: { chosen: PlanChoice[] | null; uncovered: EpisodeRef[] | null; explanation: string[] | null };
+  failures: IndexerFailure[] | null;
+  seadex: { used: boolean; listed: boolean };
+  expires_in_seconds: number;
+}
+
+export const ACQUISITION_STATES = [
+  "pending",
+  "searching",
+  "submitted",
+  "processing",
+  "available",
+  "not_cached",
+  "failed",
+  "temporarily_unavailable",
+  "mount_unavailable",
+  "auth_failure",
+  "permanently_removed",
+  "replacement_pending",
+  "retired",
+] as const;
+export type AcquisitionState = (typeof ACQUISITION_STATES)[number];
+
+export interface AcquisitionEpisode extends EpisodeRef {
+  in_flight: boolean;
+}
+
+export interface Acquisition {
+  id: number;
+  aid: number;
+  title: string;
+  anime_title: string;
+  monitor_id: number | null;
+  profile_id: number | null;
+  backend_id: number | null;
+  ownership: "managed" | "external" | (string & {});
+  state: AcquisitionState;
+  resume_state: string;
+  import_step: string;
+  protocol: string;
+  info_hash: string;
+  job_id: string;
+  score: number;
+  action: string;
+  content_path: string;
+  candidate_index: number;
+  candidates_total: number;
+  missing_checks: number;
+  last_error: string;
+  in_flight: boolean;
+  episodes: AcquisitionEpisode[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Transition {
+  id: number;
+  ts: string;
+  from: string;
+  to: string;
+  cause: string;
+  detail: Record<string, unknown> | null;
+}
+
+export interface TriedCandidate {
+  index: number;
+  current: boolean;
+  title: string;
+  indexer: string;
+  protocol: string;
+  info_hash: string;
+  info_url: string;
+  size: number;
+  seadex: string;
+  score: number;
+  coverage: EpisodeRef[] | null;
+  confidence: number;
+  attrs: ReleaseAttrs | null;
+  decision: Decision | null;
+}
+
+export interface AcquisitionAsset {
+  asset_id: number;
+  rel_path: string;
+  size: number;
+  state: string;
+  quality_score: number | null;
+}
+
+export interface AcquisitionDetail extends Acquisition {
+  history: Transition[];
+  candidates: TriedCandidate[];
+  assets: AcquisitionAsset[];
+}
+
+export interface AcquisitionPage extends Page<Acquisition> {
+  by_state: Record<string, number>;
+  states: AcquisitionState[];
+}
+
+export interface BlocklistEntry {
+  id: number;
+  key: string;
+  title: string;
+  reason: string;
+  detail: string;
+  acquisition_id: number | null;
+  created_at: string;
+  expires_at: string | null;
+  active: boolean;
+}
+
+export interface SeaDexConfig {
+  enabled: boolean;
+  base_url: string;
+  cache_hours: number;
+}
+
+export interface SeaDexTest {
+  ok: boolean;
+  base_url: string;
+  anilist_id?: number;
+  found?: boolean;
+  torrents?: number;
+  detail?: string;
+}
+
+export interface RssIndexer {
+  indexer_id: number;
+  name: string;
+  enabled: boolean;
+  rss: boolean;
+  last_at: string | null;
+  last_error: string;
+  last_items: number;
+  last_matched: number;
+  last_grabbed: number;
+}
+
+export interface RssStatus {
+  interval_minutes: number;
+  indexers: RssIndexer[];
+  last_job: { id: number; state: JobState; created_at: string; finished_at: string | null; last_error: string; result: unknown } | null;
+}

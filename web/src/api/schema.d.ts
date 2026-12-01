@@ -2569,6 +2569,1591 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/settings/seadex": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** SeaDex configuration. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Configuration. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SeaDexConfig"];
+                    };
+                };
+            };
+        };
+        /**
+         * Replace the SeaDex configuration.
+         * @description SeaDex is off by default. It has no credential.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["SeaDexConfig"];
+                };
+            };
+            responses: {
+                /** @description Configuration after the change. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SeaDexConfig"];
+                    };
+                };
+                422: components["responses"]["Error"];
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings/seadex/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask SeaDex for one entry with the stored configuration. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["SeaDexTestInput"];
+                };
+            };
+            responses: {
+                /** @description The outcome. `ok` false is a completed test that failed, not an API error. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["TestResult"];
+                    };
+                };
+                422: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/indexers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List indexers. An API key is never returned. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Indexers, by priority. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["IndexerList"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Add an indexer. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["IndexerInput"];
+                };
+            };
+            responses: {
+                /** @description The indexer. */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Indexer"];
+                    };
+                };
+                422: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/indexers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One indexer. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The indexer. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Indexer"];
+                    };
+                };
+                404: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        /** Remove an indexer. */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Removed. */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["Error"];
+            };
+        };
+        options?: never;
+        head?: never;
+        /**
+         * Change an indexer.
+         * @description `api_key` is write-only. Leaving it out, or sending an empty string, keeps the stored key.
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["IndexerInput"];
+                };
+            };
+            responses: {
+                /** @description The indexer. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Indexer"];
+                    };
+                };
+                404: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+            };
+        };
+        trace?: never;
+    };
+    "/indexers/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Test an indexer by reading its capabilities. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The outcome. `ok` false is a completed test that failed. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["IndexerTest"];
+                    };
+                };
+                404: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/indexers/{id}/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What the indexer says it can do. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Capabilities. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["IndexerCapabilities"];
+                    };
+                };
+                404: components["responses"]["Error"];
+                502: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backends": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List download backends. A secret is never returned. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Backends, by priority, and the kinds that exist. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["BackendList"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Add a download backend.
+         * @description Several instances of one kind may exist. An instance marked `uncached` is the one a release is sent to after a cache miss, when the profile allows it.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["BackendInput"];
+                };
+            };
+            responses: {
+                /** @description The backend. */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Backend"];
+                    };
+                };
+                422: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backends/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One backend. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The backend. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Backend"];
+                    };
+                };
+                404: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        /** Remove a backend that no acquisition refers to. */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Removed. */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+            };
+        };
+        options?: never;
+        head?: never;
+        /**
+         * Change a backend.
+         * @description `secret` is write-only. Leaving it out, or sending an empty string, keeps the stored one.
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["BackendInput"];
+                };
+            };
+            responses: {
+                /** @description The backend. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Backend"];
+                    };
+                };
+                404: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+            };
+        };
+        trace?: never;
+    };
+    "/backends/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Test reachability and the credential of a backend. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The outcome. `ok` false is a completed test that failed. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["TestResult"];
+                    };
+                };
+                404: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backends/{id}/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The capability report of a backend. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Capabilities. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["BackendCapabilities"];
+                    };
+                };
+                404: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backend-audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The audit of destructive backend calls, newest first.
+         * @description Every call that asks a backend to cancel, forget or remove something has a `requested` row before it is made and an outcome row after. The table is append-only.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description 1 to 1000, default 200 */
+                    limit?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Audit rows. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AuditList"];
+                    };
+                };
+                422: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/quality-profiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List quality profiles. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Profiles. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["QualityProfileList"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Create a quality profile. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["QualityProfileInput"];
+                };
+            };
+            responses: {
+                /** @description The profile. */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["QualityProfile"];
+                    };
+                };
+                422: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/quality-profiles/default": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The document a new profile starts from. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description A default profile document and the source ladder. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["QualityProfileDefault"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/quality-profiles/validate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Validate a profile document without storing it. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["QualityProfileInput"];
+                };
+            };
+            responses: {
+                /** @description `valid`, the problems by field, and the normalised document. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["QualityProfileValidation"];
+                    };
+                };
+                400: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/quality-profiles/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One quality profile. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The profile. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["QualityProfile"];
+                    };
+                };
+                404: components["responses"]["Error"];
+            };
+        };
+        /** Replace a quality profile. */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["QualityProfileInput"];
+                };
+            };
+            responses: {
+                /** @description The profile. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["QualityProfile"];
+                    };
+                };
+                404: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+            };
+        };
+        post?: never;
+        /** Delete a quality profile no monitor uses. */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Deleted. */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/quality-profiles/{id}/explain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dry run. Parse a release title and evaluate it against the profile.
+         * @description Shows every attribute with its provenance, the typed rejections and every contribution to the score. It searches nothing.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ExplainInput"];
+                };
+            };
+            responses: {
+                /** @description Attributes and the decision. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Explanation"];
+                    };
+                };
+                404: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/monitors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List monitors. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Monitors and the modes that exist. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["MonitorList"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Monitor an AniDB anime.
+         * @description One monitor per anime. The anime must be known to the datasets.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["MonitorInput"];
+                };
+            };
+            responses: {
+                /** @description The monitor. */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Monitor"];
+                    };
+                };
+                409: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/monitors/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One monitor. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The monitor. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Monitor"];
+                    };
+                };
+                404: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        /** Stop monitoring an anime. */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Deleted. */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["Error"];
+            };
+        };
+        options?: never;
+        head?: never;
+        /** Change a monitor. */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["MonitorInput"];
+                };
+            };
+            responses: {
+                /** @description The monitor. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Monitor"];
+                    };
+                };
+                404: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+            };
+        };
+        trace?: never;
+    };
+    "/monitors/{id}/wanted": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The episodes the monitor wants now, and why. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Wanted episodes. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["WantedList"];
+                    };
+                };
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/monitors/{id}/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Queue a search of the monitor now, ignoring the floor between searches. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                202: components["responses"]["Enqueued"];
+                404: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Interactive search for one anime.
+         * @description Returns every candidate with its decision, score contributions, rejections, coverage and flags, and the plan the optimiser would follow. Nothing is grabbed. The result can be grabbed from for 15 minutes.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["SearchInput"];
+                };
+            };
+            responses: {
+                /** @description Candidates and the plan. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SearchResult"];
+                    };
+                };
+                409: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/search/grab": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Grab one candidate of an interactive search.
+         * @description The profile is advisory for a person. A rejected candidate can be grabbed when it can be downloaded and resolves to episodes.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["GrabInput"];
+                };
+            };
+            responses: {
+                /** @description The acquisition that was created. */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AcquisitionCreated"];
+                    };
+                };
+                409: components["responses"]["Error"];
+                410: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/acquisitions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List acquisitions, newest first. */
+        get: {
+            parameters: {
+                query?: {
+                    limit?: components["parameters"]["limit"];
+                    offset?: components["parameters"]["offset"];
+                    /** @description A lifecycle state */
+                    state?: string;
+                    /** @description AniDB anime ID */
+                    aid?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description A page of acquisitions with counts by state. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AcquisitionPage"];
+                    };
+                };
+                422: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        /**
+         * Record a directory of a manual backend as an external acquisition.
+         * @description Kura reads the directory and never removes anything from it.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ManualAcquisitionInput"];
+                };
+            };
+            responses: {
+                /** @description The acquisition that was created. */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AcquisitionCreated"];
+                    };
+                };
+                409: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/acquisitions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One acquisition with its history, candidates and files.
+         * @description Candidates are shown without their download links.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The acquisition. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Acquisition"];
+                    };
+                };
+                404: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/acquisitions/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel an acquisition that is on its way. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["Reason"];
+                };
+            };
+            responses: {
+                /** @description The acquisition. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Acquisition"];
+                    };
+                };
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/acquisitions/{id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Put a failed acquisition back to pending. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The acquisition. */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Acquisition"];
+                    };
+                };
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/acquisitions/{id}/blocklist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Blocklist the acquisition's release, and cancel it when it is on its way. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["Reason"];
+                };
+            };
+            responses: {
+                /** @description The acquisition. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Acquisition"];
+                    };
+                };
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/blocklist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the blocklist, newest first. */
+        get: {
+            parameters: {
+                query?: {
+                    limit?: components["parameters"]["limit"];
+                    offset?: components["parameters"]["offset"];
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description A page of entries. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["BlocklistPage"];
+                    };
+                };
+                422: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/blocklist/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a blocklist entry. */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Removed. */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["Error"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/rss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** RSS sync status per indexer, and the last sync job. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Status. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RSSStatus"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/rss/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Queue an RSS sync now. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                202: components["responses"]["Enqueued"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/metrics": {
         parameters: {
             query?: never;
@@ -2963,6 +4548,433 @@ export interface components {
                 content_bytes_read?: 0;
             };
             datasets?: Record<string, never>;
+        };
+        SeaDexConfig: {
+            enabled?: boolean;
+            /** @description Default https://seadex.moe */
+            base_url?: string;
+            cache_hours?: number;
+        };
+        SeaDexTestInput: {
+            anilist_id?: number;
+        };
+        TestResult: {
+            ok: boolean;
+            code?: string;
+            detail?: string;
+            version?: string;
+            capabilities?: Record<string, never>;
+        };
+        Indexer: {
+            id: number;
+            name: string;
+            /** @enum {string} */
+            kind: "prowlarr" | "torznab" | "newznab";
+            base_url: string;
+            api_key_set: boolean;
+            enabled: boolean;
+            rss?: boolean;
+            priority?: number;
+            categories?: number[];
+            rate_per_minute?: number;
+            rss_last_at?: string | null;
+            rss_last_error?: string;
+            rss_last_items?: number;
+            rss_last_matched?: number;
+            rss_last_grabbed?: number;
+            created_at?: string;
+            updated_at?: string;
+        };
+        IndexerInput: {
+            name?: string;
+            /** @enum {string} */
+            kind?: "prowlarr" | "torznab" | "newznab";
+            base_url?: string;
+            api_key?: string;
+            enabled?: boolean;
+            rss?: boolean;
+            priority?: number;
+            categories?: number[];
+            rate_per_minute?: number;
+        };
+        IndexerList: {
+            items: components["schemas"]["Indexer"][];
+            total: number;
+        };
+        IndexerCapabilities: {
+            search_available?: boolean;
+            tv_search_params?: string[];
+            limit_max?: number;
+            limit_default?: number;
+            categories?: number[];
+            /** @description The indexers behind a Prowlarr instance. */
+            indexers?: Record<string, never>[];
+            rss?: boolean;
+        };
+        IndexerTest: {
+            ok: boolean;
+            /** @description auth, rate_limited, unavailable, bad_response, blocked_address or indexer_error */
+            code?: string;
+            detail?: string;
+            capabilities?: components["schemas"]["IndexerCapabilities"];
+        };
+        BackendCapabilities: {
+            protocols?: string[];
+            submit?: boolean;
+            manifest_api?: boolean;
+            manifest_full_paths?: boolean;
+            manifest_may_be_filtered?: boolean;
+            file_selection?: boolean;
+            /** @enum {string} */
+            cache_probe?: "none" | "by_submit";
+            idempotent_submit?: boolean;
+            remove_content?: boolean;
+            symlink_tree?: boolean;
+        };
+        Backend: {
+            id: number;
+            name: string;
+            /** @enum {string} */
+            kind: "decypharr-torrent" | "decypharr-usenet" | "sabnzbd" | "qbittorrent" | "manual";
+            base_url?: string;
+            username?: string;
+            secret_set: boolean;
+            category?: string;
+            download_dir?: string;
+            enabled: boolean;
+            uncached: boolean;
+            priority?: number;
+            capabilities?: components["schemas"]["BackendCapabilities"];
+            created_at?: string;
+            updated_at?: string;
+        };
+        BackendInput: {
+            name?: string;
+            /** @enum {string} */
+            kind?: "decypharr-torrent" | "decypharr-usenet" | "sabnzbd" | "qbittorrent" | "manual";
+            base_url?: string;
+            username?: string;
+            /** @description The API token, API key or password. */
+            secret?: string;
+            /** @description The one category Kura adds under. Default kura. */
+            category?: string;
+            /** @description Where the backend's finished jobs appear, as Kura sees the path. */
+            download_dir?: string;
+            enabled?: boolean;
+            uncached?: boolean;
+            priority?: number;
+        };
+        BackendList: {
+            items: components["schemas"]["Backend"][];
+            total: number;
+            kinds?: string[];
+        };
+        AuditList: {
+            items: {
+                id?: number;
+                ts?: string;
+                backend?: string;
+                acquisition_id?: number | null;
+                /** @enum {string} */
+                action?: "cancel" | "forget" | "remove";
+                job_id?: string;
+                info_hash?: string;
+                reason?: string;
+                /** @enum {string} */
+                outcome?: "requested" | "ok" | "error" | "refused";
+                error?: string;
+            }[];
+            total: number;
+        };
+        /** @description The profile document, schema version 1. See docs/quality.md for every field. */
+        QualityProfileDocument: {
+            /** @constant */
+            schema_version: 1;
+            sources: ("bd_remux" | "bd" | "web_dl" | "webrip" | "dvd" | "tv" | "other")[];
+            source_strict?: boolean;
+            resolution?: Record<string, never>;
+            video?: Record<string, never>;
+            audio?: Record<string, never>;
+            subtitles?: Record<string, never>;
+            groups?: Record<string, never>;
+            prefer_higher_version?: boolean;
+            size?: Record<string, never>;
+            preferred_indexers?: string[];
+            preferred_backends?: string[];
+            /** @enum {string} */
+            batch?: "prefer" | "neutral" | "avoid";
+            /** @enum {string} */
+            seadex?: "ignore" | "prefer" | "require" | "upgrade_target";
+            /** @enum {string} */
+            uncensored?: "ignore" | "prefer";
+            cutoff?: Record<string, never>;
+            upgrades?: Record<string, never>;
+            /** @enum {string} */
+            uncached?: "never" | "fallback" | "prefer_best";
+            comparable_margin?: number;
+        };
+        QualityProfile: {
+            id: number;
+            name: string;
+            schema_version: number;
+            document: components["schemas"]["QualityProfileDocument"];
+            created_at?: string;
+            updated_at?: string;
+        };
+        QualityProfileInput: {
+            name?: string;
+            document: components["schemas"]["QualityProfileDocument"];
+        };
+        QualityProfileList: {
+            items: components["schemas"]["QualityProfile"][];
+            total: number;
+        };
+        QualityProfileDefault: {
+            schema_version?: number;
+            document?: components["schemas"]["QualityProfileDocument"];
+            source_tiers?: string[];
+        };
+        QualityProfileValidation: {
+            valid: boolean;
+            fields: {
+                [key: string]: string;
+            };
+            document?: components["schemas"]["QualityProfileDocument"];
+        };
+        /** @description A release attribute with where its value came from. */
+        Attribute: {
+            value?: unknown;
+            /** @enum {string} */
+            provenance?: "confirmed" | "declared" | "parsed" | "inferred" | "";
+            source?: string;
+        };
+        Decision: {
+            accepted: boolean;
+            rejections: {
+                code: string;
+                detail: string;
+                attr?: string;
+                provenance?: string;
+            }[];
+            score: number;
+            contributions: {
+                rule: string;
+                points: number;
+                attr: string;
+                provenance: string;
+                /** @enum {string} */
+                band: "curated" | "source" | "resolution" | "group" | "preference" | "tie_break";
+                note?: string;
+            }[];
+            meets_cutoff?: boolean;
+        };
+        ExplainInput: {
+            title: string;
+            size?: number;
+            indexer?: string;
+            episodes?: number;
+            /** @enum {string} */
+            seadex?: "" | "best" | "alt";
+            seadex_listed?: boolean;
+        };
+        Explanation: {
+            title?: string;
+            attrs?: {
+                [key: string]: components["schemas"]["Attribute"];
+            };
+            source_tier?: string;
+            source_class?: string;
+            parsed?: Record<string, never>;
+            decision?: components["schemas"]["Decision"];
+            profile?: Record<string, never>;
+        };
+        Monitor: {
+            id: number;
+            aid: number;
+            title?: string;
+            /** @enum {string} */
+            mode: "all" | "future" | "missing" | "existing_upgrades" | "selected" | "specials" | "none";
+            profile_id: number;
+            episodes?: components["schemas"]["EpisodeRef"][];
+            baseline?: Record<string, never>;
+            enabled: boolean;
+            last_search_at?: string | null;
+            last_search?: Record<string, never>;
+            created_at?: string;
+            updated_at?: string;
+        };
+        MonitorInput: {
+            /** @description Required when creating; cannot be changed. */
+            aid?: number;
+            /** @enum {string} */
+            mode?: "all" | "future" | "missing" | "existing_upgrades" | "selected" | "specials" | "none";
+            profile_id?: number;
+            /** @description For mode selected. */
+            episodes?: components["schemas"]["EpisodeRef"][];
+            enabled?: boolean;
+        };
+        MonitorList: {
+            items: components["schemas"]["Monitor"][];
+            total: number;
+            modes?: string[];
+        };
+        WantedList: {
+            monitor_id?: number;
+            aid?: number;
+            mode?: string;
+            items: {
+                aid: number;
+                kind: components["schemas"]["EpisodeKind"];
+                number: number;
+                label?: string;
+                /** @enum {string} */
+                reason: "missing" | "upgrade";
+                in_flight: boolean;
+            }[];
+            total: number;
+            missing?: number;
+            upgrades?: number;
+            in_flight?: number;
+            episodes_in_library?: number;
+        };
+        SearchInput: {
+            aid: number;
+            /** @description Default is what the anime's monitor wants, or every missing episode when it has no monitor. */
+            episodes?: components["schemas"]["EpisodeRef"][];
+            /** @description Default is the monitor's profile, or the first profile. */
+            profile_id?: number;
+        };
+        Candidate: {
+            key: string;
+            title: string;
+            /** @enum {string} */
+            protocol?: "torrent" | "usenet";
+            indexer?: string;
+            info_hash?: string;
+            info_url?: string;
+            size?: number;
+            files?: number;
+            seeders?: number;
+            published_at?: string;
+            attrs?: {
+                [key: string]: components["schemas"]["Attribute"];
+            };
+            coverage: components["schemas"]["EpisodeRef"][];
+            confidence?: number;
+            resolution?: Record<string, never>;
+            queries?: string[];
+            flags: ("seadex_best" | "seadex_alt" | "off_target" | "blocklisted" | "in_library" | "coverage_assumed" | "low_confidence" | "no_payload" | "chosen")[];
+            decision: components["schemas"]["Decision"];
+            verdict?: {
+                /** @enum {string} */
+                action?: "grab" | "upgrade" | "skip";
+                reason?: string;
+            };
+            chosen?: boolean;
+        };
+        SearchResult: {
+            search_id: string;
+            aid: number;
+            wanted?: components["schemas"]["EpisodeRef"][];
+            queries?: Record<string, never>[];
+            candidates: components["schemas"]["Candidate"][];
+            plan: {
+                chosen?: Record<string, never>[];
+                uncovered?: components["schemas"]["EpisodeRef"][];
+                explanation?: string[];
+            };
+            failures?: Record<string, never>[];
+            seadex?: Record<string, never>;
+            expires_in_seconds?: number;
+        };
+        GrabInput: {
+            search_id: string;
+            key: string;
+        };
+        AcquisitionCreated: {
+            acquisition_id: number;
+        };
+        ManualAcquisitionInput: {
+            backend_id: number;
+            directory: string;
+            aid: number;
+        };
+        Reason: {
+            reason?: string;
+        };
+        /** @enum {string} */
+        AcquisitionState: "pending" | "searching" | "submitted" | "processing" | "available" | "not_cached" | "failed" | "temporarily_unavailable" | "mount_unavailable" | "auth_failure" | "permanently_removed" | "replacement_pending" | "retired";
+        Acquisition: {
+            id: number;
+            aid: number;
+            title: string;
+            anime_title?: string;
+            monitor_id?: number | null;
+            profile_id?: number | null;
+            backend_id?: number | null;
+            /** @enum {string} */
+            ownership: "managed" | "external";
+            state: components["schemas"]["AcquisitionState"];
+            resume_state?: string;
+            /** @enum {string} */
+            import_step?: "" | "imported" | "published" | "notified" | "settled";
+            protocol?: string;
+            info_hash?: string;
+            job_id?: string;
+            score?: number;
+            /** @enum {string} */
+            action?: "grab" | "upgrade" | "manual";
+            content_path?: string;
+            candidate_index?: number;
+            candidates_total?: number;
+            last_error?: string;
+            in_flight?: boolean;
+            episodes?: Record<string, never>[];
+            /** @description Only on the detail route. One row per state transition. */
+            history?: {
+                ts?: string;
+                from?: string;
+                to?: string;
+                cause?: string;
+                detail?: Record<string, never>;
+            }[];
+            /** @description Only on the detail route, without download links. */
+            candidates?: Record<string, never>[];
+            /** @description Only on the detail route. */
+            assets?: Record<string, never>[];
+            created_at?: string;
+            updated_at?: string;
+        };
+        AcquisitionPage: {
+            items: components["schemas"]["Acquisition"][];
+            total: number;
+            limit: number;
+            offset: number;
+            by_state?: {
+                [key: string]: number;
+            };
+            states?: string[];
+        };
+        BlocklistPage: {
+            items: {
+                id?: number;
+                key?: string;
+                title?: string;
+                reason?: string;
+                detail?: string;
+                acquisition_id?: number | null;
+                created_at?: string;
+                expires_at?: string | null;
+                active?: boolean;
+            }[];
+            total: number;
+            limit: number;
+            offset: number;
+        };
+        RSSStatus: {
+            interval_minutes?: number;
+            indexers?: Record<string, never>[];
+            last_job?: Record<string, never> | null;
         };
     };
     responses: {

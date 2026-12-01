@@ -35,7 +35,7 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 - Retention: finished jobs are deleted after 30 days and events after 90 (`retention.jobs_days`, `retention.events_days`; 0 keeps everything).
 - Web interface (`web/`, embedded in the binary): first-run setup with a wizard, sign-in, dashboard with live updates over the event stream, library grid and table, anime detail with a per-file "why" panel, a keyboard-driven review queue with parser-token highlighting, manual and bulk assignment previewed by a dry run, link findings and match rules, mapping lookup, conflicts and overrides, jobs and events, and settings including a publish plan preview. Dark and light themes. Unit tests with Vitest and end-to-end tests with Playwright against a real server.
 - `Dockerfile`: a Node stage that builds the interface before the Go build embeds it. Not yet built in a container.
-- **Acquisition engine.** Tested against fakes written from the research documents; not validated against any live service, and not yet in the web interface. See [docs/acquisition.md](docs/acquisition.md).
+- **Acquisition engine.** Tested against fakes written from the research documents; not validated against any live service. See [docs/acquisition.md](docs/acquisition.md).
   - Indexers: Prowlarr (JSON search), and direct Torznab and Newznab, with a rate limit, a response cache, retries that honour `Retry-After` and a response size cap (`/api/v1/indexers`).
   - Download backends: Decypharr for torrents and for usenet, qBittorrent, SABnzbd and a manual directory, several instances each, with a capability report (`/api/v1/backends`). One category per instance, `kura` by default.
   - Quality profiles: an anime-native model with typed rejections and a score in which every point is attributed to a rule ([docs/quality.md](docs/quality.md)); `POST /api/v1/quality-profiles/{id}/explain` shows what a release title would get and why.
@@ -48,6 +48,12 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
   - An optional lookup of a torrent's file list in the AnimeTosho-successor index (`index.animetosho.enabled`, off by default). It adds evidence and never verifies anything.
   - Settings: `acquire.*`, `search.*`, `rss.interval_minutes`, `index.animetosho.*`.
   - Events `acquisition.transition` and others on the event stream.
+- Web interface for the acquisition engine. Driven in a browser against a stand-in Torznab indexer and a manual backend only; no download client and no live service.
+  - Settings: indexers and download backends (a form per kind, write-only keys shown as set or not set, connection test, capabilities, the backend audit log), quality profiles (a structured editor with keyboard reordering, validated by the server as you type, and "Explain a release"), SeaDex, and a control for settings of type `url`.
+  - A monitor on each anime page, a Wanted page across monitored anime with "search now", and an interactive search page with a sortable table of candidates, their flags, coverage, verdict and score breakdown. Grabbing a rejected or off-target release asks first.
+  - Activity: acquisitions with every lifecycle state, an acquisition page with its history as a timeline, the blocklist, and RSS status with "sync now".
+  - Dashboard counts of acquisitions in flight, failed, not cached in the last 24 hours and being replaced, derived from the acquisition list and the event log.
+  - Three optional wizard steps: a first indexer, backend and monitor.
 
 ### Changed
 

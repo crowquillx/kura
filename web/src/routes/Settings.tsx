@@ -4,9 +4,13 @@ import { type FormEvent, useState } from "react";
 import { api, ApiError } from "../api/client";
 import { apiKeysQuery, qk, settingsQuery } from "../api/queries";
 import type { ApiKey, ApiKeyCreated, SettingEntry, Settings } from "../api/types";
+import { BackendManager } from "../features/backends";
 import { DatasetImports, DatasetStatus } from "../features/datasets";
+import { IndexerManager } from "../features/indexers";
 import { MediaServerSettings } from "../features/mediaServer";
 import { PresentationManager } from "../features/presentations";
+import { QualityProfiles } from "../features/quality/profiles";
+import { SeaDexSettings } from "../features/seadex";
 import { RootManager } from "../features/storage";
 import { cx, dateTime, humanize, relative } from "../lib/format";
 import { type ThemeChoice, useTheme } from "../lib/theme";
@@ -24,6 +28,9 @@ const LABELS: Record<SettingsSection, string> = {
   presentations: "Presentations",
   datasets: "Datasets",
   "media-server": "Media server",
+  indexers: "Indexers",
+  backends: "Download backends",
+  quality: "Quality profiles",
   general: "General",
   "api-keys": "API keys",
   account: "Account",
@@ -94,6 +101,16 @@ function SettingControl({ name, entry, value, onChange, error }: { name: string;
           {reset}
         </div>
       </fieldset>
+    );
+  }
+  if (entry.type === "url") {
+    return (
+      <div data-setting={name}>
+        <Field label={`${humanize(group)} · ${title}`} hint={<>{entry.description} An http or https address. Default <code>{String(entry.default)}</code>.</>} error={error}>
+          {(a) => <Input {...a} type="url" inputMode="url" value={typeof value === "string" ? value : ""} onChange={(e) => onChange(e.target.value.trim())} placeholder={typeof entry.default === "string" ? entry.default : "https://"} autoComplete="off" spellCheck={false} className="max-w-xl font-mono" />}
+        </Field>
+        <div className="mt-1">{reset}</div>
+      </div>
     );
   }
   if (entry.type === "int" || entry.type === "number") {
@@ -439,6 +456,7 @@ function Appearance() {
 
 export function SettingsPage() {
   const { section: raw } = route.useParams();
+  const search = route.useSearch();
   const navigate = route.useNavigate();
   const section = SETTINGS_SECTIONS.find((s) => s === raw) ?? "storage";
   return (
@@ -474,6 +492,28 @@ export function SettingsPage() {
               <MediaServerSettings />
             </div>
           </Card>
+        ) : section === "indexers" ? (
+          <IndexerManager />
+        ) : section === "backends" ? (
+          <BackendManager />
+        ) : section === "quality" ? (
+          <div className="flex flex-col gap-4">
+            <QualityProfiles
+              selected={search.profile}
+              view={search.view ?? "rules"}
+              onSelect={(profile, view) =>
+                void navigate({ to: "/settings/$section", params: { section: "quality" }, search: { ...(profile ? { profile } : {}), ...(profile && view === "explain" ? { view } : {}) } })
+              }
+            />
+            {search.profile === undefined ? (
+              <Card>
+                <CardHeader title="SeaDex" description="A curated list of the best release of each anime. Kura only reads it. Off by default." />
+                <div className="p-4">
+                  <SeaDexSettings />
+                </div>
+              </Card>
+            ) : null}
+          </div>
         ) : section === "general" ? (
           <General />
         ) : section === "api-keys" ? (

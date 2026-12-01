@@ -199,3 +199,18 @@ export const IconDot = (p: P) => (
     <circle cx="8" cy="8" r="3" fill="currentColor" stroke="none" />
   </Svg>
 );
+export const IconChevronUp = (p: P) => (
+  <Svg {...p}>
+    <path d="M3.5 10 8 5.5l4.5 4.5" />
+  </Svg>
+);
+export const IconDownload = (p: P) => (
+  <Svg {...p}>
+    <path d="M8 2.5v8M4.5 7.5 8 11l3.5-3.5M3 13.5h10" />
+  </Svg>
+);
+export const IconWanted = (p: P) => (
+  <Svg {...p}>
+    <path d="M4 2.5h8a.5.5 0 0 1 .5.5v10.5L8 10.5l-4.5 3V3a.5.5 0 0 1 .5-.5z" />
+  </Svg>
+);

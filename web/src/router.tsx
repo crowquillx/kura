@@ -166,7 +166,7 @@ const mappingRoute = createRoute({
   component: lazyRouteComponent(() => import("./routes/Mapping"), "MappingPage"),
 });
 
-export const ACTIVITY_TABS = ["jobs", "events"] as const;
+export const ACTIVITY_TABS = ["jobs", "acquisitions", "blocklist", "rss", "events"] as const;
 export type ActivityTab = (typeof ACTIVITY_TABS)[number];
 
 const activityRoute = createRoute({
@@ -185,7 +185,7 @@ const activityRoute = createRoute({
   component: lazyRouteComponent(() => import("./routes/Activity"), "ActivityPage"),
 });
 
-export const SETTINGS_SECTIONS = ["storage", "presentations", "datasets", "media-server", "general", "api-keys", "account", "appearance"] as const;
+export const SETTINGS_SECTIONS = ["storage", "presentations", "datasets", "media-server", "indexers", "backends", "quality", "general", "api-keys", "account", "appearance"] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 const settingsIndexRoute = createRoute({
@@ -196,13 +196,26 @@ const settingsIndexRoute = createRoute({
   },
 });
 
+export interface SettingsSearch {
+  /** Quality profiles only: the profile being edited, or "new". */
+  profile?: number | "new";
+  view?: "explain";
+}
+
 const settingsRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/settings/$section",
+  validateSearch: (s: Record<string, unknown>): SettingsSearch => {
+    const out: SettingsSearch = {};
+    const profile = s.profile === "new" ? "new" : posInt(s.profile);
+    if (profile) out.profile = profile;
+    if (profile && profile !== "new" && s.view === "explain") out.view = "explain";
+    return out;
+  },
   component: lazyRouteComponent(() => import("./routes/Settings"), "SettingsPage"),
 });
 
-export const WELCOME_STEPS = ["datasets", "storage", "presentation", "media-server", "scan"] as const;
+export const WELCOME_STEPS = ["datasets", "storage", "presentation", "media-server", "scan", "indexer", "backend", "monitor"] as const;
 export type WelcomeStep = (typeof WELCOME_STEPS)[number];
 
 const welcomeRoute = createRoute({
@@ -215,6 +228,45 @@ const welcomeRoute = createRoute({
   component: lazyRouteComponent(() => import("./routes/Welcome"), "WelcomePage"),
 });
 
+const wantedRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/wanted",
+  component: lazyRouteComponent(() => import("./routes/Wanted"), "WantedPage"),
+});
+
+const EPISODE_KINDS = ["R", "S", "C", "T", "P", "O"] as const;
+
+export interface InteractiveSearch {
+  /** One episode, in AniDB numbering. Absent: every wanted episode. */
+  kind?: (typeof EPISODE_KINDS)[number];
+  number?: number;
+  profile?: number;
+}
+
+const searchRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/search/$aid",
+  validateSearch: (s: Record<string, unknown>): InteractiveSearch => {
+    const out: InteractiveSearch = {};
+    const kind = oneOf(s.kind, EPISODE_KINDS);
+    const number = posInt(s.number);
+    if (kind && number) {
+      out.kind = kind;
+      out.number = number;
+    }
+    const profile = posInt(s.profile);
+    if (profile) out.profile = profile;
+    return out;
+  },
+  component: lazyRouteComponent(() => import("./routes/Search"), "SearchPage"),
+});
+
+const acquisitionRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/acquisitions/$id",
+  component: lazyRouteComponent(() => import("./routes/AcquisitionDetail"), "AcquisitionDetailPage"),
+});
+
 const routeTree = rootRoute.addChildren([
   setupRoute,
   loginRoute,
@@ -225,6 +277,9 @@ const routeTree = rootRoute.addChildren([
     reviewRoute,
     mappingRoute,
     activityRoute,
+    wantedRoute,
+    searchRoute,
+    acquisitionRoute,
     settingsIndexRoute,
     settingsRoute,
     welcomeRoute,

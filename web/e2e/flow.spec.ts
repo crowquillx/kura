@@ -1,5 +1,8 @@
-import { count, expect, test } from "./fixtures";
+import { allowLoopback, count, expect, signInByApi, test } from "./fixtures";
 import { ADMIN } from "./harness";
+import { FAKE_ITEMS, FAKE_KEY } from "./torznab-fake";
+
+const FRIEREN = "[SubsPlease] Sousou no Frieren - 03 (1080p) [8C5B2A1F].mkv";
 
 /**
  * The main journey against a real server, run once per seed (a Playwright project each): the small synthetic
@@ -119,6 +122,187 @@ import { ADMIN } from "./harness";
       expect(count(await plan.locator("[data-op='create_link']").textContent())).toBeGreaterThan(0);
       await expect(plan.getByTestId("plan-ops-sample").locator("li").first()).toBeVisible();
       await expect(plan.getByRole("button", { name: "Publish", exact: true })).toBeEnabled();
+
+      expect(violations, "no Content-Security-Policy violation and no page error").toEqual([]);
+    });
+
+    /*
+     * The acquisition screens. internal/testfakes is a Go test package with no
+     * command to run it, so nothing here talks to the Go fakes. The indexer is
+     * the small Torznab stand-in of torznab-fake.ts; the backend is a manual
+     * directory, which needs no service at all. No Decypharr, qBittorrent or
+     * SABnzbd form is driven past the server's validation, and no download
+     * completes: the grabbed release ends in "failed" for want of a backend
+     * that takes torrents, which is what the real server answers.
+     */
+    test("indexer, backend, profile, explain, monitor, wanted, interactive search, acquisition", async ({ page, server, indexer, seedName, violations }) => {
+      test.skip(seedName !== "synthetic", "written against the synthetic seed, where episode 5 of the one show is missing");
+      await signInByApi(page, server.baseURL);
+      await allowLoopback(page, server.baseURL);
+
+      // Indexer: the empty state, the server's validation, then one that works.
+      await page.goto("/settings/indexers");
+      await expect(page.getByText("No indexers")).toBeVisible();
+      await page.getByRole("button", { name: "Add indexer" }).click();
+      const addIndexer = page.getByRole("dialog", { name: "Add indexer" });
+      await expect(addIndexer.getByTestId("api-key-state")).toHaveText("No key is set.");
+      await addIndexer.getByLabel("Kind").selectOption("torznab");
+      await addIndexer.getByLabel("Name").fill("Fake indexer");
+      await addIndexer.getByLabel("Torznab URL").fill("ftp://indexer.invalid/api");
+      await addIndexer.getByRole("button", { name: "Add indexer" }).click();
+      await expect(addIndexer.getByText("base_url must use http or https")).toBeVisible();
+      await addIndexer.getByLabel("Torznab URL").fill(indexer.url);
+      await addIndexer.getByLabel("API key").fill(FAKE_KEY);
+      await addIndexer.getByRole("button", { name: "Add indexer" }).click();
+      const indexerRow = page.getByTestId("indexer-Fake indexer");
+      await expect(indexerRow.getByText("API key set")).toBeVisible();
+      await indexerRow.getByRole("button", { name: "Test" }).click();
+      await expect(indexerRow.getByTestId("indexer-test")).toContainText("The indexer answered");
+      await expect(indexerRow.getByTestId("indexer-capabilities")).toContainText("q, season, ep");
+      // The key is write-only: the edit form says one is set and shows nothing.
+      await indexerRow.getByRole("button", { name: "Edit" }).click();
+      const editIndexer = page.getByRole("dialog", { name: "Edit Fake indexer" });
+      await expect(editIndexer.getByTestId("api-key-state")).toHaveText("A key is set. Leave empty to keep it.");
+      await expect(editIndexer.getByLabel("API key")).toHaveValue("");
+      expect(await page.content()).not.toContain(FAKE_KEY);
+      await page.keyboard.press("Escape");
+
+      // Backend: validation of a Decypharr form, then a manual directory.
+      await page.goto("/settings/backends");
+      await expect(page.getByText("No download backends")).toBeVisible();
+      await expect(page.getByText("No destructive call has been made")).toBeVisible();
+      await page.getByRole("button", { name: "Add backend" }).click();
+      const addBackend = page.getByRole("dialog", { name: "Add backend" });
+      await expect(addBackend.getByText("Used only when the cached-only backend says a release is not cached and the profile allows downloading.")).toBeVisible();
+      await expect(addBackend.getByTestId("secret-state")).toHaveText("No secret is set.");
+      await addBackend.getByLabel("Name").fill("Manual");
+      await addBackend.getByLabel("Server URL").fill("http://decypharr.invalid:8282");
+      await addBackend.getByLabel("API token").fill("not-a-real-token");
+      await addBackend.getByLabel("Download folder as Kura sees it").fill("relative/path");
+      await addBackend.getByRole("button", { name: "Add backend" }).click();
+      await expect(addBackend.getByText("download_dir must be an absolute path")).toBeVisible();
+      await addBackend.getByLabel("Kind").selectOption("manual");
+      await expect(addBackend.getByLabel("Server URL")).toHaveCount(0);
+      await addBackend.getByLabel("Directory").fill(server.seeded.presentationDir);
+      await addBackend.getByRole("button", { name: "Add backend" }).click();
+      const backendRow = page.getByTestId("backend-Manual");
+      await expect(backendRow).toBeVisible();
+      await backendRow.getByRole("button", { name: "Test" }).click();
+      await expect(backendRow.getByTestId("backend-test")).toContainText("The backend answered");
+      await expect(page.getByTestId("capability-matrix").locator("td[data-cap='Kura can submit']")).toHaveText("no");
+      await expect(page.getByTestId("capability-matrix").locator("td[data-cap='Takes']")).toHaveText("manual");
+
+      // Quality profile: from the default, reordered by keyboard, checked by the server.
+      await page.goto("/settings/quality");
+      await expect(page.getByText("No quality profiles")).toBeVisible();
+      await page.getByRole("button", { name: "New profile from the default" }).click();
+      const validity = page.getByTestId("profile-validity");
+      await expect(validity).toHaveAttribute("data-valid", "true");
+      await page.getByLabel("Profile name").fill("Default");
+      const tiers = page.getByTestId("source-tiers").locator("li code");
+      await expect(tiers).toHaveText(["bd_remux", "bd", "web_dl", "webrip", "dvd", "tv"]);
+      await page.getByRole("button", { name: "Move WEB-DL up" }).focus();
+      await page.keyboard.press("Enter");
+      await expect(tiers).toHaveText(["bd_remux", "web_dl", "bd", "webrip", "dvd", "tv"]);
+      await expect(page.getByRole("button", { name: "Move WEB-DL up" })).toBeFocused();
+      await page.keyboard.press("Alt+ArrowDown");
+      await expect(tiers).toHaveText(["bd_remux", "bd", "web_dl", "webrip", "dvd", "tv"]);
+      await page.getByLabel("Minimum", { exact: true }).fill("2160");
+      await expect(validity).toHaveAttribute("data-valid", "false");
+      await expect(page.getByTestId("profile-problems")).toContainText("min is above max");
+      await expect(page.getByRole("button", { name: "Create profile" })).toBeDisabled();
+      await page.getByLabel("Minimum", { exact: true }).fill("480");
+      await expect(validity).toHaveAttribute("data-valid", "true");
+      await page.getByRole("button", { name: "Create profile" }).click();
+      await expect(page).toHaveURL(/\/settings\/quality\?profile=\d+$/);
+      await expect(page.getByRole("button", { name: "Save profile" })).toBeVisible();
+
+      // Explain a release.
+      await page.getByRole("tab", { name: "Explain a release" }).click();
+      await page.getByLabel("Release title").fill(FRIEREN);
+      await page.getByLabel("Size", { exact: true }).fill("1380");
+      await page.getByRole("button", { name: "Explain" }).click();
+      const attrs = page.getByTestId("attr-table");
+      await expect(attrs.locator("tr[data-attr='group']")).toContainText("SubsPlease");
+      await expect(attrs.locator("tr[data-attr='group']")).toHaveAttribute("data-provenance", "parsed");
+      await expect(attrs.locator("tr[data-attr='resolution']")).toContainText("1080");
+      await expect(attrs.locator("tr[data-attr='audio_languages']")).toHaveAttribute("data-provenance", "inferred");
+      await expect(attrs.locator("tr[data-attr='source']")).toHaveAttribute("data-provenance", "unknown");
+      await expect(page.getByTestId("decision")).toContainText("accepted");
+      await expect(page.getByTestId("score-breakdown").locator("tr[data-rule='resolution_preferred']")).toContainText("+100,000");
+      expect(count(await page.getByTestId("score-total").textContent())).toBeGreaterThan(0);
+
+      // Monitor, on the anime's own page.
+      await page.goto("/library");
+      await page.getByTestId("anime-card").filter({ has: page.getByText(/^Naruto/) }).first().click();
+      const monitor = page.getByTestId("monitor-card");
+      await expect(monitor.getByText("not monitored")).toBeVisible();
+      await monitor.getByLabel("Monitor", { exact: true }).selectOption("missing");
+      await expect(monitor.getByLabel("Quality profile")).toContainText("Default");
+      await monitor.getByRole("button", { name: "Start monitoring" }).click();
+      await expect(monitor.getByText("monitored", { exact: true })).toBeVisible();
+      await expect(monitor.getByTestId("wanted-list")).toBeVisible();
+
+      // Wanted, across monitored anime.
+      await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Wanted" }).click();
+      await expect(page).toHaveURL(/\/wanted$/);
+      const wanted = page.getByTestId("wanted-monitor");
+      await expect(wanted).toHaveCount(1);
+      await expect(wanted.getByRole("link", { name: "Naruto", exact: true })).toBeVisible();
+      await expect(wanted.getByTestId("wanted-episode").first()).toBeVisible();
+      await expect.poll(async () => count(await page.getByTestId("wanted-total").textContent())).toBeGreaterThan(0);
+
+      // Interactive search for one wanted episode, answered by the stand-in indexer.
+      await wanted.getByTestId("wanted-episode").filter({ hasText: /^5 · missing$/ }).click();
+      await expect(page).toHaveURL(/\/search\/239\?kind=R&number=5$/);
+      const rows = page.getByTestId("candidate-row");
+      // Six queries at the indexer's request rate take a few seconds.
+      await expect(rows).toHaveCount(FAKE_ITEMS.length, { timeout: 45_000 });
+      expect(indexer.requests.some((r) => r.includes("t=search"))).toBe(true);
+      await page.getByTestId("query-plan").locator("summary").click();
+      await expect(page.getByTestId("query-plan").locator("tbody tr").first()).toBeVisible();
+      const offTarget = rows.filter({ hasText: "Naruto Shippuuden" });
+      await expect(offTarget).toHaveAttribute("data-off-target", "true");
+      await expect(offTarget.getByText(/off target · AniDB \d+/)).toBeVisible();
+      await offTarget.getByRole("button", { name: /^Grab / }).click();
+      const confirm = page.getByRole("dialog", { name: "Grab a release for another anime?" });
+      await expect(confirm.getByRole("alert")).toContainText("Off target");
+      await confirm.getByRole("button", { name: "Cancel" }).click();
+      const rejected = rows.filter({ hasText: "[DeadFish]" });
+      await expect(rejected.getByText("group_rejected")).toBeVisible();
+      await rejected.getByRole("button", { name: /show the breakdown/ }).click();
+      await expect(page.getByTestId("candidate-detail").getByTestId("score-breakdown")).toBeVisible();
+
+      // Grab the plan's choice and follow it to its history.
+      const chosen = rows.filter({ hasText: "plan's choice" });
+      await expect(chosen).toHaveCount(1);
+      await chosen.getByRole("button", { name: /^Grab / }).click();
+      await chosen.getByRole("link", { name: "Grabbed · open" }).click();
+      await expect(page).toHaveURL(/\/acquisitions\/\d+$/);
+      const detail = page.getByTestId("acquisition-detail");
+      await expect(detail.getByTestId("acquisition-timeline").locator("li").first()).toContainText("Grabbed by a person");
+      // No backend takes torrents here, and the page says exactly that.
+      await expect(detail.getByTestId("acquisition-state").first()).toHaveAttribute("data-state", "failed");
+      await expect(detail.getByTestId("acquisition-timeline").locator("li[data-to='failed']")).toContainText("No backend");
+      await expect(detail.getByTestId("candidates-tried").locator("li").first()).toContainText("current");
+      await expect(detail.getByRole("button", { name: "Retry" })).toBeVisible();
+
+      // Activity lists it, and the dashboard counts it.
+      await page.goto("/activity?tab=acquisitions");
+      await expect(page.getByTestId("acquisition-row").first()).toHaveAttribute("data-state", "failed");
+      await page.goto("/activity?tab=blocklist");
+      await expect(page.getByText("The blocklist is empty").or(page.getByTestId("blocklist-table"))).toBeVisible();
+      await page.goto("/activity?tab=rss");
+      await expect(page.getByTestId("rss-status")).toContainText("Fake indexer");
+      await page.goto("/");
+      expect(count(await page.getByTestId("stat-acq-failed").textContent())).toBeGreaterThanOrEqual(1);
+      await expect(page.getByTestId("stat-acq-in-flight")).toHaveText("0");
+
+      // The wizard has the three optional steps, and reads them as done.
+      await page.goto("/welcome?step=indexer");
+      await expect(page.getByTestId("welcome-indexer")).toContainText("optional");
+      await expect(page.getByRole("list", { name: "Setup steps" }).getByRole("button", { name: /Step 6\s*, done/ })).toBeVisible();
+      await expect(page.getByRole("list", { name: "Setup steps" }).getByRole("button", { name: /Step 8\s*, done/ })).toBeVisible();
 
       expect(violations, "no Content-Security-Policy violation and no page error").toEqual([]);
     });

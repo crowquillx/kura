@@ -198,7 +198,16 @@
     border-bottom: 1px solid var(--color-line);
     vertical-align: top;
   }
-  .rtable tbody tr:last-child td {
+  /* A row header in the body (a matrix): styled as a cell, not as a column header. */
+  .rtable tbody th {
+    font-size: var(--text-sm);
+    color: var(--color-fg);
+    letter-spacing: 0;
+    white-space: normal;
+    vertical-align: top;
+  }
+  .rtable tbody tr:last-child td,
+  .rtable tbody tr:last-child th {
     border-bottom: 0;
   }
   .rtable tbody tr:hover {
@@ -238,6 +247,11 @@
       padding: 0.15rem 0;
       border: 0;
       overflow-wrap: anywhere;
+    }
+    .rtable tbody th {
+      display: block;
+      padding: 0 0 0.25rem;
+      border: 0;
     }
     .rtable td::before {
       content: attr(data-label);

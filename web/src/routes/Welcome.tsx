@@ -1,16 +1,19 @@
 import { useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
 import { useState } from "react";
-import { datasetsQuery, jobQuery, mediaServerQuery, presentationsQuery, storageRootsQuery } from "../api/queries";
-import type { RootTest, StorageRoot } from "../api/types";
+import { animeListQuery, backendsQuery, datasetsQuery, indexersQuery, jobQuery, mediaServerQuery, monitorsQuery, presentationsQuery, profilesQuery, storageRootsQuery } from "../api/queries";
+import type { Backend, BackendTest, Indexer, IndexerTest, RootTest, StorageRoot } from "../api/types";
+import { BackendForm, backendKindName, BackendTestResult, UNCACHED_SENTENCE, useBackendTest } from "../features/backends";
 import { DatasetStatus } from "../features/datasets";
+import { IndexerForm, IndexerTestResult, useIndexerTest } from "../features/indexers";
 import { MediaServerSettings } from "../features/mediaServer";
+import { MODE, MonitorForm, useCreateDefaultProfile } from "../features/monitor";
 import { PresentationForm } from "../features/presentations";
 import { ProbeResult, RootForm, useRootScan, useRootTest } from "../features/storage";
 import { cx, relative } from "../lib/format";
 import { WELCOME_STEPS, type WelcomeStep } from "../router";
 import { IconCheck, IconPlay } from "../ui/icons";
-import { Badge, Button, buttonClass, Card, StateBadge } from "../ui/primitives";
+import { Badge, Button, buttonClass, Card, Field, Loading, Select, StateBadge } from "../ui/primitives";
 
 const route = getRouteApi("/app/welcome");
 
@@ -20,7 +23,12 @@ const TITLES: Record<WelcomeStep, string> = {
   presentation: "Presentation",
   "media-server": "Media server",
   scan: "First scan",
+  indexer: "Indexer",
+  backend: "Download backend",
+  monitor: "First monitor",
 };
+
+const OPTIONAL: ReadonlySet<WelcomeStep> = new Set(["indexer", "backend", "monitor"]);
 
 /**
  * What is done is read from the server on every visit: a dataset is loaded,
@@ -32,6 +40,9 @@ function useProgress() {
   const roots = useQuery(storageRootsQuery);
   const presentations = useQuery(presentationsQuery);
   const media = useQuery(mediaServerQuery);
+  const indexers = useQuery(indexersQuery);
+  const backends = useQuery(backendsQuery);
+  const monitors = useQuery(monitorsQuery);
   const list = roots.data?.items ?? [];
   const done: Record<WelcomeStep, boolean> = {
     datasets: datasets.data?.state.loaded ?? false,
@@ -39,8 +50,11 @@ function useProgress() {
     presentation: (presentations.data?.total ?? 0) > 0,
     "media-server": media.data?.enabled ?? false,
     scan: list.some((r) => r.kind === "library" && r.last_scan_at !== null),
+    indexer: (indexers.data?.total ?? 0) > 0,
+    backend: (backends.data?.total ?? 0) > 0,
+    monitor: (monitors.data?.total ?? 0) > 0,
   };
-  const loaded = datasets.isSuccess && roots.isSuccess && presentations.isSuccess && media.isSuccess;
+  const loaded = datasets.isSuccess && roots.isSuccess && presentations.isSuccess && media.isSuccess && indexers.isSuccess && backends.isSuccess && monitors.isSuccess;
   return { done, loaded, roots: list };
 }
 
@@ -139,12 +153,180 @@ function ScanStep({ roots }: { roots: StorageRoot[] }) {
   );
 }
 
+function IndexerStep() {
+  const q = useQuery(indexersQuery);
+  const test = useIndexerTest();
+  const [adding, setAdding] = useState(false);
+  const [results, setResults] = useState<Record<number, IndexerTest>>({});
+  const items: Indexer[] = q.data?.items ?? [];
+  if (q.isPending) return <Loading />;
+  const run = (id: number) => test.mutate(id, { onSuccess: (res) => setResults((r) => ({ ...r, [id]: res })) });
+  return (
+    <div className="flex flex-col gap-4">
+      <p className="text-sm text-muted">
+        Optional. An indexer is where Kura looks for releases: a Prowlarr instance, or one Torznab or Newznab indexer. Without one, Kura still manages the library you have; it just cannot find anything new.
+      </p>
+      {items.length > 0 ? (
+        <ul className="flex flex-col gap-2">
+          {items.map((i) => (
+            <li key={i.id} className="rounded-md border border-line p-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-medium">{i.name}</span>
+                <Badge tone="accent">{i.kind}</Badge>
+                <span className="min-w-0 flex-1 font-mono text-xs text-muted wrap-anywhere">{i.base_url}</span>
+                <Button size="sm" busy={test.isPending && test.variables === i.id} onClick={() => run(i.id)}>
+                  Test connection
+                </Button>
+              </div>
+              {results[i.id] ? (
+                <div className="mt-3">
+                  <IndexerTestResult result={results[i.id] as IndexerTest} />
+                </div>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {adding || items.length === 0 ? (
+        <div className="rounded-md border border-line p-3">
+          <IndexerForm
+            key={items.length}
+            onSaved={(saved) => {
+              setAdding(false);
+              run(saved.id);
+            }}
+            onCancel={items.length > 0 ? () => setAdding(false) : undefined}
+          />
+        </div>
+      ) : (
+        <div>
+          <Button onClick={() => setAdding(true)}>Add another indexer</Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function BackendStep() {
+  const q = useQuery(backendsQuery);
+  const test = useBackendTest();
+  const [adding, setAdding] = useState(false);
+  const [results, setResults] = useState<Record<number, BackendTest>>({});
+  const items: Backend[] = q.data?.items ?? [];
+  if (q.isPending) return <Loading />;
+  const run = (id: number) => test.mutate(id, { onSuccess: (res) => setResults((r) => ({ ...r, [id]: res })) });
+  return (
+    <div className="flex flex-col gap-4">
+      <p className="text-sm text-muted">
+        Optional. A download backend is where Kura sends a release it decided to take: Decypharr, qBittorrent, SABnzbd, or a directory you fill by hand. A second instance can be marked “uncached”: {UNCACHED_SENTENCE.charAt(0).toLowerCase() + UNCACHED_SENTENCE.slice(1)}
+      </p>
+      {items.length > 0 ? (
+        <ul className="flex flex-col gap-2">
+          {items.map((b) => (
+            <li key={b.id} className="rounded-md border border-line p-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-medium">{b.name}</span>
+                <Badge tone="accent">{backendKindName(b.kind)}</Badge>
+                {b.uncached ? <Badge tone="warn">uncached</Badge> : null}
+                <span className="min-w-0 flex-1 font-mono text-xs text-muted wrap-anywhere">{b.base_url || b.download_dir}</span>
+                <Button size="sm" busy={test.isPending && test.variables === b.id} onClick={() => run(b.id)}>
+                  Test connection
+                </Button>
+              </div>
+              {results[b.id] ? (
+                <div className="mt-3">
+                  <BackendTestResult result={results[b.id] as BackendTest} />
+                </div>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {adding || items.length === 0 ? (
+        <div className="rounded-md border border-line p-3">
+          <BackendForm
+            key={items.length}
+            kinds={q.data?.kinds}
+            onSaved={(saved) => {
+              setAdding(false);
+              run(saved.id);
+            }}
+            onCancel={items.length > 0 ? () => setAdding(false) : undefined}
+          />
+        </div>
+      ) : (
+        <div>
+          <Button onClick={() => setAdding(true)}>Add another backend</Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MonitorStep() {
+  const monitors = useQuery(monitorsQuery);
+  const profiles = useQuery(profilesQuery);
+  const anime = useQuery(animeListQuery({ limit: 500, offset: 0 }));
+  const createDefault = useCreateDefaultProfile();
+  const [aid, setAid] = useState<number | null>(null);
+  if (monitors.isPending || profiles.isPending || anime.isPending) return <Loading />;
+  const monitored = new Set((monitors.data?.items ?? []).map((m) => m.aid));
+  const choices = (anime.data?.items ?? []).filter((a) => a.aid !== null && !monitored.has(a.aid));
+  const list = profiles.data?.items ?? [];
+  const chosen = aid ?? choices[0]?.aid ?? null;
+  return (
+    <div className="flex flex-col gap-4">
+      <p className="text-sm text-muted">
+        Optional. A monitor makes Kura look for one anime's episodes by itself, under a quality profile. Start with one; the rest can be added from each anime's page or from the Wanted page.
+      </p>
+      {(monitors.data?.items ?? []).length > 0 ? (
+        <ul className="flex flex-col gap-2" data-testid="welcome-monitors">
+          {(monitors.data?.items ?? []).map((m) => (
+            <li key={m.id} className="flex flex-wrap items-center gap-2 rounded-md border border-line p-3">
+              <span className="font-medium">{m.title || `AniDB ${m.aid}`}</span>
+              <Badge>{MODE[m.mode]?.name ?? m.mode}</Badge>
+              <Link to="/wanted" className="ml-auto text-sm text-accent underline underline-offset-2">
+                See what is wanted
+              </Link>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {list.length === 0 ? (
+        <div className="flex flex-wrap items-center gap-3 rounded-md border border-line p-3 text-sm">
+          <p className="min-w-0 flex-1 basis-60">A monitor needs a quality profile, the rules a release is judged by. None exists yet; the default is a reasonable start.</p>
+          <Button variant="primary" busy={createDefault.isPending} onClick={() => createDefault.mutate()}>
+            Create the default profile
+          </Button>
+        </div>
+      ) : choices.length === 0 || chosen === null ? (
+        <p className="text-sm text-muted">{(anime.data?.items ?? []).length === 0 ? "The library holds no anime yet. Run a scan first, or monitor an anime by its AniDB ID from the Wanted page." : "Every anime in the library is monitored."}</p>
+      ) : (
+        <div className="flex flex-col gap-3 rounded-md border border-line p-3">
+          <Field label="Anime" hint="From the library. An anime that is not in it can be monitored from the Wanted page.">
+            {(a) => (
+              <Select {...a} value={chosen} onChange={(e) => setAid(Number(e.target.value))}>
+                {choices.map((c) => (
+                  <option key={c.id} value={c.aid ?? 0}>
+                    {c.title}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+          <MonitorForm key={chosen} aid={chosen} profiles={list} onSaved={() => setAid(null)} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function WelcomePage() {
   const search = route.useSearch();
   const navigate = route.useNavigate();
   const { done, loaded, roots } = useProgress();
   const firstOpen = WELCOME_STEPS.find((s) => !done[s]);
-  const step: WelcomeStep = search.step ?? firstOpen ?? "scan";
+  const step: WelcomeStep = search.step ?? firstOpen ?? "monitor";
   const index = WELCOME_STEPS.indexOf(step);
   const next = WELCOME_STEPS[index + 1];
   const go = (s: WelcomeStep) => void navigate({ search: { step: s } });
@@ -153,10 +335,10 @@ export function WelcomePage() {
     <div className="mx-auto max-w-3xl">
       <header className="mb-6">
         <h1 className="text-2xl font-semibold tracking-tight">Welcome to Kura</h1>
-        <p className="mt-1 text-sm text-muted">Five short steps. Each can be skipped and done later under Settings; what is done is read from the server.</p>
+        <p className="mt-1 text-sm text-muted">Eight short steps: five to connect the library you have, three optional ones to let Kura find new releases. Each can be skipped and done later under Settings; what is done is read from the server.</p>
       </header>
 
-      <ol className="mb-5 grid grid-cols-5 gap-1.5" aria-label="Setup steps">
+      <ol className="mb-5 grid grid-cols-4 gap-1.5 lg:grid-cols-8" aria-label="Setup steps">
         {WELCOME_STEPS.map((s, i) => (
           <li key={s} className="min-w-0">
             <button
@@ -182,6 +364,7 @@ export function WelcomePage() {
       <Card data-testid={`welcome-${step}`}>
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3">
           <h2 className="text-lg font-semibold">{TITLES[step]}</h2>
+          {OPTIONAL.has(step) ? <Badge>optional</Badge> : null}
           {loaded && done[step] ? <Badge tone="ok">done</Badge> : null}
         </div>
         <div className="p-4">
@@ -206,8 +389,14 @@ export function WelcomePage() {
             </div>
           ) : step === "media-server" ? (
             <MediaServerSettings />
-          ) : (
+          ) : step === "scan" ? (
             <ScanStep roots={roots} />
+          ) : step === "indexer" ? (
+            <IndexerStep />
+          ) : step === "backend" ? (
+            <BackendStep />
+          ) : (
+            <MonitorStep />
           )}
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-3">
