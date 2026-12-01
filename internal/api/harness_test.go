@@ -88,6 +88,11 @@ type harnessOptions struct {
 	setupToken   string
 	allowedHosts []string
 	allowIPHosts bool
+	// appOptions adjusts the application options before it is opened.
+	appOptions func(*app.Options)
+	// datasets, when set, imports the mapping datasets instead of the
+	// fixtures under internal/mapping/testdata.
+	datasets func(rt *app.App) error
 }
 
 func newHarness(t *testing.T, o harnessOptions) *harness {
@@ -108,12 +113,18 @@ func newHarness(t *testing.T, o harnessOptions) *harness {
 	if o.debounce == 0 {
 		o.debounce = 30 * time.Millisecond
 	}
-	rt, err := app.Open(h.ctx, app.Options{DataDir: h.dir, Log: log, FS: func() (fsmeta.FS, error) { return h.mem, nil }, NotifyDebounce: o.debounce})
+	appOpts := app.Options{DataDir: h.dir, Log: log, FS: func() (fsmeta.FS, error) { return h.mem, nil }, NotifyDebounce: o.debounce}
+	if o.appOptions != nil {
+		o.appOptions(&appOpts)
+	}
+	rt, err := app.Open(h.ctx, appOpts)
 	h.must(err)
 	h.rt = rt
 	rt.Store.Clock = h.clock.Now
 	fixtures := filepath.Join("..", "mapping", "testdata")
-	if rows, _ := rt.Datasets().Status(h.ctx); len(rows) == 0 {
+	if rows, _ := rt.Datasets().Status(h.ctx); len(rows) == 0 && o.datasets != nil {
+		h.must(o.datasets(rt))
+	} else if len(rows) == 0 {
 		_, err = rt.Datasets().ImportFile(h.ctx, "anime-lists", filepath.Join(fixtures, "anime-lists.xml"))
 		h.must(err)
 		_, err = rt.Datasets().ImportFile(h.ctx, "animap", filepath.Join(fixtures, "animap.json"))

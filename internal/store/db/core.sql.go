@@ -345,7 +345,7 @@ func (q *Queries) GetAnimeByAID(ctx context.Context, anidbAid sql.NullInt64) (An
 }
 
 const getAsset = `-- name: GetAsset :one
-SELECT id, storage_root_id, rel_path, size, mtime, state, first_seen_at, last_seen_at, missing_since, "release", resolution, release_version FROM media_assets WHERE id = ?
+SELECT id, storage_root_id, rel_path, size, mtime, state, first_seen_at, last_seen_at, missing_since, "release", resolution, release_version, info_hash, acquisition_id, quality_score, ident_hints FROM media_assets WHERE id = ?
 `
 
 func (q *Queries) GetAsset(ctx context.Context, id int64) (MediaAsset, error) {
@@ -364,6 +364,10 @@ func (q *Queries) GetAsset(ctx context.Context, id int64) (MediaAsset, error) {
 		&i.Release,
 		&i.Resolution,
 		&i.ReleaseVersion,
+		&i.InfoHash,
+		&i.AcquisitionID,
+		&i.QualityScore,
+		&i.IdentHints,
 	)
 	return i, err
 }
@@ -1342,7 +1346,7 @@ func (q *Queries) ListAssetSourcesOfAsset(ctx context.Context, assetID int64) ([
 }
 
 const listAssets = `-- name: ListAssets :many
-SELECT id, storage_root_id, rel_path, size, mtime, state, missing_since FROM media_assets ORDER BY id
+SELECT id, storage_root_id, rel_path, size, mtime, state, missing_since, ident_hints FROM media_assets ORDER BY id
 `
 
 type ListAssetsRow struct {
@@ -1353,6 +1357,7 @@ type ListAssetsRow struct {
 	Mtime         sql.NullString
 	State         string
 	MissingSince  sql.NullString
+	IdentHints    string
 }
 
 func (q *Queries) ListAssets(ctx context.Context) ([]ListAssetsRow, error) {
@@ -1372,6 +1377,7 @@ func (q *Queries) ListAssets(ctx context.Context) ([]ListAssetsRow, error) {
 			&i.Mtime,
 			&i.State,
 			&i.MissingSince,
+			&i.IdentHints,
 		); err != nil {
 			return nil, err
 		}
@@ -1810,7 +1816,7 @@ func (q *Queries) ListProvisionalAnime(ctx context.Context) ([]Anime, error) {
 
 const listPublishable = `-- name: ListPublishable :many
 SELECT a.id AS asset_id, a.storage_root_id, a.rel_path, a.size, a.state, a.missing_since, a.resolution, a.release_version,
-       i.manual, e.anime_id, e.kind, e.number
+       a.quality_score, i.manual, e.anime_id, e.kind, e.number
 FROM asset_episodes ae
 JOIN media_assets a ON a.id = ae.asset_id
 JOIN identifications i ON i.id = ae.identification_id
@@ -1828,6 +1834,7 @@ type ListPublishableRow struct {
 	MissingSince   sql.NullString
 	Resolution     int64
 	ReleaseVersion int64
+	QualityScore   sql.NullInt64
 	Manual         int64
 	AnimeID        int64
 	Kind           string
@@ -1852,6 +1859,7 @@ func (q *Queries) ListPublishable(ctx context.Context) ([]ListPublishableRow, er
 			&i.MissingSince,
 			&i.Resolution,
 			&i.ReleaseVersion,
+			&i.QualityScore,
 			&i.Manual,
 			&i.AnimeID,
 			&i.Kind,

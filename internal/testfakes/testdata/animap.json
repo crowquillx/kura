@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "generated_at": "2026-11-30T00:00:00Z",
+  "sources": {"note": "synthetic fixture in the animap.json version 2 format; the anime are invented"},
+  "attribution": {"license": "ODbL-1.0"},
+  "anime": [
+    {"anidb_id": 800001, "type": "TV", "tvdb_id": 990001, "mal_ids": [770001],
+     "last": {"regular": 4},
+     "episodes": [{"kind": "regular", "start": 1, "end": 4, "tvdb": [{"season": 1, "episode": 1}]}]},
+    {"anidb_id": 800002, "type": "TV", "tvdb_id": 990001, "mal_ids": [770002],
+     "last": {"regular": 4},
+     "episodes": [{"kind": "regular", "start": 1, "end": 4, "tvdb": [{"season": 2, "episode": 1}]}]},
+    {"anidb_id": 800003, "type": "TV", "tvdb_id": 990002, "mal_ids": [770003],
+     "last": {"regular": 30},
+     "episodes": [
+       {"kind": "regular", "start": 1, "end": 12, "tvdb": [{"season": 1, "episode": 1}]},
+       {"kind": "regular", "start": 13, "end": 30, "tvdb": [{"season": 2, "episode": 1}]}
+     ]}
+  ],
+  "entries": [
+    {"anilist_id": 880001, "type": "TV", "ids": {"anidb": [800001], "mal": [770001]}, "parts": [{"anidb_id": 800001, "kind": "regular"}]},
+    {"anilist_id": 880002, "type": "TV", "ids": {"anidb": [800002], "mal": [770002]}, "parts": [{"anidb_id": 800002, "kind": "regular"}]}
+  ]
+}

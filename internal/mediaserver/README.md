@@ -47,6 +47,8 @@ Silo's documentation calls the scan operation non-retryable: it has no idempoten
 
 ## Outbound safety
 
+The rule lives in `internal/netguard` since 2026-11-30, because the indexer, backend, SeaDex and index clients share it. `CheckURL`, `AddressAllowed`, `NewHTTPClient` and `ErrBlockedAddress` here call it.
+
 - Only `http` and `https` URLs.
 - The address check runs in the dialer, on the address actually connected to, after name resolution. A name that resolves to a refused address is refused too.
 - **Always refused:** link-local addresses, `169.254.0.0/16` (which holds the cloud metadata endpoints) and `fe80::/10`, also in IPv4-mapped form.

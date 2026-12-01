@@ -35,6 +35,19 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 - Retention: finished jobs are deleted after 30 days and events after 90 (`retention.jobs_days`, `retention.events_days`; 0 keeps everything).
 - Web interface (`web/`, embedded in the binary): first-run setup with a wizard, sign-in, dashboard with live updates over the event stream, library grid and table, anime detail with a per-file "why" panel, a keyboard-driven review queue with parser-token highlighting, manual and bulk assignment previewed by a dry run, link findings and match rules, mapping lookup, conflicts and overrides, jobs and events, and settings including a publish plan preview. Dark and light themes. Unit tests with Vitest and end-to-end tests with Playwright against a real server.
 - `Dockerfile`: a Node stage that builds the interface before the Go build embeds it. Not yet built in a container.
+- **Acquisition engine.** Tested against fakes written from the research documents; not validated against any live service, and not yet in the web interface. See [docs/acquisition.md](docs/acquisition.md).
+  - Indexers: Prowlarr (JSON search), and direct Torznab and Newznab, with a rate limit, a response cache, retries that honour `Retry-After` and a response size cap (`/api/v1/indexers`).
+  - Download backends: Decypharr for torrents and for usenet, qBittorrent, SABnzbd and a manual directory, several instances each, with a capability report (`/api/v1/backends`). One category per instance, `kura` by default.
+  - Quality profiles: an anime-native model with typed rejections and a score in which every point is attributed to a rule ([docs/quality.md](docs/quality.md)); `POST /api/v1/quality-profiles/{id}/explain` shows what a release title would get and why.
+  - Monitors per AniDB anime with modes `all`, `future`, `missing`, `existing_upgrades`, `selected`, `specials` and `none`; the wanted list; a scheduled search per monitor and an RSS sync.
+  - Interactive search (`POST /api/v1/search`) that returns every candidate with its decision, coverage and flags, and a grab of one candidate.
+  - Acquisitions with a full history of state changes, cancel, retry and blocklist; a blocklist with expiry.
+  - A release the debrid cache does not hold is a state of its own (`not_cached`): Kura moves to the next candidate, or to a backend instance marked `uncached` when the profile allows it. No second category is needed.
+  - Acquired files are imported, identified and, with `publish.auto` on, published. A better release takes over the same link path; what it replaced is retired when nothing references it.
+  - SeaDex as a preference source (`/api/v1/settings/seadex`), off by default.
+  - An optional lookup of a torrent's file list in the AnimeTosho-successor index (`index.animetosho.enabled`, off by default). It adds evidence and never verifies anything.
+  - Settings: `acquire.*`, `search.*`, `rss.interval_minutes`, `index.animetosho.*`.
+  - Events `acquisition.transition` and others on the event stream.
 
 ### Changed
 
@@ -46,6 +59,8 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 - `kura import` and the server's scans are the same job (`scan_root`, one per library root at a time). `kura import` refuses to start while a scan of that root is queued or running, and no longer runs other queued imports.
 - Changed directories are queued for the media server when a publish finishes, as a job that starts 5 seconds later, instead of being held in memory: a crash in between no longer loses them. There is one such job per presentation, not one per burst.
 - A provisional anime is published; before, it was skipped.
+- When two files cover one episode and both have a quality score, the higher score is published. Files that were never scored are compared as before (resolution, version, size).
+- A search result or an acquired file whose title matches several anime is placed in the one the search was for; a file that SeaDex or the index lists by exact name and size is identified with higher confidence (0.90, or 0.80 from the search alone, against 0.70 from one name).
 
 ### Security
 
@@ -55,3 +70,7 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 - First-run setup from anywhere but the machine itself needs the setup token. In a container this is always the case: read the token from the container log or from `setup-token` in the data volume.
 - A manual identification can no longer be overwritten by a scan or a re-identification that was already running when the decision was made.
 - Events can now be deleted, by the retention job only: the database refuses a deletion at or above the retention mark.
+- Indexer API keys and backend secrets are write-only through the API and are stored in clear in the database, as the media-server key is. A release's download link, which can carry an indexer key, is stored with its acquisition and is never returned, logged or put into an event.
+- **Kura asks a backend to delete content only when `acquire.remove_replaced` is turned on.** It is off by default. When on, it applies to acquisitions Kura itself submitted and that nothing references, it is a call to the backend's API, and every call is recorded in an append-only audit (`GET /api/v1/backend-audit`). Kura never removes anything under a mount.
+- Every outbound client (indexers, backends, SeaDex, the index, the media server) follows `network.allow_private`, follows no redirect, and reports errors without the request URL.
+- Kura never calls a backend's `get_config`.

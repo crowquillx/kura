@@ -18,11 +18,15 @@ These are decided. Each has an ADR in [docs/adr/](docs/adr/). Do not reopen one 
 8. **Silo boundary.** Any Silo plugin is limited to metadata-type capabilities (`metadata_provider.v1`, `request_router.v1`, `watch_sync_provider.v1`). It never creates, moves or serves media files or symlinks. Kura itself calls `POST /api/v2/scan`. No `scan_source.v1` plugin. (ADR 0008)
 9. **Licence.** `AGPL-3.0-only`. No GPL code is imported or ported. Ideas only. (ADR 0009)
 10. **Acquisition.** Decypharr through its qBittorrent-compatible and SABnzbd-compatible APIs with one fixed Kura category. The add is the cache check. Kura reads Decypharr's symlinks with `readlink`, publishes its own, and keeps reference counts itself. (ADR 0010)
+11. **Quality.** A release is typed attributes with provenance (`confirmed`, `declared`, `parsed`, `inferred`); no rule reads a title. Typed rejections, then a banded additive score in which every point belongs to a rule. An inferred or unknown value never satisfies a requirement. (ADR 0012)
+12. **Cache misses and removal.** A `torrent_not_cached` answer is the acquisition state `not_cached`, followed by the next candidate; a backend instance marked `uncached` replaces a second download client. Removal at a backend is off by default (`acquire.remove_replaced`), only for `managed` acquisitions nothing references, always the backend's API, and always audited. (ADR 0013)
 
 ## Never
 
 - Never open, read, hash or probe media content. Never call `ffprobe` on anything.
-- Never unlink, `rmdir` or rename anything under a mount root. On Decypharr's mount that deletes content at the provider.
+- Never unlink, `rmdir` or rename anything under a mount root. On Decypharr's mount that deletes content at the provider. Removing content at a backend is an API call or nothing.
+- Never call a backend's `get_config` or `config`: Decypharr answers with provider passwords. Never log, return or put into an event an indexer key, a backend secret, a magnet or a download URL.
+- Never present something tested against a fake as validated against the live service.
 - Never run destructive reconciliation when a mount probe is not `healthy`.
 - Never pick automatically between two real episodes. Send the file to review.
 - Never present an external or filename-derived checksum as verified content.
@@ -46,7 +50,16 @@ These are decided. Each has an ADR in [docs/adr/](docs/adr/). Do not reopen one 
 | `internal/identify` | Evidence to claims. | Exists |
 | `internal/importer` | Reads an existing library and records assets and claims. | Exists |
 | `internal/library` | Desired library state: naming, layout, owned manifest. | Exists |
-| `internal/mediaserver` | `Notifier`, the Silo scan client, coalescer, outbound address guard. | Exists; not validated live |
+| `internal/netguard` | The outbound HTTP rule: address guard, polite client (rate limit, retries, body cap), URL-free errors. | Exists |
+| `internal/mediaserver` | `Notifier`, the Silo scan client, coalescer. | Exists; not validated live |
+| `internal/release` | The normalised release model; typed attributes with provenance. | Exists |
+| `internal/quality` | Profiles, evaluation, comparison, batch optimiser. Pure. | Exists |
+| `internal/indexer` | Prowlarr, Torznab and Newznab clients; search planning; resolution to AniDB coordinates. | Exists; not validated live |
+| `internal/seadex` | SeaDex client; marks and manifest evidence. | Exists; not validated live |
+| `internal/extindex` | AnimeTosho-successor client by info hash. Manifest evidence only; off by default. | Exists; not validated live |
+| `internal/monitor` | Monitor modes and the wanted set. Pure. | Exists |
+| `internal/acquire` | Backend adapters, acquisition lifecycle, post-acquisition import, reference counting, audit. | Exists; not validated live |
+| `internal/testfakes` | `httptest` fakes of external services and a synthetic dataset. Imported by tests only. | Exists |
 | `internal/worker` | Runs `jobs` rows on fenced leases; scheduler. | Exists |
 | `internal/app` | Runtime wiring shared by the command line and the server; job handlers; settings. | Exists |
 | `internal/api` | REST, SSE, metrics, sessions and API keys, embedded-interface serving. | Exists |
@@ -54,21 +67,24 @@ These are decided. Each has an ADR in [docs/adr/](docs/adr/). Do not reopen one 
 | `web` | Embed of the built web interface (`web/dist`). | Placeholder only |
 | `cmd/kura` | Command-line entry point, `serve`, `healthcheck`. | Exists |
 
-Checked on 2026-11-30. Check the tree.
+Checked on 2026-11-30, after the acquisition engine was added. Check the tree.
 
 ### Dependency direction
 
 An arrow points from a package to the packages that may import it. Nothing imports upward.
 
 ```
-domain  <-  parse, mapping, fsmeta  <-  publish, identify  <-  importer, library  <-  app  <-  api, cmd
+domain  <-  parse, mapping, fsmeta, netguard  <-  publish, identify, release  <-  quality, indexer, seadex, extindex, monitor, importer, library  <-  acquire  <-  app  <-  api, cmd
 ```
 
 - `domain` imports nothing from Kura.
 - `parse`, `mapping` and `fsmeta` import only `domain` and the standard library. They do not import each other.
 - `publish` and `identify` may import the layer below.
 - `store` and `datasets` are infrastructure for `importer` and `library`. `store` implements the journal interface that `publish` defines, so it imports `publish`; `datasets` imports `mapping` and `store`. Keep SQL types out of `parse`, `mapping`, `fsmeta`, `publish` and `identify`.
-- `mediaserver` and `worker` are infrastructure for `app`: `mediaserver` imports nothing from Kura outside its own tree, and `worker` imports only `store`.
+- `netguard` imports nothing from Kura. Every outbound HTTP client is built on it.
+- `mediaserver` and `worker` are infrastructure for `app`: `mediaserver` imports only `netguard`, and `worker` imports only `store`.
+- `release`, `quality` and `monitor` are pure: no database, no network, no clock. `quality` never reads a release title.
+- `acquire` is the only package that calls a download backend, and `indexer`, `seadex` and `extindex` the only ones that call their services. Each has an `httptest` fake in `internal/testfakes`, written from `docs/research/`, and a README that says it is not validated against a live service.
 - `app` is the only package that wires the others together. `cmd` and `api` build on it.
 - Every API route is declared once, in the table in `internal/api/server.go`, with its access rule, and must also be in `api/openapi.yaml`; a test compares the two.
 

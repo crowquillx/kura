@@ -46,6 +46,16 @@ const (
 	// episodes the names claim. It is never positional and never supports a
 	// claim: it is neutral, or it conflicts.
 	KindSizePlausibility = "size_plausibility"
+	// KindSearchContext is the search a release was found by: which anime
+	// the query was for. It names an anime, never an episode: it can break
+	// a tie between anime and it counts as a second account of the anime,
+	// and it never chooses between two episodes.
+	KindSearchContext = "search_context"
+	// KindManifestMatch is an exact name-and-size correspondence between
+	// the file and a file list a catalogue publishes for a release (SeaDex,
+	// an external index). It ties the file to the catalogue's anime. It is
+	// not a content check and never yields tier "verified".
+	KindManifestMatch = "manifest_match"
 )
 
 // Verdicts of one piece of evidence relative to the decision.
@@ -87,9 +97,17 @@ const (
 	// ConfLinkConflict: the release name and at least one library link
 	// agree, and every other origin that disagrees is a library link.
 	ConfLinkConflict = 0.90
+	// ConfContext: one name, and the search that found the release asked
+	// for the same anime.
+	ConfContext = 0.80
+	// ConfManifest: one name, and a catalogue's file list holds a file of
+	// this exact name and size under the same anime.
+	ConfManifest     = 0.90
 	PenaltyConflict  = 0.15
 	PenaltyDefault   = 0.10
 	maxNumbers       = 100 // a longer range names a batch, not a file
+	originContext    = "context"
+	originManifest   = "manifest"
 	originLibrary    = "library"
 	originRelease    = "release"
 	DefaultThreshold = 0.70
@@ -137,9 +155,12 @@ type ExternalMatch struct {
 }
 
 // ExternalIndex is the contract for sources of content hashes that Kura does
-// not compute itself. Nothing implements it yet. The caller performs the
-// lookups (they are I/O) and passes a hit as Input.External; Identify then
-// returns tier "verified".
+// not compute itself. internal/extindex implements FilesByInfoHash for the
+// AnimeTosho-successor JSON API; its AniDBFile always fails, because the
+// AniDB file lookup is not implemented. The caller performs the lookups
+// (they are I/O). A file list becomes Input.Manifest, which raises
+// confidence and never the tier; only an AniDB file record, passed as
+// Input.External, gives tier "verified".
 type ExternalIndex interface {
 	// FilesByInfoHash lists the files of a torrent with their hashes.
 	FilesByInfoHash(ctx context.Context, infoHash string) ([]ExternalFile, error)
@@ -160,6 +181,36 @@ type Input struct {
 	Size          int64
 	Rules         []Rule
 	External      *ExternalMatch
+	// Context is the search the release was found by, when there was one.
+	Context *Context
+	// Manifest holds catalogue file-list entries whose name and size equal
+	// this file's. The caller establishes the correspondence; Identify
+	// checks the size again and ignores an entry that differs.
+	Manifest []ManifestEntry
+}
+
+// Context is the search context of a release: the anime the query was for
+// and the episodes that were wanted.
+type Context struct {
+	AID    int
+	Wanted []domain.EpisodeRef
+}
+
+// ManifestEntry is one file of a catalogue's file list.
+type ManifestEntry struct {
+	// Provider names the catalogue: "seadex", "animetosho".
+	Provider string `json:"provider"`
+	Name     string `json:"name"`
+	Size     int64  `json:"size"`
+	// AIDs are the AniDB anime the catalogue files the release under;
+	// empty when it says nothing usable.
+	AIDs []int `json:"aids,omitempty"`
+	// ED2K and CRC32 are hashes the catalogue lists for the file. Kura
+	// records them for a later AniDB lookup and checks nothing with them.
+	ED2K  string `json:"ed2k,omitempty"`
+	CRC32 string `json:"crc32,omitempty"`
+	// Note is the catalogue's own label, such as "best" on SeaDex.
+	Note string `json:"note,omitempty"`
 }
 
 // Options tunes the decision rule.
@@ -171,6 +222,10 @@ type Options struct {
 	// Setting "identify.min_bytes_per_episode"; 0 means
 	// DefaultMinBytesPerEpisode, a negative value turns the check off.
 	MinBytesPerEpisode int64
+	// MaxRange is the longest episode range one name may claim. 0 means
+	// 100, the limit for a file; a release title that names a whole batch
+	// is resolved with a larger one.
+	MaxRange int
 }
 
 // Reading is one meaning a piece of positional evidence could have.
@@ -272,6 +327,9 @@ func Identify(in Input, ix *mapping.Index, titles *TitleIndex, opt Options) Resu
 	}
 	if opt.MinBytesPerEpisode == 0 {
 		opt.MinBytesPerEpisode = DefaultMinBytesPerEpisode
+	}
+	if opt.MaxRange <= 0 {
+		opt.MaxRange = maxNumbers
 	}
 	d := &identifier{in: in, ix: ix, titles: titles, opt: opt, pin: map[int]bool{}, titleAIDs: map[int]bool{}}
 	if res, done := d.rules(); done {
@@ -434,7 +492,11 @@ func (d *identifier) titleMatch() {
 
 // expand lists the numbers a parsed episode list names. ok is false for a
 // fractional number or a range too long to be one file.
-func expand(eps []parse.Episode, offset int) (nums []int, written string, ok bool) {
+func (d *identifier) expand(eps []parse.Episode, offset int) (nums []int, written string, ok bool) {
+	return expandMax(eps, offset, d.opt.MaxRange)
+}
+
+func expandMax(eps []parse.Episode, offset, limit int) (nums []int, written string, ok bool) {
 	var parts []string
 	for _, e := range eps {
 		if e.Fraction != "" || e.End < e.Start {
@@ -446,7 +508,7 @@ func expand(eps []parse.Episode, offset int) (nums []int, written string, ok boo
 			parts = append(parts, fmt.Sprintf("%02d", e.Start))
 		}
 		for n := e.Start; n <= e.End; n++ {
-			if len(nums) >= maxNumbers {
+			if len(nums) >= limit {
 				return nil, "", false
 			}
 			nums = append(nums, n+offset)
@@ -659,7 +721,7 @@ func (d *identifier) library() {
 		p := s.Parsed
 		prov := "link:" + s.Path
 		if len(p.Episodes) > 0 && p.Episodes[0].Marker == parse.MarkerSxxEyy && p.HasSeason {
-			nums, written, ok := expand(p.Episodes, 0)
+			nums, written, ok := d.expand(p.Episodes, 0)
 			e := Evidence{Kind: KindLibraryNumbering, Provenance: prov, positional: true, origin: originLibrary, originKey: prov,
 				written: fmt.Sprintf("S%02dE%s", p.Season, written), Detail: map[string]any{"season": p.Season, "episodes": written}}
 			if ok {
@@ -667,7 +729,7 @@ func (d *identifier) library() {
 			}
 			d.ev = append(d.ev, e)
 			if len(p.AltEpisodes) > 0 {
-				nums, written, ok := expand(p.AltEpisodes[:1], 0)
+				nums, written, ok := d.expand(p.AltEpisodes[:1], 0)
 				e := Evidence{Kind: KindLibraryAbsolute, Provenance: prov, positional: true, origin: originLibrary, originKey: prov,
 					written: "absolute " + written, Detail: map[string]any{"absolute": written}}
 				if ok {
@@ -741,7 +803,7 @@ func (d *identifier) release() {
 	if len(p.Episodes) == 0 {
 		return
 	}
-	nums, written, ok := expand(p.Episodes, d.offset)
+	nums, written, ok := d.expand(p.Episodes, d.offset)
 	marker := p.Episodes[0].Marker
 	e := Evidence{Kind: KindReleaseNumbering, Provenance: prov, positional: true, origin: origin, originKey: originKey,
 		Detail: map[string]any{"episodes": written, "marker": marker}}

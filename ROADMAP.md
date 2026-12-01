@@ -2,15 +2,15 @@
 
 Phases follow section 21 of the product specification. A phase is complete when every acceptance criterion is met and tested. A box is checked only when the work exists in the repository.
 
-Status on 2026-11-30: Phase 0 done except CI. Phase 1 in progress. See [docs/development-status.md](docs/development-status.md) for detail.
+Status on 2026-11-30: Phase 0 done except CI. Phase 1 in progress. The acquisition engine of Phase 3 and the scoring core of Phase 4 were built early and are tested against fakes only; a box in those phases is checked when the code and its test exist, and says so when nothing live has been tried. See [docs/development-status.md](docs/development-status.md) for detail.
 
 | Phase | Subject | Status |
 |---|---|---|
 | 0 | Research and foundation | Done, one item open |
 | 1 | Hashless Shoko alternative | In progress |
 | 2 | Silo integration | Not started |
-| 3 | Acquisition engine | Not started |
-| 4 | Advanced automation | Not started |
+| 3 | Acquisition engine | Built against fakes; not validated against a live service |
+| 4 | Advanced automation | Quality model, SeaDex, batch planning and upgrades built against fakes; the rest not started |
 | 5 | Production hardening | Not started |
 | 6 | Optional expansion | Not started |
 
@@ -67,32 +67,34 @@ Acceptance criteria:
 
 Acceptance criteria:
 
-- [ ] Prowlarr search through `GET /api/v1/search`, and direct Torznab and Newznab with `t=caps` read and cached per indexer.
-- [ ] Search results normalised into one release model; original titles and source identifiers kept; deduplicated by info hash.
-- [ ] Decypharr torrent adapter: submit under one fixed category; map `404 torrent_not_cached`, `451`, `400` and `502` to typed errors; status; manifest; forget.
-- [ ] SABnzbd-family adapter with dialects for Decypharr usenet, Altmount and plain SABnzbd. NZBDav through the same adapter. NZBs deduplicated by Kura before submit.
-- [ ] Manually mounted directories as a storage backend with no acquisition backend.
-- [ ] The manifest is checked twice: from the API, and by `Lstat` on each resolved target. A size mismatch is a hard failure.
-- [ ] Acquisition state machine with durable, idempotent, leased jobs. A crash between submit and record is recovered by adopting the backend job.
-- [ ] Reference counting: backend content is removed only when no Kura library item references it. Tested with shared references.
-- [ ] Lifecycle states from [docs/remote-storage.md](docs/remote-storage.md) implemented, with a test per transition.
-- [ ] Wanted queue, monitoring modes, scheduled and interactive search, acquisition history, failed-release blocklist.
-- [ ] Automatic import and publication of acquired files, then a targeted Silo scan.
-- [ ] Contract tests for each adapter against recorded or hand-written fixtures. No paid credentials needed.
+"Fake only" means: the code and its tests exist, the tests run against `internal/testfakes`, and nothing was run against the live service.
+
+- [x] Prowlarr search through `GET /api/v1/search`, and direct Torznab and Newznab with `t=caps` read and cached per indexer. (Fake only.)
+- [x] Search results normalised into one release model; original titles and source identifiers kept; deduplicated by info hash.
+- [x] Decypharr torrent adapter: submit under one fixed category; map `404 torrent_not_cached`, `451`, `400` and `502` to typed errors; status; manifest; forget. (Fake only. `Forget` exists and is not called after an import: ADR 0013.)
+- [ ] SABnzbd-family adapter with dialects for Decypharr usenet, Altmount and plain SABnzbd. NZBDav through the same adapter. NZBs deduplicated by Kura before submit. (Decypharr usenet and plain SABnzbd exist, fake only. No Altmount or NZBDav dialect. NZBs are not hashed; a submitted and unrecorded NZB is found again by name.)
+- [x] Manually mounted directories as a storage backend with no acquisition backend. (`manual` backend; `POST /acquisitions`.)
+- [x] The manifest is checked twice: from the API, and by a stat of each resolved target. A size mismatch is a hard failure.
+- [x] Acquisition state machine with durable, idempotent, leased jobs. A crash between submit and record is recovered by adopting the backend job. (Tested by stopping the engine at 12 points and reopening the application.)
+- [ ] Reference counting: backend content is removed only when no Kura library item references it. Tested with shared references. (Exists; removal is off by default and audited. Tested for a replaced single and for a batch that stays referenced; not for two acquisitions sharing one hash, which the schema forbids.)
+- [ ] Lifecycle states from [docs/remote-storage.md](docs/remote-storage.md) implemented, with a test per transition. (All 13 states exist. Tested: the main chain, `not_cached` and the next candidate, the uncached backend, `auth_failure` and its return, the three health states, cancel, retry, replacement pending, retire. Not every edge the machine allows has its own test, for example `processing` to `searching` after a backend failure.)
+- [x] Wanted queue, monitoring modes, scheduled and interactive search, acquisition history, failed-release blocklist. (Also RSS sync.)
+- [ ] Automatic import and publication of acquired files, then a targeted Silo scan. (Exists against the fake Silo; open until it has run against a real one.)
+- [x] Contract tests for each adapter against recorded or hand-written fixtures. No paid credentials needed. (Hand-written fakes; no recorded fixtures.)
 
 ## Phase 4: advanced automation
 
 Acceptance criteria:
 
-- [ ] Anime-native quality model: typed attributes with provenance (`confirmed`, `declared`, `parsed`, `inferred`), typed hard rejections, stored score contributions.
-- [ ] The interface shows why release A beat release B from the stored evaluation.
-- [ ] TRaSH anime group tiers shipped as editable default tier data, with the MIT notice.
-- [ ] SeaDex as a release-preference source, keyed through AniList IDs; behaviours: prefer, require, upgrade target, alternates, fallback.
-- [ ] Release upgrades follow the eight steps in specification section 14, with a one-step revert while the old reference is retained.
-- [ ] Batch planning by episode coverage: a batch is not taken to obtain one missing episode unless the profile says so.
+- [x] Anime-native quality model: typed attributes with provenance (`confirmed`, `declared`, `parsed`, `inferred`), typed hard rejections, stored score contributions. (ADR 0012. Nothing produces `confirmed`.)
+- [ ] The interface shows why release A beat release B from the stored evaluation. (The API returns the decision, the contributions and the optimiser's explanation; the interface does not show them.)
+- [ ] TRaSH anime group tiers shipped as editable default tier data, with the MIT notice. (Changed: the default tier table is written for Kura and cites TRaSH and SeaDex as inspiration; nothing of TRaSH is shipped, so there is no notice to carry.)
+- [x] SeaDex as a release-preference source, keyed through AniList IDs; behaviours: prefer, require, upgrade target, alternates, fallback. (Fake only. Modes `ignore`, `prefer`, `require`, `upgrade_target`; alternates score below the best pick.)
+- [ ] Release upgrades follow the eight steps in specification section 14, with a one-step revert while the old reference is retained. (The order is implemented and tested with restarts between the steps. No revert.)
+- [x] Batch planning by episode coverage: a batch is not taken to obtain one missing episode unless the profile says so. (Greedy set cover with a cost per needlessly covered episode.)
 - [ ] AniList authentication and list sync, with a stated source of truth per field and outbound changes separately switchable.
 - [ ] Franchise monitoring, storage fallback and automatic recovery of unavailable media.
-- [ ] External identification evidence: the index lookup by info hash and AniDB UDP `FILE`, each behind an explicit setting. See [docs/identification.md](docs/identification.md).
+- [ ] External identification evidence: the index lookup by info hash and AniDB UDP `FILE`, each behind an explicit setting. See [docs/identification.md](docs/identification.md). (The index lookup exists behind `index.animetosho.enabled`, as manifest evidence only, fake only. No AniDB lookup, so nothing is `verified`.)
 
 ## Phase 5: production hardening
 

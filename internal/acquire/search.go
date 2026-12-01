@@ -1,0 +1,643 @@
+package acquire
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path"
+	"sort"
+
+	"github.com/crowquillx/kura/internal/domain"
+	"github.com/crowquillx/kura/internal/identify"
+	"github.com/crowquillx/kura/internal/importer"
+	"github.com/crowquillx/kura/internal/indexer"
+	"github.com/crowquillx/kura/internal/monitor"
+	"github.com/crowquillx/kura/internal/parse"
+	"github.com/crowquillx/kura/internal/quality"
+	"github.com/crowquillx/kura/internal/release"
+	"github.com/crowquillx/kura/internal/seadex"
+	"github.com/crowquillx/kura/internal/store"
+	"github.com/crowquillx/kura/internal/store/db"
+)
+
+// Library is what the library holds for one anime, judged under a profile.
+type Library struct {
+	// Have is the best present asset per episode.
+	Have map[domain.EpisodeRef]quality.Existing
+	// State is the same for the monitor: identified, published, at cutoff.
+	State map[domain.EpisodeRef]monitor.Have
+	// AcquisitionOf is the acquisition the best asset of an episode came
+	// from, when it came from one.
+	AcquisitionOf map[domain.EpisodeRef]int64
+	InFlight      map[domain.EpisodeRef]bool
+	Hashes        map[string]bool // info hashes of assets in the library
+}
+
+// attrsOfAsset returns the release attributes of an asset: the ones stored
+// when it was acquired, or else what its stored name parse says.
+func attrsOfAsset(releaseJSON, hintsJSON string) (release.Attrs, string) {
+	h := importer.DecodeHints(hintsJSON)
+	if len(h.Attrs) > 0 {
+		var a release.Attrs
+		if json.Unmarshal(h.Attrs, &a) == nil {
+			return a, h.SeaDex
+		}
+	}
+	var p parse.Result
+	_ = json.Unmarshal([]byte(releaseJSON), &p)
+	return release.FromParse(p), h.SeaDex
+}
+
+// library reads what the library holds for an anime and scores it under a
+// profile. listing may be the zero value.
+func (e *Engine) library(ctx context.Context, aid int, p quality.Profile, listing seadex.Listing) (Library, error) {
+	lib := Library{Have: map[domain.EpisodeRef]quality.Existing{}, State: map[domain.EpisodeRef]monitor.Have{},
+		AcquisitionOf: map[domain.EpisodeRef]int64{}, InFlight: map[domain.EpisodeRef]bool{}, Hashes: map[string]bool{}}
+	q := e.Store.Q()
+	rows, err := q.ListEpisodeAssets(ctx, sql.NullInt64{Int64: int64(aid), Valid: true})
+	if err != nil {
+		return lib, err
+	}
+	hints, err := q.ListAssetHints(ctx)
+	if err != nil {
+		return lib, err
+	}
+	hintOf := map[int64]string{}
+	for _, h := range hints {
+		hintOf[h.ID] = h.IdentHints
+	}
+	roots, err := q.ListStorageRoots(ctx)
+	if err != nil {
+		return lib, err
+	}
+	rootOf := map[int64]db.StorageRoot{}
+	for _, r := range roots {
+		rootOf[r.ID] = r
+	}
+	listed := listing.Listed()
+	for _, r := range rows {
+		if r.InfoHash != "" {
+			lib.Hashes[r.InfoHash] = true
+		}
+		if r.State == importer.StateMissing {
+			continue // a missing asset does not count as having the episode
+		}
+		ref := domain.EpisodeRef{AID: aid, Kind: domain.EpKind(r.Kind), Number: int(r.Number)}
+		attrs, mark := attrsOfAsset(r.Release, hintOf[r.AssetID])
+		if mark == "" && listed {
+			mark = listing.Mark(r.InfoHash, []seadex.File{{Name: path.Base(r.RelPath), Length: r.Size}})
+		}
+		ex := quality.EvaluateExisting(p, r.AssetID, attrs, mark, listed, r.Manual != 0)
+		cur, has := lib.Have[ref]
+		// The best asset: a pinned one first, then the higher score.
+		if has && !(ex.Manual && !cur.Manual) && !(ex.Manual == cur.Manual && ex.Score > cur.Score) {
+			continue
+		}
+		lib.Have[ref] = ex
+		if r.AcquisitionID.Valid {
+			lib.AcquisitionOf[ref] = r.AcquisitionID.Int64
+		} else {
+			delete(lib.AcquisitionOf, ref)
+		}
+		links, err := q.CountPublishedLinksTo(ctx, importer.MediaPath(rootOf[r.StorageRootID], r.RelPath))
+		if err != nil {
+			return lib, err
+		}
+		lib.State[ref] = monitor.Have{Identified: true, Published: links > 0, MeetsCutoff: ex.MeetsCutoff, Manual: ex.Manual}
+	}
+	flying, err := q.ListInFlightEpisodes(ctx, int64(aid))
+	if err != nil {
+		return lib, err
+	}
+	for _, f := range flying {
+		lib.InFlight[domain.EpisodeRef{AID: aid, Kind: domain.EpKind(f.Kind), Number: int(f.Number)}] = true
+	}
+	return lib, nil
+}
+
+func (e *Engine) listing(ctx context.Context, aid int, p quality.Profile) (seadex.Listing, bool) {
+	if p.SeaDex == quality.SeaDexIgnore || e.SeaDex == nil {
+		return seadex.Listing{AID: aid}, false
+	}
+	return e.SeaDex(ctx, aid)
+}
+
+// WantedOf computes the wanted episodes of a monitor from the library.
+func (e *Engine) WantedOf(ctx context.Context, m db.Monitor) ([]monitor.Want, quality.Profile, Library, error) {
+	p := e.profileOf(ctx, sql.NullInt64{Int64: m.ProfileID, Valid: true})
+	aid := int(m.AnidbAid)
+	data, _, err := e.Data(ctx)
+	if err != nil {
+		return nil, p, Library{}, err
+	}
+	listing, _ := e.listing(ctx, aid, p)
+	lib, err := e.library(ctx, aid, p, listing)
+	if err != nil {
+		return nil, p, lib, err
+	}
+	rec, _ := data.Index.Anime(aid)
+	in := monitor.Input{AID: aid, Mode: m.Mode, Last: rec.Last, Have: lib.State, InFlight: lib.InFlight}
+	_ = json.Unmarshal([]byte(m.Episodes), &in.Selected)
+	_ = json.Unmarshal([]byte(m.Baseline), &in.Baseline)
+	return monitor.Wanted(in), p, lib, nil
+}
+
+// Found is one search result with everything decided about it.
+type Found struct {
+	Key        string             `json:"key"`
+	Release    release.Release    `json:"release"`
+	Resolution indexer.Resolution `json:"resolution"`
+	Queries    []string           `json:"queries"`
+	// Flags: seadex_best, seadex_alt, off_target, blocklisted, in_library,
+	// coverage_assumed, low_confidence, no_payload, chosen.
+	Flags    []string         `json:"flags"`
+	Decision quality.Decision `json:"decision"`
+	Verdict  quality.Verdict  `json:"verdict"`
+	// Chosen is true when the batch optimiser picked the release.
+	Chosen bool `json:"chosen"`
+
+	cand Candidate
+}
+
+// SearchResult is a judged search.
+type SearchResult struct {
+	AID        int                 `json:"aid"`
+	Wanted     []domain.EpisodeRef `json:"wanted"`
+	Queries    []indexer.Query     `json:"queries"`
+	Candidates []Found             `json:"candidates"`
+	Plan       quality.Plan        `json:"plan"`
+	Failures   []indexer.Failure   `json:"failures"`
+	SeaDex     SeaDexStatus        `json:"seadex"`
+}
+
+// SeaDexStatus says what SeaDex contributed to a search.
+type SeaDexStatus struct {
+	Used   bool `json:"used"`
+	Listed bool `json:"listed"`
+}
+
+// Judge evaluates search results for one anime against a profile and the
+// library, and plans which to take. It is the one admission path: the
+// scheduled search, the RSS sync and the interactive search all use it.
+func (e *Engine) Judge(ctx context.Context, aid int, results []indexer.Result, wanted []domain.EpisodeRef, p quality.Profile, lib Library) (SearchResult, error) {
+	out := SearchResult{AID: aid, Wanted: wanted, Candidates: []Found{}, Failures: []indexer.Failure{}, Queries: []indexer.Query{}}
+	if out.Wanted == nil {
+		out.Wanted = []domain.EpisodeRef{}
+	}
+	listing, used := e.listing(ctx, aid, p)
+	out.SeaDex = SeaDexStatus{Used: used, Listed: used && listing.Listed()}
+	blocked, err := e.blocked(ctx)
+	if err != nil {
+		return out, err
+	}
+	cands := make([]quality.Candidate, 0, len(results))
+	for _, r := range results {
+		rel := r.Release
+		f := Found{Key: rel.Key(), Release: rel, Resolution: r.Resolution, Queries: r.Queries, Flags: []string{}}
+		if f.Queries == nil {
+			f.Queries = []string{}
+		}
+		mark := ""
+		if used {
+			mark = listing.MarkRelease(&rel)
+		}
+		qc := quality.Candidate{Key: f.Key, Title: rel.Title, Attrs: rel.Attrs, Size: rel.Size, Indexer: rel.Indexer,
+			Coverage: r.Resolution.Coverage, SeaDex: mark, SeaDexListed: out.SeaDex.Listed}
+		switch mark {
+		case seadex.MarkBest:
+			f.Flags = append(f.Flags, "seadex_best")
+		case seadex.MarkAlt:
+			f.Flags = append(f.Flags, "seadex_alt")
+		}
+		// A release is off target when it resolves to another anime than
+		// the one this judgement is for.
+		if r.Resolution.OffTarget || (r.Resolution.AID != 0 && r.Resolution.AID != aid) {
+			qc.OffTarget = true
+			f.Flags = append(f.Flags, "off_target")
+		}
+		for _, k := range rel.BlockKeys() {
+			if b, ok := blocked[k]; ok {
+				qc.Blocklisted, qc.BlockReason = true, b.Reason
+			}
+		}
+		if qc.Blocklisted {
+			f.Flags = append(f.Flags, "blocklisted")
+		}
+		c := Candidate{Key: f.Key, Title: rel.Title, Protocol: rel.Protocol, InfoHash: rel.InfoHash, Magnet: rel.Magnet, DownloadURL: rel.DownloadURL,
+			GUID: rel.GUID, InfoURL: rel.InfoURL, Indexer: rel.Indexer, IndexerID: rel.IndexerID, Size: rel.Size, Files: rel.Files, Attrs: rel.Attrs,
+			Coverage: r.Resolution.Coverage, Confidence: r.Resolution.Confidence, SeaDex: mark, SeaDexListed: out.SeaDex.Listed}
+		inLibrary := rel.InfoHash != "" && lib.Hashes[rel.InfoHash]
+		if rel.InfoHash != "" && !inLibrary {
+			if _, err := e.Store.Q().GetLiveAcquisitionByHash(ctx, rel.InfoHash); err == nil {
+				inLibrary = true
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return out, err
+			}
+		}
+		_, perr := c.payload()
+		switch {
+		case inLibrary:
+			f.Flags = append(f.Flags, "in_library")
+			qc.NotGrabbable = "the release is in the library, or on its way, already"
+		case perr != nil:
+			f.Flags = append(f.Flags, "no_payload")
+			qc.NotGrabbable = perr.Error()
+		case len(r.Resolution.Coverage) > 0 && r.Resolution.Confidence < e.Settings.MinConfidence:
+			f.Flags = append(f.Flags, "low_confidence")
+			qc.NotGrabbable = fmt.Sprintf("the episode coverage is a guess (confidence %.2f, below %.2f); a person can grab it from an interactive search",
+				r.Resolution.Confidence, e.Settings.MinConfidence)
+		}
+		if r.Resolution.Assumed {
+			f.Flags = append(f.Flags, "coverage_assumed")
+		}
+		f.cand = c
+		cands = append(cands, qc)
+		out.Candidates = append(out.Candidates, f)
+	}
+	out.Plan = quality.Optimise(p, cands, wanted, lib.Have)
+	for i := range out.Candidates {
+		s := out.Plan.Scored[i]
+		f := &out.Candidates[i]
+		f.Decision, f.Verdict = s.Decision, s.Verdict
+		f.cand.Score, f.cand.Decision = s.Decision.Score, s.Decision
+	}
+	for _, ch := range out.Plan.Chosen {
+		out.Candidates[ch.Index].Chosen = true
+		out.Candidates[ch.Index].Flags = append(out.Candidates[ch.Index].Flags, "chosen")
+	}
+	return out, nil
+}
+
+// Search plans and runs the queries for an anime and judges the results.
+func (e *Engine) Search(ctx context.Context, aid int, wanted []domain.EpisodeRef, p quality.Profile, lib Library) (SearchResult, error) {
+	data, titles, err := e.Data(ctx)
+	if err != nil {
+		return SearchResult{}, err
+	}
+	clients, err := e.Indexers(ctx)
+	if err != nil {
+		return SearchResult{}, err
+	}
+	queries := indexer.Plan(aid, indexer.IndexTitles{Index: data.Index}, wanted, data.Index, indexer.PlanOptions{MaxQueries: e.Settings.MaxQueries})
+	results, failures, err := indexer.Search(ctx, clients, queries, &identify.Context{AID: aid, Wanted: wanted}, data.Index, titles)
+	if err != nil {
+		return SearchResult{}, err
+	}
+	out, err := e.Judge(ctx, aid, results, wanted, p, lib)
+	if queries != nil {
+		out.Queries = queries
+	}
+	if failures != nil {
+		out.Failures = failures
+	}
+	return out, err
+}
+
+// GrabInput creates one acquisition.
+type GrabInput struct {
+	AID       int
+	MonitorID int64
+	ProfileID int64
+	// Candidates are the release to take and its fallbacks, best first.
+	Candidates []Candidate
+	// Claims are the episodes the acquisition is for.
+	Claims []domain.EpisodeRef
+	Action string // grab, upgrade or manual
+	Cause  string
+	// Replaces are acquisitions whose episodes this one improves; they are
+	// marked replacement_pending.
+	Replaces []int64
+}
+
+// Grab records an acquisition in state pending and claims its episodes. The
+// claim is a unique index over (anime, episode) for acquisitions that are in
+// flight: a second grab for an episode that is already on its way fails with
+// ErrDuplicate and writes nothing.
+func (e *Engine) Grab(ctx context.Context, in GrabInput) (int64, error) {
+	if len(in.Candidates) == 0 || len(in.Claims) == 0 {
+		return 0, errors.New("acquire: a grab needs a release and at least one episode")
+	}
+	first := in.Candidates[0]
+	raw, err := json.Marshal(in.Candidates)
+	if err != nil {
+		return 0, err
+	}
+	if in.Action == "" {
+		in.Action = quality.ActionGrab
+	}
+	var id int64
+	err = e.Store.Tx(ctx, func(q *db.Queries) error {
+		now := e.Store.Now()
+		var err error
+		id, err = q.InsertAcquisition(ctx, db.InsertAcquisitionParams{AnidbAid: int64(in.AID), MonitorID: store.NullInt(in.MonitorID), ProfileID: store.NullInt(in.ProfileID),
+			Ownership: Managed, State: StPending, Protocol: first.Protocol, Title: first.Title, Candidates: string(raw), Score: int64(first.Score),
+			Action: in.Action, CreatedAt: now, UpdatedAt: now})
+		if err != nil {
+			return err
+		}
+		for _, ref := range release.SortRefs(append([]domain.EpisodeRef(nil), in.Claims...)) {
+			if err := q.InsertAcquisitionEpisode(ctx, db.InsertAcquisitionEpisodeParams{AcquisitionID: id, AnidbAid: int64(ref.AID), Kind: string(ref.Kind), Number: int64(ref.Number), InFlight: 1}); err != nil {
+				if isUnique(err) {
+					return ErrDuplicate
+				}
+				return err
+			}
+		}
+		detail := map[string]any{"action": in.Action, "episodes": len(in.Claims), "candidates": len(in.Candidates), "score": first.Score}
+		rawDetail, _ := json.Marshal(detail)
+		if err := q.InsertAcquisitionHistory(ctx, db.InsertAcquisitionHistoryParams{AcquisitionID: id, Ts: now, FromState: "", ToState: StPending, Cause: in.Cause, Detail: string(rawDetail)}); err != nil {
+			return err
+		}
+		if err := e.Store.Emit(ctx, q, "acquisition.transition", map[string]any{"acquisition_id": id, "aid": in.AID, "from": "", "to": StPending,
+			"cause": in.Cause, "title": first.Title}); err != nil {
+			return err
+		}
+		for _, old := range in.Replaces {
+			a, err := q.GetAcquisition(ctx, old)
+			if err != nil || !CanTransition(a.State, StReplacementPending) {
+				continue
+			}
+			if err := e.transition(ctx, q, &a, StReplacementPending, "upgrade_in_flight", map[string]any{"by": id}); err != nil && !errors.Is(err, ErrStale) {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	e.wake(ctx, id)
+	return id, nil
+}
+
+// GrabPlan turns the optimiser's choices into acquisitions. A choice whose
+// episodes are already in flight is skipped, not an error.
+func (e *Engine) GrabPlan(ctx context.Context, res SearchResult, monitorID, profileID int64, lib Library, cause string) (created []int64, skipped int, err error) {
+	for _, ch := range res.Plan.Chosen {
+		in := GrabInput{AID: res.AID, MonitorID: monitorID, ProfileID: profileID, Claims: ch.Covers, Action: ch.Action, Cause: cause,
+			Candidates: []Candidate{res.Candidates[ch.Index].cand}}
+		for _, alt := range ch.Alternatives {
+			in.Candidates = append(in.Candidates, res.Candidates[alt].cand)
+		}
+		seen := map[int64]bool{}
+		for _, ref := range ch.Covers {
+			if id, ok := lib.AcquisitionOf[ref]; ok && !seen[id] {
+				seen[id] = true
+				in.Replaces = append(in.Replaces, id)
+			}
+		}
+		id, gerr := e.Grab(ctx, in)
+		switch {
+		case errors.Is(gerr, ErrDuplicate):
+			skipped++
+		case gerr != nil:
+			return created, skipped, gerr
+		default:
+			created = append(created, id)
+		}
+	}
+	return created, skipped, nil
+}
+
+// GrabFound grabs one result of an interactive search because a person
+// asked for it. The profile is advisory here: a rejected release may be
+// grabbed, as long as it can be downloaded and resolves to episodes.
+func (e *Engine) GrabFound(ctx context.Context, res SearchResult, key string, profileID int64, lib Library) (int64, error) {
+	for _, f := range res.Candidates {
+		if f.Key != key {
+			continue
+		}
+		for _, flag := range f.Flags {
+			if flag == "in_library" {
+				return 0, fmt.Errorf("%w: the release is in the library, or on its way, already", ErrNotAllowed)
+			}
+		}
+		// The search may be minutes old: look again.
+		if f.cand.InfoHash != "" {
+			if _, err := e.Store.Q().GetLiveAcquisitionByHash(ctx, f.cand.InfoHash); err == nil {
+				return 0, fmt.Errorf("%w: the release is in the library, or on its way, already", ErrNotAllowed)
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return 0, err
+			}
+		}
+		if _, err := f.cand.payload(); err != nil {
+			return 0, fmt.Errorf("%w: %v", ErrNotAllowed, err)
+		}
+		if len(f.cand.Coverage) == 0 {
+			return 0, fmt.Errorf("%w: the release resolves to no episode", ErrNotAllowed)
+		}
+		aid := f.cand.Coverage[0].AID
+		in := GrabInput{AID: aid, ProfileID: profileID, Candidates: []Candidate{f.cand}, Claims: f.cand.Coverage, Action: "manual", Cause: "grabbed by a person"}
+		seen := map[int64]bool{}
+		for _, ref := range f.cand.Coverage {
+			if id, ok := lib.AcquisitionOf[ref]; ok && !seen[id] {
+				seen[id] = true
+				in.Replaces = append(in.Replaces, id)
+			}
+		}
+		return e.Grab(ctx, in)
+	}
+	return 0, fmt.Errorf("%w: no such search result", ErrNotAllowed)
+}
+
+// SearchReport is the stored outcome of one monitor search.
+type SearchReport struct {
+	MonitorID  int64             `json:"monitor_id"`
+	AID        int               `json:"aid"`
+	Skipped    string            `json:"skipped,omitempty"`
+	Wanted     int               `json:"wanted"`
+	InFlight   int               `json:"in_flight"`
+	Queries    int               `json:"queries"`
+	Candidates int               `json:"candidates"`
+	Accepted   int               `json:"accepted"`
+	Grabbed    []int64           `json:"grabbed"`
+	Duplicates int               `json:"duplicates_prevented"`
+	Uncovered  int               `json:"uncovered"`
+	Failures   []indexer.Failure `json:"failures"`
+	Reasons    []string          `json:"explanation"`
+}
+
+// RunMonitorSearch searches for the wanted episodes of one monitor and
+// grabs what the plan chooses. Unless force is set it does nothing when the
+// monitor was searched less than Settings.SearchFloor ago.
+func (e *Engine) RunMonitorSearch(ctx context.Context, monitorID int64, force bool) (SearchReport, error) {
+	e.Settings.defaults()
+	rep := SearchReport{MonitorID: monitorID, Grabbed: []int64{}, Failures: []indexer.Failure{}, Reasons: []string{}}
+	m, err := e.Store.Q().GetMonitor(ctx, monitorID)
+	if err != nil {
+		return rep, err
+	}
+	rep.AID = int(m.AnidbAid)
+	switch {
+	case m.Enabled == 0:
+		rep.Skipped = "the monitor is disabled"
+		return rep, nil
+	case m.Mode == monitor.ModeNone:
+		rep.Skipped = "mode none"
+		return rep, nil
+	}
+	if !force && m.LastSearchAt.Valid {
+		if last, err := store.ParseTime(m.LastSearchAt.String); err == nil && !monitor.Due(last, e.Store.Clock(), e.Settings.SearchFloor) {
+			rep.Skipped = "searched less than the floor ago"
+			return rep, nil
+		}
+	}
+	if ok, err := e.CanSubmit(ctx); err != nil {
+		return rep, err
+	} else if !ok {
+		rep.Skipped = "no enabled backend takes submissions"
+		return rep, nil
+	}
+	wants, p, lib, err := e.WantedOf(ctx, m)
+	if err != nil {
+		return rep, err
+	}
+	rep.Wanted = len(wants)
+	grabbable := monitor.Grabbable(wants)
+	rep.InFlight = len(wants) - len(grabbable)
+	if len(grabbable) > 0 {
+		res, err := e.Search(ctx, rep.AID, grabbable, p, lib)
+		if err != nil {
+			return rep, err
+		}
+		rep.Queries, rep.Candidates, rep.Failures, rep.Uncovered = len(res.Queries), len(res.Candidates), res.Failures, len(res.Plan.Uncovered)
+		rep.Reasons = res.Plan.Explanation
+		for _, c := range res.Candidates {
+			if c.Decision.Accepted {
+				rep.Accepted++
+			}
+		}
+		if rep.Grabbed, rep.Duplicates, err = e.GrabPlan(ctx, res, m.ID, m.ProfileID, lib, "monitor search"); err != nil {
+			return rep, err
+		}
+		if rep.Grabbed == nil {
+			rep.Grabbed = []int64{}
+		}
+	}
+	raw, _ := json.Marshal(rep)
+	if err := e.Store.Q().SetMonitorSearched(ctx, db.SetMonitorSearchedParams{LastSearchAt: store.NullString(e.Store.Now()), LastSearch: string(raw), ID: m.ID}); err != nil {
+		return rep, err
+	}
+	return rep, e.Store.Emit(ctx, e.Store.Q(), "monitor.searched", map[string]any{"monitor_id": m.ID, "aid": rep.AID, "wanted": rep.Wanted,
+		"candidates": rep.Candidates, "grabbed": len(rep.Grabbed)})
+}
+
+// RSSIndexer is the outcome of one indexer's feed in an RSS sync.
+type RSSIndexer struct {
+	ID      int64  `json:"id"`
+	Name    string `json:"name"`
+	Items   int    `json:"items"`
+	Matched int    `json:"matched"`
+	Grabbed int    `json:"grabbed"`
+	Error   string `json:"error,omitempty"`
+}
+
+// RSSReport is the outcome of an RSS sync.
+type RSSReport struct {
+	Indexers   []RSSIndexer `json:"indexers"`
+	Items      int          `json:"items"`
+	Resolved   int          `json:"resolved"`
+	Matched    int          `json:"matched_monitored_anime"`
+	Grabbed    []int64      `json:"grabbed"`
+	Duplicates int          `json:"duplicates_prevented"`
+}
+
+// RSSSync reads the feed of every indexer that offers one, resolves every
+// item to AniDB coordinates without a search context, and judges the items
+// of each monitored anime against that monitor's wanted episodes with the
+// same admission path a search uses.
+func (e *Engine) RSSSync(ctx context.Context, rssOf func(c *indexer.Client) bool) (RSSReport, error) {
+	e.Settings.defaults()
+	rep := RSSReport{Indexers: []RSSIndexer{}, Grabbed: []int64{}}
+	if ok, err := e.CanSubmit(ctx); err != nil || !ok {
+		return rep, err
+	}
+	data, titles, err := e.Data(ctx)
+	if err != nil {
+		return rep, err
+	}
+	clients, err := e.Indexers(ctx)
+	if err != nil {
+		return rep, err
+	}
+	byKey := map[string]*indexer.Result{}
+	var order []string
+	from := map[string]int{} // release key -> index into rep.Indexers
+	for _, c := range clients {
+		if rssOf != nil && !rssOf(c) {
+			continue
+		}
+		cfg := c.Config()
+		row := RSSIndexer{ID: cfg.ID, Name: cfg.Name}
+		items, err := c.RSS(ctx)
+		if err != nil {
+			if ctx.Err() != nil {
+				return rep, ctx.Err()
+			}
+			row.Error = err.Error()
+		}
+		row.Items = len(items)
+		rep.Items += len(items)
+		for _, it := range items {
+			if _, seen := byKey[it.Key()]; !seen {
+				from[it.Key()] = len(rep.Indexers)
+			}
+			indexer.Merge(byKey, &order, it, "rss")
+		}
+		rep.Indexers = append(rep.Indexers, row)
+	}
+	results := indexer.Finish(byKey, order, nil, data.Index, titles)
+	perAnime := map[int][]indexer.Result{}
+	for _, r := range results {
+		if len(r.Resolution.Coverage) > 0 && r.Resolution.AID != 0 {
+			rep.Resolved++
+			perAnime[r.Resolution.AID] = append(perAnime[r.Resolution.AID], r)
+		}
+	}
+	monitors, err := e.Store.Q().ListMonitors(ctx)
+	if err != nil {
+		return rep, err
+	}
+	for _, m := range monitors {
+		list := perAnime[int(m.AnidbAid)]
+		if m.Enabled == 0 || m.Mode == monitor.ModeNone || len(list) == 0 {
+			continue
+		}
+		rep.Matched += len(list)
+		for _, r := range list {
+			rep.Indexers[from[r.Release.Key()]].Matched++
+		}
+		wants, p, lib, err := e.WantedOf(ctx, m)
+		if err != nil {
+			return rep, err
+		}
+		grabbable := monitor.Grabbable(wants)
+		if len(grabbable) == 0 {
+			continue
+		}
+		res, err := e.Judge(ctx, int(m.AnidbAid), list, grabbable, p, lib)
+		if err != nil {
+			return rep, err
+		}
+		created, dup, err := e.GrabPlan(ctx, res, m.ID, m.ProfileID, lib, "rss sync")
+		if err != nil {
+			return rep, err
+		}
+		rep.Duplicates += dup
+		rep.Grabbed = append(rep.Grabbed, created...)
+		for _, ch := range res.Plan.Chosen {
+			rep.Indexers[from[res.Candidates[ch.Index].Key]].Grabbed++
+		}
+	}
+	now := e.Store.Now()
+	for _, row := range rep.Indexers {
+		if err := e.Store.Q().SetIndexerRSS(ctx, db.SetIndexerRSSParams{RssLastAt: store.NullString(now), RssLastError: row.Error, RssLastItems: int64(row.Items),
+			RssLastMatched: int64(row.Matched), RssLastGrabbed: int64(row.Grabbed), ID: row.ID}); err != nil {
+			return rep, err
+		}
+	}
+	sort.Slice(rep.Grabbed, func(i, j int) bool { return rep.Grabbed[i] < rep.Grabbed[j] })
+	return rep, e.Store.Emit(ctx, e.Store.Q(), "rss.synced", map[string]any{"items": rep.Items, "resolved": rep.Resolved, "matched": rep.Matched, "grabbed": len(rep.Grabbed)})
+}

@@ -13,6 +13,7 @@ st.Tx(ctx, func(q *db.Queries) error { … }) // one write transaction
 - **Migrations.** `migrations/NNNN_name.sql`, embedded, numbered 1..N without gaps, each applied in its own transaction and recorded in `schema_migrations`. `Migrate` is idempotent. A database newer than the binary is refused.
 - **Timestamps** are `store.TimeLayout`: RFC 3339 UTC with fixed millisecond width, so text comparison orders by time.
 - **sqlc.** Schema from `migrations/`, queries from `queries/`, output committed in `db/`. Regenerate with `make generate`.
+- **Acquisition tables** (`0007_acquisition.sql`, queries in `queries/acquire.sql`): `indexers`, `backends`, `quality_profiles`, `monitors`, `acquisitions`, `acquisition_episodes`, `acquisition_history`, `blocklist`, `backend_audit`, and four columns on `media_assets` (`info_hash`, `acquisition_id`, `quality_score`, `ident_hints`). Three rules are in the schema itself: a unique index over `(anidb_aid, kind, number)` where `in_flight = 1` (one acquisition under way per episode); a unique index over `info_hash` for live acquisitions; triggers that refuse an update of `acquisition_history`, and an update or a deletion of `backend_audit`. `indexers.api_key`, `backends.secret` and `acquisitions.candidates` hold secrets in clear.
 
 ## Journal and owned manifest
 

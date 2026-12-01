@@ -15,6 +15,8 @@ One record per significant decision: context, decision, consequences. A record i
 | [0009](0009-agpl-3.0-licence.md) | AGPL-3.0-only licence | Accepted |
 | [0010](0010-decypharr-integration-model.md) | Decypharr integration: one category, own reference counting | Accepted |
 | [0011](0011-argon2id-and-x-crypto.md) | argon2id password hashes; `golang.org/x/crypto` as a dependency | Accepted |
+| [0012](0012-anime-native-quality-model.md) | Anime-native quality model: typed attributes with provenance, banded scoring | Accepted |
+| [0013](0013-not-cached-and-the-uncached-backend.md) | A cache miss is a state; an "uncached" backend instance replaces the second download client | Accepted |
 
 ## Writing a new record
 

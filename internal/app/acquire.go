@@ -1,0 +1,629 @@
+package app
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/crowquillx/kura/internal/acquire"
+	"github.com/crowquillx/kura/internal/extindex"
+	"github.com/crowquillx/kura/internal/indexer"
+	"github.com/crowquillx/kura/internal/monitor"
+	"github.com/crowquillx/kura/internal/seadex"
+	"github.com/crowquillx/kura/internal/store"
+	"github.com/crowquillx/kura/internal/store/db"
+	"github.com/crowquillx/kura/internal/worker"
+)
+
+// Settings keys of the acquisition engine.
+const (
+	SettingRemoveReplaced    = "acquire.remove_replaced"
+	SettingNotCachedBlock    = "acquire.not_cached_block_hours"
+	SettingFailedBlock       = "acquire.failed_block_hours"
+	SettingMinConfidence     = "acquire.min_confidence"
+	SettingHealthInterval    = "acquire.health_interval_minutes"
+	SettingSearchInterval    = "search.interval_hours"
+	SettingSearchFloor       = "search.floor_minutes"
+	SettingSearchMaxQueries  = "search.max_queries"
+	SettingRSSInterval       = "rss.interval_minutes"
+	SettingAnimeToshoEnabled = "index.animetosho.enabled"
+	SettingAnimeToshoURL     = "index.animetosho.base_url"
+)
+
+func init() {
+	SettingDefs = append(SettingDefs,
+		SettingDef{Key: SettingRemoveReplaced, Type: "bool", Default: false,
+			Description: "Ask the backend to delete the content of a managed acquisition once it was replaced and nothing references it. Off: the content stays at the backend. It is always an API call, never a deletion in a mount."},
+		SettingDef{Key: SettingNotCachedBlock, Type: "int", Default: 6, Min: 1, Max: 8760,
+			Description: "Hours a release stays on the blocklist after the debrid cache did not hold it."},
+		SettingDef{Key: SettingFailedBlock, Type: "int", Default: 72, Min: 1, Max: 8760,
+			Description: "Hours a release stays on the blocklist after a backend failed on it."},
+		SettingDef{Key: SettingMinConfidence, Type: "number", Default: 0.70, Min: 0.01, Max: 1,
+			Description: "Lowest confidence of a release's episode coverage that is grabbed without a person."},
+		SettingDef{Key: SettingHealthInterval, Type: "int", Default: 60, Min: 0, Max: 10080,
+			Description: "Minutes between checks that the files of acquisitions are still on their mount. 0 disables the check."},
+		SettingDef{Key: SettingSearchInterval, Type: "int", Default: 6, Min: 0, Max: 8760,
+			Description: "Hours between scheduled searches of each monitored anime. 0 disables scheduled searches."},
+		SettingDef{Key: SettingSearchFloor, Type: "int", Default: 30, Min: 1, Max: 10080,
+			Description: "Least minutes between two searches of the same monitor, whoever asks."},
+		SettingDef{Key: SettingSearchMaxQueries, Type: "int", Default: 8, Min: 1, Max: 50,
+			Description: "Most queries one search of one anime sends to each indexer."},
+		SettingDef{Key: SettingRSSInterval, Type: "int", Default: 15, Min: 0, Max: 1440,
+			Description: "Minutes between RSS syncs. 0 disables them."},
+		SettingDef{Key: SettingAnimeToshoEnabled, Type: "bool", Default: false,
+			Description: "Ask the AnimeTosho-successor index for a torrent's file list, as manifest evidence. It never verifies content."},
+		SettingDef{Key: SettingAnimeToshoURL, Type: "url", Default: extindex.DefaultBaseURL,
+			Description: "Base URL of the AnimeTosho-successor JSON API."},
+	)
+}
+
+// Job kinds of the acquisition engine.
+const (
+	KindMonitorSearch      = "monitor_search"
+	KindRSSSync            = "rss_sync"
+	KindAcquisitionAdvance = "acquisition_advance"
+	KindAcquisitionSweep   = "acquisition_sweep"
+	KindAcquisitionHealth  = "acquisition_health"
+)
+
+// SweepInterval is how often acquisitions that wait for a backend are looked
+// at again.
+const SweepInterval = time.Minute
+
+type monitorSearchPayload struct {
+	MonitorID int64 `json:"monitor_id"`
+	Force     bool  `json:"force,omitempty"`
+}
+
+type advancePayload struct {
+	AcquisitionID int64 `json:"acquisition_id"`
+}
+
+// acquireState holds the long-lived clients: they carry rate limiters,
+// response caches and sessions, so they outlive one job.
+type acquireState struct {
+	mu       sync.Mutex
+	indexers map[int64]cachedIndexer
+	backends map[int64]cachedBackend
+	seadex   *seadex.Client
+	seadexAt string
+	extindex *extindex.Client
+	extURL   string
+	searches map[string]*InteractiveSearch
+	// engineHook is set by tests to stop the engine between steps.
+	engineHook func(point string) error
+	// tune adjusts the engine's settings, for tests.
+	tune func(*acquire.Settings)
+}
+
+type cachedIndexer struct {
+	stamp  string
+	client *indexer.Client
+	rss    bool
+}
+
+type cachedBackend struct {
+	stamp   string
+	backend acquire.Backend
+	cfg     acquire.Config
+}
+
+func (a *App) acq() *acquireState {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.acquire == nil {
+		a.acquire = &acquireState{indexers: map[int64]cachedIndexer{}, backends: map[int64]cachedBackend{}, searches: map[string]*InteractiveSearch{}}
+	}
+	return a.acquire
+}
+
+// SetAcquireHook installs a function the acquisition engine calls between
+// its steps, and a function that adjusts its settings. Tests use them.
+func (a *App) SetAcquireHook(hook func(point string) error, tune func(*acquire.Settings)) {
+	st := a.acq()
+	st.mu.Lock()
+	st.engineHook, st.tune = hook, tune
+	st.mu.Unlock()
+}
+
+// IndexerConfig turns a stored indexer row into a client configuration.
+func IndexerConfig(r db.Indexer) indexer.Config {
+	cfg := indexer.Config{ID: r.ID, Name: r.Name, Kind: r.Kind, BaseURL: r.BaseUrl, APIKey: r.ApiKey, RatePerMinute: int(r.RatePerMinute)}
+	_ = json.Unmarshal([]byte(r.Categories), &cfg.Categories)
+	return cfg
+}
+
+// IndexerClient returns the client of an indexer row, reusing it while the
+// row is unchanged.
+func (a *App) IndexerClient(ctx context.Context, r db.Indexer) *indexer.Client {
+	st := a.acq()
+	allow := a.SettingBool(ctx, SettingAllowPrivate)
+	stamp := fmt.Sprintf("%s|%v", r.UpdatedAt, allow)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if c, ok := st.indexers[r.ID]; ok && c.stamp == stamp {
+		return c.client
+	}
+	cfg := IndexerConfig(r)
+	if a.opts.TuneIndexer != nil {
+		a.opts.TuneIndexer(&cfg)
+	}
+	c := indexer.New(cfg, allow)
+	c.HTTP().OnAttempt = func(status int, err error) {
+		outcome := "ok"
+		if err != nil || status >= 400 {
+			outcome = "error"
+		}
+		a.CountOutbound("indexer", outcome)
+	}
+	if a.opts.TuneIndexerClient != nil {
+		a.opts.TuneIndexerClient(c)
+	}
+	st.indexers[r.ID] = cachedIndexer{stamp: stamp, client: c, rss: r.Rss != 0}
+	return c
+}
+
+func (a *App) indexerClients(ctx context.Context) ([]*indexer.Client, map[*indexer.Client]bool, error) {
+	rows, err := a.Store.Q().ListIndexers(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	var out []*indexer.Client
+	rss := map[*indexer.Client]bool{}
+	for _, r := range rows {
+		if r.Enabled == 0 {
+			continue
+		}
+		c := a.IndexerClient(ctx, r)
+		out = append(out, c)
+		rss[c] = r.Rss != 0
+	}
+	return out, rss, nil
+}
+
+// BackendConfig turns a stored backend row into an adapter configuration.
+func BackendConfig(r db.Backend) acquire.Config {
+	return acquire.ConfigOf(r.ID, r.Name, r.Kind, r.BaseUrl, r.Username, r.Secret, r.Category, r.DownloadDir, r.Uncached != 0)
+}
+
+// BackendAdapter returns the adapter of a backend row, reusing it while the
+// row is unchanged.
+func (a *App) BackendAdapter(ctx context.Context, r db.Backend) (acquire.Backend, acquire.Config, error) {
+	st := a.acq()
+	allow := a.SettingBool(ctx, SettingAllowPrivate)
+	stamp := fmt.Sprintf("%s|%v", r.UpdatedAt, allow)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if c, ok := st.backends[r.ID]; ok && c.stamp == stamp {
+		return c.backend, c.cfg, nil
+	}
+	cfg := BackendConfig(r)
+	b, err := acquire.New(cfg, allow)
+	if err != nil {
+		return nil, cfg, err
+	}
+	st.backends[r.ID] = cachedBackend{stamp: stamp, backend: b, cfg: cfg}
+	return b, cfg, nil
+}
+
+// SeaDexConfig returns the stored SeaDex configuration with its defaults.
+func (a *App) SeaDexConfig(ctx context.Context) (seadex.Config, error) {
+	var cfg seadex.Config
+	_, err := a.Store.Setting(ctx, seadex.SettingKey, &cfg)
+	cfg.Normalize()
+	return cfg, err
+}
+
+// SetSeaDexConfig validates and stores the SeaDex configuration.
+func (a *App) SetSeaDexConfig(ctx context.Context, cfg seadex.Config) error {
+	cfg.Normalize()
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	if err := a.Store.SetSetting(ctx, seadex.SettingKey, cfg); err != nil {
+		return err
+	}
+	return a.Store.Emit(ctx, a.Store.Q(), "settings.changed", map[string]any{"keys": []string{seadex.SettingKey}})
+}
+
+// SeaDexClient returns the client for a configuration, reusing the stored
+// one while the configuration is unchanged.
+func (a *App) SeaDexClient(ctx context.Context, cfg seadex.Config) *seadex.Client {
+	st := a.acq()
+	allow := a.SettingBool(ctx, SettingAllowPrivate)
+	stamp := fmt.Sprintf("%s|%d|%v", cfg.BaseURL, cfg.CacheHours, allow)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.seadex == nil || st.seadexAt != stamp {
+		st.seadex, st.seadexAt = seadex.New(cfg, allow), stamp
+		if a.opts.TuneSeaDex != nil {
+			a.opts.TuneSeaDex(st.seadex)
+		}
+	}
+	return st.seadex
+}
+
+func (a *App) extIndex(ctx context.Context) *extindex.Client {
+	if !a.SettingBool(ctx, SettingAnimeToshoEnabled) {
+		return nil
+	}
+	base, _ := a.settingValue(ctx, SettingAnimeToshoURL).(string)
+	st := a.acq()
+	allow := a.SettingBool(ctx, SettingAllowPrivate)
+	stamp := fmt.Sprintf("%s|%v", base, allow)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.extindex == nil || st.extURL != stamp {
+		st.extindex, st.extURL = extindex.New(base, allow), stamp
+		if a.opts.TuneExtIndex != nil {
+			a.opts.TuneExtIndex(st.extindex)
+		}
+	}
+	return st.extindex
+}
+
+// AcquireEngine builds the acquisition engine over the current settings.
+// The engine keeps nothing between calls, so building one per job is cheap.
+func (a *App) AcquireEngine(ctx context.Context) (*acquire.Engine, error) {
+	fsys, err := a.FS()
+	if err != nil {
+		return nil, err
+	}
+	st := a.acq()
+	st.mu.Lock()
+	hook, tune := st.engineHook, st.tune
+	st.mu.Unlock()
+	e := &acquire.Engine{Store: a.Store, Log: a.Log, FS: fsys, Data: a.Data, Importer: a.Engine, Hook: hook,
+		Settings: acquire.Settings{
+			RemoveReplaced: a.SettingBool(ctx, SettingRemoveReplaced),
+			NotCachedBlock: time.Duration(a.SettingInt(ctx, SettingNotCachedBlock)) * time.Hour,
+			FailedBlock:    time.Duration(a.SettingInt(ctx, SettingFailedBlock)) * time.Hour,
+			SearchFloor:    time.Duration(a.SettingInt(ctx, SettingSearchFloor)) * time.Minute,
+			MaxQueries:     int(a.SettingInt(ctx, SettingSearchMaxQueries)),
+		}}
+	if v, ok := a.settingValue(ctx, SettingMinConfidence).(float64); ok {
+		e.Settings.MinConfidence = v
+	}
+	if tune != nil {
+		tune(&e.Settings)
+	}
+	e.Indexers = func(ctx context.Context) ([]*indexer.Client, error) {
+		clients, _, err := a.indexerClients(ctx)
+		return clients, err
+	}
+	e.SeaDex = func(ctx context.Context, aid int) (seadex.Listing, bool) {
+		cfg, err := a.SeaDexConfig(ctx)
+		if err != nil || !cfg.Enabled {
+			return seadex.Listing{AID: aid}, false
+		}
+		data, _, err := a.Data(ctx)
+		if err != nil {
+			return seadex.Listing{AID: aid}, false
+		}
+		l, err := a.SeaDexClient(ctx, cfg).ForAnime(ctx, data.Index, aid)
+		if err != nil {
+			a.CountOutbound("seadex", "error")
+			a.Log.Warn("seadex lookup failed; the search goes on without it", "aid", aid, "error", err)
+			return seadex.Listing{AID: aid}, false
+		}
+		a.CountOutbound("seadex", "ok")
+		return l, true
+	}
+	e.ExtIndex = func(ctx context.Context, infoHash string) *extindex.Torrent {
+		c := a.extIndex(ctx)
+		if c == nil {
+			return nil
+		}
+		t, err := c.Torrent(ctx, infoHash)
+		if err != nil {
+			a.CountOutbound("animetosho", "error")
+			a.Log.Warn("external index lookup failed; the import goes on without it", "error", err)
+			return nil
+		}
+		a.CountOutbound("animetosho", "ok")
+		return t
+	}
+	e.Backend = func(ctx context.Context, id int64) (acquire.Backend, acquire.Config, error) {
+		row, err := a.Store.Q().GetBackend(ctx, id)
+		if err != nil {
+			return nil, acquire.Config{}, fmt.Errorf("backend %d: %w", id, err)
+		}
+		return a.BackendAdapter(ctx, row)
+	}
+	e.PublishAuto = func(ctx context.Context) bool { return a.SettingBool(ctx, SettingPublishAuto) }
+	e.Publish = func(ctx context.Context) error {
+		pres, err := a.Store.Q().ListPresentations(ctx)
+		if err != nil {
+			return err
+		}
+		for _, p := range pres {
+			out, err := a.Publish(ctx, p, PublishOptions{})
+			if err != nil {
+				return fmt.Errorf("publish %s: %w", p.Name, err)
+			}
+			if out.Result.Counts.Failed > 0 {
+				return fmt.Errorf("publish %s: %d operations failed", p.Name, out.Result.Counts.Failed)
+			}
+		}
+		return nil
+	}
+	e.Notify = func(ctx context.Context, targets []string) error {
+		pres, err := a.Store.Q().ListPresentations(ctx)
+		if err != nil {
+			return err
+		}
+		rootOf := map[int64]string{}
+		for _, p := range pres {
+			rootOf[p.ID] = p.RootPath
+		}
+		dirs := map[int64]map[string]bool{}
+		for _, t := range targets {
+			links, err := a.Store.Q().ListPublishedLinksTo(ctx, t)
+			if err != nil {
+				return err
+			}
+			for _, l := range links {
+				if dirs[l.PresentationID] == nil {
+					dirs[l.PresentationID] = map[string]bool{}
+				}
+				dirs[l.PresentationID][filepath.Join(rootOf[l.PresentationID], filepath.Dir(l.RelPath))] = true
+			}
+		}
+		for presID, set := range dirs {
+			list := make([]string, 0, len(set))
+			for d := range set {
+				list = append(list, d)
+			}
+			sort.Strings(list)
+			a.NotifyChanged(ctx, presID, list)
+		}
+		return nil
+	}
+	e.RootHealthy = func(ctx context.Context, rootID int64) bool {
+		r, err := a.Store.Q().GetStorageRoot(ctx, rootID)
+		if err != nil {
+			return false
+		}
+		return a.ProbeRoot(ctx, r).Health.OK()
+	}
+	e.Wake = func(ctx context.Context, id int64) {
+		if _, _, err := a.EnqueueAdvance(ctx, id); err != nil {
+			a.Log.Error("queue the acquisition job", "acquisition_id", id, "error", err)
+		}
+	}
+	return e, nil
+}
+
+// EnqueueAdvance queues the job that moves one acquisition forward.
+func (a *App) EnqueueAdvance(ctx context.Context, acquisitionID int64) (int64, bool, error) {
+	return a.enqueue(ctx, KindAcquisitionAdvance, fmt.Sprintf("acquisition:%d", acquisitionID), advancePayload{AcquisitionID: acquisitionID}, store.EnqueueOptions{MaxAttempts: 5})
+}
+
+// EnqueueMonitorSearch queues a search of one monitor. force skips the floor
+// between searches; the job dedupe key still allows one search per monitor
+// at a time.
+func (a *App) EnqueueMonitorSearch(ctx context.Context, monitorID int64, force bool) (int64, bool, error) {
+	return a.enqueue(ctx, KindMonitorSearch, monitor.SearchDedupeKey(monitorID), monitorSearchPayload{MonitorID: monitorID, Force: force}, store.EnqueueOptions{})
+}
+
+// EnqueueRSSSync queues an RSS sync.
+func (a *App) EnqueueRSSSync(ctx context.Context) (int64, bool, error) {
+	return a.enqueue(ctx, KindRSSSync, KindRSSSync, struct{}{}, store.EnqueueOptions{})
+}
+
+// EnqueueAcquisitionSweep queues a pass over the acquisitions that wait.
+func (a *App) EnqueueAcquisitionSweep(ctx context.Context) (int64, bool, error) {
+	return a.enqueue(ctx, KindAcquisitionSweep, KindAcquisitionSweep, struct{}{}, store.EnqueueOptions{})
+}
+
+// EnqueueAcquisitionHealth queues a reconciliation of acquisitions with
+// their mounts and backends.
+func (a *App) EnqueueAcquisitionHealth(ctx context.Context) (int64, bool, error) {
+	return a.enqueue(ctx, KindAcquisitionHealth, KindAcquisitionHealth, struct{}{}, store.EnqueueOptions{})
+}
+
+func (a *App) acquireHandlers() map[string]worker.Handler {
+	return map[string]worker.Handler{
+		KindMonitorSearch:      a.runMonitorSearch,
+		KindRSSSync:            a.runRSSSync,
+		KindAcquisitionAdvance: a.runAdvance,
+		KindAcquisitionSweep:   a.runSweep,
+		KindAcquisitionHealth:  a.runHealth,
+	}
+}
+
+func (a *App) runMonitorSearch(ctx context.Context, j worker.Job) (any, error) {
+	var p monitorSearchPayload
+	if err := decodePayload(j, &p); err != nil {
+		return nil, err
+	}
+	e, err := a.AcquireEngine(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rep, err := e.RunMonitorSearch(ctx, p.MonitorID, p.Force)
+	if err != nil {
+		return nil, noData(err)
+	}
+	return rep, nil
+}
+
+func (a *App) runRSSSync(ctx context.Context, _ worker.Job) (any, error) {
+	e, err := a.AcquireEngine(ctx)
+	if err != nil {
+		return nil, err
+	}
+	_, rss, err := a.indexerClients(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rep, err := e.RSSSync(ctx, func(c *indexer.Client) bool { return rss[c] })
+	if err != nil {
+		return nil, noData(err)
+	}
+	return rep, nil
+}
+
+func (a *App) runAdvance(ctx context.Context, j worker.Job) (any, error) {
+	var p advancePayload
+	if err := decodePayload(j, &p); err != nil {
+		return nil, err
+	}
+	e, err := a.AcquireEngine(ctx)
+	if err != nil {
+		return nil, err
+	}
+	res, err := e.Advance(ctx, p.AcquisitionID)
+	if err != nil {
+		if ctx.Err() == nil {
+			// The job is retried; the acquisition counts the error, so
+			// the retries end.
+			if nerr := e.NoteError(context.WithoutCancel(ctx), p.AcquisitionID, err); nerr != nil {
+				a.Log.Error("record the acquisition error", "acquisition_id", p.AcquisitionID, "error", nerr)
+			}
+		}
+		return nil, noData(err)
+	}
+	return res, nil
+}
+
+// SweepResult is the stored result of a sweep job.
+type SweepResult struct {
+	Active int `json:"active_acquisitions"`
+	Queued int `json:"jobs_queued"`
+}
+
+// runSweep queues the advance job of every acquisition that still has work.
+// An acquisition that waits for its backend is not polled by a job that
+// sleeps: its job ends, and the sweep starts the next one.
+func (a *App) runSweep(ctx context.Context, _ worker.Job) (any, error) {
+	e, err := a.AcquireEngine(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := e.Active(ctx)
+	if err != nil {
+		return nil, err
+	}
+	res := SweepResult{Active: len(ids)}
+	for _, id := range ids {
+		if _, created, err := a.EnqueueAdvance(ctx, id); err != nil {
+			return nil, err
+		} else if created {
+			res.Queued++
+		}
+	}
+	return res, nil
+}
+
+func (a *App) runHealth(ctx context.Context, _ worker.Job) (any, error) {
+	e, err := a.AcquireEngine(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return e.Reconcile(ctx)
+}
+
+// acquireSchedules returns the recurring acquisition jobs that apply now.
+func (a *App) acquireSchedules(ctx context.Context) ([]worker.Schedule, error) {
+	var out []worker.Schedule
+	q := a.Store.Q()
+	active, err := q.ListActiveAcquisitions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(active) > 0 {
+		out = append(out, worker.Schedule{Kind: KindAcquisitionSweep, DedupeKey: KindAcquisitionSweep, Payload: struct{}{}, Every: SweepInterval})
+	}
+	all, err := q.ListAcquisitions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if m := a.SettingInt(ctx, SettingHealthInterval); m > 0 && len(all) > 0 {
+		out = append(out, worker.Schedule{Kind: KindAcquisitionHealth, DedupeKey: KindAcquisitionHealth, Payload: struct{}{}, Every: time.Duration(m) * time.Minute})
+	}
+	indexers, rss, err := a.indexerClients(ctx)
+	if err != nil || len(indexers) == 0 {
+		return out, err
+	}
+	if _, _, err := a.Data(ctx); err != nil {
+		return out, nil // no dataset: a search could only fail
+	}
+	monitors, err := q.ListMonitors(ctx)
+	if err != nil {
+		return out, err
+	}
+	enabled := 0
+	for _, m := range monitors {
+		if m.Enabled == 0 || m.Mode == monitor.ModeNone {
+			continue
+		}
+		enabled++
+		if h := a.SettingInt(ctx, SettingSearchInterval); h > 0 {
+			out = append(out, worker.Schedule{Kind: KindMonitorSearch, DedupeKey: monitor.SearchDedupeKey(m.ID),
+				Payload: monitorSearchPayload{MonitorID: m.ID}, Every: monitor.Interval(m.ID, time.Duration(h)*time.Hour)})
+		}
+	}
+	anyRSS := false
+	for _, on := range rss {
+		anyRSS = anyRSS || on
+	}
+	if m := a.SettingInt(ctx, SettingRSSInterval); m > 0 && enabled > 0 && anyRSS {
+		out = append(out, worker.Schedule{Kind: KindRSSSync, DedupeKey: KindRSSSync, Payload: struct{}{}, Every: time.Duration(m) * time.Minute})
+	}
+	return out, nil
+}
+
+// InteractiveSearch is a search a person started, kept for a while so that
+// a result can be grabbed by its key. It lives in memory only: after a
+// restart the search is simply run again.
+type InteractiveSearch struct {
+	ID        string
+	At        time.Time
+	ProfileID int64
+	Result    acquire.SearchResult
+	Library   acquire.Library
+}
+
+// SearchTTL is how long an interactive search can be grabbed from.
+const SearchTTL = 15 * time.Minute
+
+// KeepSearch stores an interactive search and returns its ID.
+func (a *App) KeepSearch(profileID int64, res acquire.SearchResult, lib acquire.Library) string {
+	var b [12]byte
+	_, _ = rand.Read(b[:])
+	id := hex.EncodeToString(b[:])
+	st := a.acq()
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	now := time.Now()
+	for k, s := range st.searches {
+		if now.Sub(s.At) > SearchTTL || len(st.searches) >= 32 {
+			delete(st.searches, k)
+		}
+	}
+	st.searches[id] = &InteractiveSearch{ID: id, At: now, ProfileID: profileID, Result: res, Library: lib}
+	return id
+}
+
+// ErrSearchExpired reports an interactive search that is no longer kept.
+var ErrSearchExpired = errors.New("the search has expired; search again")
+
+// KeptSearch returns a stored interactive search.
+func (a *App) KeptSearch(id string) (*InteractiveSearch, error) {
+	st := a.acq()
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	s := st.searches[id]
+	if s == nil || time.Since(s.At) > SearchTTL {
+		return nil, ErrSearchExpired
+	}
+	return s, nil
+}

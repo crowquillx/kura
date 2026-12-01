@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/crowquillx/kura/internal/fsmeta"
 	"github.com/crowquillx/kura/internal/identify"
 	"github.com/crowquillx/kura/internal/importer"
 	"github.com/crowquillx/kura/internal/library"
 	"github.com/crowquillx/kura/internal/mediaserver"
+	"github.com/crowquillx/kura/internal/netguard"
 )
 
 // Settings keys owned by the server. The importer and the library planner
@@ -29,7 +31,7 @@ const (
 // SettingDef describes one typed setting.
 type SettingDef struct {
 	Key         string  `json:"key"`
-	Type        string  `json:"type"` // "bool", "int", "number", "path_map"
+	Type        string  `json:"type"` // "bool", "int", "number", "url", "path_map"
 	Default     any     `json:"default"`
 	Description string  `json:"description"`
 	Min, Max    float64 `json:"-"`
@@ -100,6 +102,15 @@ func (d SettingDef) normalise(raw json.RawMessage) (any, error) {
 			return int64(v), nil
 		}
 		return v, nil
+	case "url":
+		var v string
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return nil, errors.New("must be a URL in quotes")
+		}
+		if err := netguard.CheckURL(v); err != nil {
+			return nil, err
+		}
+		return strings.TrimRight(v, "/"), nil
 	case "path_map":
 		var v []fsmeta.Mapping
 		if err := json.Unmarshal(raw, &v); err != nil {

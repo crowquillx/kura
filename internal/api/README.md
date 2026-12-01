@@ -52,6 +52,57 @@ Fields added to existing answers, all optional for a client: `token_required` on
 
 `POST /identifications/{id}/confirm` with `remember` stores the rule and then queues a re-identification of the release folder, so the rule applies to the folder's other files without another step (`TestRememberedRuleTakesEffectAtOnce`).
 
+## Acquisition routes (added 2026-11-30)
+
+45 routes, all authenticated, all in `api/openapi.yaml`. The handlers are in `acquire.go`. Nothing in `web/` uses them yet.
+
+Secrets are write-only: an indexer answers `api_key_set`, a backend `secret_set`; sending an empty or absent secret on a change keeps the stored one. A magnet or a download URL is never in any answer.
+
+| Route | Request | Answer |
+|---|---|---|
+| `GET /indexers` | | `{items: [Indexer], total}` |
+| `POST /indexers` | `{name, kind: prowlarr\|torznab\|newznab, base_url, api_key, enabled?, rss?, priority?, categories?: [int], rate_per_minute?}` | `201` Indexer |
+| `GET`, `PATCH`, `DELETE /indexers/{id}` | PATCH: any of the above | Indexer; `204` |
+| `POST /indexers/{id}/test` | | `{ok, code?, detail?, capabilities?}`; `ok: false` is a completed test that failed |
+| `GET /indexers/{id}/capabilities` | | `{search_available, tv_search_params, limit_max, limit_default, categories, indexers?: [{id, name, protocol, enabled}], rss}`; `502` with code `indexer_<code>` when it cannot be read |
+| `GET /backends` | | `{items: [Backend], total, kinds}` |
+| `POST /backends` | `{name, kind: decypharr-torrent\|decypharr-usenet\|sabnzbd\|qbittorrent\|manual, base_url, username?, secret, category? (default kura), download_dir, enabled?, uncached?, priority?}` | `201` Backend, with `capabilities` |
+| `GET`, `PATCH`, `DELETE /backends/{id}` | | Backend; `204`; `409 backend_in_use` when an acquisition refers to it |
+| `POST /backends/{id}/test` | | `{ok, version?, code?: auth\|busy\|unsupported\|unavailable, detail?, capabilities?}` |
+| `GET /backends/{id}/capabilities` | | `{protocols, submit, manifest_api, manifest_full_paths, manifest_may_be_filtered, file_selection, cache_probe: none\|by_submit, idempotent_submit, remove_content, symlink_tree}` |
+| `GET /backend-audit?limit=` | | `{items: [{id, ts, backend, acquisition_id, action: cancel\|forget\|remove, job_id, info_hash, reason, outcome: requested\|ok\|error\|refused, error}], total}` |
+| `GET /quality-profiles` | | `{items: [{id, name, schema_version, document, created_at, updated_at}], total}` |
+| `GET /quality-profiles/default` | | `{schema_version, document, source_tiers}`: the document a new profile starts from |
+| `POST /quality-profiles/validate` | `{document}` | `{valid, fields: {path: problem}, document?}` (the normalised document when valid) |
+| `POST /quality-profiles`, `PUT /quality-profiles/{id}` | `{name, document}` | Profile; `422` with `fields` keyed `document.<path>` |
+| `GET`, `DELETE /quality-profiles/{id}` | | Profile; `204`; `409 profile_in_use` |
+| `POST /quality-profiles/{id}/explain` | `{title, size?, indexer?, episodes?, seadex?: best\|alt, seadex_listed?}` | `{title, attrs: {name: {value, provenance, source}}, source_tier, source_class, parsed, decision, profile}`. A dry run: nothing is searched. |
+| `GET /monitors` | | `{items: [Monitor], total, modes}` |
+| `POST /monitors` | `{aid, mode, profile_id, episodes?: [{aid, kind, number}], enabled?}` | `201` `{id, aid, title, mode, profile_id, episodes, baseline, enabled, last_search_at, last_search, …}`; `409 already_monitored` |
+| `GET`, `PATCH`, `DELETE /monitors/{id}` | PATCH: `mode`, `profile_id`, `episodes`, `enabled` | Monitor; `204` |
+| `GET /monitors/{id}/wanted` | | `{monitor_id, aid, mode, items: [{aid, kind, number, label, reason: missing\|upgrade, in_flight}], total, missing, upgrades, in_flight, episodes_in_library}` |
+| `POST /monitors/{id}/search` | | `202` `{job_id, created}`; the job result is the search report (`wanted`, `candidates`, `accepted`, `grabbed: [id]`, `duplicates_prevented`, `uncovered`, `failures`, `explanation`) |
+| `POST /search` | `{aid, episodes?: [EpisodeRef], profile_id?}` | `{search_id, aid, wanted, queries, candidates: [Candidate], plan: {chosen, uncovered, explanation}, failures, seadex: {used, listed}, expires_in_seconds}` |
+| `POST /search/grab` | `{search_id, key}` | `201` `{acquisition_id}`; `410 search_expired`; `409 not_grabbable` or `already_in_flight` |
+| `GET /acquisitions?state=&aid=&limit=&offset=` | | Page of Acquisition, plus `by_state` and `states` |
+| `POST /acquisitions` | `{backend_id, directory, aid}` (a manual backend's directory) | `201` `{acquisition_id}` |
+| `GET /acquisitions/{id}` | | Acquisition with `history: [{ts, from, to, cause, detail}]`, `candidates` (no payload) and `assets` |
+| `POST /acquisitions/{id}/cancel`, `/blocklist` | `{reason?}` | Acquisition; `409 state_conflict` |
+| `POST /acquisitions/{id}/retry` | | `202` Acquisition; `409` |
+| `GET /blocklist`, `DELETE /blocklist/{id}` | | Page of `{id, key, title, reason, detail, acquisition_id, created_at, expires_at, active}`; `204` |
+| `GET`, `PUT /settings/seadex` | `{enabled, base_url, cache_hours}` | The same object |
+| `POST /settings/seadex/test` | `{anilist_id?}` | `{ok, base_url, found?, torrents?, detail?}` |
+| `GET /rss` | | `{interval_minutes, indexers: [{indexer_id, name, enabled, rss, last_at, last_error, last_items, last_matched, last_grabbed}], last_job}` |
+| `POST /rss/sync` | | `202` `{job_id, created}` |
+
+A Candidate of `POST /search`: `key`, `title`, `protocol`, `indexer`, `info_hash`, `info_url`, `size`, `files`, `seeders`, `published_at`, `source_ids`, `attrs`, `coverage`, `confidence`, `resolution` (`aid`, `off_target`, `coverage_assumed`, `reason`, `summary`), `queries`, `flags` (`seadex_best`, `seadex_alt`, `off_target`, `blocklisted`, `in_library`, `coverage_assumed`, `low_confidence`, `no_payload`, `chosen`), `decision` (`accepted`, `rejections: [{code, detail, attr, provenance}]`, `score`, `contributions: [{rule, points, attr, provenance, band, note}]`, `meets_cutoff`), `verdict` (`action`, `reason`, `grab`, `upgrade`, `needless`), `chosen`.
+
+An Acquisition: `id`, `aid`, `title`, `anime_title`, `monitor_id`, `profile_id`, `backend_id`, `ownership`, `state`, `resume_state`, `import_step`, `protocol`, `info_hash`, `job_id`, `score`, `action`, `content_path`, `candidate_index`, `candidates_total`, `missing_checks`, `last_error`, `in_flight`, `episodes: [{aid, kind, number, in_flight}]`, `created_at`, `updated_at`.
+
+New event kinds on the stream: `acquisition.transition` (`acquisition_id`, `aid`, `from`, `to`, `cause`, `title`), `acquisition.imported`, `acquisition.candidate_skipped`, `monitor.searched`, `monitor.changed`, `rss.synced`, `blocklist.added`, `blocklist.removed`, `backend.destructive_call`, `indexer.changed`, `backend.changed`, `quality_profile.changed`. New typed settings appear in `GET /settings` with their definitions; one has the new type `url`.
+
+Tests: `TestAcquisitionThroughTheAPI` drives all of it over HTTP with the worker running; `TestEveryRouteNeedsAuth` and `TestOpenAPIMatchesRoutes` cover the new routes because they read the route table.
+
 ## Events
 
 `GET /events/stream` is Server-Sent Events over the `events` table. Each stream has its own cursor and reads the table itself; the in-process broadcaster (`hub`) only tells the streams that the table has grown, on a 500 ms poll and at once after a request that changed state. So an event written by any code path, in any transaction, also by the command line in another process, reaches the stream in ID order.

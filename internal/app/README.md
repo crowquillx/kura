@@ -61,3 +61,31 @@ Rules that hold whatever the settings say:
 - No event at or above the resume point of the slowest **connected** event stream is deleted. Each stream reads the table with its own cursor; the HTTP server reports the lowest one through `SetEventFloor`. A row deleted ahead of a cursor would be a gap the client cannot see.
 
 What this does not do: a client that is not connected has no cursor here. If it reconnects with a `Last-Event-ID` older than the retained log, it receives what is left, from the oldest retained event on, with no marker that events in between are gone. `events_retention.prune_before_id` says how far the log has been cut. `io_counters` rows themselves are not pruned.
+
+## Acquisition (added 2026-11-30)
+
+`acquire.go` wires `internal/acquire`:
+
+- **Clients that live longer than a job.** `IndexerClient`, `BackendAdapter`, `SeaDexClient` and the external-index client are kept per row and rebuilt when the row's `updated_at` or `network.allow_private` changes. They hold rate limiters, response caches and a qBittorrent session.
+- **`AcquireEngine`** builds an engine over the current settings. The engine holds nothing between calls. Its callbacks are: `Data`, `Indexers`, `SeaDex`, `ExtIndex`, `Backend`, `Importer` (the import engine), `Publish` (every presentation, only when `publish.auto` is on), `Notify` (the directories that hold links to the given content paths, through `NotifyChanged`), `RootHealthy` (the mount probe) and `Wake` (queue the advance job).
+- **Interactive searches** are kept in memory for 15 minutes (`KeepSearch`, `KeptSearch`), so a result can be grabbed by its key.
+
+| Kind | Dedupe key | Work | Scheduled |
+|---|---|---|---|
+| `monitor_search` | `monitor_search:<monitor id>` | `Engine.RunMonitorSearch` | Per enabled monitor every `search.interval_hours` plus the monitor's jitter, while an indexer and a dataset exist |
+| `rss_sync` | `rss_sync` | `Engine.RSSSync` over the indexers with RSS on | Every `rss.interval_minutes`, while a monitor and an RSS indexer exist |
+| `acquisition_advance` | `acquisition:<id>` | `Engine.Advance`; an error is counted on the acquisition (`NoteError`), which fails it for good at the limit | Queued when an acquisition is created or moved, and by the sweep |
+| `acquisition_sweep` | `acquisition_sweep` | Queues the advance job of every acquisition that still has work | Every minute, only while such an acquisition exists |
+| `acquisition_health` | `acquisition_health` | `Engine.Reconcile` | Every `acquire.health_interval_minutes`, while any acquisition exists |
+
+An acquisition that waits for its backend is not polled by a job that sleeps: its advance job ends after a few short polls, and the sweep starts the next one. So a waiting acquisition is looked at about once a minute.
+
+Settings added: `acquire.remove_replaced`, `acquire.not_cached_block_hours`, `acquire.failed_block_hours`, `acquire.min_confidence`, `acquire.health_interval_minutes`, `search.interval_hours`, `search.floor_minutes`, `search.max_queries`, `rss.interval_minutes`, `index.animetosho.enabled`, `index.animetosho.base_url` (type `url`). SeaDex is one object under the key `seadex` (`SeaDexConfig`, `SetSeaDexConfig`).
+
+`Options.TuneIndexer`, `TuneIndexerClient`, `TuneSeaDex`, `TuneExtIndex` and `SetAcquireHook` exist for tests: they remove rate-limit waits and stop the engine between steps.
+
+Limits:
+
+- The interactive search result is lost at a restart.
+- Outbound requests to backends are not counted in the metrics; indexer, SeaDex and index requests are.
+- `Publish` publishes every presentation, as `AutoPublish` does.

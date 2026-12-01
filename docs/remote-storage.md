@@ -90,7 +90,7 @@ Planned, except where noted.
 
 | Setting | Purpose |
 |---|---|
-| Missing-file confirmation | A target is treated as lost only after two consecutive failed observations with a `healthy` probe. |
+| Missing-file confirmation | A target is treated as lost only after two consecutive failed observations with a `healthy` probe. **Exists** for acquisitions (`internal/acquire`, `Reconcile`, every `acquire.health_interval_minutes`). |
 | Availability grace period | How long an asset may stay "temporarily unavailable" before Kura considers a replacement. Configurable per backend. |
 | Mount grace period | How long a mount may stay unhealthy before Kura raises it as a problem. A mount outage never starts a replacement by itself. |
 | Media-server grace | Silo keeps a missing file's item, metadata and progress for `scanner.file_removal_grace` (default 24 h). Kura's guidance is to raise it well above that. See [silo-integration.md](silo-integration.md). |
@@ -99,28 +99,31 @@ The schema already separates the cases: `media_assets.state` is `available`, `mi
 
 ## Lifecycle states
 
-Specification section 10 lists eleven states. They describe two different things, and Kura keeps them apart: a **request** (what is wanted) and a **media asset** (what exists). State is derived from recorded facts where possible, rather than stored in a field that can drift (`research/prior-art.md`, Riven).
+Specification section 10 lists eleven states. Since 2026-11-30 they are implemented as the lifecycle of an **acquisition** (`acquisitions.state`), with two more: `not_cached` and `failed`. The asset keeps its own, smaller state (`media_assets.state`: `available`, `missing`, `mount_unavailable`, `retired`). The full description, with the transitions and what causes them, is in [acquisition.md](acquisition.md#lifecycle). Everything here is tested against fakes and nothing against a live backend.
 
-| State | Applies to | Meaning | Entered when | State |
-|---|---|---|---|---|
-| Pending | Request | Wanted, nothing started. | A monitored episode has no acceptable asset. | Phase 3 |
-| Searching | Request | A search is running or scheduled. | A search job exists. | Phase 3 |
-| Submitted | Acquisition | Sent to a backend; the backend accepted it. | `Submit` returned a job ID. | Phase 3 |
-| Processing | Acquisition | The backend is downloading or post-processing. | Backend status is not yet complete. | Phase 3 |
-| Available | Asset | The target exists with the expected size on a healthy mount. | `Lstat` succeeds and the size matches. | Schema: `available` |
-| Temporarily unavailable | Asset | The mount is healthy but this file is missing or its backend reports it broken; within the grace period. | A confirmed failed observation. | Schema: `missing`; grace logic planned |
-| Mount unavailable | Asset | Nothing can be said about the file because its mount is not healthy. | The mount probe is not `healthy`. | Schema: `mount_unavailable` |
-| Authentication failure | Backend | The backend rejects Kura's credentials. | A typed error from the adapter. | Phase 3 |
-| Permanently removed | Asset | The content is gone and the grace period has passed, or the backend reports it deleted. | Grace period expiry or an explicit backend answer. | Planned |
-| Replacement pending | Request | A replacement acquisition is in progress for an episode whose asset was lost or is being upgraded. | A replacement job exists. | Phase 3 and 4 |
-| Retired | Asset | Deliberately superseded by another asset; kept for history and revert. | An upgrade completes. | Schema: `retired` |
+| State | Meaning | Entered when |
+|---|---|---|
+| `pending` | Recorded; nothing sent. | A search or a person grabbed a release. |
+| `searching` | Choosing the next candidate release and a backend. | The acquisition's job starts, or a candidate could not be used. |
+| `submitted` | A backend accepted it. | `Submit` returned a job ID, or a job the backend already had was adopted. |
+| `processing` | The backend is downloading or post-processing. | The backend's status is not yet complete. |
+| `not_cached` | The debrid cache does not hold the candidate. | The backend answered the add with `torrent_not_cached`. |
+| `available` | Complete, its folder is there, sizes match the backend's manifest. | The backend reports complete and the folder resolves. |
+| `temporarily_unavailable` | A file was missing once on a healthy mount. | One failed observation in a reconciliation pass. |
+| `mount_unavailable` | Nothing can be said about the files: their mount is not healthy. | The mount probe is not `healthy`, or a stat timed out. |
+| `auth_failure` | The backend refused Kura's credential. | A typed error from the adapter. It returns to the state it interrupted when the backend answers again. |
+| `permanently_removed` | A file was missing in two consecutive passes on a healthy mount. | The second failed observation. The assets become `missing`. |
+| `replacement_pending` | A better release for one of its episodes is on its way. | An upgrade acquisition was created. |
+| `retired` | Replaced, and nothing references it. | The replacement settled and the reference count is zero. Its assets become `retired`. |
+| `failed` | Gave up; a person can retry. | No candidate or backend left, a cancel, a configuration problem, or 30 runs that ended in an error. |
 
 Rules:
 
 - A missing individual file and an unavailable mount are different states with different consequences.
 - A mount disappearing never deletes a library entry, an episode or metadata.
 - The published link for a temporarily unavailable asset is left in place. A dangling link that fails fast is what lets Silo's walk protection keep the item (`research/silo.md`, section 3).
-- Transitions are jobs, so they are idempotent and crash-safe. Retries use exponential backoff and end in a visible state.
+- A transition is a compare-and-swap on the state with a history row in the same transaction, so a repeated step moves an acquisition once. The steps run in jobs; retries use exponential backoff and end in a visible state (`failed`).
+- A mount that is down moves an acquisition to `mount_unavailable` and changes no asset. Only a healthy probe followed by a missing file counts as an observation, and it takes two in a row.
 
 ## Ownership and deletion
 
@@ -132,7 +135,8 @@ Rules:
 | Anything else in the published library root | Someone else | Nothing. It is listed as foreign and never modified, even if it is identical to a link Kura wants. |
 | An existing library tree imported from another manager (`storage_roots.managed = 0`) | The other manager | Read with metadata calls. |
 | Everything under a mount root | The backend | Read with metadata calls. Nothing else, ever. |
-| Backend content that Kura acquired (Phase 3) | Kura, by reference count | Ask the backend's API to remove it, only when no Kura library item references it. |
+| Backend content that Kura acquired (`acquisitions.ownership = 'managed'`) | Kura, by reference count | Ask the backend's API to remove it, only when nothing references it and only with `acquire.remove_replaced` on (off by default). Every such call is in `backend_audit`. |
+| A manual directory, or anything else recorded as `external` | Someone else | Read with metadata calls. Kura never asks for it to be removed. |
 | Backend content that Kura did not acquire | Someone else | Nothing. |
 
 ### Rules
@@ -143,7 +147,7 @@ Rules:
 4. **Identity is re-checked before removal.** Immediately before an unlink, the link must still point at the recorded target. Otherwise the operation is reported as drifted and the entry stays.
 5. **Destructive reconciliation is refused when a mount probe is not `healthy`.**
 6. **Externally managed media is read-only** unless the user explicitly enables management of it. Destructive operations are off by default, configurable and recorded in the event log.
-7. **No backend counts references.** Decypharr keys its queue and library by info hash alone; deleting an entry removes it for every user of that hash (same report, section 5). Kura keeps its own reference counts and removes backend content only at zero. (Phase 3)
+7. **No backend counts references.** Decypharr keys its queue and library by info hash alone; deleting an entry removes it for every user of that hash (same report, section 5). Kura keeps its own reference counts and removes backend content only at zero: no published link, no episode that depends on it, no other acquisition with the same hash ([acquisition.md](acquisition.md#ownership-references-and-removal)).
 8. **No fallback to downloading.** A missing target is an error to report, not a reason to copy data.
 9. **New before old.** A replacement link is in place before anything it replaces is removed. A show's last link is not removed until a replacement exists.
 

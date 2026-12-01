@@ -74,3 +74,18 @@ Manual decisions are not made here. The importer stores them with `manual=1`, st
 ## Tests
 
 `identify_test.go` is table-driven over a small hand-built index; each new rule has a case for what it reads and one for the nearest thing it must not read. `real_test.go` runs when `local/` (or `KURA_LOCAL_DATA`) holds the private manifest and datasets. It checks the 17 wrong links of the reference library (13 next to a right link: applied at 0.90 with a finding each; 4 alone: review) and pins the counts: 1,109 applied (1,096 at 0.95, 13 at 0.90) and 5 in review (4 `positional_conflict`, 1 `ambiguous_anime`). That test passes no sizes; with sizes (`cmd/kura` `TestRealManifest`) one more file goes to review as `implausible_range`.
+
+## Hints: search context and manifest evidence
+
+Added on 2026-11-30 for acquired files and for search results. `Input.Context` is the search a release was found by (the anime the query was for); `Input.Manifest` holds catalogue file-list entries of the file's exact base name and size (SeaDex, the external index). Both name an anime and never an episode.
+
+- They break a tie between anime, after the two title tie-breakers: readings inside the hinted anime are kept. Two readings inside one anime remain `ambiguous_episode`.
+- They raise the confidence of a claim that rests on one name: 0.80 with the search context (`ConfContext`), 0.90 with a manifest match (`ConfManifest`). The tier stays `inferred`.
+- A manifest entry whose size differs from `Input.Size` is ignored and recorded with `ignored`. A hint for another anime does not overrule the name.
+- Evidence kinds `search_context` and `manifest_match`. A manifest entry's ED2K and CRC32 are stored in its detail (`ed2k_from_index`) and compared with nothing.
+
+`Options.MaxRange` lifts the 100-episode limit of one name; `internal/indexer` sets 2,000 for release titles.
+
+`ExternalIndex` is implemented by `internal/extindex` for the file list only. `AniDBFile` is not implemented anywhere, so `Input.External` is never set outside tests and tier `verified` is never produced.
+
+Tests: `TestHints`, `TestManifestEvidenceRecordsTheHash`.

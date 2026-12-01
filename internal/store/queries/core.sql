@@ -97,7 +97,7 @@ RETURNING id;
 UPDATE media_assets SET size = ?, mtime = ?, state = ?, missing_since = ?, last_seen_at = ? WHERE id = ?;
 
 -- name: ListAssets :many
-SELECT id, storage_root_id, rel_path, size, mtime, state, missing_since FROM media_assets ORDER BY id;
+SELECT id, storage_root_id, rel_path, size, mtime, state, missing_since, ident_hints FROM media_assets ORDER BY id;
 
 -- name: GetAsset :one
 SELECT * FROM media_assets WHERE id = ?;
@@ -167,7 +167,7 @@ ORDER BY i.reason, a.rel_path;
 
 -- name: ListPublishable :many
 SELECT a.id AS asset_id, a.storage_root_id, a.rel_path, a.size, a.state, a.missing_since, a.resolution, a.release_version,
-       i.manual, e.anime_id, e.kind, e.number
+       a.quality_score, i.manual, e.anime_id, e.kind, e.number
 FROM asset_episodes ae
 JOIN media_assets a ON a.id = ae.asset_id
 JOIN identifications i ON i.id = ae.identification_id

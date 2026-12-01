@@ -8,6 +8,51 @@ import (
 	"database/sql"
 )
 
+type Acquisition struct {
+	ID             int64
+	AnidbAid       int64
+	MonitorID      sql.NullInt64
+	ProfileID      sql.NullInt64
+	BackendID      sql.NullInt64
+	Ownership      string
+	State          string
+	ResumeState    string
+	ImportStep     string
+	Protocol       string
+	InfoHash       string
+	JobID          string
+	Title          string
+	Candidates     string
+	CandidateIndex int64
+	UncachedTried  int64
+	Score          int64
+	Action         string
+	ContentPath    string
+	MissingChecks  int64
+	Errors         int64
+	LastError      string
+	CreatedAt      string
+	UpdatedAt      string
+}
+
+type AcquisitionEpisode struct {
+	AcquisitionID int64
+	AnidbAid      int64
+	Kind          string
+	Number        int64
+	InFlight      int64
+}
+
+type AcquisitionHistory struct {
+	ID            int64
+	AcquisitionID int64
+	Ts            string
+	FromState     string
+	ToState       string
+	Cause         string
+	Detail        string
+}
+
 type Anime struct {
 	ID           int64
 	AnidbAid     sql.NullInt64
@@ -80,6 +125,47 @@ type AssetSourceFinding struct {
 	ResolvedAt    sql.NullString
 }
 
+type Backend struct {
+	ID          int64
+	Name        string
+	Kind        string
+	BaseUrl     string
+	Username    string
+	Secret      string
+	Category    string
+	DownloadDir string
+	Enabled     int64
+	Uncached    int64
+	Priority    int64
+	CreatedAt   string
+	UpdatedAt   string
+}
+
+type BackendAudit struct {
+	ID            int64
+	Ts            string
+	BackendID     sql.NullInt64
+	Backend       string
+	AcquisitionID sql.NullInt64
+	Action        string
+	JobID         string
+	InfoHash      string
+	Reason        string
+	Outcome       string
+	Error         string
+}
+
+type Blocklist struct {
+	ID            int64
+	Key           string
+	Title         string
+	Reason        string
+	Detail        string
+	AcquisitionID sql.NullInt64
+	CreatedAt     string
+	ExpiresAt     sql.NullString
+}
+
 type DatasetImport struct {
 	ID           int64
 	Source       string
@@ -144,6 +230,26 @@ type IdentificationEvidence struct {
 	Weight           float64
 	Detail           string
 	Candidates       string
+}
+
+type Indexer struct {
+	ID             int64
+	Name           string
+	Kind           string
+	BaseUrl        string
+	ApiKey         string
+	Enabled        int64
+	Rss            int64
+	Priority       int64
+	Categories     string
+	RatePerMinute  int64
+	RssLastAt      sql.NullString
+	RssLastError   string
+	RssLastItems   int64
+	RssLastMatched int64
+	RssLastGrabbed int64
+	CreatedAt      string
+	UpdatedAt      string
 }
 
 type IoCounter struct {
@@ -221,6 +327,24 @@ type MediaAsset struct {
 	Release        string
 	Resolution     int64
 	ReleaseVersion int64
+	InfoHash       string
+	AcquisitionID  sql.NullInt64
+	QualityScore   sql.NullInt64
+	IdentHints     string
+}
+
+type Monitor struct {
+	ID           int64
+	AnidbAid     int64
+	Mode         string
+	ProfileID    int64
+	Episodes     string
+	Baseline     string
+	Enabled      int64
+	LastSearchAt sql.NullString
+	LastSearch   string
+	CreatedAt    string
+	UpdatedAt    string
 }
 
 type Presentation struct {
@@ -260,6 +384,15 @@ type PublishedLink struct {
 	RelPath        string
 	Key            string
 	Target         string
+}
+
+type QualityProfile struct {
+	ID            int64
+	Name          string
+	SchemaVersion int64
+	Document      string
+	CreatedAt     string
+	UpdatedAt     string
 }
 
 type Session struct {

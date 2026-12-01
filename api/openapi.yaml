@@ -46,6 +46,7 @@ tags:
   - name: jobs
   - name: events
   - name: settings
+  - name: acquisition
 paths:
   /health:
     get:
@@ -1624,6 +1625,759 @@ paths:
                     type: string
         "422":
           $ref: "#/components/responses/Error"
+  /settings/seadex:
+    get:
+      tags: [acquisition]
+      summary: "SeaDex configuration."
+      responses:
+        "200":
+          description: "Configuration."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SeaDexConfig"
+    put:
+      tags: [acquisition]
+      summary: "Replace the SeaDex configuration."
+      description: |
+        SeaDex is off by default. It has no credential.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SeaDexConfig"
+      responses:
+        "200":
+          description: "Configuration after the change."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SeaDexConfig"
+        "422":
+          $ref: "#/components/responses/Error"
+  /settings/seadex/test:
+    post:
+      tags: [acquisition]
+      summary: "Ask SeaDex for one entry with the stored configuration."
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SeaDexTestInput"
+      responses:
+        "200":
+          description: "The outcome. `ok` false is a completed test that failed, not an API error."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TestResult"
+        "422":
+          $ref: "#/components/responses/Error"
+  /indexers:
+    get:
+      tags: [acquisition]
+      summary: "List indexers. An API key is never returned."
+      responses:
+        "200":
+          description: "Indexers, by priority."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IndexerList"
+    post:
+      tags: [acquisition]
+      summary: "Add an indexer."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/IndexerInput"
+      responses:
+        "201":
+          description: "The indexer."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Indexer"
+        "422":
+          $ref: "#/components/responses/Error"
+  /indexers/{id}:
+    get:
+      tags: [acquisition]
+      summary: "One indexer."
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200":
+          description: "The indexer."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Indexer"
+        "404":
+          $ref: "#/components/responses/Error"
+    patch:
+      tags: [acquisition]
+      summary: "Change an indexer."
+      description: |
+        `api_key` is write-only. Leaving it out, or sending an empty string, keeps the stored key.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/IndexerInput"
+      responses:
+        "200":
+          description: "The indexer."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Indexer"
+        "404":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+    delete:
+      tags: [acquisition]
+      summary: "Remove an indexer."
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "204":
+          description: "Removed."
+        "404":
+          $ref: "#/components/responses/Error"
+  /indexers/{id}/test:
+    post:
+      tags: [acquisition]
+      summary: "Test an indexer by reading its capabilities."
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200":
+          description: "The outcome. `ok` false is a completed test that failed."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IndexerTest"
+        "404":
+          $ref: "#/components/responses/Error"
+  /indexers/{id}/capabilities:
+    get:
+      tags: [acquisition]
+      summary: "What the indexer says it can do."
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200":
+          description: "Capabilities."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IndexerCapabilities"
+        "404":
+          $ref: "#/components/responses/Error"
+        "502":
+          $ref: "#/components/responses/Error"
+  /backends:
+    get:
+      tags: [acquisition]
+      summary: "List download backends. A secret is never returned."
+      responses:
+        "200":
+          description: "Backends, by priority, and the kinds that exist."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackendList"
+    post:
+      tags: [acquisition]
+      summary: "Add a download backend."
+      description: |
+        Several instances of one kind may exist. An instance marked `uncached` is the one a release is sent to after a cache miss, when the profile allows it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BackendInput"
+      responses:
+        "201":
+          description: "The backend."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Backend"
+        "422":
+          $ref: "#/components/responses/Error"
+  /backends/{id}:
+    get:
+      tags: [acquisition]
+      summary: "One backend."
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200":
+          description: "The backend."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Backend"
+        "404":
+          $ref: "#/components/responses/Error"
+    patch:
+      tags: [acquisition]
+      summary: "Change a backend."
+      description: |
+        `secret` is write-only. Leaving it out, or sending an empty string, keeps the stored one.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BackendInput"
+      responses:
+        "200":
+          description: "The backend."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Backend"
+        "404":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+    delete:
+      tags: [acquisition]
+      summary: "Remove a backend that no acquisition refers to."
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "204":
+          description: "Removed."
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+  /backends/{id}/test:
+    post:
+      tags: [acquisition]
+      summary: "Test reachability and the credential of a backend."
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200":
+          description: "The outcome. `ok` false is a completed test that failed."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TestResult"
+        "404":
+          $ref: "#/components/responses/Error"
+  /backends/{id}/capabilities:
+    get:
+      tags: [acquisition]
+      summary: "The capability report of a backend."
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200":
+          description: "Capabilities."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackendCapabilities"
+        "404":
+          $ref: "#/components/responses/Error"
+  /backend-audit:
+    get:
+      tags: [acquisition]
+      summary: "The audit of destructive backend calls, newest first."
+      description: |
+        Every call that asks a backend to cancel, forget or remove something has a `requested` row before it is made and an outcome row after. The table is append-only.
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+          description: "1 to 1000, default 200"
+      responses:
+        "200":
+          description: "Audit rows."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditList"
+        "422":
+          $ref: "#/components/responses/Error"
+  /quality-profiles:
+    get:
+      tags: [acquisition]
+      summary: "List quality profiles."
+      responses:
+        "200":
+          description: "Profiles."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QualityProfileList"
+    post:
+      tags: [acquisition]
+      summary: "Create a quality profile."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/QualityProfileInput"
+      responses:
+        "201":
+          description: "The profile."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QualityProfile"
+        "422":
+          $ref: "#/components/responses/Error"
+  /quality-profiles/default:
+    get:
+      tags: [acquisition]
+      summary: "The document a new profile starts from."
+      responses:
+        "200":
+          description: "A default profile document and the source ladder."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QualityProfileDefault"
+  /quality-profiles/validate:
+    post:
+      tags: [acquisition]
+      summary: "Validate a profile document without storing it."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/QualityProfileInput"
+      responses:
+        "200":
+          description: "`valid`, the problems by field, and the normalised document."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QualityProfileValidation"
+        "400":
+          $ref: "#/components/responses/Error"
+  /quality-profiles/{id}:
+    get:
+      tags: [acquisition]
+      summary: "One quality profile."
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200":
+          description: "The profile."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QualityProfile"
+        "404":
+          $ref: "#/components/responses/Error"
+    put:
+      tags: [acquisition]
+      summary: "Replace a quality profile."
+      parameters:
+        - $ref: "#/components/parameters/id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/QualityProfileInput"
+      responses:
+        "200":
+          description: "The profile."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QualityProfile"
+        "404":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+    delete:
+      tags: [acquisition]
+      summary: "Delete a quality profile no monitor uses."
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "204":
+          description: "Deleted."
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+  /quality-profiles/{id}/explain:
+    post:
+      tags: [acquisition]
+      summary: "Dry run. Parse a release title and evaluate it against the profile."
+      description: |
+        Shows every attribute with its provenance, the typed rejections and every contribution to the score. It searches nothing.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExplainInput"
+      responses:
+        "200":
+          description: "Attributes and the decision."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Explanation"
+        "404":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /monitors:
+    get:
+      tags: [acquisition]
+      summary: "List monitors."
+      responses:
+        "200":
+          description: "Monitors and the modes that exist."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MonitorList"
+    post:
+      tags: [acquisition]
+      summary: "Monitor an AniDB anime."
+      description: |
+        One monitor per anime. The anime must be known to the datasets.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MonitorInput"
+      responses:
+        "201":
+          description: "The monitor."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Monitor"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /monitors/{id}:
+    get:
+      tags: [acquisition]
+      summary: "One monitor."
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200":
+          description: "The monitor."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Monitor"
+        "404":
+          $ref: "#/components/responses/Error"
+    patch:
+      tags: [acquisition]
+      summary: "Change a monitor."
+      parameters:
+        - $ref: "#/components/parameters/id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MonitorInput"
+      responses:
+        "200":
+          description: "The monitor."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Monitor"
+        "404":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+    delete:
+      tags: [acquisition]
+      summary: "Stop monitoring an anime."
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "204":
+          description: "Deleted."
+        "404":
+          $ref: "#/components/responses/Error"
+  /monitors/{id}/wanted:
+    get:
+      tags: [acquisition]
+      summary: "The episodes the monitor wants now, and why."
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200":
+          description: "Wanted episodes."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WantedList"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+  /monitors/{id}/search:
+    post:
+      tags: [acquisition]
+      summary: "Queue a search of the monitor now, ignoring the floor between searches."
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "202":
+          $ref: "#/components/responses/Enqueued"
+        "404":
+          $ref: "#/components/responses/Error"
+  /search:
+    post:
+      tags: [acquisition]
+      summary: "Interactive search for one anime."
+      description: |
+        Returns every candidate with its decision, score contributions, rejections, coverage and flags, and the plan the optimiser would follow. Nothing is grabbed. The result can be grabbed from for 15 minutes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SearchInput"
+      responses:
+        "200":
+          description: "Candidates and the plan."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SearchResult"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /search/grab:
+    post:
+      tags: [acquisition]
+      summary: "Grab one candidate of an interactive search."
+      description: |
+        The profile is advisory for a person. A rejected candidate can be grabbed when it can be downloaded and resolves to episodes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GrabInput"
+      responses:
+        "201":
+          description: "The acquisition that was created."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AcquisitionCreated"
+        "409":
+          $ref: "#/components/responses/Error"
+        "410":
+          $ref: "#/components/responses/Error"
+  /acquisitions:
+    get:
+      tags: [acquisition]
+      summary: "List acquisitions, newest first."
+      parameters:
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/offset"
+        - name: state
+          in: query
+          schema:
+            type: string
+          description: "A lifecycle state"
+        - name: aid
+          in: query
+          schema:
+            type: integer
+          description: "AniDB anime ID"
+      responses:
+        "200":
+          description: "A page of acquisitions with counts by state."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AcquisitionPage"
+        "422":
+          $ref: "#/components/responses/Error"
+    post:
+      tags: [acquisition]
+      summary: "Record a directory of a manual backend as an external acquisition."
+      description: |
+        Kura reads the directory and never removes anything from it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ManualAcquisitionInput"
+      responses:
+        "201":
+          description: "The acquisition that was created."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AcquisitionCreated"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /acquisitions/{id}:
+    get:
+      tags: [acquisition]
+      summary: "One acquisition with its history, candidates and files."
+      description: |
+        Candidates are shown without their download links.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200":
+          description: "The acquisition."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Acquisition"
+        "404":
+          $ref: "#/components/responses/Error"
+  /acquisitions/{id}/cancel:
+    post:
+      tags: [acquisition]
+      summary: "Cancel an acquisition that is on its way."
+      parameters:
+        - $ref: "#/components/parameters/id"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Reason"
+      responses:
+        "200":
+          description: "The acquisition."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Acquisition"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+  /acquisitions/{id}/retry:
+    post:
+      tags: [acquisition]
+      summary: "Put a failed acquisition back to pending."
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "202":
+          description: "The acquisition."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Acquisition"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+  /acquisitions/{id}/blocklist:
+    post:
+      tags: [acquisition]
+      summary: "Blocklist the acquisition's release, and cancel it when it is on its way."
+      parameters:
+        - $ref: "#/components/parameters/id"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Reason"
+      responses:
+        "200":
+          description: "The acquisition."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Acquisition"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+  /blocklist:
+    get:
+      tags: [acquisition]
+      summary: "List the blocklist, newest first."
+      parameters:
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/offset"
+      responses:
+        "200":
+          description: "A page of entries."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BlocklistPage"
+        "422":
+          $ref: "#/components/responses/Error"
+  /blocklist/{id}:
+    delete:
+      tags: [acquisition]
+      summary: "Remove a blocklist entry."
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "204":
+          description: "Removed."
+        "404":
+          $ref: "#/components/responses/Error"
+  /rss:
+    get:
+      tags: [acquisition]
+      summary: "RSS sync status per indexer, and the last sync job."
+      responses:
+        "200":
+          description: "Status."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RSSStatus"
+  /rss/sync:
+    post:
+      tags: [acquisition]
+      summary: "Queue an RSS sync now."
+      responses:
+        "202":
+          $ref: "#/components/responses/Enqueued"
   /metrics:
     get:
       tags: [system]
@@ -2387,3 +3141,895 @@ components:
               const: 0
         datasets:
           type: object
+    SeaDexConfig:
+      type: object
+      additionalProperties: false
+      properties:
+        enabled:
+          type: boolean
+        base_url:
+          type: string
+          description: "Default https://seadex.moe"
+        cache_hours:
+          type: integer
+          minimum: 1
+          maximum: 720
+    SeaDexTestInput:
+      type: object
+      additionalProperties: false
+      properties:
+        anilist_id:
+          type: integer
+          minimum: 1
+    TestResult:
+      type: object
+      required: [ok]
+      properties:
+        ok:
+          type: boolean
+        code:
+          type: string
+        detail:
+          type: string
+        version:
+          type: string
+        capabilities:
+          type: object
+    Indexer:
+      type: object
+      required: [id, name, kind, base_url, api_key_set, enabled]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        kind:
+          type: string
+          enum: [prowlarr, torznab, newznab]
+        base_url:
+          type: string
+        api_key_set:
+          type: boolean
+        enabled:
+          type: boolean
+        rss:
+          type: boolean
+        priority:
+          type: integer
+        categories:
+          type: array
+          items:
+            type: integer
+        rate_per_minute:
+          type: integer
+        rss_last_at:
+          type: [string, "null"]
+        rss_last_error:
+          type: string
+        rss_last_items:
+          type: integer
+        rss_last_matched:
+          type: integer
+        rss_last_grabbed:
+          type: integer
+        created_at:
+          type: string
+        updated_at:
+          type: string
+    IndexerInput:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+        kind:
+          type: string
+          enum: [prowlarr, torznab, newznab]
+        base_url:
+          type: string
+        api_key:
+          type: string
+          writeOnly: true
+        enabled:
+          type: boolean
+        rss:
+          type: boolean
+        priority:
+          type: integer
+        categories:
+          type: array
+          items:
+            type: integer
+        rate_per_minute:
+          type: integer
+          minimum: 1
+          maximum: 600
+    IndexerList:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Indexer"
+        total:
+          type: integer
+    IndexerCapabilities:
+      type: object
+      properties:
+        search_available:
+          type: boolean
+        tv_search_params:
+          type: array
+          items:
+            type: string
+        limit_max:
+          type: integer
+        limit_default:
+          type: integer
+        categories:
+          type: array
+          items:
+            type: integer
+        indexers:
+          type: array
+          description: The indexers behind a Prowlarr instance.
+          items:
+            type: object
+        rss:
+          type: boolean
+    IndexerTest:
+      type: object
+      required: [ok]
+      properties:
+        ok:
+          type: boolean
+        code:
+          type: string
+          description: "auth, rate_limited, unavailable, bad_response, blocked_address or indexer_error"
+        detail:
+          type: string
+        capabilities:
+          $ref: "#/components/schemas/IndexerCapabilities"
+    BackendCapabilities:
+      type: object
+      properties:
+        protocols:
+          type: array
+          items:
+            type: string
+        submit:
+          type: boolean
+        manifest_api:
+          type: boolean
+        manifest_full_paths:
+          type: boolean
+        manifest_may_be_filtered:
+          type: boolean
+        file_selection:
+          type: boolean
+        cache_probe:
+          type: string
+          enum: [none, by_submit]
+        idempotent_submit:
+          type: boolean
+        remove_content:
+          type: boolean
+        symlink_tree:
+          type: boolean
+    Backend:
+      type: object
+      required: [id, name, kind, secret_set, enabled, uncached]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        kind:
+          type: string
+          enum: [decypharr-torrent, decypharr-usenet, sabnzbd, qbittorrent, manual]
+        base_url:
+          type: string
+        username:
+          type: string
+        secret_set:
+          type: boolean
+        category:
+          type: string
+        download_dir:
+          type: string
+        enabled:
+          type: boolean
+        uncached:
+          type: boolean
+        priority:
+          type: integer
+        capabilities:
+          $ref: "#/components/schemas/BackendCapabilities"
+        created_at:
+          type: string
+        updated_at:
+          type: string
+    BackendInput:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+        kind:
+          type: string
+          enum: [decypharr-torrent, decypharr-usenet, sabnzbd, qbittorrent, manual]
+        base_url:
+          type: string
+        username:
+          type: string
+        secret:
+          type: string
+          writeOnly: true
+          description: The API token, API key or password.
+        category:
+          type: string
+          description: The one category Kura adds under. Default kura.
+        download_dir:
+          type: string
+          description: Where the backend's finished jobs appear, as Kura sees the path.
+        enabled:
+          type: boolean
+        uncached:
+          type: boolean
+        priority:
+          type: integer
+    BackendList:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Backend"
+        total:
+          type: integer
+        kinds:
+          type: array
+          items:
+            type: string
+    AuditList:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: integer
+              ts:
+                type: string
+              backend:
+                type: string
+              acquisition_id:
+                type: [integer, "null"]
+              action:
+                type: string
+                enum: [cancel, forget, remove]
+              job_id:
+                type: string
+              info_hash:
+                type: string
+              reason:
+                type: string
+              outcome:
+                type: string
+                enum: [requested, ok, error, refused]
+              error:
+                type: string
+        total:
+          type: integer
+    QualityProfileDocument:
+      type: object
+      description: The profile document, schema version 1. See docs/quality.md for every field.
+      required: [schema_version, sources]
+      properties:
+        schema_version:
+          type: integer
+          const: 1
+        sources:
+          type: array
+          items:
+            type: string
+            enum: [bd_remux, bd, web_dl, webrip, dvd, tv, other]
+        source_strict:
+          type: boolean
+        resolution:
+          type: object
+        video:
+          type: object
+        audio:
+          type: object
+        subtitles:
+          type: object
+        groups:
+          type: object
+        prefer_higher_version:
+          type: boolean
+        size:
+          type: object
+        preferred_indexers:
+          type: array
+          items:
+            type: string
+        preferred_backends:
+          type: array
+          items:
+            type: string
+        batch:
+          type: string
+          enum: [prefer, neutral, avoid]
+        seadex:
+          type: string
+          enum: [ignore, prefer, require, upgrade_target]
+        uncensored:
+          type: string
+          enum: [ignore, prefer]
+        cutoff:
+          type: object
+        upgrades:
+          type: object
+        uncached:
+          type: string
+          enum: [never, fallback, prefer_best]
+        comparable_margin:
+          type: integer
+    QualityProfile:
+      type: object
+      required: [id, name, schema_version, document]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        schema_version:
+          type: integer
+        document:
+          $ref: "#/components/schemas/QualityProfileDocument"
+        created_at:
+          type: string
+        updated_at:
+          type: string
+    QualityProfileInput:
+      type: object
+      additionalProperties: false
+      required: [document]
+      properties:
+        name:
+          type: string
+        document:
+          $ref: "#/components/schemas/QualityProfileDocument"
+    QualityProfileList:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/QualityProfile"
+        total:
+          type: integer
+    QualityProfileDefault:
+      type: object
+      properties:
+        schema_version:
+          type: integer
+        document:
+          $ref: "#/components/schemas/QualityProfileDocument"
+        source_tiers:
+          type: array
+          items:
+            type: string
+    QualityProfileValidation:
+      type: object
+      required: [valid, fields]
+      properties:
+        valid:
+          type: boolean
+        fields:
+          type: object
+          additionalProperties:
+            type: string
+        document:
+          $ref: "#/components/schemas/QualityProfileDocument"
+    Attribute:
+      type: object
+      description: A release attribute with where its value came from.
+      properties:
+        value: {}
+        provenance:
+          type: string
+          enum: [confirmed, declared, parsed, inferred, ""]
+        source:
+          type: string
+    Decision:
+      type: object
+      required: [accepted, rejections, score, contributions]
+      properties:
+        accepted:
+          type: boolean
+        rejections:
+          type: array
+          items:
+            type: object
+            required: [code, detail]
+            properties:
+              code:
+                type: string
+              detail:
+                type: string
+              attr:
+                type: string
+              provenance:
+                type: string
+        score:
+          type: integer
+        contributions:
+          type: array
+          items:
+            type: object
+            required: [rule, points, attr, provenance, band]
+            properties:
+              rule:
+                type: string
+              points:
+                type: integer
+              attr:
+                type: string
+              provenance:
+                type: string
+              band:
+                type: string
+                enum: [curated, source, resolution, group, preference, tie_break]
+              note:
+                type: string
+        meets_cutoff:
+          type: boolean
+    ExplainInput:
+      type: object
+      additionalProperties: false
+      required: [title]
+      properties:
+        title:
+          type: string
+        size:
+          type: integer
+        indexer:
+          type: string
+        episodes:
+          type: integer
+        seadex:
+          type: string
+          enum: ["", best, alt]
+        seadex_listed:
+          type: boolean
+    Explanation:
+      type: object
+      properties:
+        title:
+          type: string
+        attrs:
+          type: object
+          additionalProperties:
+            $ref: "#/components/schemas/Attribute"
+        source_tier:
+          type: string
+        source_class:
+          type: string
+        parsed:
+          type: object
+        decision:
+          $ref: "#/components/schemas/Decision"
+        profile:
+          type: object
+    Monitor:
+      type: object
+      required: [id, aid, mode, profile_id, enabled]
+      properties:
+        id:
+          type: integer
+        aid:
+          type: integer
+        title:
+          type: string
+        mode:
+          type: string
+          enum: [all, future, missing, existing_upgrades, selected, specials, none]
+        profile_id:
+          type: integer
+        episodes:
+          type: array
+          items:
+            $ref: "#/components/schemas/EpisodeRef"
+        baseline:
+          type: object
+        enabled:
+          type: boolean
+        last_search_at:
+          type: [string, "null"]
+        last_search:
+          type: object
+        created_at:
+          type: string
+        updated_at:
+          type: string
+    MonitorInput:
+      type: object
+      additionalProperties: false
+      properties:
+        aid:
+          type: integer
+          description: Required when creating; cannot be changed.
+        mode:
+          type: string
+          enum: [all, future, missing, existing_upgrades, selected, specials, none]
+        profile_id:
+          type: integer
+        episodes:
+          type: array
+          description: For mode selected.
+          items:
+            $ref: "#/components/schemas/EpisodeRef"
+        enabled:
+          type: boolean
+    MonitorList:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Monitor"
+        total:
+          type: integer
+        modes:
+          type: array
+          items:
+            type: string
+    WantedList:
+      type: object
+      required: [items, total]
+      properties:
+        monitor_id:
+          type: integer
+        aid:
+          type: integer
+        mode:
+          type: string
+        items:
+          type: array
+          items:
+            type: object
+            required: [aid, kind, number, reason, in_flight]
+            properties:
+              aid:
+                type: integer
+              kind:
+                $ref: "#/components/schemas/EpisodeKind"
+              number:
+                type: integer
+              label:
+                type: string
+              reason:
+                type: string
+                enum: [missing, upgrade]
+              in_flight:
+                type: boolean
+        total:
+          type: integer
+        missing:
+          type: integer
+        upgrades:
+          type: integer
+        in_flight:
+          type: integer
+        episodes_in_library:
+          type: integer
+    SearchInput:
+      type: object
+      additionalProperties: false
+      required: [aid]
+      properties:
+        aid:
+          type: integer
+        episodes:
+          type: array
+          description: Default is what the anime's monitor wants, or every missing episode when it has no monitor.
+          items:
+            $ref: "#/components/schemas/EpisodeRef"
+        profile_id:
+          type: integer
+          description: Default is the monitor's profile, or the first profile.
+    Candidate:
+      type: object
+      required: [key, title, flags, decision, coverage]
+      properties:
+        key:
+          type: string
+        title:
+          type: string
+        protocol:
+          type: string
+          enum: [torrent, usenet]
+        indexer:
+          type: string
+        info_hash:
+          type: string
+        info_url:
+          type: string
+        size:
+          type: integer
+        files:
+          type: integer
+        seeders:
+          type: integer
+        published_at:
+          type: string
+        attrs:
+          type: object
+          additionalProperties:
+            $ref: "#/components/schemas/Attribute"
+        coverage:
+          type: array
+          items:
+            $ref: "#/components/schemas/EpisodeRef"
+        confidence:
+          type: number
+        resolution:
+          type: object
+        queries:
+          type: array
+          items:
+            type: string
+        flags:
+          type: array
+          items:
+            type: string
+            enum: [seadex_best, seadex_alt, off_target, blocklisted, in_library, coverage_assumed, low_confidence, no_payload, chosen]
+        decision:
+          $ref: "#/components/schemas/Decision"
+        verdict:
+          type: object
+          properties:
+            action:
+              type: string
+              enum: [grab, upgrade, skip]
+            reason:
+              type: string
+        chosen:
+          type: boolean
+    SearchResult:
+      type: object
+      required: [search_id, aid, candidates, plan]
+      properties:
+        search_id:
+          type: string
+        aid:
+          type: integer
+        wanted:
+          type: array
+          items:
+            $ref: "#/components/schemas/EpisodeRef"
+        queries:
+          type: array
+          items:
+            type: object
+        candidates:
+          type: array
+          items:
+            $ref: "#/components/schemas/Candidate"
+        plan:
+          type: object
+          properties:
+            chosen:
+              type: array
+              items:
+                type: object
+            uncovered:
+              type: array
+              items:
+                $ref: "#/components/schemas/EpisodeRef"
+            explanation:
+              type: array
+              items:
+                type: string
+        failures:
+          type: array
+          items:
+            type: object
+        seadex:
+          type: object
+        expires_in_seconds:
+          type: integer
+    GrabInput:
+      type: object
+      additionalProperties: false
+      required: [search_id, key]
+      properties:
+        search_id:
+          type: string
+        key:
+          type: string
+    AcquisitionCreated:
+      type: object
+      required: [acquisition_id]
+      properties:
+        acquisition_id:
+          type: integer
+    ManualAcquisitionInput:
+      type: object
+      additionalProperties: false
+      required: [backend_id, directory, aid]
+      properties:
+        backend_id:
+          type: integer
+        directory:
+          type: string
+        aid:
+          type: integer
+    Reason:
+      type: object
+      additionalProperties: false
+      properties:
+        reason:
+          type: string
+          maxLength: 500
+    AcquisitionState:
+      type: string
+      enum: [pending, searching, submitted, processing, available, not_cached, failed, temporarily_unavailable, mount_unavailable, auth_failure, permanently_removed, replacement_pending, retired]
+    Acquisition:
+      type: object
+      required: [id, aid, state, ownership, title]
+      properties:
+        id:
+          type: integer
+        aid:
+          type: integer
+        title:
+          type: string
+        anime_title:
+          type: string
+        monitor_id:
+          type: [integer, "null"]
+        profile_id:
+          type: [integer, "null"]
+        backend_id:
+          type: [integer, "null"]
+        ownership:
+          type: string
+          enum: [managed, external]
+        state:
+          $ref: "#/components/schemas/AcquisitionState"
+        resume_state:
+          type: string
+        import_step:
+          type: string
+          enum: ["", imported, published, notified, settled]
+        protocol:
+          type: string
+        info_hash:
+          type: string
+        job_id:
+          type: string
+        score:
+          type: integer
+        action:
+          type: string
+          enum: [grab, upgrade, manual]
+        content_path:
+          type: string
+        candidate_index:
+          type: integer
+        candidates_total:
+          type: integer
+        last_error:
+          type: string
+        in_flight:
+          type: boolean
+        episodes:
+          type: array
+          items:
+            type: object
+        history:
+          type: array
+          description: Only on the detail route. One row per state transition.
+          items:
+            type: object
+            properties:
+              ts:
+                type: string
+              from:
+                type: string
+              to:
+                type: string
+              cause:
+                type: string
+              detail:
+                type: object
+        candidates:
+          type: array
+          description: Only on the detail route, without download links.
+          items:
+            type: object
+        assets:
+          type: array
+          description: Only on the detail route.
+          items:
+            type: object
+        created_at:
+          type: string
+        updated_at:
+          type: string
+    AcquisitionPage:
+      type: object
+      required: [items, total, limit, offset]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Acquisition"
+        total:
+          type: integer
+        limit:
+          type: integer
+        offset:
+          type: integer
+        by_state:
+          type: object
+          additionalProperties:
+            type: integer
+        states:
+          type: array
+          items:
+            type: string
+    BlocklistPage:
+      type: object
+      required: [items, total, limit, offset]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: integer
+              key:
+                type: string
+              title:
+                type: string
+              reason:
+                type: string
+              detail:
+                type: string
+              acquisition_id:
+                type: [integer, "null"]
+              created_at:
+                type: string
+              expires_at:
+                type: [string, "null"]
+              active:
+                type: boolean
+        total:
+          type: integer
+        limit:
+          type: integer
+        offset:
+          type: integer
+    RSSStatus:
+      type: object
+      properties:
+        interval_minutes:
+          type: integer
+        indexers:
+          type: array
+          items:
+            type: object
+        last_job:
+          type: [object, "null"]

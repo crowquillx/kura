@@ -310,7 +310,7 @@ func (e *Engine) Run(ctx context.Context, rootName string, jobID int64) (Report,
 		return rep, err
 	}
 	for _, a := range assets {
-		row := assetRow{id: a.ID, rootID: a.StorageRootID, rel: a.RelPath, size: a.Size, mtime: a.Mtime.String, state: a.State, missing: a.MissingSince.String}
+		row := assetRow{id: a.ID, rootID: a.StorageRootID, rel: a.RelPath, size: a.Size, mtime: a.Mtime.String, state: a.State, missing: a.MissingSince.String, hints: a.IdentHints}
 		existing[fmt.Sprintf("%d\x00%s", a.StorageRootID, a.RelPath)] = row
 		byID[a.ID] = row
 	}

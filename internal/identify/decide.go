@@ -65,6 +65,7 @@ func (d *identifier) decide() Result {
 	}
 
 	review := func(reason, summary string) Result {
+		d.hintEvidence(nil)
 		for i := range d.ev {
 			if d.ev[i].Verdict == "" {
 				d.ev[i].Verdict = VerdictNeutral
@@ -191,6 +192,32 @@ func (d *identifier) decide() Result {
 		}
 	}
 	if len(left) > 1 {
+		// Third tie-breaker: what else is known about the anime. The search
+		// that found the release, and a catalogue file list that holds this
+		// exact file, each name an anime. They break a tie between anime
+		// only: every reading inside the named anime stays, so two readings
+		// in one anime are still ambiguous_episode.
+		for _, hint := range d.animeHints() {
+			var in []string
+			for _, k := range left {
+				all := true
+				for _, a := range aidsOf(refsOf[k]) {
+					all = all && hint.aids[a]
+				}
+				if all {
+					in = append(in, k)
+				}
+			}
+			if len(in) > 0 && len(in) < len(left) {
+				left = in
+				note += "; " + hint.what + " broke a tie between anime"
+			}
+			if len(left) == 1 {
+				break
+			}
+		}
+	}
+	if len(left) > 1 {
 		aids := map[int]bool{}
 		for _, k := range left {
 			for _, a := range aidsOf(refsOf[k]) {
@@ -225,6 +252,19 @@ func (d *identifier) decide() Result {
 	if len(origins) >= 2 {
 		conf, basis = ConfAgreed, "library link and release name agree"
 	}
+	if conf == ConfSingle {
+		// One name only. A second account of the anime, from outside the
+		// names, raises the confidence; it never names the episode.
+		for _, hint := range d.animeHints() {
+			all := true
+			for _, a := range aidsOf(refs) {
+				all = all && hint.aids[a]
+			}
+			if all && hint.conf > conf {
+				conf, basis = hint.conf, "one name, and "+hint.what+" names the same anime"
+			}
+		}
+	}
 	if len(findings) > 0 {
 		conf = ConfLinkConflict
 		basis = fmt.Sprintf("the release name and %d library link(s) agree; %d other library link(s) point at this file under another episode", agreeing, len(findings))
@@ -243,6 +283,7 @@ func (d *identifier) decide() Result {
 	}
 	summary += note
 	conf = math.Round(conf*100) / 100
+	d.hintEvidence(refs)
 	d.verdicts(key, refs)
 	res := Result{Status: StatusAuto, Tier: domain.TierInferred, Confidence: conf, Refs: refs, Candidates: cands, Evidence: d.ev, Summary: summary}
 	if len(findings) > 0 {
@@ -578,4 +619,88 @@ func (d *identifier) candidateTitles(left []string, refsOf map[string][]domain.E
 	d.ev = append(d.ev, Evidence{Kind: KindTitleMatch, Provenance: "candidates:" + d.namedRelease().Raw, Verdict: VerdictNeutral, Weight: 0.25,
 		Detail: map[string]any{"title": d.title, "normalised": release, "stage": "candidate_subtitle", "anime": sortedKeys(named), "matched_titles": matched}})
 	return named
+}
+
+// animeHint is an account of which anime a file belongs to that does not
+// come from a name.
+type animeHint struct {
+	aids map[int]bool
+	what string
+	conf float64
+}
+
+// animeHints lists the hints of the input, strongest first: catalogue
+// manifests whose size equals the file's, then the search context.
+func (d *identifier) animeHints() []animeHint {
+	var out []animeHint
+	byProvider := map[string]map[int]bool{}
+	var order []string
+	for _, m := range d.in.Manifest {
+		if m.Size <= 0 || m.Size != d.in.Size || len(m.AIDs) == 0 {
+			continue
+		}
+		if byProvider[m.Provider] == nil {
+			byProvider[m.Provider] = map[int]bool{}
+			order = append(order, m.Provider)
+		}
+		for _, a := range m.AIDs {
+			byProvider[m.Provider][a] = true
+		}
+	}
+	sort.Strings(order)
+	for _, p := range order {
+		out = append(out, animeHint{aids: byProvider[p], conf: ConfManifest,
+			what: fmt.Sprintf("the %s file list, which holds a file of this exact name and size,", p)})
+	}
+	if c := d.in.Context; c != nil && c.AID > 0 {
+		out = append(out, animeHint{aids: map[int]bool{c.AID: true}, conf: ConfContext, what: "the search that found the release"})
+	}
+	return out
+}
+
+// hintEvidence records the search context and the manifest entries as
+// evidence, with a verdict relative to the decision.
+func (d *identifier) hintEvidence(refs []domain.EpisodeRef) {
+	in := func(aids map[int]bool) string {
+		if len(refs) == 0 || len(aids) == 0 {
+			return VerdictNeutral
+		}
+		for _, a := range aidsOf(refs) {
+			if !aids[a] {
+				return VerdictConflicts
+			}
+		}
+		return VerdictSupports
+	}
+	for _, m := range d.in.Manifest {
+		aids := map[int]bool{}
+		for _, a := range m.AIDs {
+			aids[a] = true
+		}
+		e := Evidence{Kind: KindManifestMatch, Provenance: m.Provider, Weight: 0.5, originKey: originManifest,
+			Detail: map[string]any{"name": m.Name, "size": m.Size, "anime": m.AIDs,
+				"note": "exact name and size in a published file list; not a check of the content"}}
+		if m.Note != "" {
+			e.Detail["catalogue_note"] = m.Note
+		}
+		if m.ED2K != "" {
+			e.Detail["ed2k_from_index"] = m.ED2K
+			e.Detail["ed2k_note"] = "recorded for a later AniDB file lookup; nothing was verified with it"
+		}
+		if m.CRC32 != "" {
+			e.Detail["crc32_from_index"] = m.CRC32
+		}
+		if m.Size <= 0 || m.Size != d.in.Size {
+			e.Verdict = VerdictNeutral
+			e.Detail["ignored"] = "the size differs from the file's"
+		} else {
+			e.Verdict = in(aids)
+		}
+		d.ev = append(d.ev, e)
+	}
+	if c := d.in.Context; c != nil && c.AID > 0 {
+		d.ev = append(d.ev, Evidence{Kind: KindSearchContext, Provenance: "search", Weight: 0.25, originKey: originContext,
+			Verdict: in(map[int]bool{c.AID: true}), Detail: map[string]any{"aid": c.AID, "wanted": len(c.Wanted),
+				"note": "the anime the search query was for; it names no episode"}})
+	}
 }

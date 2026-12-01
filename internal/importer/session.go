@@ -49,6 +49,8 @@ type assetRow struct {
 	mtime   string
 	state   string
 	missing string
+	// hints is the stored ident_hints JSON of an acquired asset.
+	hints string
 }
 
 // session holds what one run needs in memory: the rows it compares against
@@ -198,6 +200,9 @@ func ReleaseFolder(root db.StorageRoot, rel string) string {
 func (s *session) input(a assetRow, links []string) identify.Input {
 	root := s.roots[a.rootID]
 	in := identify.Input{Size: a.size, Rules: s.rules}
+	if h := DecodeHints(a.hints); !h.empty() {
+		in.Context, in.Manifest = h.Context, h.Manifest
+	}
 	for _, l := range links {
 		in.Sources = append(in.Sources, identify.Source{Path: l, Parsed: s.parse(l)})
 	}
@@ -568,7 +573,7 @@ func (e *Engine) ReidentifyScope(ctx context.Context, sc Scope) (IdentifyStats, 
 				if a.State == "retired" {
 					continue
 				}
-				row := assetRow{id: a.ID, rootID: a.StorageRootID, rel: a.RelPath, size: a.Size, state: a.State}
+				row := assetRow{id: a.ID, rootID: a.StorageRootID, rel: a.RelPath, size: a.Size, state: a.State, hints: a.IdentHints}
 				if err := s.decide(ctx, q, row, links[a.ID]); err != nil {
 					return err
 				}

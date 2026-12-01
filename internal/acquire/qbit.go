@@ -1,0 +1,359 @@
+package acquire
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"mime/multipart"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+
+	"github.com/crowquillx/kura/internal/netguard"
+	"github.com/crowquillx/kura/internal/release"
+)
+
+// qbit speaks the qBittorrent Web API v2. With decypharr set it is the
+// Decypharr torrent adapter, whose behaviour differs from qBittorrent's in
+// ways the research lists (section 1 and section 5):
+//
+//   - The add is synchronous and is the cache check: 404 with code
+//     torrent_not_cached means the debrid cache does not hold the torrent.
+//   - A category is mandatory.
+//   - "hashes" is read as a repeated parameter and never split on "|".
+//   - Completion is state pausedUP with progress 1; completion_on is 0.
+//   - torrents/delete removes the queue entry, and with deleteFiles=true
+//     also Decypharr's symlink folder. It never touches the debrid account.
+//     Only the REST route with removeFromDebrid=true does.
+type qbit struct {
+	cfg       Config
+	http      *netguard.Client
+	slow      *netguard.Client
+	decypharr bool
+
+	mu  sync.Mutex
+	sid string // plain qBittorrent session cookie
+}
+
+func (b *qbit) Kind() string { return b.cfg.Kind }
+
+func (b *qbit) Capabilities() Capabilities {
+	if b.decypharr {
+		return Capabilities{Protocols: []string{ProtoTorrent}, Submit: true, ManifestAPI: true, ManifestFullPaths: false, ManifestMayBeFiltered: true,
+			CacheProbe: CacheProbeBySubmit, IdempotentSubmit: true, RemoveContent: true, SymlinkTree: true}
+	}
+	return Capabilities{Protocols: []string{ProtoTorrent}, Submit: true, ManifestAPI: true, ManifestFullPaths: true, FileSelection: true,
+		CacheProbe: CacheProbeNone, IdempotentSubmit: true, RemoveContent: true}
+}
+
+// auth puts the credential on a request. Decypharr gets the API token as a
+// bearer token on every request and no login: its SID cookie holds the
+// password in recoverable form (research, section 1).
+func (b *qbit) auth(req *http.Request) {
+	if b.decypharr {
+		if b.cfg.Secret != "" {
+			req.Header.Set("Authorization", "Bearer "+b.cfg.Secret)
+		}
+		return
+	}
+	b.mu.Lock()
+	sid := b.sid
+	b.mu.Unlock()
+	if sid != "" {
+		req.AddCookie(&http.Cookie{Name: "SID", Value: sid})
+	}
+	// qBittorrent checks Referer or Origin against its own host.
+	req.Header.Set("Referer", b.cfg.BaseURL)
+}
+
+// login is the plain qBittorrent login.
+func (b *qbit) login(ctx context.Context) error {
+	if b.decypharr || b.cfg.Username == "" {
+		return nil
+	}
+	form := url.Values{"username": {b.cfg.Username}, "password": {b.cfg.Secret}}
+	res, err := b.http.Do(ctx, func(ctx context.Context) (*http.Request, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, b.cfg.BaseURL+"/api/v2/auth/login", strings.NewReader(form.Encode()))
+		if err != nil {
+			return nil, errors.New("the backend URL is not valid")
+		}
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Referer", b.cfg.BaseURL)
+		return req, nil
+	})
+	if e := classify(res, err); e != nil {
+		return e
+	}
+	for _, line := range res.Header.Values("Set-Cookie") {
+		if strings.HasPrefix(line, "SID=") {
+			v := strings.TrimPrefix(strings.SplitN(line, ";", 2)[0], "SID=")
+			b.mu.Lock()
+			b.sid = v
+			b.mu.Unlock()
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: the login gave no session", ErrAuth)
+}
+
+// call sends one request, logging in once when a plain qBittorrent answers
+// 403.
+func (b *qbit) call(ctx context.Context, c *netguard.Client, method, path string, body func() (string, []byte)) (netguard.Response, error) {
+	do := func() (netguard.Response, error) {
+		return c.Do(ctx, func(ctx context.Context) (*http.Request, error) {
+			var rd *bytes.Reader
+			ct := ""
+			if body != nil {
+				var raw []byte
+				ct, raw = body()
+				rd = bytes.NewReader(raw)
+			} else {
+				rd = bytes.NewReader(nil)
+			}
+			req, err := http.NewRequestWithContext(ctx, method, b.cfg.BaseURL+path, rd)
+			if err != nil {
+				return nil, errors.New("the backend URL is not valid")
+			}
+			if ct != "" {
+				req.Header.Set("Content-Type", ct)
+			}
+			b.auth(req)
+			return req, nil
+		})
+	}
+	res, err := do()
+	if err == nil && res.Status == http.StatusForbidden && !b.decypharr && b.cfg.Username != "" {
+		if lerr := b.login(ctx); lerr != nil {
+			return res, lerr
+		}
+		res, err = do()
+	}
+	return res, err
+}
+
+func (b *qbit) Ping(ctx context.Context) (string, error) {
+	// app/version needs no credential on Decypharr, so the token is checked
+	// with an authenticated route as well.
+	res, err := b.call(ctx, b.http, http.MethodGet, "/api/v2/app/version", nil)
+	if e := classify(res, err); e != nil {
+		return "", e
+	}
+	version := strings.TrimSpace(string(res.Body))
+	if _, err := b.List(ctx, b.cfg.Category); err != nil {
+		return version, err
+	}
+	return version, nil
+}
+
+type decypharrError struct {
+	Error     string `json:"error"`
+	Code      string `json:"code"`
+	Retryable bool   `json:"retryable"`
+	Permanent bool   `json:"permanent"`
+}
+
+func (b *qbit) Submit(ctx context.Context, p Payload, category string) (JobID, error) {
+	hash := release.NormalizeInfoHash(p.InfoHash)
+	if hash == "" && p.Magnet != "" {
+		hash = release.InfoHashFromMagnet(p.Magnet)
+	}
+	if hash == "" {
+		// Without the hash Kura could not find the job again.
+		return "", fmt.Errorf("%w: a torrent needs an info hash", ErrInvalidRelease)
+	}
+	if category == "" {
+		return "", fmt.Errorf("%w: a category is required", ErrInvalidRelease)
+	}
+	var body func() (string, []byte)
+	switch {
+	case len(p.TorrentFile) > 0:
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		_ = mw.WriteField("category", category)
+		fw, err := mw.CreateFormFile("torrents", hash+".torrent")
+		if err != nil {
+			return "", err
+		}
+		_, _ = fw.Write(p.TorrentFile)
+		_ = mw.Close()
+		ct, raw := mw.FormDataContentType(), buf.Bytes()
+		body = func() (string, []byte) { return ct, raw }
+	case p.Magnet != "":
+		form := url.Values{"urls": {p.Magnet}, "category": {category}}.Encode()
+		body = func() (string, []byte) { return "application/x-www-form-urlencoded", []byte(form) }
+	default:
+		return "", fmt.Errorf("%w: neither a magnet nor a torrent file", ErrInvalidRelease)
+	}
+	res, err := b.call(ctx, b.slow, http.MethodPost, "/api/v2/torrents/add", body)
+	if err != nil && res.Status == 0 {
+		return "", classify(res, err)
+	}
+	var de decypharrError
+	_ = json.Unmarshal(res.Body, &de)
+	switch {
+	case res.Status == http.StatusOK:
+		if !b.decypharr && strings.HasPrefix(strings.TrimSpace(string(res.Body)), "Fails") {
+			return "", fmt.Errorf("%w: the client refused the torrent", ErrInvalidRelease)
+		}
+		return JobID(hash), nil
+	case res.Status == http.StatusNotFound && (de.Code == "torrent_not_cached" || b.decypharr):
+		return "", ErrNotCached
+	case res.Status == http.StatusUnavailableForLegalReasons:
+		return "", fmt.Errorf("%w: %s", ErrBlocked, de.Code)
+	case res.Status == http.StatusBadRequest:
+		return "", fmt.Errorf("%w: %s", ErrInvalidRelease, de.Code)
+	}
+	return "", classify(res, err)
+}
+
+type qbitTorrent struct {
+	Hash        string  `json:"hash"`
+	Name        string  `json:"name"`
+	Size        int64   `json:"size"`
+	Progress    float64 `json:"progress"`
+	State       string  `json:"state"`
+	Category    string  `json:"category"`
+	ContentPath string  `json:"content_path"`
+}
+
+func (b *qbit) status(t qbitTorrent) Status {
+	st := Status{ID: JobID(strings.ToLower(t.Hash)), Progress: t.Progress, Size: t.Size, Name: t.Name, Category: t.Category, ContentHint: t.ContentPath}
+	switch t.State {
+	case "pausedUP":
+		// Decypharr: complete, action finished. completion_on is always 0.
+		st.State = StateProcessing
+		if t.Progress >= 1 {
+			st.State = StateComplete
+		}
+	case "uploading", "stalledUP", "stoppedUP", "queuedUP", "forcedUP", "checkingUP":
+		st.State = StateProcessing
+		if !b.decypharr && t.Progress >= 1 {
+			st.State = StateComplete
+		}
+	case "error", "missingFiles":
+		st.State, st.Error = StateFailed, "the backend reports state "+t.State
+	case "queuedDL":
+		st.State = StateQueued
+	default:
+		st.State = StateDownloading
+	}
+	return st
+}
+
+// info lists torrents. Each hash is its own "hashes" parameter: Decypharr
+// does not split "a|b" and would match nothing.
+func (b *qbit) info(ctx context.Context, category string, hashes ...string) ([]qbitTorrent, error) {
+	q := url.Values{}
+	if category != "" {
+		q.Set("category", category)
+	}
+	for _, h := range hashes {
+		q.Add("hashes", h)
+	}
+	res, err := b.call(ctx, b.http, http.MethodGet, "/api/v2/torrents/info?"+q.Encode(), nil)
+	if e := classify(res, err); e != nil {
+		return nil, e
+	}
+	var list []qbitTorrent
+	if err := json.Unmarshal(res.Body, &list); err != nil {
+		return nil, fmt.Errorf("%w: the torrent list is not the expected JSON", ErrUnavailable)
+	}
+	return list, nil
+}
+
+func (b *qbit) Status(ctx context.Context, id JobID) (Status, error) {
+	list, err := b.info(ctx, "", string(id))
+	if err != nil {
+		return Status{}, err
+	}
+	for _, t := range list {
+		if strings.EqualFold(t.Hash, string(id)) {
+			return b.status(t), nil
+		}
+	}
+	return Status{ID: id, State: StateGone}, nil
+}
+
+func (b *qbit) List(ctx context.Context, category string) ([]Status, error) {
+	list, err := b.info(ctx, category)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Status, 0, len(list))
+	for _, t := range list {
+		if category == "" || t.Category == category {
+			out = append(out, b.status(t))
+		}
+	}
+	return out, nil
+}
+
+func (b *qbit) Manifest(ctx context.Context, id JobID) ([]File, error) {
+	res, err := b.call(ctx, b.http, http.MethodGet, "/api/v2/torrents/files?"+url.Values{"hash": {string(id)}}.Encode(), nil)
+	if res.Status == http.StatusNotFound {
+		return nil, ErrNotFound // Decypharr: the queue entry is gone
+	}
+	if e := classify(res, err); e != nil {
+		return nil, e
+	}
+	var list []struct {
+		Name string `json:"name"`
+		Size int64  `json:"size"`
+	}
+	if err := json.Unmarshal(res.Body, &list); err != nil {
+		return nil, fmt.Errorf("%w: the file list is not the expected JSON", ErrUnavailable)
+	}
+	out := make([]File, 0, len(list))
+	for _, f := range list {
+		out = append(out, File{Name: f.Name, Size: f.Size})
+	}
+	return sortFiles(out), nil
+}
+
+func (b *qbit) delete(ctx context.Context, id JobID, deleteFiles bool) error {
+	form := url.Values{"hashes": {string(id)}, "deleteFiles": {fmt.Sprint(deleteFiles)}}.Encode()
+	res, err := b.call(ctx, b.http, http.MethodPost, "/api/v2/torrents/delete", func() (string, []byte) {
+		return "application/x-www-form-urlencoded", []byte(form)
+	})
+	return classify(res, err)
+}
+
+// Cancel removes the queue entry of an unfinished job and what the backend
+// built for it. On Decypharr the debrid account is not touched.
+func (b *qbit) Cancel(ctx context.Context, id JobID) error { return b.delete(ctx, id, true) }
+
+// Forget drops the job record and keeps the content. On Decypharr that is
+// torrents/delete with deleteFiles=true: the queue entry and Decypharr's own
+// symlink folder go, the library entry and the provider torrent stay. On a
+// plain qBittorrent the files are the content, so deleteFiles is false.
+func (b *qbit) Forget(ctx context.Context, id JobID) error { return b.delete(ctx, id, b.decypharr) }
+
+// Remove deletes the content. On Decypharr only the REST route with
+// removeFromDebrid=true does that; it is an API call, never a filesystem
+// operation in the mount.
+func (b *qbit) Remove(ctx context.Context, id JobID, category string) error {
+	if !b.decypharr {
+		return b.delete(ctx, id, true)
+	}
+	return decypharrRemove(ctx, b.http, b.cfg, id, category)
+}
+
+// decypharrRemove calls DELETE /api/torrents/{category}/{hash}?removeFromDebrid=true.
+func decypharrRemove(ctx context.Context, c *netguard.Client, cfg Config, id JobID, category string) error {
+	if category == "" {
+		category = cfg.Category
+	}
+	target := cfg.BaseURL + "/api/torrents/" + url.PathEscape(category) + "/" + url.PathEscape(string(id)) + "?removeFromDebrid=true"
+	res, err := c.Do(ctx, func(ctx context.Context) (*http.Request, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodDelete, target, nil)
+		if err != nil {
+			return nil, errors.New("the backend URL is not valid")
+		}
+		req.Header.Set("Authorization", "Bearer "+cfg.Secret)
+		return req, nil
+	})
+	return classify(res, err)
+}

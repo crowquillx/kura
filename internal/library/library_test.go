@@ -369,3 +369,39 @@ func TestProvisionalAnime(t *testing.T) {
 		}
 	}
 }
+
+// TestQualityScoreOutranksTheHeuristics: when both assets of an episode
+// carry a quality score, the higher score is published, whatever the
+// resolution and the size say; an unscored asset is compared the old way.
+func TestQualityScoreOutranksTheHeuristics(t *testing.T) {
+	anime := []Anime{{ID: 1, AID: 7, Title: "Show", Last: map[domain.EpKind]int{domain.KindRegular: 12}}}
+	item := func(asset int64, target string, resolution int, size int64, score int64, scored bool) Item {
+		return Item{AssetID: asset, AnimeID: 1, Kind: domain.KindRegular, Number: 3, Target: target, State: "available",
+			Resolution: resolution, Size: size, Score: score, HasScore: scored}
+	}
+	cases := []struct {
+		name  string
+		items []Item
+		want  string
+	}{
+		{"the higher score wins against resolution and size",
+			[]Item{item(1, "/m/web-1080p.mkv", 1080, 900, 100, true), item(2, "/m/bd-720p.mkv", 720, 500, 2000, true)}, "/m/bd-720p.mkv"},
+		{"equal scores fall back to the heuristics",
+			[]Item{item(1, "/m/a-720p.mkv", 720, 500, 100, true), item(2, "/m/b-1080p.mkv", 1080, 500, 100, true)}, "/m/b-1080p.mkv"},
+		{"one unscored asset: the heuristics decide",
+			[]Item{item(1, "/m/a-1080p.mkv", 1080, 900, 0, false), item(2, "/m/b-720p.mkv", 720, 500, 5000, true)}, "/m/a-1080p.mkv"},
+		{"a manual pin still outranks a score",
+			[]Item{func() Item { i := item(1, "/m/pinned.mkv", 480, 100, 1, true); i.Manual = true; return i }(), item(2, "/m/best.mkv", 1080, 900, 9000, true)}, "/m/pinned.mkv"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			des, rep := Plan(Inputs{Anime: anime, Items: c.items, Now: time.Unix(0, 0)})
+			if len(des.Links) != 1 || des.Links[0].Target != c.want {
+				t.Fatalf("published %+v, want %s", des.Links, c.want)
+			}
+			if len(rep.Alternates) != 1 {
+				t.Errorf("alternates %+v", rep.Alternates)
+			}
+		})
+	}
+}

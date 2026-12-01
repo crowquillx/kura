@@ -1,0 +1,185 @@
+# Acquisition
+
+Status: 2026-11-30. The engine exists and is tested end to end against fakes. **Nothing in it has been run against a live Prowlarr, indexer, Decypharr, qBittorrent, SABnzbd, SeaDex or index.** The fakes are written from the documents under [research/](research/); see `internal/testfakes/README.md`.
+
+How Kura finds a release, decides on it, gets it from a backend, imports it and, later, replaces it. The quality decision itself is in [quality.md](quality.md). The package notes are in `internal/acquire/README.md`, `internal/indexer/README.md`, `internal/monitor/README.md`.
+
+## The pieces
+
+| Thing | What it is | Where |
+|---|---|---|
+| Indexer | A Prowlarr instance, or a direct Torznab or Newznab indexer | `/api/v1/indexers` |
+| Backend | A download client instance: Decypharr (torrent or usenet), qBittorrent, SABnzbd, or a manual directory | `/api/v1/backends` |
+| Quality profile | A versioned JSON document of rules | `/api/v1/quality-profiles` |
+| Monitor | One per AniDB anime: a mode and a profile | `/api/v1/monitors` |
+| Acquisition | One release Kura is getting or has got, with its history | `/api/v1/acquisitions` |
+| Blocklist | Releases not to take, with a reason and an expiry | `/api/v1/blocklist` |
+| Audit | Every destructive call made to a backend | `/api/v1/backend-audit` |
+
+## From a monitor to a link
+
+1. **Wanted.** The monitor's mode, the episode counts the datasets know and what the library holds give the wanted episodes (`internal/monitor`). An episode with an acquisition under way is wanted and not searched for again.
+2. **Search plan.** For the anime and its wanted episodes: the main and one alternate title; per episode the AniDB-relative number, the series-absolute number and `SxxEyy`; batch forms. Deduplicated, at most `search.max_queries` (8).
+3. **Search.** Every query goes to every enabled indexer. Results are normalised into one release model and deduplicated by info hash.
+4. **Resolve.** Every result is placed on AniDB episode coordinates with the same code that identifies files. The release title is one origin of evidence; the search context (which anime the query was for) is another. A result that resolves to another anime is kept and flagged `off_target`.
+5. **Decide.** Each result is evaluated against the profile and compared with the library: typed rejections, a score with every point attributed, then `grab`, `upgrade` or `skip`.
+6. **Plan.** A release is a coverage set. The optimiser picks the releases that cover the wanted episodes at the lowest cost and says why ([quality.md](quality.md#which-releases-to-take)).
+7. **Grab.** Each chosen release becomes an acquisition in state `pending`, with the other accepted releases that cover the same episodes as fallbacks. Its episodes are claimed.
+8. **Submit.** The acquisition's job sends the release to the first enabled backend that takes its protocol, under that backend's one category.
+9. **Available.** When the backend reports the job complete and its folder is there, Kura reads the folder: `ReadDir`, `Readlink` on each symlink, `Stat` for the size. Where the backend has a manifest, each size is compared with it; a difference is a hard failure.
+10. **Import.** Each media file becomes an asset with the info hash, the exact size, the acquisition and the score. It is identified from the release name, the file name, the search context and manifest evidence ([identification.md](identification.md#acquired-files)).
+11. **Publish.** With `publish.auto` on, the tree is published. The planner prefers the higher quality score, so a better file takes over the same link path.
+12. **Notify.** The directories that hold links to the new files are queued for the media server.
+13. **Settle.** What the acquisition replaced is retired, if nothing references it any more.
+
+## Three ways in
+
+| Path | Trigger | Grabs |
+|---|---|---|
+| Scheduled search | Every `search.interval_hours` (6) per monitor, plus a jitter of up to a tenth that is fixed per monitor. Never more often than `search.floor_minutes` (30). `POST /monitors/{id}/search` runs one now. | What the plan chooses |
+| RSS sync | Every `rss.interval_minutes` (15). Reads each indexer's feed, resolves every item with no search context, and judges the items of each monitored anime against that monitor's wanted episodes. | What the plan chooses |
+| Interactive search | `POST /search` | Nothing. `POST /search/grab` takes one candidate because a person said so. |
+
+The profile is enforced for the first two and advisory for a person: a rejected candidate can be grabbed from an interactive search when it has a download payload and resolves to episodes.
+
+## Duplicate grabs
+
+Three things prevent them.
+
+- **Job dedupe keys.** One search job per monitor (`monitor_search:<id>`), one RSS sync, one advance job per acquisition (`acquisition:<id>`).
+- **A unique index** over (anime, episode) for acquisitions that are in flight. A second grab for an episode that is on its way inserts nothing and is counted as `duplicates_prevented`.
+- **One live acquisition per info hash.** A backend holds one entry per hash (Decypharr: globally, whatever the category).
+
+## Lifecycle
+
+`acquisitions.state`. Every transition is one row in `acquisition_history` with its cause, written in the same transaction as the state change, and one `acquisition.transition` event.
+
+| State | Meaning | In flight |
+|---|---|---|
+| `pending` | Recorded. Nothing sent. | yes |
+| `searching` | Choosing the next candidate release and a backend. | yes |
+| `submitted` | A backend accepted it. | yes |
+| `processing` | The backend is downloading or post-processing. | yes |
+| `not_cached` | The debrid cache does not hold the candidate. | yes |
+| `available` | Complete and readable. Then imported; `import_step` says how far. | no |
+| `failed` | Gave up. A person can retry. | no |
+| `temporarily_unavailable` | A file was missing once on a healthy mount. | no |
+| `mount_unavailable` | The mount is not healthy. Says nothing about the files. | no |
+| `auth_failure` | The backend refused the credential. Returns to the state it interrupted when the backend answers again. | no |
+| `permanently_removed` | A file was missing in two consecutive checks on a healthy mount. Its assets are marked missing and the monitor wants the episodes again. | no |
+| `replacement_pending` | A better release for one of its episodes is on its way. | no |
+| `retired` | Replaced, and nothing references it. | no |
+
+"Searching" is the choice of a candidate, not the indexer search: that happens before the acquisition exists.
+
+An acquisition whose job keeps ending in an error fails after 30 such runs with cause `too_many_errors`. Nothing is tried forever.
+
+### Not cached
+
+With Decypharr the add is the cache check. A 404 with code `torrent_not_cached` is the state `not_cached`:
+
+- The release goes on the blocklist for `acquire.not_cached_block_hours` (6).
+- The engine moves to the acquisition's next candidate.
+- When a backend instance is marked `uncached` and the profile's `uncached` policy allows it, the release is sent there instead: `prefer_best` at the first miss, `fallback` after every candidate missed.
+- When nothing is left, the acquisition fails with cause `every_candidate_missed_the_cache`.
+
+The `uncached` flag on a backend instance replaces a second download client per category. The reasoning is [ADR 0013](adr/0013-not-cached-and-the-uncached-backend.md).
+
+### Restart
+
+Everything the engine knows is in the database. A step reads the state, does one thing and writes one transition; a compare-and-swap on the state makes a repeated step harmless.
+
+- A job that was submitted and not recorded is found again by listing the backend's category, by info hash for a torrent and by name for an NZB. An NZB is therefore not submitted twice, although no SABnzbd-like backend deduplicates.
+- The import steps are `imported`, `published`, `notified`, `settled`. Each can be repeated.
+- A removal that was requested and has no outcome is sent again.
+
+The tests stop the engine at twelve points of the first grab and of the upgrade, reopen the application on the same data directory, and check that the result equals an uninterrupted run.
+
+## Upgrades
+
+The order is fixed:
+
+1. The replacement is confirmed available: complete at the backend, files on the mount with the sizes the backend lists.
+2. Its files are identified.
+3. The link is retargeted atomically (one `rename` over the old link, inside a journal entry).
+4. The change is persisted (the journal commit and the owned manifest).
+5. The media server is told.
+6. The previous acquisition is retired, and only when nothing references it.
+
+While the replacement is on its way the old acquisition is `replacement_pending` and its link is untouched. If the replacement fails, the old one goes back to `available`.
+
+The link path does not change: link names carry no release details (ADR 0006). The episode row is the same. The old asset keeps its identification and is marked `retired`.
+
+## Ownership, references and removal
+
+An acquisition is `managed` (Kura submitted it) or `external` (Kura found it, for example a manual directory, and only reads it).
+
+Kura counts references itself; no backend does. An acquisition is referenced when:
+
+- a published link points at one of its files, or
+- one of its files is the only present asset of an episode, or
+- another live acquisition holds the same info hash.
+
+An acquisition is retired only when none of these holds. Retiring changes Kura's records. Whether the backend is then asked to delete the content is a separate decision:
+
+- only for a `managed` acquisition,
+- only with `acquire.remove_replaced` on. **It is off by default**: replaced content stays at the backend,
+- always a call to the backend's API (`DELETE /api/torrents/<category>/<hash>?removeFromDebrid=true` on Decypharr), never a filesystem operation,
+- recorded in `backend_audit` before the call (`requested`) and after it (`ok`, `error` or `refused`). The table is append-only.
+
+**Kura never unlinks, removes or renames anything under a mount.** On Decypharr's mount an `rmdir` deletes the torrent at the provider. The filesystem interface Kura uses for mounts has no method that changes anything, and the end-to-end tests compare the mount tree with what the backend put there.
+
+A cancel of an acquisition that is on its way asks the backend to drop the job (`torrents/delete` with `deleteFiles=true` on Decypharr, which removes the queue entry and Decypharr's own symlink folder and leaves the debrid account alone). It is audited too.
+
+## Health
+
+Every `acquire.health_interval_minutes` (60) a reconciliation pass checks imported acquisitions with metadata calls only.
+
+- The storage root of the files is probed first. Not healthy: `mount_unavailable`, and nothing is concluded about the files. An unmounted FUSE path looks exactly like a mass deletion.
+- On a healthy root each file is stat'ed. Missing once: `temporarily_unavailable`. Missing again in the next pass: `permanently_removed`, the assets are marked missing, and the monitor wants the episodes again. The published link stays for the grace period of `library.missing_grace_hours`.
+- Present again: back to `available`.
+
+## Setting up Decypharr for Kura
+
+From the research ([research/acquisition-and-storage.md](research/acquisition-and-storage.md)), untested live:
+
+- Add a category `kura` to Decypharr's `categories`.
+- Turn `use_auth` on and give Kura the API token. Kura sends it as a bearer token and never logs in.
+- Leave `download_uncached` off on the instance Kura uses first. For uncached downloads configure a second instance with it on, and mark that backend `uncached` in Kura.
+- `skip_multi_season: true`, so a multi-season pack is not split into synthetic entries.
+- `folder_naming: infohash` makes mount paths stable across a rebuild of Decypharr's database.
+- Know what `hearsay.publish` and `hearsay.participate` do: by default Decypharr shares cache hits and misses, by content hash, with a public peer network.
+- In Kura: add the mount as a storage root of kind `mount` with sentinel `__all__`; set the backend's `download_dir` to Decypharr's download folder as Kura sees it; if Kura and Decypharr see the mount under different paths, add an `import.path_map` entry.
+
+## Settings
+
+| Key | Default | Meaning |
+|---|---|---|
+| `acquire.remove_replaced` | false | Ask the backend to delete replaced, unreferenced, managed content |
+| `acquire.not_cached_block_hours` | 6 | Blocklist time after a cache miss |
+| `acquire.failed_block_hours` | 72 | Blocklist time after a backend failure |
+| `acquire.min_confidence` | 0.70 | Lowest coverage confidence grabbed without a person |
+| `acquire.health_interval_minutes` | 60 | Reconciliation interval; 0 disables |
+| `search.interval_hours` | 6 | Scheduled search interval per monitor; 0 disables |
+| `search.floor_minutes` | 30 | Least time between two searches of one monitor |
+| `search.max_queries` | 8 | Queries per search per indexer |
+| `rss.interval_minutes` | 15 | RSS sync interval; 0 disables |
+| `index.animetosho.enabled` | false | External index lookups |
+| `index.animetosho.base_url` | `https://feed.animetosho.net` | Its host |
+
+SeaDex has its own object: `GET` and `PUT /api/v1/settings/seadex` (`enabled`, `base_url`, `cache_hours`). Off by default.
+
+## Not done, and doubtful
+
+- **No live validation of anything in this document.**
+- A torrent release without an info hash cannot be grabbed. Private trackers often give none.
+- NZBs are not hashed; usenet release identity (research question A10) is the indexer GUID, or title, size and indexer.
+- No paging of indexer results, no `t=movie`, no custom category discovery.
+- The search uses dataset titles only: the main title and one alternate. A release under a title the datasets lack is not found by title, and resolves to nothing if it is.
+- A batch whose title names no episode is assumed to hold every regular episode of the one candidate anime, at confidence 0.50, and is not grabbed without a person.
+- Backend health (`/api/repair/health`), the completion callback, file selection and Decypharr's library browse are not used.
+- Backend queue entries are kept (`Forget` is not called after import).
+- No revert of an upgrade, no recycle period, no delay profile.
+- The interactive search result is kept in memory for 15 minutes and is lost at a restart.
+- Altmount and NZBDav have no dialect of their own and no fake.
+- An acquisition that waits for its backend is polled by a job every minute. The callback Decypharr can send is not used.

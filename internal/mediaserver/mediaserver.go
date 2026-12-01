@@ -9,13 +9,13 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"net/url"
 	"path"
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
+
+	"github.com/crowquillx/kura/internal/netguard"
 )
 
 // Config is the stored media-server configuration (settings key
@@ -139,77 +139,24 @@ type PermanentError struct{ Err error }
 func (e *PermanentError) Error() string { return e.Err.Error() }
 func (e *PermanentError) Unwrap() error { return e.Err }
 
-// ErrBlockedAddress reports a connection refused by the outbound guard.
-var ErrBlockedAddress = errors.New("mediaserver: destination address is not allowed")
+// ErrBlockedAddress reports a connection refused by the outbound guard. The
+// rule itself lives in internal/netguard, which every outbound client
+// shares; the names here are kept for the callers that predate it.
+var ErrBlockedAddress = netguard.ErrBlockedAddress
 
 // CheckURL accepts only absolute http and https URLs with a host and without
 // credentials, query or fragment.
-func CheckURL(raw string) error {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return errors.New("base_url is not a valid URL")
-	}
-	if u.Scheme != "http" && u.Scheme != "https" {
-		return errors.New("base_url must use http or https")
-	}
-	if u.Host == "" || u.Hostname() == "" {
-		return errors.New("base_url needs a host")
-	}
-	if u.User != nil {
-		return errors.New("base_url must not contain credentials")
-	}
-	if u.RawQuery != "" || u.Fragment != "" {
-		return errors.New("base_url must not contain a query or a fragment")
-	}
-	return nil
-}
+func CheckURL(raw string) error { return netguard.CheckURL(raw) }
 
-var cgnat = &net.IPNet{IP: net.IPv4(100, 64, 0, 0), Mask: net.CIDRMask(10, 32)}
-
-// AddressAllowed is the outbound address rule. Link-local addresses
-// (169.254.0.0/16, which holds the cloud metadata endpoints, and fe80::/10)
-// are always refused. With allowPrivate false, loopback, private, unique
-// local, carrier-grade NAT, unspecified and multicast addresses are refused
-// too.
+// AddressAllowed is the outbound address rule; see netguard.AddressAllowed.
 func AddressAllowed(ip net.IP, allowPrivate bool) bool {
-	if v4 := ip.To4(); v4 != nil {
-		ip = v4
-	}
-	if ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsInterfaceLocalMulticast() {
-		return false
-	}
-	if allowPrivate {
-		return true
-	}
-	return !(ip.IsLoopback() || ip.IsPrivate() || ip.IsUnspecified() || ip.IsMulticast() || cgnat.Contains(ip))
+	return netguard.AddressAllowed(ip, allowPrivate)
 }
 
 // NewHTTPClient returns a client whose every connection passes
-// AddressAllowed. The check runs on the address actually dialled, after name
-// resolution, so a name that resolves to a refused address is refused too.
-// Redirects are not followed: the request carries a credential.
+// AddressAllowed and that follows no redirect; see netguard.NewHTTPClient.
 func NewHTTPClient(allowPrivate bool, timeout time.Duration) *http.Client {
-	d := &net.Dialer{Timeout: 10 * time.Second, Control: func(network, address string, _ syscall.RawConn) error {
-		host, _, err := net.SplitHostPort(address)
-		if err != nil {
-			return err
-		}
-		ip := net.ParseIP(strings.SplitN(host, "%", 2)[0])
-		if ip == nil || !AddressAllowed(ip, allowPrivate) {
-			return fmt.Errorf("%w: %s", ErrBlockedAddress, host)
-		}
-		return nil
-	}}
-	tr := &http.Transport{
-		Proxy:                 nil, // a proxy would hide the destination from the guard
-		DialContext:           d.DialContext,
-		TLSHandshakeTimeout:   10 * time.Second,
-		ResponseHeaderTimeout: timeout,
-		MaxIdleConns:          4,
-		IdleConnTimeout:       60 * time.Second,
-	}
-	return &http.Client{Transport: tr, Timeout: timeout,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return netguard.NewHTTPClient(allowPrivate, timeout)
 }
 
 // Coalescer gathers directories reported in a burst and hands them on as one

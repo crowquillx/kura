@@ -33,7 +33,8 @@ const (
 )
 
 // JobKinds lists the kinds in a fixed order.
-var JobKinds = []string{KindDatasetsUpdate, KindIdentifyRerun, KindNotify, KindPrune, KindPublish, KindScanRoot}
+var JobKinds = []string{KindAcquisitionAdvance, KindAcquisitionHealth, KindAcquisitionSweep, KindDatasetsUpdate, KindIdentifyRerun,
+	KindMonitorSearch, KindNotify, KindPrune, KindPublish, KindRSSSync, KindScanRoot}
 
 type scanPayload = importer.JobPayload
 
@@ -116,7 +117,7 @@ func (a *App) EnqueueIdentifyRerunScope(ctx context.Context, sc importer.Scope) 
 
 // Handlers returns the job handlers, by kind.
 func (a *App) Handlers() map[string]worker.Handler {
-	return map[string]worker.Handler{
+	out := map[string]worker.Handler{
 		KindScanRoot:       a.runScan,
 		KindIdentifyRerun:  a.runIdentify,
 		KindPublish:        a.runPublish,
@@ -124,6 +125,10 @@ func (a *App) Handlers() map[string]worker.Handler {
 		KindNotify:         a.runNotify,
 		KindPrune:          a.runPrune,
 	}
+	for k, h := range a.acquireHandlers() {
+		out[k] = h
+	}
+	return out
 }
 
 func decodePayload(j worker.Job, dst any) error {
@@ -564,6 +569,11 @@ func (a *App) Schedules(ctx context.Context) ([]worker.Schedule, error) {
 	}
 	if h := a.SettingInt(ctx, SettingDatasetsInterval); h > 0 {
 		out = append(out, worker.Schedule{Kind: KindDatasetsUpdate, DedupeKey: KindDatasetsUpdate, Payload: datasetsPayload{}, Every: time.Duration(h) * time.Hour})
+	}
+	if more, err := a.acquireSchedules(ctx); err != nil {
+		return out, err
+	} else {
+		out = append(out, more...)
 	}
 	m := a.SettingInt(ctx, SettingScanInterval)
 	if m <= 0 {

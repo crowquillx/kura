@@ -123,12 +123,25 @@ Built: size limits, strict decoding, per-handler validation. Still planned:
 - Secrets are redacted in logs, API responses, error messages and diagnostic bundles. A setting's value is write-only in the interface once saved. (Exists for the media-server key; there are no diagnostic bundles yet.)
 - Signed playback URLs and provider tokens are never logged.
 
+Since 2026-11-30 the acquisition engine holds more secrets. What exists:
+
+| Secret | Stored | Leaves the server |
+|---|---|---|
+| An indexer's API key (`indexers.api_key`) | In clear, in the database: Kura must send it | Never. The API returns `api_key_set`. A change without the key keeps it. |
+| A backend's token, key or password (`backends.secret`) | In clear, in the database | Never. The API returns `secret_set`. |
+| A release's download URL (`acquisitions.candidates`) | In clear. A Prowlarr download link carries the Prowlarr API key | Never by Kura's API, log or events. It is sent to the backend that fetches it, which is what the link is for. The Go field is tagged `json:"-"`; the acquisition detail lists candidates without it. |
+| A magnet link | With the candidate | Not returned either; the info hash is. |
+
+- The HTTP client every outbound integration uses (`internal/netguard`) removes the URL from transport errors. Go's client puts the full URL, query included, into its error text, and an indexer's key is in the query.
+- Events carry names and IDs, never a key or a URL. The end-to-end tests search the log and the event log for every secret they configured.
+- The database file is the secret. Its permissions and its backup are the operator's.
+
 Backend-specific points found in research (`research/acquisition-and-storage.md`, sections 1 to 3):
 
 | Finding | Kura's rule |
 |---|---|
 | Decypharr's `SID` cookie contains the password in recoverable form. | Send `Authorization: Bearer <token>` on every request. Do not call `/auth/login`. |
-| Decypharr's SABnzbd `get_config` returns usenet provider usernames and passwords in clear text. | Do not call it unless needed. Never log or store its response. |
+| Decypharr's SABnzbd `get_config` returns usenet provider usernames and passwords in clear text. | Kura never calls `get_config` or `config`. The adapter refuses to send them, and the tests count the calls. |
 | Decypharr's Hearsay feature publishes cache hits and misses to a peer network by default. | Tell operators about `hearsay.publish` and `hearsay.participate` in the setup guide. |
 | With Decypharr's `use_auth` off, every request passes. | The setup guide requires `use_auth` on. |
 | Decypharr's `/api/browse/download` and `/webdav` routes stream content. | Kura never calls them. |
@@ -136,7 +149,13 @@ Backend-specific points found in research (`research/acquisition-and-storage.md`
 
 ### Outbound requests and SSRF (Phases 2 and 3)
 
-The media-server client exists and is guarded as described under "Controls that exist" and in `internal/mediaserver/README.md`. The dataset downloader fetches fixed HTTPS URLs and refuses a redirect to `http`. The rest of this section is the plan for the clients that do not exist yet.
+The media-server client exists and is guarded as described under "Controls that exist" and in `internal/mediaserver/README.md`. The dataset downloader fetches fixed HTTPS URLs and refuses a redirect to `http`.
+
+Since 2026-11-30 the indexer, backend, SeaDex and external-index clients exist and share one rule, in `internal/netguard`: `http` and `https` only, no credentials in the URL, the address rule applied to the address actually dialled, no proxy, **no redirect followed**, a timeout and a response size cap on every request, bounded retries, and a User-Agent that names Kura and no user. `network.allow_private` governs them as it governs the media server.
+
+What does not exist: Kura fetches no URL taken from a third-party response. A release's download link is handed to the backend, which fetches it; Kura does not download a `.torrent` or an NZB itself. So the rule below about such URLs has nothing to apply to yet. Whether a backend should be given a link that resolves to a private address is the backend's concern and is not checked by Kura.
+
+The original plan, for reference:
 
 Backend, indexer, media-server and webhook URLs are configured by an administrator, and some URLs arrive inside indexer responses.
 
@@ -148,6 +167,15 @@ Backend, indexer, media-server and webhook URLs are configured by an administrat
 ### Archives and manifests (Phase 3)
 
 Kura does not unpack archives. File names in a torrent or NZB manifest are treated as data: they are never used to build a write path, and a name with a path separator or `..` is rejected where a basename is expected.
+
+As built: a backend's manifest, SeaDex's file lists and the index's file lists are compared by base name and byte length and are never used to build a path. The only paths Kura builds from a backend's answer are the job folder (the last component of the backend's `content_path` or `storage`, under the configured `download_dir`) and what `ReadDir` returns inside it. A manual directory given through the API may not contain `..`. An acquired file whose content lies under no storage root is refused.
+
+### Destructive calls to a backend
+
+- Off by default (`acquire.remove_replaced`).
+- Only for acquisitions Kura itself submitted (`managed`), and only when nothing references them.
+- Always the backend's API. Kura has no code path that removes anything under a mount: the filesystem interface it uses for mounts and backend folders has no mutating method.
+- Each call is in `backend_audit` before it is made and after, with the outcome. The table refuses updates and deletions.
 
 ### Media-server integration (Phase 2)
 

@@ -59,7 +59,8 @@ asset (path, size, link target)
 | A remembered user correction | `match_rule` | Depends on the rule | The user | Phase 1 |
 | Size plausibility: the file size against the number of regular episodes the names claim | `size_plausibility` | No. Neutral or conflicting; never supports a claim | `Stat` (metadata only) | Phase 1 |
 | Exact file size | (input, not a kind) | No (confirms a candidate file record) | `Lstat` | Recorded in Phase 1; used in Phase 4 |
-| Acquisition context: the episodes Kura asked for, the info hash | Not defined yet | Yes | Kura's own record | Phase 3 |
+| Search context: the anime a search was for | `search_context` | No. It names an anime, never an episode | Kura's own record of the search | Exists |
+| Manifest match: a catalogue's file list holds a file of this exact base name and byte length | `manifest_match` | No. It names the catalogue's anime | SeaDex; the AnimeTosho-successor index (opt-in) | Exists; tested against fakes only |
 | AniDB file record for an exact size and an ED2K supplied by an external index | `external_file` | Yes, authoritative | External index plus AniDB | Phase 4, opt-in; nothing implements it |
 | Manual identification | (a claim with `manual = 1`) | Yes, final | The user | Phase 1 |
 
@@ -242,9 +243,38 @@ Rules are applied before the decision rule and are recorded as evidence, so a cl
 
 A rule is created by confirming with `remember` (one file, or a whole release folder through bulk confirm). The release folder is then re-identified at once, so the rule decides the folder's other files without another step. `GET /api/v1/match-rules` lists rules and `DELETE /api/v1/match-rules/{id}` removes one and re-identifies what it applied to; automatic claims made through the rule go back to what the names alone say, and manual decisions stay.
 
+## Acquired files
+
+A file Kura acquired has more to go on than a file it found in a library, and less: no library link names it.
+
+| Origin | What it says | Counts as |
+|---|---|---|
+| Release name and file name | The episode numbers, as for any file on a mount | `release_numbering`, positional |
+| Search context | Which anime the search that found the release was for | `search_context`: an account of the anime |
+| Manifest match | SeaDex, or the external index, lists a file of exactly this base name and byte length under an anime | `manifest_match`: an account of the anime |
+
+The two new kinds name an anime and never an episode. They do two things, and only these:
+
+- **Break a tie between anime.** When the readings that every name allows lie in more than one anime, the readings inside the hinted anime are kept. Two readings inside one anime are still `ambiguous_episode` and go to review: a hint never picks between two episodes.
+- **Raise the confidence of a claim that rests on one name.** One name alone is 0.70. With the search context naming the same anime it is 0.80 (`ConfContext`); with a manifest match it is 0.90 (`ConfManifest`).
+
+The tier stays `inferred` in both cases. A manifest entry whose size differs from the file's is ignored and recorded as such. A hint for another anime than the name resolves to does not overrule the name.
+
+The hints are stored with the asset (`media_assets.ident_hints`), so a later re-identification of everything reaches the same result.
+
+The same code resolves a search result before anything is downloaded: `indexer.Resolve` runs the identifier on the release title with the search context. Its two additions are in `internal/indexer/README.md`: a range of up to 2,000 episodes is allowed for a release title (a file is limited to 100), and a batch whose title names no episode is assumed to hold every regular episode of its one candidate anime, at confidence 0.50, marked as assumed.
+
+### The external index is manifest evidence, not verification
+
+`internal/extindex` implements `identify.ExternalIndex` for the AnimeTosho-successor JSON API by info hash. It is off by default (`index.animetosho.enabled`), and it has not been run against the live service.
+
+What it returns is a file list: name, exact size, ED2K, CRC32. Kura uses it for one thing: when the backend's file and the index's file have the same base name and the same byte length, that is a `manifest_match`. It raises confidence to 0.90, and the ED2K and CRC32 are written into the evidence (`ed2k_from_index`) for a later AniDB lookup.
+
+**It does not produce tier `verified`, and cannot.** `verified` means an AniDB file record matched the exact size and an ED2K; that needs an AniDB lookup, and `AniDBFile` is not implemented (it returns `ErrAniDBLookupNotImplemented`). The index's own `anidb_aid` is the index's claim about the torrent and is used only as the anime of the manifest match. Nothing in Kura compares an ED2K or a CRC32 with anything.
+
 ## External evidence plan
 
-Planned for Phase 4. Each source is behind its own setting. The order is fixed:
+Step 1 below exists as manifest evidence only (see above). Steps 2 and 3 are planned for Phase 4. Each source is behind its own setting. The order is fixed:
 
 1. **Index lookup by info hash.** The successor to AnimeTosho serves a JSON API: `show=torrent&btih=<hash>` returns each file's name, exact size and ED2K. Kura joins files on name and size. Hashes for a completed torrent never change and are cached permanently.
 2. **AniDB UDP `FILE` by `size + ed2k`.** Returns the authoritative file record: `fid`, `aid`, `eid`, other episodes with percentages, version, group. A hit makes the claim `verified` and replaces anything inferred. A disagreement with the earlier claim is logged.
@@ -272,7 +302,8 @@ When the UDP client is built it will use one global queue, cache every successfu
 
 ## Not done
 
-- No external evidence source is implemented.
+- The external index is implemented as manifest evidence only, opt-in and untested live. No AniDB lookup exists, so nothing is ever `verified`.
+- The search context and the manifest evidence are not shown in the review interface yet; they are in the stored evidence.
 - No AniDB title index of Kura's own. Titles come from the mapping datasets. Whether the AniDB title dump can still be downloaded automatically is unresolved.
 - Franchise-wide absolute numbering across separate AniDB entries (Boruto 1 as 721) is not attempted.
 - Merging a provisional anime into an existing one is not implemented: promotion refuses an AniDB ID that another row has.

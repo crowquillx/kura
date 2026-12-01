@@ -63,15 +63,17 @@ Kura is a modular monolith: one Go binary, one SQLite database in WAL mode, an e
 
 ## Data flow: acquisition (Phases 3 and 4)
 
-Planned. The design follows `research/acquisition-and-storage.md`, "Recommended adapter design".
+Exists since 2026-11-30, tested end to end against fakes and against no live service. The description for users is [acquisition.md](acquisition.md); the quality decision is [quality.md](quality.md). The design follows `research/acquisition-and-storage.md`, "Recommended adapter design".
 
-1. **Search.** For a wanted AniDB episode or entry, build queries from AniDB titles and episode numbers, query Prowlarr (`GET /api/v1/search`) or Torznab and Newznab directly, and normalise results into one release model.
-2. **Score.** Parse each release into typed attributes with provenance. Apply typed hard rejections, then banded scoring. Store every contribution.
-3. **Submit.** Send the chosen release to the backend under Kura's one category. With Decypharr the response to the add is the cache verdict.
-4. **Manifest.** Read file names and exact sizes from the backend API, then confirm each by `Lstat` on the resolved target. A size mismatch is a hard failure.
-5. **Identify.** The same pipeline as import, now with acquisition context (the wanted episodes, the info hash) as extra evidence.
-6. **Publish and notify.** As above. An upgrade retargets the existing link.
-7. **Forget and retire.** Drop the backend's job record. Remove backend content only when Kura's own reference count for it is zero.
+1. **Wanted.** `monitor.Wanted` computes the wanted episodes of a monitored anime from its mode, the dataset's episode counts and the library.
+2. **Search.** `indexer.Plan` builds the queries; `indexer.Search` sends them to Prowlarr (`GET /api/v1/search`) or to Torznab and Newznab indexers and normalises the results into `release.Release`, deduplicated by info hash.
+3. **Resolve.** `indexer.Resolve` places each result on AniDB coordinates with `identify.Identify`, with the search context as a second origin of evidence.
+4. **Decide.** `quality.Evaluate` gives typed rejections and a score with attributed contributions; `quality.Compare` says grab, upgrade or skip against the library; `quality.Optimise` picks the releases to take. SeaDex marks come from `seadex`.
+5. **Submit.** `acquire.Engine` sends the chosen release to a backend under its one category. With Decypharr the response to the add is the cache verdict; a miss is the state `not_cached` and the next candidate follows.
+6. **Manifest.** `acquire.ResolveFolder` reads the finished job's folder with `ReadDir`, `Readlink` and `Stat`; `CheckManifest` compares the sizes with the backend's own list. A mismatch is a hard failure.
+7. **Identify.** `importer.ImportAcquired` records the files as assets and identifies them: release name, file name, search context, manifest evidence.
+8. **Publish and notify.** As above. The planner prefers the higher quality score, so an upgrade retargets the existing link.
+9. **Retire.** What was replaced is retired when nothing references it. Backend content is removed only through the backend's API, only for managed acquisitions, and only with `acquire.remove_replaced` on. The backend job record is kept (ADR 0013).
 
 ## Package map
 
@@ -87,15 +89,24 @@ Planned. The design follows `research/acquisition-and-storage.md`, "Recommended 
 | `datasets` | Download, raw store, import records | `mapping`, `store` | Exists |
 | `importer` | Library walk to assets and claims | `fsmeta`, `parse`, `identify`, `store` | Exists |
 | `library` | Naming, layout, desired state, owned manifest | `publish`, `store`, `mapping` | Exists |
-| `mediaserver` | `Notifier`, Silo scan client, outbound address guard (the pending batch of changed directories is a job row, kept by `app`) | none | Exists; not validated live |
+| `netguard` | The outbound HTTP rule: address guard, polite client with rate limit, retries and body cap, URL-free errors | none | Exists |
+| `mediaserver` | `Notifier`, Silo scan client (the pending batch of changed directories is a job row, kept by `app`) | `netguard` | Exists; not validated live |
+| `release` | The normalised release model; typed attributes with provenance | `domain`, `parse` | Exists |
+| `quality` | Profiles, evaluation, comparison with the library, batch optimiser. Pure | `domain`, `release` | Exists |
+| `indexer` | Prowlarr, Torznab and Newznab clients; search planning; resolution to AniDB coordinates | `netguard`, `release`, `identify`, `mapping` | Exists; not validated live |
+| `seadex` | SeaDex client; marks and manifest evidence | `netguard`, `release`, `identify`, `mapping` | Exists; not validated live |
+| `extindex` | AnimeTosho-successor client by info hash; manifest evidence only | `netguard`, `release`, `identify` | Exists; off by default; not validated live |
+| `monitor` | Monitor modes and the wanted set. Pure | `domain` | Exists |
+| `acquire` | Backend adapters, the acquisition lifecycle, post-acquisition import, reference counting, audit | `netguard`, `fsmeta`, `store`, `importer`, `indexer`, `quality`, `seadex`, `extindex`, `monitor` | Exists; not validated live |
+| `testfakes` | `httptest` fakes of the external services and the synthetic dataset. Tests only | `identify`, `mapping` | Exists |
 | `worker` | Runs jobs on fenced leases; scheduler | `store` | Exists |
 | `app` | Runtime wiring: store, datasets, index, filesystem counters, publish, job handlers, settings | everything above | Exists |
 | `api` | REST, OpenAPI, SSE, metrics, sessions, API keys | `app` and the packages whose types it returns | Exists |
 | `cmd/kura` | CLI, `serve`, `healthcheck` | `app`, `api`, `worker` | Exists |
 
-Direction: `domain` ← `parse`, `mapping`, `fsmeta` ← `publish`, `identify` ← `importer`, `library` ← `app` ← `api`, `cmd`. Nothing imports upward.
+Direction: `domain` ← `parse`, `mapping`, `fsmeta`, `netguard` ← `publish`, `identify`, `release` ← `quality`, `indexer`, `seadex`, `extindex`, `monitor`, `importer`, `library` ← `acquire` ← `app` ← `api`, `cmd`. Nothing imports upward.
 
-Planned packages, named here so later work lands in a consistent place: `backend` (acquisition adapters and mounts), `indexer`, `quality`, `seadex`, `anidb`. The earlier plan named `jobs` and `events` packages; the job runner became `worker`, and the event log is `store.Emit` plus the stream in `api`.
+Planned package: `anidb`. The earlier plan named a `backend` package; the adapters are in `acquire` with the engine that drives them. It also named `jobs` and `events` packages; the job runner became `worker`, and the event log is `store.Emit` plus the stream in `api`.
 
 ## Job system
 
@@ -108,7 +119,7 @@ Design, from the lessons in `research/acquisition-and-storage.md`, section 10:
 - **Fenced leases.** A claim sets `lease_owner` and `lease_until` and increments `lease_epoch`. A heartbeat extends the lease. A completion write must present the epoch it was given, so a worker that lost its lease matches no row and cannot record a result. A separate pass reclaims expired leases.
 - **Small steps.** Each state transition is one job, so a crash loses at most one step. Jobs are safe to run twice.
 - **Retries** use `attempts`, `max_attempts` and `run_after`, with exponential backoff and a visible terminal state (`failed`). Nothing retries forever.
-- **Scheduling.** Recurring work (dataset refresh, library scan; later reconciliation sweep and scheduled search) is enqueued by a stateless scheduler: a schedule is due when the newest job with its dedupe key is older than the interval. This replaces the earlier plan of a job that enqueues its own next run, which loses the schedule when one run fails for good.
+- **Scheduling.** Recurring work (dataset refresh, library scan, and since 2026-11-30 the search of each monitor, the RSS sync, the sweep over waiting acquisitions and their health check) is enqueued by a stateless scheduler: a schedule is due when the newest job with its dedupe key is older than the interval. This replaces the earlier plan of a job that enqueues its own next run, which loses the schedule when one run fails for good.
 - **Start-up.** Before any job is leased, the publish journal of every presentation is recovered, and running jobs whose leases have expired are queued again.
 - **Shutdown.** Leasing stops, running jobs get a deadline, and a job still running then keeps its lease and is run again after the next start.
 - **Kept records.** Finished jobs are kept for audit and for the activity view.

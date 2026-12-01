@@ -1,0 +1,389 @@
+package acquire
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/crowquillx/kura/internal/datasets"
+	"github.com/crowquillx/kura/internal/domain"
+	"github.com/crowquillx/kura/internal/extindex"
+	"github.com/crowquillx/kura/internal/fsmeta"
+	"github.com/crowquillx/kura/internal/identify"
+	"github.com/crowquillx/kura/internal/importer"
+	"github.com/crowquillx/kura/internal/indexer"
+	"github.com/crowquillx/kura/internal/quality"
+	"github.com/crowquillx/kura/internal/release"
+	"github.com/crowquillx/kura/internal/seadex"
+	"github.com/crowquillx/kura/internal/store"
+	"github.com/crowquillx/kura/internal/store/db"
+)
+
+// Lifecycle states of an acquisition, as stored in acquisitions.state.
+const (
+	StPending            = "pending"                 // recorded; nothing sent
+	StSearching          = "searching"               // choosing the next candidate and a backend
+	StSubmitted          = "submitted"               // a backend accepted it
+	StProcessing         = "processing"              // the backend is working on it
+	StAvailable          = "available"               // complete and readable; then imported
+	StNotCached          = "not_cached"              // the debrid cache does not hold the candidate
+	StFailed             = "failed"                  // gave up; a person can retry
+	StTempUnavailable    = "temporarily_unavailable" // a file was missing once on a healthy mount
+	StMountUnavailable   = "mount_unavailable"       // the mount is not healthy; says nothing about the files
+	StAuthFailure        = "auth_failure"            // the backend refused the credential
+	StPermanentlyRemoved = "permanently_removed"     // missing twice in a row on a healthy mount
+	StReplacementPending = "replacement_pending"     // a better release is on its way
+	StRetired            = "retired"                 // replaced and unreferenced
+)
+
+// States lists every state in lifecycle order.
+var States = []string{StPending, StSearching, StSubmitted, StProcessing, StAvailable, StNotCached, StFailed,
+	StTempUnavailable, StMountUnavailable, StAuthFailure, StPermanentlyRemoved, StReplacementPending, StRetired}
+
+// transitions is the whole state machine. auth_failure returns to the state
+// it interrupted (resume_state), which is checked separately.
+var transitions = map[string][]string{
+	StPending:            {StSearching, StFailed},
+	StSearching:          {StSubmitted, StNotCached, StFailed, StAuthFailure},
+	StNotCached:          {StSearching, StSubmitted, StFailed, StAuthFailure},
+	StSubmitted:          {StProcessing, StAvailable, StSearching, StFailed, StAuthFailure},
+	StProcessing:         {StAvailable, StSearching, StFailed, StAuthFailure},
+	StAvailable:          {StTempUnavailable, StMountUnavailable, StAuthFailure, StPermanentlyRemoved, StReplacementPending, StRetired, StFailed},
+	StTempUnavailable:    {StAvailable, StMountUnavailable, StPermanentlyRemoved, StReplacementPending, StRetired},
+	StMountUnavailable:   {StAvailable, StTempUnavailable, StRetired},
+	StReplacementPending: {StAvailable, StRetired},
+	StAuthFailure:        {StFailed},
+	StFailed:             {StPending},
+	StPermanentlyRemoved: {},
+	StRetired:            {},
+}
+
+// CanTransition reports whether the state machine has the edge.
+func CanTransition(from, to string) bool {
+	for _, t := range transitions[from] {
+		if t == to {
+			return true
+		}
+	}
+	return false
+}
+
+// InFlight reports whether an acquisition in the state is on its way and
+// therefore holds its episodes against a second grab.
+func InFlight(state string) bool {
+	switch state {
+	case StPending, StSearching, StSubmitted, StProcessing, StNotCached:
+		return true
+	}
+	return false
+}
+
+// Ownership of an acquisition.
+const (
+	Managed  = "managed"  // Kura submitted it and may ask the backend to remove it
+	External = "external" // Kura only reads it
+)
+
+// ErrStale reports that an acquisition was moved by someone else between a
+// read and a write. The step is simply run again from the new state.
+var ErrStale = errors.New("acquire: the acquisition changed state concurrently")
+
+// ErrDuplicate reports that an episode already has an acquisition under way.
+var ErrDuplicate = errors.New("acquire: an acquisition for the same episode is already under way")
+
+// ErrNotAllowed reports an action the acquisition's state does not allow.
+var ErrNotAllowed = errors.New("acquire: the acquisition's state does not allow this")
+
+// Settings are the acquisition settings the engine reads.
+type Settings struct {
+	// RemoveReplaced lets Kura ask a backend to delete the content of a
+	// retired, managed acquisition. Off by default.
+	RemoveReplaced bool
+	// NotCachedBlock and FailedBlock are how long a release stays on the
+	// blocklist after a cache miss and after a backend failure.
+	NotCachedBlock time.Duration
+	FailedBlock    time.Duration
+	// MinConfidence is the lowest coverage confidence grabbed without a
+	// person.
+	MinConfidence float64
+	// SearchFloor is the least time between two searches of one monitor.
+	SearchFloor time.Duration
+	MaxQueries  int
+	// PollInterval and Polls bound the waiting inside one Advance call.
+	PollInterval time.Duration
+	Polls        int
+	// MaxErrors is how many Advance runs of one acquisition may end in an
+	// error before it fails for good (default 30).
+	MaxErrors int
+}
+
+func (s *Settings) defaults() {
+	if s.NotCachedBlock <= 0 {
+		s.NotCachedBlock = 6 * time.Hour
+	}
+	if s.FailedBlock <= 0 {
+		s.FailedBlock = 72 * time.Hour
+	}
+	if s.MinConfidence <= 0 {
+		s.MinConfidence = identify.DefaultThreshold
+	}
+	if s.SearchFloor <= 0 {
+		s.SearchFloor = 30 * time.Minute
+	}
+	if s.PollInterval <= 0 {
+		s.PollInterval = 2 * time.Second
+	}
+	if s.Polls <= 0 {
+		s.Polls = 5
+	}
+	if s.MaxErrors <= 0 {
+		s.MaxErrors = 30
+	}
+}
+
+// Engine runs acquisitions. It holds no state of its own between calls:
+// everything is in the database, so a new Engine after a restart continues
+// where the last one stopped.
+type Engine struct {
+	Store *store.Store
+	Log   *slog.Logger
+	// FS reads backend folders and mounts: metadata calls only.
+	FS fsmeta.FS
+	// Data returns the mapping index and the title index.
+	Data func(ctx context.Context) (*datasets.Loaded, *identify.TitleIndex, error)
+	// Indexers returns the enabled indexer clients.
+	Indexers func(ctx context.Context) ([]*indexer.Client, error)
+	// SeaDex returns SeaDex's listing of an anime; ok is false when SeaDex
+	// is off or could not be read.
+	SeaDex func(ctx context.Context, aid int) (l seadex.Listing, ok bool)
+	// ExtIndex returns the external index's record of a torrent, or nil
+	// when the index is off, unreachable or has none.
+	ExtIndex func(ctx context.Context, infoHash string) *extindex.Torrent
+	// Backend builds the adapter of a backend row.
+	Backend func(ctx context.Context, id int64) (Backend, Config, error)
+	// Importer builds the import engine over the current mapping data.
+	Importer func(ctx context.Context) (*importer.Engine, error)
+	// Publish applies every presentation when automatic publishing is on;
+	// it is not called otherwise. It must be idempotent.
+	Publish     func(ctx context.Context) error
+	PublishAuto func(ctx context.Context) bool
+	// Notify tells the media server about the directories that hold links
+	// to the given content paths (media namespace).
+	Notify func(ctx context.Context, targets []string) error
+	// RootHealthy probes the storage root an asset lives on.
+	RootHealthy func(ctx context.Context, rootID int64) bool
+	// Wake is called after an acquisition was created or moved, so its
+	// advance job can be queued.
+	Wake     func(ctx context.Context, acquisitionID int64)
+	Settings Settings
+	// Hook, when set, is called at named points between steps. An error
+	// aborts the step there. Tests use it to stop the engine as a crash
+	// would.
+	Hook func(point string) error
+}
+
+func (e *Engine) hook(point string) error {
+	if e.Hook != nil {
+		return e.Hook(point)
+	}
+	return nil
+}
+
+func (e *Engine) log() *slog.Logger {
+	if e.Log != nil {
+		return e.Log
+	}
+	return slog.Default()
+}
+
+func (e *Engine) wake(ctx context.Context, id int64) {
+	if e.Wake != nil {
+		e.Wake(ctx, id)
+	}
+}
+
+// Candidate is one release an acquisition may use, stored with it. Magnet
+// and DownloadURL are the payload; DownloadURL can carry an indexer key and
+// is never returned by the API or logged.
+type Candidate struct {
+	Key          string              `json:"key"`
+	Title        string              `json:"title"`
+	Protocol     string              `json:"protocol"`
+	InfoHash     string              `json:"info_hash,omitempty"`
+	Magnet       string              `json:"magnet,omitempty"`
+	DownloadURL  string              `json:"download_url,omitempty"`
+	GUID         string              `json:"guid,omitempty"`
+	InfoURL      string              `json:"info_url,omitempty"`
+	Indexer      string              `json:"indexer"`
+	IndexerID    string              `json:"indexer_id"`
+	Size         int64               `json:"size"`
+	Files        int                 `json:"files,omitempty"`
+	Attrs        release.Attrs       `json:"attrs"`
+	Coverage     []domain.EpisodeRef `json:"coverage"`
+	Confidence   float64             `json:"confidence"`
+	SeaDex       string              `json:"seadex,omitempty"`
+	SeaDexListed bool                `json:"seadex_listed,omitempty"`
+	Score        int                 `json:"score"`
+	Decision     quality.Decision    `json:"decision"`
+}
+
+func (c Candidate) blockKeys() []string {
+	r := release.Release{InfoHash: c.InfoHash, GUID: c.GUID, IndexerID: c.IndexerID, Title: c.Title, Size: c.Size}
+	return r.BlockKeys()
+}
+
+func (c Candidate) payload() (Payload, error) {
+	p := Payload{Protocol: c.Protocol, InfoHash: c.InfoHash, Magnet: c.Magnet, Title: c.Title}
+	switch c.Protocol {
+	case release.Torrent:
+		if c.InfoHash == "" || c.Magnet == "" {
+			return p, errors.New("the release has no info hash, so the job could not be found again at the backend")
+		}
+	case release.Usenet:
+		p.URL = c.DownloadURL
+		if p.URL == "" {
+			return p, errors.New("the release has no NZB link")
+		}
+	default:
+		return p, fmt.Errorf("unknown protocol %q", c.Protocol)
+	}
+	return p, nil
+}
+
+func decodeCandidates(text string) []Candidate {
+	var out []Candidate
+	_ = json.Unmarshal([]byte(text), &out)
+	return out
+}
+
+func refsOf(rows []db.AcquisitionEpisode) []domain.EpisodeRef {
+	out := make([]domain.EpisodeRef, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, domain.EpisodeRef{AID: int(r.AnidbAid), Kind: domain.EpKind(r.Kind), Number: int(r.Number)})
+	}
+	return out
+}
+
+func isUnique(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed")
+}
+
+// transition moves an acquisition from the state it was read in to another,
+// with a history row, the in-flight flags of its episodes and an event, all
+// in the caller's transaction. It is a compare-and-swap on the state, so a
+// step that runs twice, or two workers that run the same step, move the
+// acquisition once: the loser gets ErrStale.
+func (e *Engine) transition(ctx context.Context, q *db.Queries, a *db.Acquisition, to, cause string, detail map[string]any) error {
+	from := a.State
+	resume := ""
+	switch {
+	case from == StAuthFailure && to == a.ResumeState && to != "":
+		// The interruption ended.
+	case !CanTransition(from, to):
+		return fmt.Errorf("acquire: no transition from %s to %s", from, to)
+	}
+	if to == StAuthFailure {
+		resume = from
+	}
+	lastErr := ""
+	if to == StFailed || to == StAuthFailure || to == StPermanentlyRemoved {
+		lastErr = cause
+		if d, ok := detail["error"].(string); ok && d != "" {
+			lastErr = cause + ": " + d
+		}
+	}
+	now := e.Store.Now()
+	n, err := q.CasAcquisitionState(ctx, db.CasAcquisitionStateParams{ToState: to, ResumeState: resume, LastError: lastErr, Now: now, ID: a.ID, FromState: from})
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrStale
+	}
+	if InFlight(from) != InFlight(to) {
+		if err := q.SetAcquisitionEpisodesInFlight(ctx, db.SetAcquisitionEpisodesInFlightParams{InFlight: store.Bool(InFlight(to)), AcquisitionID: a.ID}); err != nil {
+			if isUnique(err) {
+				return ErrDuplicate
+			}
+			return err
+		}
+	}
+	if detail == nil {
+		detail = map[string]any{}
+	}
+	raw, err := json.Marshal(detail)
+	if err != nil {
+		return err
+	}
+	if err := q.InsertAcquisitionHistory(ctx, db.InsertAcquisitionHistoryParams{AcquisitionID: a.ID, Ts: now, FromState: from, ToState: to, Cause: cause, Detail: string(raw)}); err != nil {
+		return err
+	}
+	if err := e.Store.Emit(ctx, q, "acquisition.transition", map[string]any{"acquisition_id": a.ID, "aid": a.AnidbAid, "from": from, "to": to,
+		"cause": cause, "title": a.Title}); err != nil {
+		return err
+	}
+	a.State, a.ResumeState, a.LastError = to, resume, lastErr
+	return nil
+}
+
+// move is transition in its own transaction.
+func (e *Engine) move(ctx context.Context, a *db.Acquisition, to, cause string, detail map[string]any) error {
+	return e.Store.Tx(ctx, func(q *db.Queries) error { return e.transition(ctx, q, a, to, cause, detail) })
+}
+
+// block puts a candidate on the blocklist under every identity it has.
+func (e *Engine) block(ctx context.Context, q *db.Queries, c Candidate, acquisitionID int64, reason, detail string, ttl time.Duration) error {
+	expires := sql.NullString{}
+	if ttl > 0 {
+		expires = store.NullString(store.FormatTime(e.Store.Clock().Add(ttl)))
+	}
+	for _, k := range c.blockKeys() {
+		if _, err := q.InsertBlock(ctx, db.InsertBlockParams{Key: k, Title: c.Title, Reason: reason, Detail: detail,
+			AcquisitionID: store.NullInt(acquisitionID), CreatedAt: e.Store.Now(), ExpiresAt: expires}); err != nil {
+			return err
+		}
+	}
+	return e.Store.Emit(ctx, q, "blocklist.added", map[string]any{"title": c.Title, "reason": reason, "acquisition_id": acquisitionID})
+}
+
+// blocked returns the active blocklist by key.
+func (e *Engine) blocked(ctx context.Context) (map[string]db.Blocklist, error) {
+	rows, err := e.Store.Q().ListActiveBlocks(ctx, sql.NullString{String: e.Store.Now(), Valid: true})
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]db.Blocklist, len(rows))
+	for _, r := range rows {
+		out[r.Key] = r
+	}
+	return out, nil
+}
+
+// audit records a destructive backend call. Every such call has a
+// "requested" row before it is made and an outcome row after.
+func (e *Engine) audit(ctx context.Context, q *db.Queries, a db.Acquisition, backend, action, reason, outcome, errText string) error {
+	if err := q.InsertBackendAudit(ctx, db.InsertBackendAuditParams{Ts: e.Store.Now(), BackendID: a.BackendID, Backend: backend,
+		AcquisitionID: sql.NullInt64{Int64: a.ID, Valid: true}, Action: action, JobID: a.JobID, InfoHash: a.InfoHash, Reason: reason, Outcome: outcome, Error: errText}); err != nil {
+		return err
+	}
+	return e.Store.Emit(ctx, q, "backend.destructive_call", map[string]any{"acquisition_id": a.ID, "backend": backend, "action": action,
+		"outcome": outcome, "reason": reason})
+}
+
+// profileOf loads the profile of an acquisition or a monitor. A missing
+// profile falls back to the default, with uncached downloads off.
+func (e *Engine) profileOf(ctx context.Context, id sql.NullInt64) quality.Profile {
+	if id.Valid {
+		if row, err := e.Store.Q().GetQualityProfile(ctx, id.Int64); err == nil {
+			if p, err := quality.ParseProfile([]byte(row.Document)); err == nil {
+				return p
+			}
+		}
+	}
+	return quality.Default()
+}

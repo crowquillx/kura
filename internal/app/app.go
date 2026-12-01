@@ -18,11 +18,14 @@ import (
 	"time"
 
 	"github.com/crowquillx/kura/internal/datasets"
+	"github.com/crowquillx/kura/internal/extindex"
 	"github.com/crowquillx/kura/internal/fsmeta"
 	"github.com/crowquillx/kura/internal/identify"
 	"github.com/crowquillx/kura/internal/importer"
+	"github.com/crowquillx/kura/internal/indexer"
 	"github.com/crowquillx/kura/internal/mediaserver"
 	"github.com/crowquillx/kura/internal/mediaserver/silo"
+	"github.com/crowquillx/kura/internal/seadex"
 	"github.com/crowquillx/kura/internal/store"
 	"github.com/crowquillx/kura/internal/store/db"
 )
@@ -48,6 +51,13 @@ type Options struct {
 	NotifyMaxWait  time.Duration
 	// NewNotifier builds the media-server client; nil means Silo.
 	NewNotifier func(cfg mediaserver.Config, allowPrivate bool, onAttempt func(mediaserver.Attempt)) mediaserver.Notifier
+	// TuneIndexer, TuneIndexerClient, TuneSeaDex and TuneExtIndex adjust
+	// the outbound clients as they are built. Tests use them to remove
+	// rate-limit waits; nothing else should.
+	TuneIndexer       func(*indexer.Config)
+	TuneIndexerClient func(*indexer.Client)
+	TuneSeaDex        func(*seadex.Client)
+	TuneExtIndex      func(*extindex.Client)
 }
 
 // App is the wired runtime.
@@ -67,6 +77,7 @@ type App struct {
 	pubLocks map[int64]*sync.Mutex
 	outbound map[[2]string]uint64
 	notified map[int64]map[string]bool // job ID -> directories already accepted
+	acquire  *acquireState
 
 	// eventFloor, when set, returns the lowest event ID a connected event
 	// stream has not been sent yet; retention never deletes at or above it.

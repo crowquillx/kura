@@ -1,0 +1,222 @@
+-- name: InsertIndexer :one
+INSERT INTO indexers (name, kind, base_url, api_key, enabled, rss, priority, categories, rate_per_minute, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+RETURNING id;
+
+-- name: UpdateIndexer :execrows
+UPDATE indexers SET name = ?, kind = ?, base_url = ?, api_key = ?, enabled = ?, rss = ?, priority = ?, categories = ?, rate_per_minute = ?, updated_at = ?
+WHERE id = ?;
+
+-- name: GetIndexer :one
+SELECT * FROM indexers WHERE id = ?;
+
+-- name: ListIndexers :many
+SELECT * FROM indexers ORDER BY priority DESC, id;
+
+-- name: DeleteIndexer :execrows
+DELETE FROM indexers WHERE id = ?;
+
+-- name: SetIndexerRSS :exec
+UPDATE indexers SET rss_last_at = ?, rss_last_error = ?, rss_last_items = ?, rss_last_matched = ?, rss_last_grabbed = ? WHERE id = ?;
+
+-- name: InsertBackend :one
+INSERT INTO backends (name, kind, base_url, username, secret, category, download_dir, enabled, uncached, priority, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+RETURNING id;
+
+-- name: UpdateBackend :execrows
+UPDATE backends SET name = ?, kind = ?, base_url = ?, username = ?, secret = ?, category = ?, download_dir = ?, enabled = ?, uncached = ?, priority = ?, updated_at = ?
+WHERE id = ?;
+
+-- name: GetBackend :one
+SELECT * FROM backends WHERE id = ?;
+
+-- name: ListBackends :many
+SELECT * FROM backends ORDER BY priority DESC, id;
+
+-- name: DeleteBackend :execrows
+DELETE FROM backends WHERE id = ?;
+
+-- name: CountAcquisitionsOfBackend :one
+SELECT COUNT(*) FROM acquisitions WHERE backend_id = ?;
+
+-- name: InsertQualityProfile :one
+INSERT INTO quality_profiles (name, schema_version, document, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
+RETURNING id;
+
+-- name: UpdateQualityProfile :execrows
+UPDATE quality_profiles SET name = ?, schema_version = ?, document = ?, updated_at = ? WHERE id = ?;
+
+-- name: GetQualityProfile :one
+SELECT * FROM quality_profiles WHERE id = ?;
+
+-- name: ListQualityProfiles :many
+SELECT * FROM quality_profiles ORDER BY id;
+
+-- name: DeleteQualityProfile :execrows
+DELETE FROM quality_profiles WHERE id = ?;
+
+-- name: CountMonitorsOfProfile :one
+SELECT COUNT(*) FROM monitors WHERE profile_id = ?;
+
+-- name: InsertMonitor :one
+INSERT INTO monitors (anidb_aid, mode, profile_id, episodes, baseline, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+RETURNING id;
+
+-- name: UpdateMonitor :execrows
+UPDATE monitors SET mode = ?, profile_id = ?, episodes = ?, enabled = ?, updated_at = ? WHERE id = ?;
+
+-- name: GetMonitor :one
+SELECT * FROM monitors WHERE id = ?;
+
+-- name: GetMonitorByAID :one
+SELECT * FROM monitors WHERE anidb_aid = ?;
+
+-- name: ListMonitors :many
+SELECT * FROM monitors ORDER BY id;
+
+-- name: DeleteMonitor :execrows
+DELETE FROM monitors WHERE id = ?;
+
+-- name: SetMonitorSearched :exec
+UPDATE monitors SET last_search_at = ?, last_search = ? WHERE id = ?;
+
+-- name: InsertAcquisition :one
+INSERT INTO acquisitions (anidb_aid, monitor_id, profile_id, backend_id, ownership, state, protocol, info_hash, job_id, title, candidates, score, action, content_path, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+RETURNING id;
+
+-- name: GetAcquisition :one
+SELECT * FROM acquisitions WHERE id = ?;
+
+-- name: ListAcquisitions :many
+SELECT * FROM acquisitions ORDER BY id DESC;
+
+-- name: ListAcquisitionsByState :many
+SELECT * FROM acquisitions WHERE state = ? ORDER BY id;
+
+-- name: ListAcquisitionsOfAnime :many
+SELECT * FROM acquisitions WHERE anidb_aid = ? ORDER BY id;
+
+-- name: GetLiveAcquisitionByHash :one
+SELECT * FROM acquisitions WHERE info_hash = ? AND state NOT IN ('failed', 'retired', 'permanently_removed');
+
+-- name: CasAcquisitionState :execrows
+UPDATE acquisitions SET state = sqlc.arg(to_state), resume_state = sqlc.arg(resume_state), last_error = sqlc.arg(last_error), updated_at = sqlc.arg(now)
+WHERE id = sqlc.arg(id) AND state = sqlc.arg(from_state);
+
+-- name: SetAcquisitionCandidate :exec
+UPDATE acquisitions SET candidate_index = ?, uncached_tried = ?, info_hash = ?, title = ?, score = ?, backend_id = ?, job_id = ?, updated_at = ? WHERE id = ?;
+
+-- name: SetAcquisitionJob :exec
+UPDATE acquisitions SET backend_id = ?, job_id = ?, uncached_tried = ?, updated_at = ? WHERE id = ?;
+
+-- name: SetAcquisitionContent :exec
+UPDATE acquisitions SET content_path = ?, updated_at = ? WHERE id = ?;
+
+-- name: SetAcquisitionImportStep :exec
+UPDATE acquisitions SET import_step = ?, updated_at = ? WHERE id = ?;
+
+-- name: SetAcquisitionMissingChecks :exec
+UPDATE acquisitions SET missing_checks = ?, updated_at = ? WHERE id = ?;
+
+-- name: ResetAcquisition :exec
+UPDATE acquisitions SET candidate_index = 0, uncached_tried = 0, job_id = '', import_step = '', missing_checks = 0, errors = 0, last_error = '', updated_at = ? WHERE id = ?;
+
+-- name: NoteAcquisitionError :one
+UPDATE acquisitions SET errors = errors + 1, last_error = ?, updated_at = ? WHERE id = ?
+RETURNING errors;
+
+-- name: InsertAcquisitionEpisode :exec
+INSERT INTO acquisition_episodes (acquisition_id, anidb_aid, kind, number, in_flight) VALUES (?, ?, ?, ?, ?);
+
+-- name: SetAcquisitionEpisodesInFlight :exec
+UPDATE acquisition_episodes SET in_flight = ? WHERE acquisition_id = ?;
+
+-- name: ListAcquisitionEpisodes :many
+SELECT * FROM acquisition_episodes WHERE acquisition_id = ? ORDER BY anidb_aid, kind, number;
+
+-- name: ListInFlightEpisodes :many
+SELECT * FROM acquisition_episodes WHERE anidb_aid = ? AND in_flight = 1 ORDER BY kind, number;
+
+-- name: InsertAcquisitionHistory :exec
+INSERT INTO acquisition_history (acquisition_id, ts, from_state, to_state, cause, detail) VALUES (?, ?, ?, ?, ?, ?);
+
+-- name: ListAcquisitionHistory :many
+SELECT * FROM acquisition_history WHERE acquisition_id = ? ORDER BY id;
+
+-- name: InsertBlock :one
+INSERT INTO blocklist (key, title, reason, detail, acquisition_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+RETURNING id;
+
+-- name: ListBlocklist :many
+SELECT * FROM blocklist ORDER BY id DESC;
+
+-- name: ListActiveBlocks :many
+SELECT * FROM blocklist WHERE expires_at IS NULL OR expires_at > sqlc.arg(now) ORDER BY id;
+
+-- name: DeleteBlock :execrows
+DELETE FROM blocklist WHERE id = ?;
+
+-- name: DeleteExpiredBlocks :execrows
+DELETE FROM blocklist WHERE expires_at IS NOT NULL AND expires_at <= sqlc.arg(now);
+
+-- name: InsertBackendAudit :exec
+INSERT INTO backend_audit (ts, backend_id, backend, acquisition_id, action, job_id, info_hash, reason, outcome, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+-- name: ListBackendAudit :many
+SELECT * FROM backend_audit ORDER BY id DESC LIMIT ?;
+
+-- name: ListAssetsOfAcquisition :many
+SELECT * FROM media_assets WHERE acquisition_id = ? ORDER BY id;
+
+-- name: SetAssetAcquired :exec
+UPDATE media_assets SET info_hash = ?, acquisition_id = ?, quality_score = ?, ident_hints = ? WHERE id = ?;
+
+-- name: SetAssetQualityScore :exec
+UPDATE media_assets SET quality_score = ? WHERE id = ?;
+
+-- name: SetAssetState :exec
+UPDATE media_assets SET state = ?, missing_since = ?, last_seen_at = ? WHERE id = ?;
+
+-- name: GetAssetByPath :one
+SELECT * FROM media_assets WHERE storage_root_id = ? AND rel_path = ?;
+
+-- name: ListAssetHints :many
+SELECT id, ident_hints FROM media_assets WHERE ident_hints <> '{}';
+
+-- name: ListEpisodeAssets :many
+SELECT a.id AS asset_id, a.storage_root_id, a.rel_path, a.state, a.size, a.release, a.quality_score, a.acquisition_id, a.info_hash,
+       i.manual, an.anidb_aid, e.kind, e.number
+FROM asset_episodes ae
+JOIN media_assets a ON a.id = ae.asset_id
+JOIN identifications i ON i.id = ae.identification_id
+JOIN episodes e ON e.id = ae.episode_id
+JOIN anime an ON an.id = e.anime_id
+WHERE an.anidb_aid = ? AND a.state <> 'retired' AND i.current = 1 AND i.status IN ('auto', 'confirmed')
+ORDER BY e.kind, e.number, a.id;
+
+-- name: CountPublishedLinksTo :one
+SELECT COUNT(*) FROM published_links WHERE target = ?;
+
+-- name: ListPendingBackendAudit :many
+SELECT a.* FROM backend_audit a
+WHERE a.outcome = 'requested' AND NOT EXISTS (
+    SELECT 1 FROM backend_audit b
+    WHERE b.acquisition_id IS a.acquisition_id AND b.action = a.action AND b.id > a.id AND b.outcome <> 'requested')
+ORDER BY a.id;
+
+-- name: ListPublishedLinksTo :many
+SELECT presentation_id, rel_path FROM published_links WHERE target = ?;
+
+-- name: ListAssetEpisodesOf :many
+SELECT ae.asset_id, an.anidb_aid, e.kind, e.number
+FROM asset_episodes ae JOIN episodes e ON e.id = ae.episode_id JOIN anime an ON an.id = e.anime_id
+JOIN identifications i ON i.id = ae.identification_id
+WHERE ae.asset_id = ? AND i.current = 1 AND i.status IN ('auto', 'confirmed') AND an.anidb_aid IS NOT NULL;
+
+-- name: ListActiveAcquisitions :many
+SELECT * FROM acquisitions
+WHERE state IN ('pending', 'searching', 'submitted', 'processing', 'not_cached')
+   OR (state = 'available' AND import_step <> 'settled')
+ORDER BY id;

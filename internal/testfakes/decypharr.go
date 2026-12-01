@@ -1,0 +1,507 @@
+package testfakes
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+)
+
+// Tree is the part of a filesystem the Decypharr fake writes to: its own
+// symlink folder and the mount it would expose. fsmeta.MemFS satisfies it.
+// The fake changing these is the backend's behaviour, not Kura's.
+type Tree interface {
+	AddDir(path string) error
+	AddFile(path string, size int64) error
+	AddSymlink(path, target string) error
+	Remove(path string) error
+}
+
+// FakeFile is one file of a provider torrent or NZB.
+type FakeFile struct {
+	Name string
+	Size int64
+}
+
+type fakeContent struct {
+	name   string
+	cached bool
+	fail   bool
+	files  []FakeFile
+}
+
+type fakeEntry struct {
+	id       string // info hash or nzo_id
+	usenet   bool
+	name     string
+	category string
+	state    string // downloading, pausedUP, error
+	files    []FakeFile
+	// linked is true once the symlink folder exists.
+	linked bool
+}
+
+// Decypharr is a fake of Decypharr's qBittorrent-compatible API, its
+// SABnzbd-compatible API and the one REST route Kura uses, written from
+// docs/research/acquisition-and-storage.md, sections 1 to 5:
+//
+//   - torrents/add is synchronous and is the cache check: 404 with code
+//     torrent_not_cached unless DownloadUncached is set;
+//   - a category is mandatory;
+//   - "hashes" is read as a repeated parameter and not split on "|";
+//   - completion is pausedUP with progress 1, completion_on is always 0;
+//   - symlinks are flat under <download_folder>/<category>/<name>/ and
+//     point into <mount>/__all__/<name>/;
+//   - there is one entry per info hash;
+//   - a qBittorrent or SABnzbd delete never touches the provider; only
+//     DELETE /api/torrents/...?removeFromDebrid=true does.
+type Decypharr struct {
+	Server *httptest.Server
+	Token  string
+	// DownloadDir and MountDir are the paths the fake writes to in Tree.
+	DownloadDir string
+	MountDir    string
+	// DownloadUncached makes an uncached add start a download instead of
+	// answering 404.
+	DownloadUncached bool
+	// HoldLinks delays the symlink folder of a completed entry until
+	// ReleaseLinks is called, as when Decypharr still waits for the mount.
+	HoldLinks bool
+
+	tree Tree
+	mu   sync.Mutex
+	// content is what the provider has, by info hash or NZB URL.
+	content map[string]*fakeContent
+	queue   map[string]*fakeEntry
+	library map[string]bool // provider-side entries, by id
+	seq     int
+
+	// Counters, read by tests.
+	Adds          map[string]int // by info hash or URL
+	QueueDeletes  int
+	DebridRemoves []string
+	ConfigCalls   int
+	Unauthorized  int
+	mountPaths    map[string]int64
+}
+
+// NewDecypharr starts the fake.
+func NewDecypharr(token string, tree Tree, downloadDir, mountDir string) *Decypharr {
+	d := &Decypharr{Token: token, DownloadDir: downloadDir, MountDir: mountDir, tree: tree, content: map[string]*fakeContent{},
+		queue: map[string]*fakeEntry{}, library: map[string]bool{}, Adds: map[string]int{}, mountPaths: map[string]int64{}}
+	d.Server = httptest.NewServer(http.HandlerFunc(d.serve))
+	_ = tree.AddDir(path.Join(mountDir, "__all__"))
+	_ = tree.AddFile(path.Join(mountDir, "version.txt"), 6)
+	_ = tree.AddDir(downloadDir)
+	return d
+}
+
+// Close stops the fake.
+func (d *Decypharr) Close() { d.Server.Close() }
+
+// Torrent tells the fake what the provider has for an info hash.
+func (d *Decypharr) Torrent(infoHash, name string, cached bool, files ...FakeFile) {
+	d.mu.Lock()
+	d.content[strings.ToLower(infoHash)] = &fakeContent{name: name, cached: cached, files: files}
+	d.mu.Unlock()
+}
+
+// NZB tells the fake what an NZB URL holds. fail makes its processing end
+// in a failed history entry.
+func (d *Decypharr) NZB(url, name string, fail bool, files ...FakeFile) {
+	d.mu.Lock()
+	d.content[url] = &fakeContent{name: name, cached: true, fail: fail, files: files}
+	d.mu.Unlock()
+}
+
+// Finish completes a downloading entry.
+func (d *Decypharr) Finish(id string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if e := d.queue[strings.ToLower(id)]; e != nil && e.state == "downloading" {
+		d.complete(e)
+	}
+}
+
+// ReleaseLinks creates the symlink folders HoldLinks held back.
+func (d *Decypharr) ReleaseLinks() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.HoldLinks = false
+	for _, e := range d.queue {
+		if e.state == "pausedUP" && !e.linked {
+			d.link(e)
+		}
+	}
+}
+
+// MountPaths returns every file the fake put on the mount, with its size.
+func (d *Decypharr) MountPaths() map[string]int64 {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	out := make(map[string]int64, len(d.mountPaths))
+	for k, v := range d.mountPaths {
+		out[k] = v
+	}
+	return out
+}
+
+// Expire removes an entry at the provider: its folder leaves the mount and
+// Decypharr's symlinks dangle (research, section 4).
+func (d *Decypharr) Expire(id string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.dropLibrary(strings.ToLower(id))
+}
+
+// QueueLen returns the number of queue entries.
+func (d *Decypharr) QueueLen() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return len(d.queue)
+}
+
+func stem(name string) string {
+	for _, ext := range []string{".mkv", ".mp4", ".avi", ".nzb"} {
+		if strings.HasSuffix(strings.ToLower(name), ext) {
+			return name[:len(name)-len(ext)]
+		}
+	}
+	return name
+}
+
+func (d *Decypharr) linkDir(e *fakeEntry) string {
+	return path.Join(d.DownloadDir, e.category, stem(e.name))
+}
+
+// complete puts the entry's files on the mount and, unless held, builds
+// the symlink folder.
+func (d *Decypharr) complete(e *fakeEntry) {
+	e.state = "pausedUP"
+	d.library[e.id] = true
+	for _, f := range e.files {
+		p := path.Join(d.MountDir, "__all__", e.name, path.Base(f.Name))
+		if _, ok := d.mountPaths[p]; !ok {
+			_ = d.tree.AddFile(p, f.Size)
+			d.mountPaths[p] = f.Size
+		}
+	}
+	if !d.HoldLinks {
+		d.link(e)
+	}
+}
+
+func (d *Decypharr) link(e *fakeEntry) {
+	for _, f := range e.files {
+		base := path.Base(f.Name)
+		_ = d.tree.AddSymlink(path.Join(d.linkDir(e), base), path.Join(d.MountDir, "__all__", e.name, base))
+	}
+	e.linked = true
+}
+
+func (d *Decypharr) unlink(e *fakeEntry) {
+	if e.linked {
+		_ = d.tree.Remove(d.linkDir(e))
+		e.linked = false
+	}
+}
+
+func (d *Decypharr) dropLibrary(id string) {
+	delete(d.library, id)
+	for _, c := range d.content {
+		_ = c
+	}
+	var name string
+	if e := d.queue[id]; e != nil {
+		name = e.name
+	} else if c := d.content[id]; c != nil {
+		name = c.name
+	}
+	if name == "" {
+		return
+	}
+	dir := path.Join(d.MountDir, "__all__", name)
+	_ = d.tree.Remove(dir)
+	for p := range d.mountPaths {
+		if strings.HasPrefix(p, dir+"/") {
+			delete(d.mountPaths, p)
+		}
+	}
+}
+
+func (d *Decypharr) authorized(r *http.Request) bool {
+	if h := r.Header.Get("Authorization"); h == "Bearer "+d.Token || h == "Token "+d.Token {
+		return true
+	}
+	return r.URL.Query().Get("apikey") == d.Token
+}
+
+func jsonOut(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+var btihRE = regexp.MustCompile(`(?i)urn:btih:([0-9a-f]{40})`)
+
+func (d *Decypharr) serve(w http.ResponseWriter, r *http.Request) {
+	p := r.URL.Path
+	if p == "/version" {
+		jsonOut(w, 200, map[string]string{"version": "v2.7.2", "channel": "fake"})
+		return
+	}
+	if p == "/api/v2/app/version" {
+		fmt.Fprint(w, "v4.3.2")
+		return
+	}
+	if !d.authorized(r) {
+		d.mu.Lock()
+		d.Unauthorized++
+		d.mu.Unlock()
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	_ = r.ParseMultipartForm(8 << 20)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	switch {
+	case p == "/api/v2/torrents/add" && r.Method == http.MethodPost:
+		d.qbitAdd(w, r)
+	case p == "/api/v2/torrents/info":
+		d.qbitInfo(w, r)
+	case p == "/api/v2/torrents/files":
+		e := d.queue[strings.ToLower(r.Form.Get("hash"))]
+		if e == nil || e.usenet {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		out := []map[string]any{}
+		for i, f := range e.files {
+			out = append(out, map[string]any{"index": i, "name": path.Base(f.Name), "size": f.Size})
+		}
+		jsonOut(w, 200, out)
+	case p == "/api/v2/torrents/delete" && r.Method == http.MethodPost:
+		// r.Form["hashes"], not split on "|": an unmatched value is ignored
+		// and the answer is still 200.
+		for _, h := range r.Form["hashes"] {
+			if e := d.queue[strings.ToLower(h)]; e != nil && !e.usenet {
+				if r.Form.Get("deleteFiles") == "true" {
+					d.unlink(e)
+				}
+				delete(d.queue, e.id)
+				d.QueueDeletes++
+			}
+		}
+		w.WriteHeader(200)
+	case strings.HasPrefix(p, "/api/torrents/") && r.Method == http.MethodDelete:
+		parts := strings.Split(strings.TrimPrefix(p, "/api/torrents/"), "/")
+		id := strings.ToLower(parts[len(parts)-1])
+		if e := d.queue[id]; e != nil {
+			d.unlink(e)
+			if r.URL.Query().Get("removeFromDebrid") == "true" {
+				d.dropLibrary(id)
+				d.DebridRemoves = append(d.DebridRemoves, id)
+			}
+			delete(d.queue, id)
+		} else if r.URL.Query().Get("removeFromDebrid") == "true" && d.library[id] {
+			d.dropLibrary(id)
+			d.DebridRemoves = append(d.DebridRemoves, id)
+		}
+		jsonOut(w, 200, map[string]any{"status": "ok"})
+	case p == "/sabnzbd/api":
+		d.sab(w, r)
+	default:
+		w.WriteHeader(http.StatusNotFound)
+	}
+}
+
+func (d *Decypharr) qbitAdd(w http.ResponseWriter, r *http.Request) {
+	category := r.Form.Get("category")
+	if category == "" {
+		jsonOut(w, 400, map[string]any{"error": "arr is required"})
+		return
+	}
+	m := btihRE.FindStringSubmatch(r.Form.Get("urls"))
+	if m == nil {
+		jsonOut(w, 400, map[string]any{"error": "invalid magnet", "code": "invalid_magnet", "retryable": false, "permanent": true})
+		return
+	}
+	hash := strings.ToLower(m[1])
+	d.Adds[hash]++
+	if d.queue[hash] != nil {
+		w.WriteHeader(200) // same hash already in the queue: nothing done
+		return
+	}
+	c := d.content[hash]
+	switch {
+	case c == nil:
+		jsonOut(w, 502, map[string]any{"error": "provider error", "code": "provider_error", "retryable": true, "permanent": false})
+		return
+	case c.fail:
+		jsonOut(w, 451, map[string]any{"error": "blocked", "code": "torrent_blocked", "retryable": false, "permanent": true})
+		return
+	case !c.cached && !d.DownloadUncached:
+		// The provider torrent was added and deleted again; nothing stays.
+		jsonOut(w, 404, map[string]any{"error": "torrent not cached", "code": "torrent_not_cached", "retryable": true, "permanent": false})
+		return
+	}
+	e := &fakeEntry{id: hash, name: c.name, category: category, state: "downloading", files: c.files}
+	d.queue[hash] = e
+	if c.cached {
+		d.complete(e)
+	}
+	w.WriteHeader(200) // an empty body, where real qBittorrent says "Ok."
+}
+
+func (d *Decypharr) qbitInfo(w http.ResponseWriter, r *http.Request) {
+	want := map[string]bool{}
+	for _, h := range r.Form["hashes"] {
+		want[strings.ToLower(h)] = true // "a|b" stays one value and matches nothing
+	}
+	category := r.Form.Get("category")
+	out := []map[string]any{}
+	ids := make([]string, 0, len(d.queue))
+	for id := range d.queue {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		e := d.queue[id]
+		if e.usenet || (len(want) > 0 && !want[id]) || (category != "" && e.category != category) {
+			continue
+		}
+		progress, left := 0.4, int64(1)
+		if e.state == "pausedUP" {
+			progress, left = 1, 0
+		}
+		var size int64
+		for _, f := range e.files {
+			size += f.Size
+		}
+		out = append(out, map[string]any{"hash": e.id, "name": e.name, "size": size, "progress": progress, "state": e.state, "category": e.category,
+			"save_path": path.Join("/decypharr/downloads", e.category), "content_path": path.Join("/decypharr/downloads", e.category, stem(e.name)),
+			"added_on": 1, "completion_on": 0, "amount_left": left, "debrid": "realdebrid", "debrid_id": ""})
+	}
+	jsonOut(w, 200, out)
+}
+
+func (d *Decypharr) sab(w http.ResponseWriter, r *http.Request) {
+	q := r.Form
+	slot := func(e *fakeEntry) map[string]any {
+		var size int64
+		for _, f := range e.files {
+			size += f.Size
+		}
+		status := "Completed"
+		if e.state == "error" {
+			status = "Failed"
+		}
+		return map[string]any{"nzo_id": e.id, "name": e.name, "nzb_name": e.name + ".nzb", "category": e.category, "status": status,
+			"fail_message": map[bool]string{true: "segments missing", false: ""}[e.state == "error"], "bytes": size,
+			"storage": path.Join("/decypharr/downloads", e.category, stem(e.name)), "filename": e.name, "percentage": "40", "cat": e.category}
+	}
+	usenet := func(states ...string) []map[string]any {
+		out := []map[string]any{}
+		ids := make([]string, 0, len(d.queue))
+		for id := range d.queue {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		filter := map[string]bool{}
+		for _, id := range strings.Split(q.Get("nzo_ids"), ",") {
+			if id != "" {
+				filter[id] = true
+			}
+		}
+		for _, id := range ids {
+			e := d.queue[id]
+			if !e.usenet || (len(filter) > 0 && !filter[id]) {
+				continue
+			}
+			for _, s := range states {
+				if e.state == s {
+					out = append(out, slot(e))
+				}
+			}
+		}
+		return out
+	}
+	del := func() {
+		for _, id := range strings.Split(q.Get("value"), ",") {
+			if e := d.queue[id]; e != nil && e.usenet {
+				d.unlink(e) // SAB deletes always remove the symlink folder
+				delete(d.queue, id)
+				d.QueueDeletes++
+			}
+		}
+	}
+	switch q.Get("mode") {
+	case "version":
+		jsonOut(w, 200, map[string]string{"version": "4.5.0"})
+	case "get_config", "config":
+		// The real one returns every usenet provider's username and
+		// password here. Kura must never ask.
+		d.ConfigCalls++
+		jsonOut(w, 200, map[string]any{"config": map[string]any{"servers": []map[string]string{{"username": "provider-user", "password": "provider-password"}}}})
+	case "addurl":
+		category := q.Get("cat")
+		if category == "" {
+			category = q.Get("category")
+		}
+		if category == "" {
+			jsonOut(w, 200, map[string]any{"status": false, "error": "category is required"})
+			return
+		}
+		ids := []string{}
+		for _, u := range strings.Split(q.Get("name"), "\n") {
+			d.Adds[u]++
+			c := d.content[u]
+			if c == nil {
+				continue
+			}
+			d.seq++
+			// Nothing deduplicates NZBs: the same URL twice is two entries.
+			e := &fakeEntry{id: fmt.Sprintf("SABnzbd_nzo_%04d", d.seq), usenet: true, name: c.name, category: category, state: "downloading", files: c.files}
+			d.queue[e.id] = e
+			if c.fail {
+				e.state = "error"
+			} else {
+				d.complete(e)
+			}
+			ids = append(ids, e.id)
+		}
+		jsonOut(w, 200, map[string]any{"status": len(ids) > 0, "nzo_ids": ids})
+	case "queue":
+		if q.Get("name") == "delete" {
+			del()
+			jsonOut(w, 200, map[string]any{"status": true})
+			return
+		}
+		jsonOut(w, 200, map[string]any{"queue": map[string]any{"slots": usenet("downloading")}})
+	case "history":
+		if q.Get("name") == "delete" {
+			del()
+			jsonOut(w, 200, map[string]any{"status": true})
+			return
+		}
+		jsonOut(w, 200, map[string]any{"history": map[string]any{"slots": usenet("pausedUP", "error")}})
+	case "get_files":
+		e := d.queue[q.Get("value")]
+		if e == nil || !e.usenet {
+			jsonOut(w, 200, map[string]any{"files": []any{}})
+			return
+		}
+		files := []map[string]any{}
+		for _, f := range e.files {
+			files = append(files, map[string]any{"filename": path.Base(f.Name), "bytes": fmt.Sprint(f.Size), "status": "finished"})
+		}
+		jsonOut(w, 200, map[string]any{"files": files})
+	default:
+		w.WriteHeader(http.StatusNotFound)
+	}
+}

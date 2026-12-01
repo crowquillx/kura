@@ -54,6 +54,10 @@ type Item struct {
 	Version      int
 	Size         int64
 	Manual       bool
+	// Score is the quality score the asset's release got from a profile;
+	// HasScore is false for an asset that was never scored.
+	Score    int64
+	HasScore bool
 }
 
 // Inputs is everything Plan reads. Plan is a pure function of it.
@@ -172,8 +176,11 @@ type unit struct {
 }
 
 // better reports whether a is preferred over b: a present asset before a
-// missing one, then a manual pin, higher resolution, higher release version,
-// larger size, lower asset ID.
+// missing one, then a manual pin, then the higher quality score when both
+// assets have one, then the older heuristics: higher resolution, higher
+// release version, larger size, lower asset ID. The score outranks the
+// heuristics because it is the profile's own judgement of the release; an
+// asset that was never scored is compared by the heuristics alone.
 func better(a, b *unit) bool {
 	am, bm := a.item.State == "missing", b.item.State == "missing"
 	switch {
@@ -181,6 +188,8 @@ func better(a, b *unit) bool {
 		return !am
 	case a.item.Manual != b.item.Manual:
 		return a.item.Manual
+	case a.item.HasScore && b.item.HasScore && a.item.Score != b.item.Score:
+		return a.item.Score > b.item.Score
 	case a.item.Resolution != b.item.Resolution:
 		return a.item.Resolution > b.item.Resolution
 	case a.item.Version != b.item.Version:

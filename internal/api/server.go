@@ -577,6 +577,60 @@ func (s *Server) table() []Route {
 		auth(put, "/settings/media-server", s.handlePutMediaServer),
 		auth(post, "/settings/media-server/test", s.handleTestMediaServer),
 
+		auth(get, "/settings/seadex", s.handleGetSeaDex),
+		auth(put, "/settings/seadex", s.handlePutSeaDex),
+		auth(post, "/settings/seadex/test", s.handleTestSeaDex),
+
+		auth(get, "/indexers", s.handleListIndexers),
+		auth(post, "/indexers", s.handleCreateIndexer),
+		auth(get, "/indexers/{id}", s.handleGetIndexer),
+		auth(patch, "/indexers/{id}", s.handleUpdateIndexer),
+		auth(del, "/indexers/{id}", s.handleDeleteIndexer),
+		auth(post, "/indexers/{id}/test", s.handleTestIndexer),
+		auth(get, "/indexers/{id}/capabilities", s.handleIndexerCaps),
+
+		auth(get, "/backends", s.handleListBackends),
+		auth(post, "/backends", s.handleCreateBackend),
+		auth(get, "/backends/{id}", s.handleGetBackend),
+		auth(patch, "/backends/{id}", s.handleUpdateBackend),
+		auth(del, "/backends/{id}", s.handleDeleteBackend),
+		auth(post, "/backends/{id}/test", s.handleTestBackend),
+		auth(get, "/backends/{id}/capabilities", s.handleBackendCaps),
+		auth(get, "/backend-audit", s.handleBackendAudit),
+
+		auth(get, "/quality-profiles", s.handleListProfiles),
+		auth(post, "/quality-profiles", s.handleCreateProfile),
+		auth(get, "/quality-profiles/default", s.handleDefaultProfile),
+		auth(post, "/quality-profiles/validate", s.handleValidateProfile),
+		auth(get, "/quality-profiles/{id}", s.handleGetProfile),
+		auth(put, "/quality-profiles/{id}", s.handlePutProfile),
+		auth(del, "/quality-profiles/{id}", s.handleDeleteProfile),
+		auth(post, "/quality-profiles/{id}/explain", s.handleExplainRelease),
+
+		auth(get, "/monitors", s.handleListMonitors),
+		auth(post, "/monitors", s.handleCreateMonitor),
+		auth(get, "/monitors/{id}", s.handleGetMonitor),
+		auth(patch, "/monitors/{id}", s.handleUpdateMonitor),
+		auth(del, "/monitors/{id}", s.handleDeleteMonitor),
+		auth(get, "/monitors/{id}/wanted", s.handleMonitorWanted),
+		auth(post, "/monitors/{id}/search", s.handleMonitorSearch),
+
+		auth(post, "/search", s.handleSearch),
+		auth(post, "/search/grab", s.handleGrab),
+
+		auth(get, "/acquisitions", s.handleListAcquisitions),
+		auth(post, "/acquisitions", s.handleCreateAcquisition),
+		auth(get, "/acquisitions/{id}", s.handleGetAcquisition),
+		auth(post, "/acquisitions/{id}/cancel", s.handleCancelAcquisition),
+		auth(post, "/acquisitions/{id}/retry", s.handleRetryAcquisition),
+		auth(post, "/acquisitions/{id}/blocklist", s.handleBlocklistAcquisition),
+
+		auth(get, "/blocklist", s.handleListBlocklist),
+		auth(del, "/blocklist/{id}", s.handleDeleteBlock),
+
+		auth(get, "/rss", s.handleRSSStatus),
+		auth(post, "/rss/sync", s.handleRSSSync),
+
 		{Method: get, Path: "/metrics", Access: MetricsAccess, handler: s.handleMetrics},
 	}
 }
