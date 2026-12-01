@@ -1,0 +1,1944 @@
+openapi: 3.1.0
+info:
+  title: Kura API
+  version: "1"
+  summary: REST API of Kura, an anime library manager for remotely mounted media.
+  description: |
+    Hand-written. A test (`internal/api`, `TestOpenAPIMatchesRoutes`) fails when a
+    registered route is missing here or a path here is not registered. The test
+    compares methods and paths only: the schemas below describe the intended
+    shapes and are not checked against responses.
+
+    Conventions:
+
+    - JSON in and out. A request body must be `application/json`, at most 1 MiB,
+      and must not carry unknown fields.
+    - Errors are `{"error": {"code", "message", "details"}}`.
+    - List endpoints take `limit` (1 to 500, default 50) and `offset` and answer
+      `{"items", "total", "limit", "offset"}`.
+    - Every response carries `Cache-Control: no-store`.
+    - Authentication is a session cookie (`kura_session`) or an API key in
+      `X-Api-Key`. A cookie-authenticated request that changes state must carry
+      `Sec-Fetch-Site: same-origin` or an `Origin` that names this server;
+      browsers send these on their own. API-key requests are exempt.
+    - Kura never reads media content. Nothing in this API reports a property of
+      a file's bytes.
+  license:
+    name: AGPL-3.0-only
+    identifier: AGPL-3.0-only
+servers:
+  - url: /api/v1
+security:
+  - session: []
+  - apiKey: []
+tags:
+  - name: system
+  - name: auth
+  - name: library
+  - name: review
+  - name: mapping
+  - name: storage
+  - name: presentations
+  - name: jobs
+  - name: events
+  - name: settings
+paths:
+  /health:
+    get:
+      tags: [system]
+      summary: Liveness, database and dataset load state.
+      security: []
+      responses:
+        "200":
+          description: The server is up and the database answers.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+        "503":
+          description: The database does not answer.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+  /openapi.yaml:
+    get:
+      tags: [system]
+      summary: This document.
+      security: []
+      responses:
+        "200":
+          description: The OpenAPI document.
+          content:
+            application/yaml:
+              schema:
+                type: string
+  /setup/status:
+    get:
+      tags: [auth]
+      summary: Whether first-run setup is still needed.
+      security: []
+      responses:
+        "200":
+          description: Setup state.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [needs_setup]
+                properties:
+                  needs_setup:
+                    type: boolean
+  /setup:
+    post:
+      tags: [auth]
+      summary: Create the administrator. Works only while no user exists.
+      security: []
+      requestBody:
+        $ref: "#/components/requestBodies/Credentials"
+      responses:
+        "201":
+          description: The administrator was created. Sign in next.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    $ref: "#/components/schemas/User"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /auth/login:
+    post:
+      tags: [auth]
+      summary: Sign in. Sets the session cookie.
+      description: |
+        Failed attempts are limited to 5 per username and 20 per client address
+        in 10 minutes; beyond that the answer is 429 with `Retry-After`.
+      security: []
+      requestBody:
+        $ref: "#/components/requestBodies/Credentials"
+      responses:
+        "200":
+          description: Signed in.
+          headers:
+            Set-Cookie:
+              description: "`kura_session`: HttpOnly, SameSite=Lax, Secure when the request arrived over HTTPS."
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    $ref: "#/components/schemas/User"
+                  expires_at:
+                    type: string
+                    format: date-time
+                  idle_timeout_seconds:
+                    type: integer
+        "401":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+  /auth/logout:
+    post:
+      tags: [auth]
+      summary: End the session.
+      responses:
+        "204":
+          description: Signed out.
+        "401":
+          $ref: "#/components/responses/Error"
+  /auth/me:
+    get:
+      tags: [auth]
+      summary: The caller.
+      responses:
+        "200":
+          description: The authenticated user and how the request was authenticated.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    $ref: "#/components/schemas/User"
+                  auth:
+                    type: string
+                    enum: [session, api_key]
+        "401":
+          $ref: "#/components/responses/Error"
+  /auth/api-keys:
+    get:
+      tags: [auth]
+      summary: List the caller's API keys. Secrets are never listed.
+      responses:
+        "200":
+          description: API keys.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/APIKey"
+                  total:
+                    type: integer
+    post:
+      tags: [auth]
+      summary: Create an API key. The key is returned once and stored hashed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+      responses:
+        "201":
+          description: The key. `key` is shown only in this response.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/APIKey"
+                  - type: object
+                    properties:
+                      key:
+                        type: string
+        "422":
+          $ref: "#/components/responses/Error"
+  /auth/api-keys/{id}:
+    delete:
+      tags: [auth]
+      summary: Revoke an API key.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "204":
+          description: Revoked.
+        "404":
+          $ref: "#/components/responses/Error"
+  /dashboard:
+    get:
+      tags: [library]
+      summary: Totals for the first page.
+      description: |
+        `missing_episodes` counts regular episodes only, and only for anime
+        whose highest episode number the datasets know. `io.content_opens` and
+        `io.content_bytes_read` are 0 by construction.
+      responses:
+        "200":
+          description: Totals.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Dashboard"
+  /anime:
+    get:
+      tags: [library]
+      summary: List anime in the library.
+      parameters:
+        - name: q
+          in: query
+          description: Substring of any stored title.
+          schema:
+            type: string
+            maxLength: 200
+        - name: has_review
+          in: query
+          description: Keep anime that are (or are not) named as a candidate by an identification in review.
+          schema:
+            type: boolean
+        - name: incomplete
+          in: query
+          description: Keep anime with (or without) missing regular episodes, where the count is known.
+          schema:
+            type: boolean
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [title, -title, aid, -aid, year, -year, missing, -missing, review, -review, added, -added]
+            default: title
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/offset"
+      responses:
+        "200":
+          description: One page of anime.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/Anime"
+        "422":
+          $ref: "#/components/responses/Error"
+  /anime/{id}:
+    get:
+      tags: [library]
+      summary: One anime with titles, links and per-episode availability.
+      description: "`id` is Kura's row ID, not the AniDB ID."
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200":
+          description: The anime.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Anime"
+                  - type: object
+                    properties:
+                      titles:
+                        type: array
+                        items:
+                          type: object
+                      links:
+                        type: array
+                        items:
+                          type: object
+                      episodes:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/EpisodeAvailability"
+        "404":
+          $ref: "#/components/responses/Error"
+  /anime/{id}/episodes:
+    get:
+      tags: [library]
+      summary: Per-episode availability, paged.
+      parameters:
+        - $ref: "#/components/parameters/id"
+        - name: available
+          in: query
+          schema:
+            type: boolean
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/offset"
+      responses:
+        "200":
+          description: One page of episodes.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/EpisodeAvailability"
+        "404":
+          $ref: "#/components/responses/Error"
+  /assets:
+    get:
+      tags: [library]
+      summary: List assets (content files known to Kura).
+      parameters:
+        - name: state
+          in: query
+          schema:
+            type: string
+            enum: [available, missing, mount_unavailable, retired]
+        - name: status
+          in: query
+          description: Status of the current identification.
+          schema:
+            $ref: "#/components/schemas/IdentificationStatus"
+        - name: root_id
+          in: query
+          schema:
+            type: integer
+        - name: q
+          in: query
+          description: Substring of the path inside the storage root.
+          schema:
+            type: string
+            maxLength: 200
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [id, -id, path, -path, size, -size, last_seen, -last_seen, first_seen, -first_seen]
+            default: id
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/offset"
+      responses:
+        "200":
+          description: One page of assets.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Page"
+        "422":
+          $ref: "#/components/responses/Error"
+  /assets/{id}:
+    get:
+      tags: [library]
+      summary: One asset with its source links, parsed names with tokens and its current identification with all evidence.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200":
+          description: The asset. `content_read` is always false.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: integer
+                  rel_path:
+                    type: string
+                  state:
+                    type: string
+                  size:
+                    type: integer
+                  release_folder:
+                    type: string
+                  sources:
+                    type: array
+                    items:
+                      type: object
+                  release:
+                    type: object
+                  identification:
+                    oneOf:
+                      - $ref: "#/components/schemas/Identification"
+                      - type: "null"
+                  content_read:
+                    type: boolean
+                    const: false
+        "404":
+          $ref: "#/components/responses/Error"
+  /identifications:
+    get:
+      tags: [review]
+      summary: List current identifications. `status=review` is the review queue.
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: "#/components/schemas/IdentificationStatus"
+        - name: reason
+          in: query
+          description: "For example `positional_conflict`, `no_anime_candidate`, `ambiguous_anime`."
+          schema:
+            type: string
+        - name: tier
+          in: query
+          schema:
+            type: string
+            enum: [verified, matched, inferred, weak]
+        - name: asset_id
+          in: query
+          schema:
+            type: integer
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/offset"
+      responses:
+        "200":
+          description: One page, ordered by reason and path. Each item lists its candidate readings.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    properties:
+                      review_reasons:
+                        type: array
+                        items:
+                          type: object
+        "422":
+          $ref: "#/components/responses/Error"
+  /identifications/bulk:
+    post:
+      tags: [review]
+      summary: Confirm every asset of one release folder as episodes of one anime.
+      description: |
+        Each asset becomes the episode whose number is written in its release
+        name, plus `offset`. An asset whose name has no usable number is
+        skipped and reported. `dry_run` reports the outcome and changes nothing.
+        `remember` stores an `assign_anime` rule, and an `offset` rule when the
+        offset is not 0, scoped to the release folder.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [root_id, release_folder, aid]
+              properties:
+                root_id:
+                  type: integer
+                  description: The mount storage root that holds the folder.
+                release_folder:
+                  type: string
+                aid:
+                  type: integer
+                kind:
+                  $ref: "#/components/schemas/EpisodeKind"
+                offset:
+                  type: integer
+                  default: 0
+                dry_run:
+                  type: boolean
+                  default: false
+                remember:
+                  type: boolean
+                  default: false
+                note:
+                  type: string
+                  maxLength: 2000
+      responses:
+        "200":
+          description: What was, or would be, confirmed.
+          content:
+            application/json:
+              schema:
+                type: object
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /identifications/{id}:
+    get:
+      tags: [review]
+      summary: One identification with all evidence, candidates and the asset's links.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200":
+          description: The identification.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Identification"
+        "404":
+          $ref: "#/components/responses/Error"
+  /identifications/{id}/candidates:
+    get:
+      tags: [review]
+      summary: Anime to choose from, with their episodes.
+      description: |
+        Without `q`, the anime named by the identification's evidence. With
+        `q`, up to 25 anime from the loaded datasets whose titles contain the
+        query, or whose AniDB ID equals it.
+      parameters:
+        - $ref: "#/components/parameters/id"
+        - name: q
+          in: query
+          schema:
+            type: string
+            maxLength: 200
+      responses:
+        "200":
+          description: Candidate anime.
+          content:
+            application/json:
+              schema:
+                type: object
+        "409":
+          $ref: "#/components/responses/Error"
+  /identifications/{id}/confirm:
+    post:
+      tags: [review]
+      summary: Record a person's decision that the asset is the given episodes.
+      description: |
+        The result is a manual identification that later runs never replace.
+        `remember` stores an `assign_anime` match rule scoped to the asset's
+        release folder; it takes effect at the next scan or re-identification.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [episodes]
+              properties:
+                episodes:
+                  type: array
+                  minItems: 1
+                  maxItems: 200
+                  items:
+                    $ref: "#/components/schemas/EpisodeInput"
+                note:
+                  type: string
+                  maxLength: 2000
+                remember:
+                  type: boolean
+                  default: false
+      responses:
+        "200":
+          description: The new current identification.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Identification"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /identifications/{id}/reject:
+    post:
+      tags: [review]
+      summary: Mark the asset as rejected by a person. It leaves the review queue and is not published.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      requestBody:
+        $ref: "#/components/requestBodies/Note"
+      responses:
+        "200":
+          description: The new current identification.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Identification"
+        "409":
+          $ref: "#/components/responses/Error"
+  /identifications/{id}/ignore:
+    post:
+      tags: [review]
+      summary: Mark the asset as ignored by a person.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      requestBody:
+        $ref: "#/components/requestBodies/Note"
+      responses:
+        "200":
+          description: The new current identification.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Identification"
+        "409":
+          $ref: "#/components/responses/Error"
+  /mapping/lookup:
+    get:
+      tags: [mapping]
+      summary: Resolve between AniDB and provider coordinates, in either direction.
+      description: |
+        With `aid`, `kind` and `number`: the provider episodes of an AniDB
+        episode (optionally narrowed by `provider` and `ordering`). With
+        `provider`, `external_id` and either `season` and `number` or
+        `absolute`: the AniDB episodes of a provider episode. Each result
+        carries the segment used, its state, its confidence and the datasets
+        that give it.
+      parameters:
+        - name: aid
+          in: query
+          schema:
+            type: integer
+        - name: kind
+          in: query
+          schema:
+            $ref: "#/components/schemas/EpisodeKind"
+        - name: number
+          in: query
+          schema:
+            type: integer
+        - name: provider
+          in: query
+          schema:
+            type: string
+        - name: ordering
+          in: query
+          schema:
+            type: string
+            enum: [aired, absolute, entry]
+        - name: external_id
+          in: query
+          schema:
+            type: string
+        - name: season
+          in: query
+          schema:
+            type: integer
+        - name: absolute
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Targets (`direction` = `to_provider`) or matches (`from_provider`).
+          content:
+            application/json:
+              schema:
+                type: object
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /mapping/overrides:
+    get:
+      tags: [mapping]
+      summary: List mapping overrides.
+      parameters:
+        - name: aid
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Overrides.
+          content:
+            application/json:
+              schema:
+                type: object
+    post:
+      tags: [mapping]
+      summary: Create a mapping override. The in-memory index is rebuilt and a re-identification is queued.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OverrideInput"
+      responses:
+        "201":
+          description: The override.
+          content:
+            application/json:
+              schema:
+                type: object
+        "422":
+          $ref: "#/components/responses/Error"
+  /mapping/overrides/{id}:
+    delete:
+      tags: [mapping]
+      summary: Delete a mapping override. The index is rebuilt and a re-identification is queued.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "204":
+          description: Deleted.
+        "404":
+          $ref: "#/components/responses/Error"
+  /mapping/conflicts:
+    get:
+      tags: [mapping]
+      summary: Ranges on which the datasets disagree.
+      parameters:
+        - name: aid
+          in: query
+          schema:
+            type: integer
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/offset"
+      responses:
+        "200":
+          description: One page of conflicts, each with the winning and the losing segment.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Page"
+        "409":
+          $ref: "#/components/responses/Error"
+  /storage/roots:
+    get:
+      tags: [storage]
+      summary: List storage roots.
+      responses:
+        "200":
+          description: Storage roots.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/StorageRoot"
+                  total:
+                    type: integer
+    post:
+      tags: [storage]
+      summary: Add a storage root.
+      description: The path must be absolute, clean, not `/`, and an existing directory.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/StorageRootInput"
+                - type: object
+                  required: [name, kind, path]
+      responses:
+        "201":
+          description: The storage root.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StorageRoot"
+        "422":
+          $ref: "#/components/responses/Error"
+  /storage/roots/{id}:
+    patch:
+      tags: [storage]
+      summary: Change a storage root. The kind cannot be changed.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StorageRootInput"
+      responses:
+        "200":
+          description: The storage root.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StorageRoot"
+        "404":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+    delete:
+      tags: [storage]
+      summary: Delete a storage root that nothing refers to.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "204":
+          description: Deleted.
+        "409":
+          $ref: "#/components/responses/Error"
+  /storage/roots/{id}/test:
+    post:
+      tags: [storage]
+      summary: Run the mount probe now and report what it saw.
+      description: Metadata calls only (`stat`, `readdir`). The sample holds at most ten entry names of the root.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200":
+          description: The verdict, the reason and what was seen.
+          content:
+            application/json:
+              schema:
+                type: object
+        "404":
+          $ref: "#/components/responses/Error"
+  /storage/roots/{id}/scan:
+    post:
+      tags: [storage]
+      summary: Queue a scan of a library root.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "202":
+          $ref: "#/components/responses/Enqueued"
+        "409":
+          $ref: "#/components/responses/Error"
+  /storage/roots/{id}/health:
+    get:
+      tags: [storage]
+      summary: Probe a storage root and count its assets by state.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200":
+          description: Health.
+          content:
+            application/json:
+              schema:
+                type: object
+        "404":
+          $ref: "#/components/responses/Error"
+  /presentations:
+    get:
+      tags: [presentations]
+      summary: List presentations (published trees).
+      responses:
+        "200":
+          description: Presentations.
+          content:
+            application/json:
+              schema:
+                type: object
+    post:
+      tags: [presentations]
+      summary: Add a presentation.
+      description: |
+        `root_path` must be an existing directory on local disk that neither
+        contains nor lies inside a storage root.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, root_path]
+              properties:
+                name:
+                  type: string
+                root_path:
+                  type: string
+                mode:
+                  type: string
+                  enum: [anidb]
+                  default: anidb
+      responses:
+        "201":
+          description: The presentation.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Presentation"
+        "422":
+          $ref: "#/components/responses/Error"
+  /presentations/{id}:
+    patch:
+      tags: [presentations]
+      summary: Rename a presentation, or move its root while nothing is published under it.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                name:
+                  type: string
+                root_path:
+                  type: string
+      responses:
+        "200":
+          description: The presentation.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Presentation"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /presentations/{id}/plan:
+    post:
+      tags: [presentations]
+      summary: Dry run of a publish. Changes nothing on disk or in the database.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200":
+          description: |
+            Operation counts, a sample of up to 50 operations, foreign entries,
+            held operations, conflicts, drifted entries, alternates and
+            unpublished kinds.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Plan"
+        "409":
+          $ref: "#/components/responses/Error"
+  /presentations/{id}/publish:
+    post:
+      tags: [presentations]
+      summary: Queue a publish.
+      description: |
+        `force` lifts the gate that refuses a plan removing more than a fifth of
+        the published links. It must be confirmed with
+        `confirm` = `force publish <presentation name>`.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                force:
+                  type: boolean
+                  default: false
+                confirm:
+                  type: string
+      responses:
+        "202":
+          $ref: "#/components/responses/Enqueued"
+        "422":
+          $ref: "#/components/responses/Error"
+  /datasets:
+    get:
+      tags: [system]
+      summary: Dataset load state and import history.
+      responses:
+        "200":
+          description: State, known sources and imports, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+  /datasets/update:
+    post:
+      tags: [system]
+      summary: Queue a download of the mapping datasets.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                sources:
+                  type: array
+                  items:
+                    type: string
+                    enum: [anime-lists, animap]
+      responses:
+        "202":
+          $ref: "#/components/responses/Enqueued"
+        "422":
+          $ref: "#/components/responses/Error"
+  /jobs:
+    get:
+      tags: [jobs]
+      summary: List jobs, newest first.
+      parameters:
+        - name: state
+          in: query
+          schema:
+            $ref: "#/components/schemas/JobState"
+        - name: kind
+          in: query
+          schema:
+            type: string
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/offset"
+      responses:
+        "200":
+          description: One page of jobs.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/Job"
+  /jobs/{id}:
+    get:
+      tags: [jobs]
+      summary: One job.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200":
+          description: The job.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Job"
+        "404":
+          $ref: "#/components/responses/Error"
+  /jobs/{id}/retry:
+    post:
+      tags: [jobs]
+      summary: Queue a failed or cancelled job again with a fresh attempt budget.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200":
+          description: The job.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Job"
+        "409":
+          $ref: "#/components/responses/Error"
+  /jobs/{id}/cancel:
+    post:
+      tags: [jobs]
+      summary: Cancel a queued or running job.
+      description: A running job is stopped within a few seconds; what it had already written stays.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200":
+          description: The job.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Job"
+        "409":
+          $ref: "#/components/responses/Error"
+  /events:
+    get:
+      tags: [events]
+      summary: Page through the event log.
+      parameters:
+        - name: kind
+          in: query
+          schema:
+            type: string
+        - name: after
+          in: query
+          description: Only events with a higher ID.
+          schema:
+            type: integer
+        - name: before
+          in: query
+          description: Only events with a lower ID.
+          schema:
+            type: integer
+        - name: order
+          in: query
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: desc
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/offset"
+      responses:
+        "200":
+          description: One page of events.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/Event"
+  /events/stream:
+    get:
+      tags: [events]
+      summary: Server-Sent Events from the event log.
+      description: |
+        Each message has `id` (the event's row ID), `event` (its kind) and
+        `data` (the event as JSON). A client that reconnects with
+        `Last-Event-ID` receives every event after that ID. Without it the
+        stream starts at the present. A comment line is sent every 20 seconds
+        to keep the connection open. A client that does not read fast enough
+        is disconnected and resumes by reconnecting.
+      parameters:
+        - name: Last-Event-ID
+          in: header
+          schema:
+            type: integer
+        - name: last_event_id
+          in: query
+          description: The same as the header, for clients that cannot set one.
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: The stream.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+  /settings:
+    get:
+      tags: [settings]
+      summary: Every typed setting with its value, default, type and description.
+      description: Secrets are not settings of this kind and never appear here.
+      responses:
+        "200":
+          description: Settings.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Settings"
+    patch:
+      tags: [settings]
+      summary: Change settings. Unknown keys and invalid values are refused, and then nothing is stored.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: A map of setting key to new value.
+              properties:
+                identify.auto_threshold:
+                  type: number
+                import.path_map:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      From:
+                        type: string
+                      To:
+                        type: string
+                library.missing_grace_hours:
+                  type: number
+                scan.interval_minutes:
+                  type: integer
+                  description: 0 disables scheduled scans.
+                datasets.update_interval_hours:
+                  type: integer
+                publish.auto:
+                  type: boolean
+                metrics.public:
+                  type: boolean
+                network.allow_private:
+                  type: boolean
+              additionalProperties: false
+      responses:
+        "200":
+          description: Settings after the change.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Settings"
+        "422":
+          $ref: "#/components/responses/Error"
+  /settings/media-server:
+    get:
+      tags: [settings]
+      summary: Media-server configuration, without the API key.
+      responses:
+        "200":
+          description: Configuration. `api_key_set` says whether a key is stored.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MediaServer"
+    put:
+      tags: [settings]
+      summary: Replace the media-server configuration.
+      description: "`api_key` is write-only. Leaving it out, or sending an empty string, keeps the stored key."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MediaServerInput"
+      responses:
+        "200":
+          description: Configuration after the change, without the API key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MediaServer"
+        "422":
+          $ref: "#/components/responses/Error"
+  /settings/media-server/test:
+    post:
+      tags: [settings]
+      summary: Test the stored configuration, or the one in the body, without storing anything.
+      description: |
+        Calls the media server's scan capability endpoint with the credential.
+        A pass shows that the server accepted the credential; it does not show
+        that scans work.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MediaServerInput"
+      responses:
+        "200":
+          description: The outcome. `ok` false is a completed test that failed, not an API error.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  status:
+                    type: integer
+                  state:
+                    type: string
+                  detail:
+                    type: string
+                  note:
+                    type: string
+        "422":
+          $ref: "#/components/responses/Error"
+  /metrics:
+    get:
+      tags: [system]
+      summary: Metrics in the Prometheus text format.
+      description: |
+        Needs authentication unless the `metrics.public` setting is true.
+        `kura_media_content_opens_total` and
+        `kura_media_content_bytes_read_total` are always 0 by construction.
+      responses:
+        "200":
+          description: Metrics.
+          content:
+            text/plain:
+              schema:
+                type: string
+        "401":
+          $ref: "#/components/responses/Error"
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: kura_session
+    apiKey:
+      type: apiKey
+      in: header
+      name: X-Api-Key
+  parameters:
+    id:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 500
+        default: 50
+    offset:
+      name: offset
+      in: query
+      schema:
+        type: integer
+        minimum: 0
+        default: 0
+  requestBodies:
+    Credentials:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [username, password]
+            properties:
+              username:
+                type: string
+                pattern: "^[A-Za-z0-9._@-]{1,64}$"
+              password:
+                type: string
+                description: At least 10 characters when creating an account; at most 1024 bytes.
+    Note:
+      required: false
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            properties:
+              note:
+                type: string
+                maxLength: 2000
+  responses:
+    Error:
+      description: An error.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Enqueued:
+      description: A job was queued, or one doing the same work already was (`created` false).
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [job_id, created]
+            properties:
+              job_id:
+                type: integer
+              created:
+                type: boolean
+              force:
+                type: boolean
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              description: |
+                Stable code: bad_request, validation_failed, unauthenticated,
+                invalid_api_key, invalid_credentials, csrf, rate_limited,
+                not_found, body_too_large, unsupported_media_type, internal, or
+                a conflict code such as superseded, datasets_not_loaded,
+                already_set_up, root_in_use, job_state.
+            message:
+              type: string
+            details:
+              description: For validation_failed, `{"fields": {name: problem}}`.
+    Page:
+      type: object
+      required: [items, total, limit, offset]
+      properties:
+        items:
+          type: array
+          items: {}
+        total:
+          type: integer
+        limit:
+          type: integer
+        offset:
+          type: integer
+    Health:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [ok, unavailable]
+        db:
+          type: string
+          enum: [ok, error]
+        datasets:
+          type: object
+          properties:
+            loaded:
+              type: boolean
+            sources:
+              type: array
+              items:
+                type: string
+        version:
+          type: string
+    User:
+      type: object
+      properties:
+        id:
+          type: integer
+        username:
+          type: string
+        role:
+          type: string
+          enum: [admin]
+    APIKey:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        prefix:
+          type: string
+        created_at:
+          type: string
+        last_used_at:
+          type: [string, "null"]
+        revoked_at:
+          type: [string, "null"]
+    EpisodeKind:
+      type: string
+      enum: [R, S, C, T, P, O]
+      description: AniDB episode kind. R regular, S special, C credit, T trailer, P parody, O other.
+    EpisodeInput:
+      type: object
+      additionalProperties: false
+      required: [aid, number]
+      properties:
+        aid:
+          type: integer
+          minimum: 1
+        kind:
+          $ref: "#/components/schemas/EpisodeKind"
+        number:
+          type: integer
+          minimum: 1
+        percent_start:
+          type: integer
+          minimum: 0
+          maximum: 99
+        percent_end:
+          type: integer
+          minimum: 1
+          maximum: 100
+    IdentificationStatus:
+      type: string
+      enum: [auto, review, confirmed, rejected, ignored]
+    Identification:
+      type: object
+      properties:
+        id:
+          type: integer
+        asset_id:
+          type: integer
+        status:
+          $ref: "#/components/schemas/IdentificationStatus"
+        tier:
+          type: string
+          enum: [verified, matched, inferred, weak]
+        confidence:
+          type: number
+        manual:
+          type: boolean
+        content_verified:
+          type: boolean
+          const: false
+        reason:
+          type: string
+        summary:
+          type: string
+        current:
+          type: boolean
+        evidence:
+          type: array
+          items:
+            type: object
+            properties:
+              kind:
+                type: string
+              provenance:
+                type: string
+              verdict:
+                type: string
+                enum: [supports, conflicts, neutral]
+              weight:
+                type: number
+              detail:
+                type: object
+              readings:
+                type: array
+                items:
+                  type: object
+        candidates:
+          type: array
+          description: The distinct episode sets that the evidence reads the file as.
+          items:
+            type: object
+            properties:
+              refs:
+                type: array
+                items:
+                  type: object
+              label:
+                type: string
+              via:
+                type: array
+                items:
+                  type: string
+        episodes:
+          type: array
+          items:
+            type: object
+    Anime:
+      type: object
+      properties:
+        id:
+          type: integer
+        aid:
+          type: [integer, "null"]
+        title:
+          type: string
+        type:
+          type: string
+        year:
+          type: [integer, "null"]
+        folder_name:
+          type: [string, "null"]
+        provisional:
+          type: boolean
+        episodes_have:
+          type: integer
+        episodes_expected:
+          type: [integer, "null"]
+          description: Null when the datasets do not know the highest episode number.
+        episodes_missing:
+          type: [integer, "null"]
+        review_count:
+          type: integer
+    EpisodeAvailability:
+      type: object
+      properties:
+        episode_id:
+          type: [integer, "null"]
+        kind:
+          $ref: "#/components/schemas/EpisodeKind"
+        number:
+          type: integer
+        label:
+          type: string
+        available:
+          type: boolean
+        assets:
+          type: array
+          items:
+            type: object
+        published:
+          type: array
+          description: Published links whose target is one of the assets.
+          items:
+            type: object
+        alternates:
+          type: array
+          description: IDs of usable assets that are not the published one.
+          items:
+            type: integer
+    StorageRoot:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        kind:
+          type: string
+          enum: [library, mount]
+        path:
+          type: string
+        media_path:
+          type: string
+        sentinel:
+          type: string
+        allow_same_device:
+          type: boolean
+        managed:
+          type: boolean
+        last_scan_at:
+          type: [string, "null"]
+        created_at:
+          type: string
+    StorageRootInput:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+        kind:
+          type: string
+          enum: [library, mount]
+        path:
+          type: string
+          description: The root as Kura sees it.
+        media_path:
+          type: string
+          description: The same directory as the media server sees it. Defaults to `path`.
+        sentinel:
+          type: string
+          description: Mounts only. A relative path that must exist while the mount is up.
+        allow_same_device:
+          type: boolean
+          description: Skip the mountpoint test, for a root that is a plain directory.
+    Presentation:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        root_path:
+          type: string
+        mode:
+          type: string
+        naming_options:
+          type: object
+        created_at:
+          type: string
+    Plan:
+      type: object
+      properties:
+        dry_run:
+          type: boolean
+          const: true
+        desired:
+          type: object
+        op_counts:
+          type: object
+          additionalProperties:
+            type: integer
+        ops_total:
+          type: integer
+        ops_sample:
+          type: array
+          items:
+            type: object
+        removals:
+          type: integer
+        remove_fraction:
+          type: number
+        foreign_total:
+          type: integer
+        foreign_sample:
+          type: array
+          items:
+            type: object
+        held_total:
+          type: integer
+        held_sample:
+          type: array
+          items:
+            type: object
+        conflicts:
+          type: array
+          items:
+            type: object
+        drifted:
+          type: array
+          items:
+            type: object
+        alternates:
+          type: array
+          items:
+            type: object
+        unpublished_kinds:
+          type: object
+          additionalProperties:
+            type: integer
+        mounts:
+          type: object
+          additionalProperties:
+            type: string
+    JobState:
+      type: string
+      enum: [queued, running, succeeded, failed, cancelled]
+    Job:
+      type: object
+      properties:
+        id:
+          type: integer
+        kind:
+          type: string
+          description: scan_root, identify_rerun, publish, datasets_update, notify_media_server, or import (run by the command line).
+        dedupe_key:
+          type: string
+        payload:
+          type: object
+        state:
+          $ref: "#/components/schemas/JobState"
+        attempts:
+          type: integer
+        max_attempts:
+          type: integer
+        run_after:
+          type: string
+        lease_until:
+          type: [string, "null"]
+        last_error:
+          type: string
+        result: {}
+        created_at:
+          type: string
+        updated_at:
+          type: string
+        finished_at:
+          type: [string, "null"]
+    Event:
+      type: object
+      properties:
+        id:
+          type: integer
+        ts:
+          type: string
+        kind:
+          type: string
+        payload:
+          type: object
+    Settings:
+      type: object
+      properties:
+        settings:
+          type: object
+          additionalProperties:
+            type: object
+            properties:
+              value: {}
+              default: {}
+              type:
+                type: string
+              description:
+                type: string
+    MediaServer:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+        kind:
+          type: string
+          enum: [silo]
+        base_url:
+          type: string
+        api_key_set:
+          type: boolean
+        library_id:
+          type: string
+        path_map:
+          type: array
+          items:
+            $ref: "#/components/schemas/PathMapping"
+    MediaServerInput:
+      type: object
+      additionalProperties: false
+      properties:
+        enabled:
+          type: boolean
+        kind:
+          type: string
+          enum: [silo]
+        base_url:
+          type: string
+          description: http or https, without credentials, query or fragment.
+        api_key:
+          type: string
+          writeOnly: true
+        library_id:
+          type: string
+          description: The media server's library ID, a positive decimal number. Optional.
+        path_map:
+          type: array
+          items:
+            $ref: "#/components/schemas/PathMapping"
+    PathMapping:
+      type: object
+      additionalProperties: false
+      required: [from, to]
+      properties:
+        from:
+          type: string
+          description: A presentation root as Kura sees it.
+        to:
+          type: string
+          description: The same directory as the media server sees it.
+    OverrideInput:
+      type: object
+      additionalProperties: false
+      required: [action, aid, provider]
+      properties:
+        action:
+          type: string
+          enum: [replace, add, suppress]
+        aid:
+          type: integer
+        kind:
+          type: string
+          description: Empty for every kind.
+        src_start:
+          type: integer
+        src_end:
+          type: integer
+          description: 0 is open ended.
+        provider:
+          type: string
+          enum: [tvdb, tmdb, anilist, mal, imdb]
+        segments:
+          type: array
+          description: Required for replace and add. `aid`, `provider`, `kind`, steps and state default from the override.
+          items:
+            type: object
+        reason:
+          type: string
+          maxLength: 2000
+    Dashboard:
+      type: object
+      properties:
+        anime:
+          type: integer
+        episodes:
+          type: integer
+        assets:
+          type: object
+          properties:
+            total:
+              type: integer
+            by_state:
+              type: object
+              additionalProperties:
+                type: integer
+        identifications:
+          type: array
+          items:
+            type: object
+            properties:
+              status:
+                type: string
+              tier:
+                type: string
+              count:
+                type: integer
+        review:
+          type: object
+          properties:
+            count:
+              type: integer
+            by_reason:
+              type: array
+              items:
+                type: object
+        missing_episodes:
+          type: object
+          properties:
+            anime_with_known_count:
+              type: integer
+            incomplete_anime:
+              type: integer
+            missing_episodes:
+              type: integer
+            datasets_loaded:
+              type: boolean
+        storage_roots:
+          type: array
+          items:
+            type: object
+        jobs:
+          type: object
+        recent_events:
+          type: array
+          items:
+            $ref: "#/components/schemas/Event"
+        io:
+          type: object
+          properties:
+            roots:
+              type: array
+              items:
+                type: object
+            metadata_calls:
+              type: integer
+            content_opens:
+              type: integer
+              const: 0
+            content_bytes_read:
+              type: integer
+              const: 0
+        datasets:
+          type: object

@@ -1,0 +1,786 @@
+package api
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"sort"
+	"strings"
+
+	"github.com/crowquillx/kura/internal/datasets"
+	"github.com/crowquillx/kura/internal/domain"
+	"github.com/crowquillx/kura/internal/identify"
+	"github.com/crowquillx/kura/internal/importer"
+	"github.com/crowquillx/kura/internal/parse"
+	"github.com/crowquillx/kura/internal/store/db"
+)
+
+// candidate is one episode set that some evidence of an identification
+// reads the file as.
+type candidate struct {
+	Refs  []domain.EpisodeRef `json:"refs"`
+	Label string              `json:"label"`
+	Via   []string            `json:"via"`
+}
+
+// candidatesOf gathers the distinct readings of the evidence rows.
+func candidatesOf(evidence []db.IdentificationEvidence) []candidate {
+	var out []candidate
+	index := map[string]int{}
+	for _, ev := range evidence {
+		var readings []identify.Reading
+		if json.Unmarshal([]byte(ev.Candidates), &readings) != nil {
+			continue
+		}
+		for _, rd := range readings {
+			if len(rd.Refs) == 0 {
+				continue
+			}
+			key := fmt.Sprint(rd.Refs)
+			i, ok := index[key]
+			if !ok {
+				i = len(out)
+				index[key] = i
+				out = append(out, candidate{Refs: rd.Refs, Label: identify.RefsLabel(rd.Refs), Via: []string{}})
+			}
+			via := ev.Kind + ":" + rd.Via
+			seen := false
+			for _, v := range out[i].Via {
+				seen = seen || v == via
+			}
+			if !seen {
+				out[i].Via = append(out[i].Via, via)
+			}
+		}
+	}
+	if out == nil {
+		out = []candidate{}
+	}
+	return out
+}
+
+func identDTO(i db.Identification) M {
+	return M{"id": i.ID, "asset_id": i.AssetID, "status": i.Status, "tier": i.Tier, "confidence": i.Confidence, "manual": i.Manual != 0,
+		"content_verified": i.ContentVerified != 0, "reason": i.Reason, "summary": i.Summary, "current": i.Current != 0,
+		"created_at": i.CreatedAt, "decided_at": nullStr(i.DecidedAt), "superseded_by": nullInt(i.SupersededBy)}
+}
+
+// identificationDetail renders an identification with all its evidence, the
+// candidate readings and the episodes it links.
+func (s *Server) identificationDetail(ctx context.Context, i db.Identification) (M, error) {
+	q := s.app.Store.R()
+	evidence, err := q.ListEvidence(ctx, i.ID)
+	if err != nil {
+		return nil, err
+	}
+	out := identDTO(i)
+	evItems := []M{}
+	for _, ev := range evidence {
+		evItems = append(evItems, M{"id": ev.ID, "kind": ev.Kind, "provenance": ev.Provenance, "verdict": ev.Verdict, "weight": ev.Weight,
+			"detail": rawJSON(ev.Detail), "readings": rawJSON(ev.Candidates)})
+	}
+	out["evidence"] = evItems
+	out["candidates"] = candidatesOf(evidence)
+	rows, err := s.app.Store.ReadDB().QueryContext(ctx, `SELECT an.id, an.anidb_aid, an.main_title, e.kind, e.number, ae.percent_start, ae.percent_end
+		FROM asset_episodes ae JOIN episodes e ON e.id = ae.episode_id JOIN anime an ON an.id = e.anime_id
+		WHERE ae.identification_id = ? ORDER BY an.id, e.kind, e.number`, i.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	eps := []M{}
+	for rows.Next() {
+		var animeID, number, ps, pe int64
+		var aid sql.NullInt64
+		var title, kind string
+		if err := rows.Scan(&animeID, &aid, &title, &kind, &number, &ps, &pe); err != nil {
+			return nil, err
+		}
+		eps = append(eps, M{"anime_id": animeID, "aid": nullInt(aid), "title": title, "kind": kind, "number": number, "percent_start": ps, "percent_end": pe})
+	}
+	out["episodes"] = eps
+	return out, rows.Err()
+}
+
+func (s *Server) handleListIdentifications(w http.ResponseWriter, r *http.Request) error {
+	p, err := pageOf(r)
+	if err != nil {
+		return err
+	}
+	q := r.URL.Query()
+	where, args := []string{"i.current = 1"}, []any{}
+	if v := q.Get("status"); v != "" {
+		if !identStatuses[v] {
+			return errField("status", "one of auto, review, confirmed, rejected, ignored")
+		}
+		where, args = append(where, "i.status = ?"), append(args, v)
+	}
+	if v := q.Get("reason"); v != "" {
+		if len(v) > 100 {
+			return errField("reason", "at most 100 characters")
+		}
+		where, args = append(where, "i.reason = ?"), append(args, v)
+	}
+	if v := q.Get("tier"); v != "" {
+		where, args = append(where, "i.tier = ?"), append(args, v)
+	}
+	if n, ok, err := queryInt(r, "asset_id", 1, 1<<31-1); err != nil {
+		return err
+	} else if ok {
+		where, args = append(where, "i.asset_id = ?"), append(args, n)
+	}
+	const from = ` FROM identifications i JOIN media_assets a ON a.id = i.asset_id JOIN storage_roots r ON r.id = a.storage_root_id WHERE `
+	cond := strings.Join(where, " AND ")
+	rd, ctx := s.app.Store.ReadDB(), r.Context()
+	var total int
+	if err := rd.QueryRowContext(ctx, `SELECT COUNT(*)`+from+cond, args...).Scan(&total); err != nil {
+		return err
+	}
+	rows, err := rd.QueryContext(ctx, `SELECT i.id, i.asset_id, i.status, i.tier, i.confidence, i.manual, i.reason, i.summary, i.created_at, i.decided_at,
+		a.rel_path, a.state, a.size, r.id, r.name, r.kind, r.sentinel`+from+cond+` ORDER BY i.reason, a.rel_path, i.id LIMIT ? OFFSET ?`, append(args, p.Limit, p.Offset)...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	items := []M{}
+	var ids []int64
+	for rows.Next() {
+		var (
+			id, assetID, manual, size, rootID               int64
+			status, tier, reason, summary, created, rel, st string
+			rootName, rootKind, sentinel                    string
+			decided                                         sql.NullString
+			conf                                            float64
+		)
+		if err := rows.Scan(&id, &assetID, &status, &tier, &conf, &manual, &reason, &summary, &created, &decided, &rel, &st, &size,
+			&rootID, &rootName, &rootKind, &sentinel); err != nil {
+			return err
+		}
+		root := db.StorageRoot{ID: rootID, Name: rootName, Kind: rootKind, Sentinel: sentinel}
+		items = append(items, M{"id": id, "asset_id": assetID, "status": status, "tier": tier, "confidence": conf, "manual": manual != 0, "reason": reason,
+			"summary": summary, "created_at": created, "decided_at": nullStr(decided),
+			"asset": M{"id": assetID, "storage_root_id": rootID, "storage_root": rootName, "rel_path": rel, "state": st, "size": size,
+				"release_folder": importer.ReleaseFolder(root, rel)},
+			"candidates": []candidate{}})
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for n, id := range ids {
+		evidence, err := s.app.Store.R().ListEvidence(ctx, id)
+		if err != nil {
+			return err
+		}
+		items[n]["candidates"] = candidatesOf(evidence)
+	}
+	reasons, err := s.app.Store.R().CountReviewReasons(ctx)
+	if err != nil {
+		return err
+	}
+	rc := []M{}
+	for _, re := range reasons {
+		rc = append(rc, M{"reason": re.Reason, "count": re.N})
+	}
+	out := p.envelope(items, total)
+	out["review_reasons"] = rc
+	return writeJSON(w, http.StatusOK, out)
+}
+
+// currentIdentification loads the identification named in the path and
+// refuses one that has been superseded.
+func (s *Server) currentIdentification(r *http.Request, mustBeCurrent bool) (db.Identification, error) {
+	id, err := pathID(r, "id")
+	if err != nil {
+		return db.Identification{}, err
+	}
+	i, err := s.app.Store.Q().GetIdentification(r.Context(), id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return i, errNotFound("identification")
+	}
+	if err != nil {
+		return i, err
+	}
+	if mustBeCurrent && i.Current == 0 {
+		e := errConflict("superseded", "this identification has been replaced by a newer one")
+		e.Details = M{"superseded_by": nullInt(i.SupersededBy)}
+		return i, e
+	}
+	return i, nil
+}
+
+func (s *Server) handleGetIdentification(w http.ResponseWriter, r *http.Request) error {
+	i, err := s.currentIdentification(r, false)
+	if err != nil {
+		return err
+	}
+	ctx, q := r.Context(), s.app.Store.R()
+	out, err := s.identificationDetail(ctx, i)
+	if err != nil {
+		return err
+	}
+	a, err := q.GetAsset(ctx, i.AssetID)
+	if err != nil {
+		return err
+	}
+	root, err := q.GetStorageRoot(ctx, a.StorageRootID)
+	if err != nil {
+		return err
+	}
+	srcs, err := q.ListAssetSourcesFull(ctx, a.ID)
+	if err != nil {
+		return err
+	}
+	links := []M{}
+	for _, src := range srcs {
+		links = append(links, M{"link_path": src.LinkPath, "link_target": src.LinkTarget, "present": src.Present != 0})
+	}
+	out["asset"] = M{"id": a.ID, "storage_root_id": a.StorageRootID, "storage_root": root.Name, "rel_path": a.RelPath, "state": a.State, "size": a.Size,
+		"release_folder": importer.ReleaseFolder(root, a.RelPath), "sources": links}
+	return writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) engine(ctx context.Context) (*importer.Engine, *datasets.Loaded, error) {
+	e, err := s.app.Engine(ctx)
+	if err != nil {
+		if errors.Is(err, datasets.ErrNoActive) {
+			return nil, nil, errConflict("datasets_not_loaded", "no mapping dataset is loaded; update the datasets first")
+		}
+		return nil, nil, err
+	}
+	return e, e.Data, nil
+}
+
+type episodeInput struct {
+	AID          int    `json:"aid"`
+	Kind         string `json:"kind"`
+	Number       int    `json:"number"`
+	PercentStart *int   `json:"percent_start"`
+	PercentEnd   *int   `json:"percent_end"`
+}
+
+// validateEpisodes checks a confirm request against the loaded datasets: the
+// anime must exist and the number must not exceed its known count.
+func validateEpisodes(eps []episodeInput, data *datasets.Loaded) ([]domain.EpisodeRef, error) {
+	fields := map[string]string{}
+	if len(eps) == 0 {
+		fields["episodes"] = "at least one episode is required"
+	}
+	if len(eps) > 200 {
+		fields["episodes"] = "at most 200 episodes"
+	}
+	seen := map[domain.EpisodeRef]bool{}
+	var refs []domain.EpisodeRef
+	for n, e := range eps {
+		at := fmt.Sprintf("episodes[%d]", n)
+		if e.Kind == "" {
+			e.Kind = "R"
+		}
+		ref := domain.EpisodeRef{AID: e.AID, Kind: domain.EpKind(e.Kind), Number: e.Number}
+		switch {
+		case e.AID <= 0:
+			fields[at+".aid"] = "must be a positive AniDB anime ID"
+		case !domain.ValidKind(ref.Kind):
+			fields[at+".kind"] = "one of R, S, C, T, P, O"
+		case e.Number < 1 || e.Number > 1_000_000:
+			fields[at+".number"] = "must be 1 or more"
+		case seen[ref]:
+			fields[at] = "listed twice"
+		default:
+			rec, ok := data.Index.Anime(e.AID)
+			if !ok {
+				fields[at+".aid"] = "this AniDB anime is not in the loaded datasets"
+			} else if last := rec.Last[ref.Kind]; last > 0 && e.Number > last {
+				fields[at+".number"] = fmt.Sprintf("the datasets know %d episodes of this kind", last)
+			}
+		}
+		if (e.PercentStart == nil) != (e.PercentEnd == nil) {
+			fields[at+".percent_start"] = "percent_start and percent_end go together"
+		} else if e.PercentStart != nil && (*e.PercentStart < 0 || *e.PercentEnd > 100 || *e.PercentStart >= *e.PercentEnd) {
+			fields[at+".percent_start"] = "need 0 <= percent_start < percent_end <= 100"
+		}
+		seen[ref] = true
+		refs = append(refs, ref)
+	}
+	if len(fields) > 0 {
+		return nil, errInvalid(fields)
+	}
+	return refs, nil
+}
+
+// rememberRule stores a match rule scoped to the asset's release folder.
+func (s *Server) rememberRule(ctx context.Context, q *db.Queries, folder, action string, aid, offset int, note string) error {
+	p := db.UpsertMatchRuleParams{ScopeKind: "release_folder", ScopeValue: folder, Action: action, EpisodeOffset: int64(offset), Note: note, CreatedAt: s.app.Store.Now()}
+	if aid > 0 {
+		p.AnidbAid = sql.NullInt64{Int64: int64(aid), Valid: true}
+	}
+	if err := q.UpsertMatchRule(ctx, p); err != nil {
+		return err
+	}
+	return s.app.Store.Emit(ctx, q, "match_rule.saved", M{"scope_kind": "release_folder", "scope_value": folder, "action": action, "aid": aid, "offset": offset})
+}
+
+func (s *Server) releaseFolderOf(ctx context.Context, assetID int64) (string, db.MediaAsset, db.StorageRoot, error) {
+	q := s.app.Store.Q()
+	a, err := q.GetAsset(ctx, assetID)
+	if err != nil {
+		return "", a, db.StorageRoot{}, err
+	}
+	root, err := q.GetStorageRoot(ctx, a.StorageRootID)
+	if err != nil {
+		return "", a, root, err
+	}
+	return importer.ReleaseFolder(root, a.RelPath), a, root, nil
+}
+
+// handleConfirm records a person's decision. With remember, an
+// "assign_anime" rule for the asset's release folder is stored, so the
+// identifier pins that anime for every file of the folder from the next
+// scan or re-identification on.
+func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) error {
+	var in struct {
+		Episodes []episodeInput `json:"episodes"`
+		Note     string         `json:"note"`
+		Remember bool           `json:"remember"`
+	}
+	if err := decode(r, &in); err != nil {
+		return err
+	}
+	if len(in.Note) > 2000 {
+		return errField("note", "at most 2000 characters")
+	}
+	ident, err := s.currentIdentification(r, true)
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	e, data, err := s.engine(ctx)
+	if err != nil {
+		return err
+	}
+	refs, err := validateEpisodes(in.Episodes, data)
+	if err != nil {
+		return err
+	}
+	folder, _, _, err := s.releaseFolderOf(ctx, ident.AssetID)
+	if err != nil {
+		return err
+	}
+	if in.Remember {
+		if folder == "" {
+			return errField("remember", "this asset has no release folder to scope a rule to")
+		}
+		for _, ref := range refs {
+			if ref.AID != refs[0].AID {
+				return errField("remember", "a rule names one anime; the confirmed episodes span several")
+			}
+		}
+	}
+	if err := e.Confirm(ctx, ident.AssetID, refs, in.Note); err != nil {
+		return err
+	}
+	st := s.app.Store
+	err = st.Tx(ctx, func(q *db.Queries) error {
+		eps, err := q.ListAssetEpisodes(ctx)
+		if err != nil {
+			return err
+		}
+		// Explicit ranges replace the even split Confirm wrote.
+		for _, in := range in.Episodes {
+			if in.PercentStart == nil {
+				continue
+			}
+			kind := in.Kind
+			if kind == "" {
+				kind = "R"
+			}
+			for _, row := range eps {
+				if row.AssetID == ident.AssetID && row.Kind == kind && row.Number == int64(in.Number) && s.aidOf(ctx, q, row.AnimeID) == int64(in.AID) {
+					if err := q.SetAssetEpisodePercent(ctx, db.SetAssetEpisodePercentParams{PercentStart: int64(*in.PercentStart), PercentEnd: int64(*in.PercentEnd),
+						AssetID: ident.AssetID, EpisodeID: row.EpisodeID}); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		if in.Remember {
+			return s.rememberRule(ctx, q, folder, "assign_anime", refs[0].AID, 0, in.Note)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	return s.writeCurrent(w, r, ident.AssetID, M{"remembered": in.Remember})
+}
+
+func (s *Server) aidOf(ctx context.Context, q *db.Queries, animeID int64) int64 {
+	all, err := q.ListAnime(ctx)
+	if err != nil {
+		return 0
+	}
+	for _, a := range all {
+		if a.ID == animeID {
+			return a.AnidbAid.Int64
+		}
+	}
+	return 0
+}
+
+func (s *Server) writeCurrent(w http.ResponseWriter, r *http.Request, assetID int64, extra M) error {
+	cur, err := s.app.Store.Q().GetCurrentIdentification(r.Context(), assetID)
+	if err != nil {
+		return err
+	}
+	out, err := s.identificationDetail(r.Context(), cur)
+	if err != nil {
+		return err
+	}
+	for k, v := range extra {
+		out[k] = v
+	}
+	return writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) setStatus(w http.ResponseWriter, r *http.Request, status string) error {
+	var in struct {
+		Note string `json:"note"`
+	}
+	if err := decodeOptional(r, &in); err != nil {
+		return err
+	}
+	if len(in.Note) > 2000 {
+		return errField("note", "at most 2000 characters")
+	}
+	ident, err := s.currentIdentification(r, true)
+	if err != nil {
+		return err
+	}
+	e, _, err := s.engine(r.Context())
+	if err != nil {
+		return err
+	}
+	if err := e.SetStatus(r.Context(), ident.AssetID, status, in.Note); err != nil {
+		return err
+	}
+	return s.writeCurrent(w, r, ident.AssetID, nil)
+}
+
+func (s *Server) handleReject(w http.ResponseWriter, r *http.Request) error {
+	return s.setStatus(w, r, identify.StatusRejected)
+}
+
+func (s *Server) handleIgnore(w http.ResponseWriter, r *http.Request) error {
+	return s.setStatus(w, r, identify.StatusIgnored)
+}
+
+// handleBulkIdentify confirms every asset of one release folder as episodes
+// of one anime: the number written in each file name, plus an offset. With
+// dry_run it only reports what it would do.
+func (s *Server) handleBulkIdentify(w http.ResponseWriter, r *http.Request) error {
+	var in struct {
+		RootID        int64  `json:"root_id"`
+		ReleaseFolder string `json:"release_folder"`
+		AID           int    `json:"aid"`
+		Kind          string `json:"kind"`
+		Offset        int    `json:"offset"`
+		DryRun        bool   `json:"dry_run"`
+		Remember      bool   `json:"remember"`
+		Note          string `json:"note"`
+	}
+	if err := decode(r, &in); err != nil {
+		return err
+	}
+	if in.Kind == "" {
+		in.Kind = "R"
+	}
+	fields := map[string]string{}
+	if in.RootID <= 0 {
+		fields["root_id"] = "required"
+	}
+	if in.ReleaseFolder == "" || len(in.ReleaseFolder) > 1024 || strings.ContainsAny(in.ReleaseFolder, "/\x00") {
+		fields["release_folder"] = "the name of one folder, without a slash"
+	}
+	if in.AID <= 0 {
+		fields["aid"] = "must be a positive AniDB anime ID"
+	}
+	if !domain.ValidKind(domain.EpKind(in.Kind)) {
+		fields["kind"] = "one of R, S, C, T, P, O"
+	}
+	if in.Offset < -100_000 || in.Offset > 100_000 {
+		fields["offset"] = "out of range"
+	}
+	if len(in.Note) > 2000 {
+		fields["note"] = "at most 2000 characters"
+	}
+	if len(fields) > 0 {
+		return errInvalid(fields)
+	}
+	ctx := r.Context()
+	e, data, err := s.engine(ctx)
+	if err != nil {
+		return err
+	}
+	rec, ok := data.Index.Anime(in.AID)
+	if !ok {
+		return errField("aid", "this AniDB anime is not in the loaded datasets")
+	}
+	q := s.app.Store.Q()
+	root, err := q.GetStorageRoot(ctx, in.RootID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errNotFound("storage root")
+	}
+	if err != nil {
+		return err
+	}
+	assets, err := q.ListAssetsInRoot(ctx, in.RootID)
+	if err != nil {
+		return err
+	}
+	kind := domain.EpKind(in.Kind)
+	last := rec.Last[kind]
+	type planned struct {
+		item M
+		refs []domain.EpisodeRef
+		id   int64
+	}
+	var plan []planned
+	apply, skipped := 0, 0
+	for _, a := range assets {
+		if a.State == "retired" || importer.ReleaseFolder(root, a.RelPath) != in.ReleaseFolder {
+			continue
+		}
+		item := M{"asset_id": a.ID, "rel_path": a.RelPath, "state": a.State, "episodes": []domain.EpisodeRef{}, "skip_reason": nil, "current": nil}
+		if cur, err := q.GetCurrentIdentification(ctx, a.ID); err == nil {
+			item["current"] = M{"id": cur.ID, "status": cur.Status, "manual": cur.Manual != 0, "summary": cur.Summary}
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		refs, why := bulkRefs(parse.ParsePath(importer.ReleaseName(root, a.RelPath)), in.AID, kind, in.Offset, last)
+		if why != "" {
+			item["skip_reason"] = why
+			skipped++
+		} else {
+			item["episodes"] = refs
+			apply++
+		}
+		plan = append(plan, planned{item: item, refs: refs, id: a.ID})
+	}
+	if len(plan) == 0 {
+		return errNotFound("release folder with assets in this storage root")
+	}
+	if in.Remember && !in.DryRun {
+		// The rules are stored first: if they cannot be, nothing changes.
+		err := s.app.Store.Tx(ctx, func(q *db.Queries) error {
+			if err := s.rememberRule(ctx, q, in.ReleaseFolder, "assign_anime", in.AID, 0, in.Note); err != nil {
+				return err
+			}
+			if in.Offset != 0 {
+				return s.rememberRule(ctx, q, in.ReleaseFolder, "offset", 0, in.Offset, in.Note)
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	items := make([]M, 0, len(plan))
+	confirmed := 0
+	for _, pl := range plan {
+		if !in.DryRun && pl.refs != nil {
+			if err := e.Confirm(ctx, pl.id, pl.refs, in.Note); err != nil {
+				return fmt.Errorf("confirm asset %d after %d were confirmed: %w", pl.id, confirmed, err)
+			}
+			confirmed++
+		}
+		items = append(items, pl.item)
+	}
+	sort.SliceStable(items, func(i, j int) bool { return items[i]["rel_path"].(string) < items[j]["rel_path"].(string) })
+	return writeJSON(w, http.StatusOK, M{"dry_run": in.DryRun, "aid": in.AID, "kind": in.Kind, "offset": in.Offset, "release_folder": in.ReleaseFolder,
+		"would_confirm": apply, "skipped": skipped, "confirmed": confirmed, "remembered": in.Remember && !in.DryRun, "items": items})
+}
+
+// bulkRefs reads the episode numbers of one release name and shifts them.
+func bulkRefs(p parse.Result, aid int, kind domain.EpKind, offset, last int) ([]domain.EpisodeRef, string) {
+	if p.EpisodeKind != "" {
+		return nil, "the name marks a special kind (" + p.EpisodeKind + "); confirm it on its own"
+	}
+	if len(p.Episodes) == 0 {
+		return nil, "no episode number in the name"
+	}
+	var refs []domain.EpisodeRef
+	for _, ep := range p.Episodes {
+		if ep.Fraction != "" {
+			return nil, "the name carries a fractional episode number"
+		}
+		end := ep.Start
+		if ep.IsRange() {
+			end = ep.End
+		}
+		if end-ep.Start > 100 {
+			return nil, "the range in the name is too long to be one file"
+		}
+		for n := ep.Start; n <= end; n++ {
+			v := n + offset
+			if v < 1 {
+				return nil, fmt.Sprintf("number %d with offset %d is below 1", n, offset)
+			}
+			if last > 0 && v > last {
+				return nil, fmt.Sprintf("number %d with offset %d is above the %d episodes the datasets know", n, offset, last)
+			}
+			refs = append(refs, domain.EpisodeRef{AID: aid, Kind: kind, Number: v})
+		}
+	}
+	return refs, ""
+}
+
+// handleCandidates lists anime, with their episodes, that a person may
+// choose from: the anime named by the identification's evidence, or, with
+// q, the anime whose titles contain the query.
+func (s *Server) handleCandidates(w http.ResponseWriter, r *http.Request) error {
+	ident, err := s.currentIdentification(r, false)
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	_, data, err := s.engine(ctx)
+	if err != nil {
+		return err
+	}
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	if len(query) > 200 {
+		return errField("q", "at most 200 characters")
+	}
+	var aids []int
+	seen := map[int]bool{}
+	add := func(aid int) {
+		if aid > 0 && !seen[aid] {
+			seen[aid] = true
+			aids = append(aids, aid)
+		}
+	}
+	if query == "" {
+		evidence, err := s.app.Store.R().ListEvidence(ctx, ident.ID)
+		if err != nil {
+			return err
+		}
+		for _, c := range candidatesOf(evidence) {
+			for _, ref := range c.Refs {
+				add(ref.AID)
+			}
+		}
+		for _, ev := range evidence {
+			var d struct {
+				AID  int   `json:"aid"`
+				AIDs []int `json:"aids"`
+			}
+			if json.Unmarshal([]byte(ev.Detail), &d) == nil {
+				add(d.AID)
+				for _, a := range d.AIDs {
+					add(a)
+				}
+			}
+		}
+	} else {
+		norm := parse.NormalizeTitle(query)
+		type hit struct{ aid, rank int }
+		var hits []hit
+		for _, rec := range data.Effective.Anime {
+			best := 0
+			for _, t := range rec.Titles {
+				n := parse.NormalizeTitle(t.Value)
+				switch {
+				case norm != "" && n == norm:
+					best = max(best, 3)
+				case norm != "" && strings.HasPrefix(n, norm):
+					best = max(best, 2)
+				case norm != "" && strings.Contains(n, norm):
+					best = max(best, 1)
+				}
+			}
+			if aid, err := parseAID(query); err == nil && aid == rec.AID {
+				best = 4
+			}
+			if best > 0 {
+				hits = append(hits, hit{rec.AID, best})
+			}
+		}
+		sort.SliceStable(hits, func(i, j int) bool { return hits[i].rank > hits[j].rank })
+		for _, h := range hits {
+			if len(aids) >= 25 {
+				break
+			}
+			add(h.aid)
+		}
+	}
+	have, err := s.haveEpisodes(ctx)
+	if err != nil {
+		return err
+	}
+	const maxEpisodes = 500
+	items := []M{}
+	for _, aid := range aids {
+		rec, ok := data.Index.Anime(aid)
+		if !ok {
+			continue
+		}
+		title := ""
+		titles := []domain.Title{}
+		for _, t := range rec.Titles {
+			titles = append(titles, t)
+			if t.Type == "main" || title == "" {
+				title = t.Value
+			}
+		}
+		eps := []M{}
+		truncated := false
+		for _, kind := range []domain.EpKind{domain.KindRegular, domain.KindSpecial, domain.KindCredit, domain.KindTrailer, domain.KindParody, domain.KindOther} {
+			for n := 1; n <= rec.Last[kind]; n++ {
+				if len(eps) >= maxEpisodes {
+					truncated = true
+					break
+				}
+				ref := domain.EpisodeRef{AID: aid, Kind: kind, Number: n}
+				eps = append(eps, M{"kind": kind, "number": n, "label": ref.Label(), "in_library": have[ref]})
+			}
+		}
+		items = append(items, M{"aid": aid, "title": title, "type": rec.Type, "year": rec.Year, "titles": titles, "last": rec.Last,
+			"episodes": eps, "episodes_truncated": truncated,
+			// Without a count the datasets cannot list episodes; any number may be confirmed.
+			"episode_count_known": len(rec.Last) > 0})
+	}
+	return writeJSON(w, http.StatusOK, M{"items": items, "total": len(items), "query": query})
+}
+
+func parseAID(s string) (int, error) {
+	var n int
+	if _, err := fmt.Sscanf(s, "%d", &n); err != nil || fmt.Sprint(n) != s {
+		return 0, errors.New("not a number")
+	}
+	return n, nil
+}
+
+// haveEpisodes returns the episodes that a usable asset is linked to.
+func (s *Server) haveEpisodes(ctx context.Context) (map[domain.EpisodeRef]bool, error) {
+	rows, err := s.app.Store.ReadDB().QueryContext(ctx, `SELECT DISTINCT an.anidb_aid, e.kind, e.number
+		FROM asset_episodes ae JOIN episodes e ON e.id = ae.episode_id JOIN anime an ON an.id = e.anime_id
+		JOIN identifications i ON i.id = ae.identification_id
+		WHERE an.anidb_aid IS NOT NULL AND i.current = 1 AND i.status IN ('auto', 'confirmed')`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[domain.EpisodeRef]bool{}
+	for rows.Next() {
+		var aid, number int
+		var kind string
+		if err := rows.Scan(&aid, &kind, &number); err != nil {
+			return nil, err
+		}
+		out[domain.EpisodeRef{AID: aid, Kind: domain.EpKind(kind), Number: number}] = true
+	}
+	return out, rows.Err()
+}

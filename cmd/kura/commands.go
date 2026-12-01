@@ -2,13 +2,11 @@ package main
 
 import (
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,15 +20,15 @@ import (
 	"github.com/crowquillx/kura/internal/store/db"
 )
 
-func (a *app) printJSON(v any) error {
+func (a *env) printJSON(v any) error {
 	enc := json.NewEncoder(a.out)
 	enc.SetIndent("", "  ")
 	return enc.Encode(v)
 }
 
-func (a *app) table() *tabwriter.Writer { return tabwriter.NewWriter(a.out, 0, 4, 2, ' ', 0) }
+func (a *env) table() *tabwriter.Writer { return tabwriter.NewWriter(a.out, 0, 4, 2, ' ', 0) }
 
-func (a *app) cmdDatasets(args []string) error {
+func (a *env) cmdDatasets(args []string) error {
 	if len(args) == 0 {
 		return errors.New("datasets needs a subcommand: update, import-file or status")
 	}
@@ -120,31 +118,11 @@ func (m *mapFlag) Set(v string) error {
 }
 
 // upsertRoot creates a storage root or updates its paths.
-func (a *app) upsertRoot(name, kind, path, mediaPath, sentinel string, sameDevice bool) error {
-	path = filepath.Clean(path)
-	if !filepath.IsAbs(path) {
-		return fmt.Errorf("storage root path %q must be absolute", path)
-	}
-	if mediaPath == "" {
-		mediaPath = path
-	}
-	q := a.store.Q()
-	cur, err := q.GetStorageRootByName(a.ctx, name)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		_, err = q.InsertStorageRoot(a.ctx, db.InsertStorageRootParams{Name: name, Kind: kind, Path: path, MediaPath: filepath.Clean(mediaPath),
-			Sentinel: sentinel, AllowSameDevice: store.Bool(sameDevice), CreatedAt: a.store.Now()})
-		return err
-	case err != nil:
-		return err
-	case cur.Kind != kind:
-		return fmt.Errorf("storage root %q already exists with kind %q", name, cur.Kind)
-	}
-	return q.UpdateStorageRoot(a.ctx, db.UpdateStorageRootParams{Path: path, MediaPath: filepath.Clean(mediaPath), Sentinel: sentinel,
-		AllowSameDevice: store.Bool(sameDevice), ID: cur.ID})
+func (a *env) upsertRoot(name, kind, path, mediaPath, sentinel string, sameDevice bool) error {
+	return a.app.UpsertRoot(a.ctx, name, kind, path, mediaPath, sentinel, sameDevice)
 }
 
-func (a *app) cmdImport(args []string) error {
+func (a *env) cmdImport(args []string) error {
 	fs := a.flags("import")
 	root := fs.String("root", "", "name of the library storage root to import (required)")
 	libPath := fs.String("library-path", "", "define or update the library root: its path as Kura sees it")
@@ -217,7 +195,7 @@ func (a *app) cmdImport(args []string) error {
 	return nil
 }
 
-func (a *app) cmdIdentify(args []string) error {
+func (a *env) cmdIdentify(args []string) error {
 	fs := a.flags("identify")
 	rerun := fs.Bool("rerun", false, "identify every asset again; manual decisions are kept")
 	asJSON := fs.Bool("json", false, "print JSON")
@@ -264,7 +242,7 @@ func parseRefs(s string) ([]domain.EpisodeRef, error) {
 	return out, nil
 }
 
-func (a *app) cmdReview(args []string) error {
+func (a *env) cmdReview(args []string) error {
 	if len(args) == 0 {
 		return errors.New("review needs a subcommand: list or confirm")
 	}
@@ -348,7 +326,7 @@ type ioTotal struct {
 	ContentBytesRead int64 `json:"content_bytes_read"`
 }
 
-func (a *app) cmdReport(args []string) error {
+func (a *env) cmdReport(args []string) error {
 	fs := a.flags("report")
 	asJSON := fs.Bool("json", false, "print JSON")
 	stateHash := fs.Bool("state-hash", false, "also print a SHA-256 over every state table and the event log, to prove that a run changed nothing")

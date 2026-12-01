@@ -41,29 +41,36 @@ These are decided. Each has an ADR in [docs/adr/](docs/adr/). Do not reopen one 
 | `internal/mapping` | Dataset parsers, merge, index, resolver. Pure: no database, no network. | Exists |
 | `internal/fsmeta` | Metadata-only filesystem, `PathMap`, `MountProbe`, `MemFS`, source lint. | Exists |
 | `internal/publish` | Plans and applies the symlink library. Journal and recovery. | Exists |
-| `internal/store` | SQLite, migrations, sqlc queries. | In progress |
-| `internal/datasets` | Dataset download, raw store, `dataset_imports`. | In progress |
-| `internal/identify` | Evidence to claims. | In progress |
-| `internal/importer` | Reads an existing library and records assets and claims. | In progress |
-| `internal/library` | Desired library state: naming, layout, owned manifest. | In progress |
-| `internal/api` | REST, SSE, OpenAPI. | Planned |
-| `cmd/kura` | Command-line entry point. | In progress |
+| `internal/store` | SQLite, migrations, sqlc queries, journal, job leases, accounts. | Exists |
+| `internal/datasets` | Dataset download, raw store, `dataset_imports`. | Exists |
+| `internal/identify` | Evidence to claims. | Exists |
+| `internal/importer` | Reads an existing library and records assets and claims. | Exists |
+| `internal/library` | Desired library state: naming, layout, owned manifest. | Exists |
+| `internal/mediaserver` | `Notifier`, the Silo scan client, coalescer, outbound address guard. | Exists; not validated live |
+| `internal/worker` | Runs `jobs` rows on fenced leases; scheduler. | Exists |
+| `internal/app` | Runtime wiring shared by the command line and the server; job handlers; settings. | Exists |
+| `internal/api` | REST, SSE, metrics, sessions and API keys, embedded-interface serving. | Exists |
+| `api` | `openapi.yaml`, embedded. | Exists |
+| `web` | Embed of the built web interface (`web/dist`). | Placeholder only |
+| `cmd/kura` | Command-line entry point, `serve`, `healthcheck`. | Exists |
 
-"In progress" was true on 2026-11-30. Check the tree.
+Checked on 2026-11-30. Check the tree.
 
 ### Dependency direction
 
 An arrow points from a package to the packages that may import it. Nothing imports upward.
 
 ```
-domain  <-  parse, mapping, fsmeta  <-  publish, identify  <-  importer, library  <-  api, cmd
+domain  <-  parse, mapping, fsmeta  <-  publish, identify  <-  importer, library  <-  app  <-  api, cmd
 ```
 
 - `domain` imports nothing from Kura.
 - `parse`, `mapping` and `fsmeta` import only `domain` and the standard library. They do not import each other.
 - `publish` and `identify` may import the layer below.
 - `store` and `datasets` are infrastructure for `importer` and `library`. `store` implements the journal interface that `publish` defines, so it imports `publish`; `datasets` imports `mapping` and `store`. Keep SQL types out of `parse`, `mapping`, `fsmeta`, `publish` and `identify`.
-- Only `cmd` and `api` wire packages together.
+- `mediaserver` and `worker` are infrastructure for `app`: `mediaserver` imports nothing from Kura outside its own tree, and `worker` imports only `store`.
+- `app` is the only package that wires the others together. `cmd` and `api` build on it.
+- Every API route is declared once, in the table in `internal/api/server.go`, with its access rule, and must also be in `api/openapi.yaml`; a test compares the two.
 
 ## Coding conventions
 
@@ -88,6 +95,7 @@ make build                                    # bin/kura
 make test                                     # go test ./...
 make vet
 make generate                                 # sqlc generate
+make run                                      # build, then bin/kura serve on 127.0.0.1:8484
 
 # Without the dev shell:
 nix shell nixpkgs#go -c go test ./...

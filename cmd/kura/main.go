@@ -10,9 +10,10 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 
+	"github.com/crowquillx/kura/internal/api"
+	"github.com/crowquillx/kura/internal/app"
 	"github.com/crowquillx/kura/internal/datasets"
 	"github.com/crowquillx/kura/internal/fsmeta"
 	"github.com/crowquillx/kura/internal/importer"
@@ -33,12 +34,15 @@ Commands:
   review confirm --asset N --episode AID:LABEL[,AID:LABEL...]
   publish --presentation NAME        plan and apply the published tree
   report                             counts and I/O counters
+  serve                              run the HTTP server, the job worker and the scheduler
+  healthcheck                        exit 0 when a running server answers /api/v1/health
 
 Global flags:
 `
 
-// app is the state shared by every command.
-type app struct {
+// env is the state shared by every command. The wiring itself lives in
+// internal/app, which the HTTP server shares.
+type env struct {
 	ctx     context.Context
 	out     io.Writer
 	errOut  io.Writer
@@ -48,21 +52,26 @@ type app struct {
 	// in-memory tree built from two TSV files instead of the real one.
 	manifest, sizes string
 	store           *store.Store
+	app             *app.App
 }
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// healthcheck talks to a running server; it must not open the database.
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		os.Exit(healthcheck(os.Args[2:], os.Stderr))
+	}
 	os.Exit(run(ctx, os.Args[1:], os.Stdout, os.Stderr))
 }
 
 // run executes one command line and returns the exit code.
 func run(ctx context.Context, args []string, out, errOut io.Writer) int {
-	a := &app{ctx: ctx, out: out, errOut: errOut}
+	a := &env{ctx: ctx, out: out, errOut: errOut}
 	gf := flag.NewFlagSet("kura", flag.ContinueOnError)
 	gf.SetOutput(errOut)
 	gf.Usage = func() { fmt.Fprint(errOut, usage); gf.PrintDefaults() }
-	gf.StringVar(&a.dataDir, "data-dir", "./data", "directory for the database and dataset files")
+	gf.StringVar(&a.dataDir, "data-dir", envOr("KURA_DATA_DIR", "./data"), "directory for the database and dataset files (env KURA_DATA_DIR)")
 	logFormat := gf.String("log-format", "text", "log format: text or json")
 	gf.StringVar(&a.manifest, "manifest", "", "manifest mode: TSV of `link path<TAB>link target`, link paths relative to the library root")
 	gf.StringVar(&a.sizes, "sizes", "", "manifest mode: TSV of `size<TAB>target path`")
@@ -71,9 +80,9 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	}
 	switch *logFormat {
 	case "text":
-		a.log = slog.New(slog.NewTextHandler(errOut, nil))
+		a.log = slog.New(slog.NewTextHandler(errOut, &slog.HandlerOptions{ReplaceAttr: api.RedactAttr}))
 	case "json":
-		a.log = slog.New(slog.NewJSONHandler(errOut, nil))
+		a.log = slog.New(slog.NewJSONHandler(errOut, &slog.HandlerOptions{ReplaceAttr: api.RedactAttr}))
 	default:
 		fmt.Fprintf(errOut, "kura: unknown --log-format %q\n", *logFormat)
 		return 2
@@ -90,6 +99,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		"review":   a.cmdReview,
 		"publish":  a.cmdPublish,
 		"report":   a.cmdReport,
+		"serve":    a.cmdServe,
 	}
 	cmd, ok := cmds[rest[0]]
 	if !ok {
@@ -97,17 +107,13 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		gf.Usage()
 		return 2
 	}
-	if err := os.MkdirAll(a.dataDir, 0o755); err != nil {
-		fmt.Fprintf(errOut, "kura: %v\n", err)
-		return 1
-	}
-	st, err := store.Open(ctx, filepath.Join(a.dataDir, "kura.db"))
+	rt, err := app.Open(ctx, app.Options{DataDir: a.dataDir, Log: a.log, FS: a.filesystem})
 	if err != nil {
 		fmt.Fprintf(errOut, "kura: %v\n", err)
 		return 1
 	}
-	defer st.Close()
-	a.store = st
+	defer rt.Close()
+	a.app, a.store = rt, rt.Store
 	if err := cmd(rest[1:]); err != nil {
 		if err == flag.ErrHelp {
 			return 2
@@ -118,35 +124,21 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	return 0
 }
 
-func (a *app) flags(name string) *flag.FlagSet {
+func (a *env) flags(name string) *flag.FlagSet {
 	fs := flag.NewFlagSet("kura "+name, flag.ContinueOnError)
 	fs.SetOutput(a.errOut)
 	return fs
 }
 
-func (a *app) datasets() *datasets.Manager {
-	return &datasets.Manager{Store: a.store, Dir: filepath.Join(a.dataDir, "datasets")}
-}
+func (a *env) datasets() *datasets.Manager { return a.app.Datasets() }
 
 // engine loads the active datasets and builds the import engine over the
 // real filesystem or, in manifest mode, the in-memory one.
-func (a *app) engine() (*importer.Engine, error) {
-	data, err := a.datasets().Load(a.ctx)
-	if err != nil {
-		return nil, err
-	}
-	fsys, err := a.filesystem()
-	if err != nil {
-		return nil, err
-	}
-	e := importer.New(fsys, a.store, data)
-	e.Log = a.log
-	return e, nil
-}
+func (a *env) engine() (*importer.Engine, error) { return a.app.Engine(a.ctx) }
 
 // filesystem returns the metadata-only filesystem every command uses to look
 // at library roots and mounts.
-func (a *app) filesystem() (fsmeta.FS, error) {
+func (a *env) filesystem() (fsmeta.FS, error) {
 	if a.manifest == "" {
 		if a.sizes != "" {
 			return nil, fmt.Errorf("--sizes needs --manifest")

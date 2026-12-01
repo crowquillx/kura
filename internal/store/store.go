@@ -118,6 +118,10 @@ func (s *Store) Q() *db.Queries { return s.q }
 // that is still inside an open transaction.
 func (s *Store) R() *db.Queries { return s.rq }
 
+// ReadDB returns the read pool for hand-written list queries whose filters
+// and ordering are chosen per request. It cannot write.
+func (s *Store) ReadDB() *sql.DB { return s.r }
+
 // Tx runs fn in one write transaction. It commits when fn returns nil and
 // rolls back otherwise.
 func (s *Store) Tx(ctx context.Context, fn func(q *db.Queries) error) error {

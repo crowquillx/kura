@@ -1,0 +1,18 @@
+# Keep the build context to what the Go build needs.
+.git
+.gitignore
+.direnv
+.dockerignore
+Dockerfile
+compose.yaml
+bin
+dist
+result
+local
+data
+docs
+*.md
+*.db
+*.db-wal
+*.db-shm
+web/node_modules

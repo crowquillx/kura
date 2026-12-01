@@ -7,11 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 
-	"github.com/crowquillx/kura/internal/datasets"
-	"github.com/crowquillx/kura/internal/domain"
-	"github.com/crowquillx/kura/internal/fsmeta"
+	"github.com/crowquillx/kura/internal/app"
 	"github.com/crowquillx/kura/internal/library"
 	"github.com/crowquillx/kura/internal/publish"
 	"github.com/crowquillx/kura/internal/store/db"
@@ -35,7 +32,7 @@ type publishOutput struct {
 	Mounts       map[string]string `json:"mounts"`
 }
 
-func (a *app) cmdPublish(args []string) error {
+func (a *env) cmdPublish(args []string) error {
 	fs := a.flags("publish")
 	name := fs.String("presentation", "", "presentation name (required)")
 	root := fs.String("root", "", "create the presentation with this library root if it does not exist")
@@ -75,98 +72,14 @@ func (a *app) cmdPublish(args []string) error {
 		}
 	}
 
-	// Episode counts from the datasets fix the zero padding; without
-	// datasets the counts in the database are used.
-	var last func(int) map[domain.EpKind]int
-	if data, err := a.datasets().Load(ctx); err == nil {
-		last = func(aid int) map[domain.EpKind]int {
-			rec, _ := data.Index.Anime(aid)
-			return rec.Last
-		}
-	} else if !errors.Is(err, datasets.ErrNoActive) {
-		return err
-	}
-	in, err := library.Load(ctx, a.store, last)
+	res, err := a.app.Publish(ctx, pres, app.PublishOptions{DryRun: *dryRun, Force: *force})
 	if err != nil {
 		return err
 	}
-	desired, lrep := library.Plan(in)
-	out := publishOutput{Presentation: pres.Name, Root: pres.RootPath, DryRun: *dryRun, Library: lrep, Ops: map[string]int{}, Mounts: map[string]string{}}
-
-	// Mount health decides which link operations are withheld.
-	fsys, err := a.filesystem()
-	if err != nil {
-		return err
-	}
-	roots, err := q.ListStorageRoots(ctx)
-	if err != nil {
-		return err
-	}
-	var allowed []string
-	health := map[string]fsmeta.Health{} // by media path
-	for _, r := range roots {
-		if strings.HasPrefix(pres.RootPath+"/", r.MediaPath+"/") || strings.HasPrefix(r.MediaPath+"/", pres.RootPath+"/") {
-			continue // the presentation root itself is never a target
-		}
-		allowed = append(allowed, r.MediaPath)
-		h := fsmeta.HealthHealthy
-		if r.Kind == "mount" {
-			h = fsmeta.MountProbe{FS: fsys, AllowSameDevice: r.AllowSameDevice != 0}.Check(ctx, r.Path, r.Sentinel)
-			out.Mounts[r.Name] = string(h)
-		}
-		health[r.MediaPath] = h
-	}
-	if len(allowed) == 0 {
-		return errors.New("no storage root can hold link targets; run an import first")
-	}
-	pub, err := publish.New(publish.Config{Root: pres.RootPath, AllowedTargets: allowed, TargetHealthy: func(target string) fsmeta.Health {
-		best, h := "", fsmeta.HealthError
-		for mp, v := range health {
-			if strings.HasPrefix(target, mp+"/") && len(mp) > len(best) {
-				best, h = mp, v
-			}
-		}
-		return h
-	}})
-	if err != nil {
-		return err
-	}
-	journal := a.store.Journal(ctx, pres.ID)
-	if !*dryRun {
-		rec, err := pub.Recover(ctx, journal)
-		if err != nil {
-			return fmt.Errorf("recover: %w", err)
-		}
-		out.Recovered = len(rec.Committed) + len(rec.Failed)
-		if err := library.StoreFolderNames(ctx, a.store, lrep.NewFolderNames); err != nil {
-			return err
-		}
-	}
-	owned, err := a.store.Owned(ctx, pres.ID)
-	if err != nil {
-		return err
-	}
-	plan, err := pub.Plan(ctx, desired, owned)
-	if err != nil {
-		return err
-	}
-	for _, op := range plan.Ops {
-		out.Ops[string(op.Kind)]++
-	}
-	out.Held, out.Conflicts, out.Drifted, out.Foreign = len(plan.Held), plan.Conflicts, plan.Drifted, len(plan.Foreign)
-	res, err := pub.Apply(ctx, plan, journal, publish.Options{DryRun: *dryRun, Force: *force})
-	if err != nil {
-		return err
-	}
-	out.Result, out.Warnings = res.Counts, res.Warnings
-	for _, d := range res.ChangedDirs {
-		out.ChangedDirs = append(out.ChangedDirs, d.Rel)
-	}
-	if !*dryRun && res.Counts.Changed > 0 {
-		if err := a.store.Emit(ctx, q, "publish.applied", map[string]any{"presentation": pres.Name, "ops": out.Ops, "result": res.Counts, "changed_dirs": out.ChangedDirs}); err != nil {
-			return err
-		}
-	}
+	lrep := res.Library
+	out := publishOutput{Presentation: pres.Name, Root: pres.RootPath, DryRun: *dryRun, Library: lrep, Ops: res.OpCounts, Mounts: res.Mounts,
+		Held: len(res.Plan.Held), Conflicts: res.Plan.Conflicts, Drifted: res.Plan.Drifted, Foreign: len(res.Plan.Foreign), Recovered: res.Recovered,
+		Result: res.Result.Counts, Warnings: res.Result.Warnings, ChangedDirs: app.ChangedRel(res.Result)}
 	if *asJSON {
 		return a.printJSON(out)
 	}
@@ -187,12 +100,12 @@ func (a *app) cmdPublish(args []string) error {
 		fmt.Fprint(a.out, " none")
 	}
 	fmt.Fprintf(a.out, "\n  held %d, conflicts %d, drifted %d, foreign %d, mounts %v\n", out.Held, len(out.Conflicts), len(out.Drifted), out.Foreign, out.Mounts)
-	fmt.Fprintf(a.out, "  result: done=%d skipped=%d drifted=%d failed=%d changed=%d\n", res.Counts.Done, res.Counts.Skipped, res.Counts.Drifted, res.Counts.Failed, res.Counts.Changed)
+	fmt.Fprintf(a.out, "  result: done=%d skipped=%d drifted=%d failed=%d changed=%d\n", out.Result.Done, out.Result.Skipped, out.Result.Drifted, out.Result.Failed, out.Result.Changed)
 	for _, n := range lrep.Notes {
 		fmt.Fprintf(a.out, "  note: aid %d asset %d: %s\n", n.AID, n.AssetID, n.What)
 	}
-	if res.Counts.Failed > 0 {
-		return fmt.Errorf("%d operations failed", res.Counts.Failed)
+	if out.Result.Failed > 0 {
+		return fmt.Errorf("%d operations failed", out.Result.Failed)
 	}
 	return nil
 }

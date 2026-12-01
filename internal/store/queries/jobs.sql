@@ -39,3 +39,23 @@ WHERE id = ? AND state = 'running' AND lease_epoch = ?;
 
 -- name: CountJobsByState :many
 SELECT kind, state, COUNT(*) AS n FROM jobs GROUP BY kind, state ORDER BY kind, state;
+
+-- name: RequeueExpiredJobs :execrows
+UPDATE jobs SET state = 'queued', lease_owner = '', lease_until = NULL, run_after = sqlc.arg(now), updated_at = sqlc.arg(now),
+       last_error = 'lease expired; queued again'
+WHERE state = 'running' AND lease_until < sqlc.arg(now) AND attempts < max_attempts;
+
+-- name: CancelJob :execrows
+UPDATE jobs SET state = 'cancelled', finished_at = sqlc.arg(now), updated_at = sqlc.arg(now), lease_owner = '', lease_until = NULL,
+       last_error = 'cancelled by a user'
+WHERE id = sqlc.arg(id) AND state IN ('queued', 'running');
+
+-- name: RetryJob :execrows
+UPDATE jobs SET state = 'queued', attempts = 0, run_after = sqlc.arg(now), updated_at = sqlc.arg(now), finished_at = NULL, last_error = ''
+WHERE id = sqlc.arg(id) AND state IN ('failed', 'cancelled');
+
+-- name: LatestJobByDedupeKey :one
+SELECT * FROM jobs WHERE dedupe_key = ? ORDER BY id DESC LIMIT 1;
+
+-- name: ListQueuedKinds :many
+SELECT DISTINCT kind FROM jobs WHERE state IN ('queued', 'running');

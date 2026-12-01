@@ -16,7 +16,7 @@ import (
 // validating against a library Kura cannot reach. Link paths are placed
 // under the first library storage root; every mount storage root becomes a
 // mountpoint; target paths pass through the configured path map.
-func (a *app) manifestFS() (fsmeta.FS, error) {
+func (a *env) manifestFS() (fsmeta.FS, error) {
 	roots, err := a.store.Q().ListStorageRoots(a.ctx)
 	if err != nil {
 		return nil, err
@@ -58,7 +58,7 @@ func (a *app) manifestFS() (fsmeta.FS, error) {
 		return p
 	}
 	scan := func(file string, fn func(left, right string) error) error {
-		f, err := os.Open(file)
+		f, err := os.Open(file) //kura:allow-content-io reads a manifest TSV named on the command line, never media
 		if err != nil {
 			return err
 		}

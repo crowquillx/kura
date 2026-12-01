@@ -1,0 +1,229 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+
+	"github.com/crowquillx/kura/internal/fsmeta"
+	"github.com/crowquillx/kura/internal/importer"
+	"github.com/crowquillx/kura/internal/library"
+	"github.com/crowquillx/kura/internal/mediaserver"
+)
+
+// Settings keys owned by the server. The importer and the library planner
+// own theirs.
+const (
+	SettingScanInterval     = "scan.interval_minutes"
+	SettingDatasetsInterval = "datasets.update_interval_hours"
+	SettingPublishAuto      = "publish.auto"
+	SettingMetricsPublic    = "metrics.public"
+	SettingAllowPrivate     = "network.allow_private"
+)
+
+// SettingDef describes one typed setting.
+type SettingDef struct {
+	Key         string  `json:"key"`
+	Type        string  `json:"type"` // "bool", "int", "number", "path_map"
+	Default     any     `json:"default"`
+	Description string  `json:"description"`
+	Min, Max    float64 `json:"-"`
+}
+
+// SettingDefs lists every setting the API exposes. Secrets are not settings
+// of this kind: the media-server key is handled by MediaServer and
+// SetMediaServer and is never part of this list.
+var SettingDefs = []SettingDef{
+	{Key: importer.SettingAutoThreshold, Type: "number", Default: 0.70, Min: 0.01, Max: 1,
+		Description: "Lowest confidence applied without review."},
+	{Key: importer.SettingPathMap, Type: "path_map", Default: []fsmeta.Mapping{},
+		Description: "Translation of link targets from the namespace they were written in to Kura's."},
+	{Key: library.SettingMissingGraceHours, Type: "number", Default: 72.0, Min: 0.01, Max: 87600,
+		Description: "Hours a missing asset keeps its published link."},
+	{Key: SettingScanInterval, Type: "int", Default: 15, Min: 0, Max: 10080,
+		Description: "Minutes between scheduled scans of each library root. 0 disables scheduled scans."},
+	{Key: SettingDatasetsInterval, Type: "int", Default: 24, Min: 0, Max: 8760,
+		Description: "Hours between scheduled dataset updates. 0 disables them."},
+	{Key: SettingPublishAuto, Type: "bool", Default: false,
+		Description: "Publish automatically after a scan or re-identification that changed something."},
+	{Key: SettingMetricsPublic, Type: "bool", Default: false,
+		Description: "Serve /api/v1/metrics without authentication."},
+	{Key: SettingAllowPrivate, Type: "bool", Default: true,
+		Description: "Allow outbound requests to private and loopback addresses. Link-local addresses are always refused."},
+}
+
+func settingDef(key string) (SettingDef, bool) {
+	for _, d := range SettingDefs {
+		if d.Key == key {
+			return d, true
+		}
+	}
+	return SettingDef{}, false
+}
+
+// ErrUnknownSetting reports a key that is not in SettingDefs.
+var ErrUnknownSetting = errors.New("unknown setting")
+
+// normalise validates raw JSON against a definition and returns the typed
+// value.
+func (d SettingDef) normalise(raw json.RawMessage) (any, error) {
+	switch d.Type {
+	case "bool":
+		var v bool
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return nil, errors.New("must be true or false")
+		}
+		return v, nil
+	case "int", "number":
+		var v float64
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return nil, errors.New("must be a number")
+		}
+		if d.Type == "int" && v != float64(int64(v)) {
+			return nil, errors.New("must be a whole number")
+		}
+		if v < d.Min || v > d.Max {
+			return nil, fmt.Errorf("must be between %v and %v", d.Min, d.Max)
+		}
+		if d.Type == "int" {
+			return int64(v), nil
+		}
+		return v, nil
+	case "path_map":
+		var v []fsmeta.Mapping
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return nil, errors.New("must be a list of {\"From\": ..., \"To\": ...}")
+		}
+		if _, err := fsmeta.NewPathMap(v...); err != nil {
+			return nil, err
+		}
+		if v == nil {
+			v = []fsmeta.Mapping{}
+		}
+		return v, nil
+	}
+	return nil, fmt.Errorf("setting type %q is not handled", d.Type)
+}
+
+// Settings returns every setting with its stored or default value.
+func (a *App) Settings(ctx context.Context) (map[string]any, error) {
+	out := make(map[string]any, len(SettingDefs))
+	for _, d := range SettingDefs {
+		var raw json.RawMessage
+		found, err := a.Store.Setting(ctx, d.Key, &raw)
+		if err != nil {
+			return nil, err
+		}
+		out[d.Key] = d.Default
+		if found {
+			if v, err := d.normalise(raw); err == nil {
+				out[d.Key] = v
+			}
+		}
+	}
+	return out, nil
+}
+
+// SetSettings validates and stores a set of settings. Nothing is stored
+// unless every value is valid; the returned map names each invalid key.
+func (a *App) SetSettings(ctx context.Context, values map[string]json.RawMessage) (invalid map[string]string, err error) {
+	typed := map[string]any{}
+	invalid = map[string]string{}
+	for k, raw := range values {
+		d, ok := settingDef(k)
+		if !ok {
+			invalid[k] = ErrUnknownSetting.Error()
+			continue
+		}
+		v, err := d.normalise(raw)
+		if err != nil {
+			invalid[k] = err.Error()
+			continue
+		}
+		typed[k] = v
+	}
+	if len(invalid) > 0 {
+		return invalid, nil
+	}
+	keys := make([]string, 0, len(typed))
+	for k := range typed {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		if err := a.Store.SetSetting(ctx, k, typed[k]); err != nil {
+			return nil, err
+		}
+	}
+	if len(keys) > 0 {
+		// Names only: a value is never written to the event log.
+		if err := a.Store.Emit(ctx, a.Store.Q(), "settings.changed", map[string]any{"keys": keys}); err != nil {
+			return nil, err
+		}
+	}
+	return nil, nil
+}
+
+func (a *App) settingValue(ctx context.Context, key string) any {
+	d, _ := settingDef(key)
+	var raw json.RawMessage
+	if found, err := a.Store.Setting(ctx, key, &raw); err == nil && found {
+		if v, err := d.normalise(raw); err == nil {
+			return v
+		}
+	}
+	return d.Default
+}
+
+// SettingBool reads a boolean setting or its default.
+func (a *App) SettingBool(ctx context.Context, key string) bool {
+	v, _ := a.settingValue(ctx, key).(bool)
+	return v
+}
+
+// SettingInt reads an integer setting or its default.
+func (a *App) SettingInt(ctx context.Context, key string) int64 {
+	switch v := a.settingValue(ctx, key).(type) {
+	case int64:
+		return v
+	case int:
+		return int64(v)
+	}
+	return 0
+}
+
+// MediaServer returns the stored media-server configuration, secret
+// included. Callers must not log or return APIKey.
+func (a *App) MediaServer(ctx context.Context) (mediaserver.Config, error) {
+	cfg := mediaserver.Config{Kind: "silo"}
+	_, err := a.Store.Setting(ctx, mediaserver.SettingKey, &cfg)
+	if cfg.PathMap == nil {
+		cfg.PathMap = []mediaserver.PathMapping{}
+	}
+	return cfg, err
+}
+
+// SetMediaServer validates and stores the media-server configuration. An
+// empty APIKey keeps the stored one, so a client can change other fields
+// without knowing the secret.
+func (a *App) SetMediaServer(ctx context.Context, cfg mediaserver.Config) error {
+	if cfg.APIKey == "" {
+		cur, err := a.MediaServer(ctx)
+		if err != nil {
+			return err
+		}
+		cfg.APIKey = cur.APIKey
+	}
+	if cfg.Kind == "" {
+		cfg.Kind = "silo"
+	}
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	if err := a.Store.SetSetting(ctx, mediaserver.SettingKey, cfg); err != nil {
+		return err
+	}
+	return a.Store.Emit(ctx, a.Store.Q(), "settings.changed", map[string]any{"keys": []string{mediaserver.SettingKey}})
+}

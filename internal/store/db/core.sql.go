@@ -79,6 +79,19 @@ func (q *Queries) CountAssetsByState(ctx context.Context) ([]CountAssetsByStateR
 	return items, nil
 }
 
+const countAssetsInRoot = `-- name: CountAssetsInRoot :one
+SELECT (SELECT COUNT(*) FROM media_assets m WHERE m.storage_root_id = ?1)
+     + (SELECT COUNT(*) FROM asset_sources s WHERE s.storage_root_id = ?1)
+     + (SELECT COUNT(*) FROM io_counters c WHERE c.storage_root_id = ?1) AS n
+`
+
+func (q *Queries) CountAssetsInRoot(ctx context.Context, id int64) (int64, error) {
+	row := q.queryRow(ctx, q.countAssetsInRootStmt, countAssetsInRoot, id)
+	var n int64
+	err := row.Scan(&n)
+	return n, err
+}
+
 const countEpisodes = `-- name: CountEpisodes :one
 SELECT COUNT(*) FROM episodes
 `
@@ -175,6 +188,39 @@ func (q *Queries) DeleteAssetEpisodes(ctx context.Context, assetID int64) error 
 	return err
 }
 
+const deleteMappingOverride = `-- name: DeleteMappingOverride :execrows
+DELETE FROM mapping_overrides WHERE id = ?
+`
+
+func (q *Queries) DeleteMappingOverride(ctx context.Context, id int64) (int64, error) {
+	result, err := q.exec(ctx, q.deleteMappingOverrideStmt, deleteMappingOverride, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const deleteSetting = `-- name: DeleteSetting :exec
+DELETE FROM settings WHERE key = ?
+`
+
+func (q *Queries) DeleteSetting(ctx context.Context, key string) error {
+	_, err := q.exec(ctx, q.deleteSettingStmt, deleteSetting, key)
+	return err
+}
+
+const deleteStorageRoot = `-- name: DeleteStorageRoot :execrows
+DELETE FROM storage_roots WHERE id = ?
+`
+
+func (q *Queries) DeleteStorageRoot(ctx context.Context, id int64) (int64, error) {
+	result, err := q.exec(ctx, q.deleteStorageRootStmt, deleteStorageRoot, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const getActiveDatasetImport = `-- name: GetActiveDatasetImport :one
 SELECT id, source, upstream_ref, etag, sha256, size, fetched_at, row_counts, status, reject_reason, activated_at FROM dataset_imports WHERE source = ? AND status = 'active'
 `
@@ -248,6 +294,32 @@ func (q *Queries) GetCurrentIdentification(ctx context.Context, assetID int64) (
 	return i, err
 }
 
+const getIdentification = `-- name: GetIdentification :one
+SELECT id, asset_id, status, tier, confidence, manual, content_verified, reason, summary, result_hash, "current", created_at, decided_at, superseded_by FROM identifications WHERE id = ?
+`
+
+func (q *Queries) GetIdentification(ctx context.Context, id int64) (Identification, error) {
+	row := q.queryRow(ctx, q.getIdentificationStmt, getIdentification, id)
+	var i Identification
+	err := row.Scan(
+		&i.ID,
+		&i.AssetID,
+		&i.Status,
+		&i.Tier,
+		&i.Confidence,
+		&i.Manual,
+		&i.ContentVerified,
+		&i.Reason,
+		&i.Summary,
+		&i.ResultHash,
+		&i.Current,
+		&i.CreatedAt,
+		&i.DecidedAt,
+		&i.SupersededBy,
+	)
+	return i, err
+}
+
 const getSetting = `-- name: GetSetting :one
 SELECT value FROM settings WHERE key = ?
 `
@@ -257,6 +329,28 @@ func (q *Queries) GetSetting(ctx context.Context, key string) (string, error) {
 	var value string
 	err := row.Scan(&value)
 	return value, err
+}
+
+const getStorageRoot = `-- name: GetStorageRoot :one
+SELECT id, name, kind, path, media_path, managed, sentinel, allow_same_device, last_scan_at, created_at FROM storage_roots WHERE id = ?
+`
+
+func (q *Queries) GetStorageRoot(ctx context.Context, id int64) (StorageRoot, error) {
+	row := q.queryRow(ctx, q.getStorageRootStmt, getStorageRoot, id)
+	var i StorageRoot
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Kind,
+		&i.Path,
+		&i.MediaPath,
+		&i.Managed,
+		&i.Sentinel,
+		&i.AllowSameDevice,
+		&i.LastScanAt,
+		&i.CreatedAt,
+	)
+	return i, err
 }
 
 const getStorageRootByName = `-- name: GetStorageRootByName :one
@@ -737,6 +831,45 @@ func (q *Queries) ListActiveDatasetImports(ctx context.Context) ([]DatasetImport
 	return items, nil
 }
 
+const listAllMappingOverrides = `-- name: ListAllMappingOverrides :many
+SELECT id, "action", anidb_aid, kind, src_start, src_end, provider, segments, reason, enabled, created_at FROM mapping_overrides ORDER BY id
+`
+
+func (q *Queries) ListAllMappingOverrides(ctx context.Context) ([]MappingOverride, error) {
+	rows, err := q.query(ctx, q.listAllMappingOverridesStmt, listAllMappingOverrides)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MappingOverride{}
+	for rows.Next() {
+		var i MappingOverride
+		if err := rows.Scan(
+			&i.ID,
+			&i.Action,
+			&i.AnidbAid,
+			&i.Kind,
+			&i.SrcStart,
+			&i.SrcEnd,
+			&i.Provider,
+			&i.Segments,
+			&i.Reason,
+			&i.Enabled,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAnime = `-- name: ListAnime :many
 SELECT id, anidb_aid, provisional, type, main_title, year, folder_name, created_at, updated_at FROM anime ORDER BY id
 `
@@ -899,6 +1032,43 @@ func (q *Queries) ListAssetSources(ctx context.Context) ([]ListAssetSourcesRow, 
 	return items, nil
 }
 
+const listAssetSourcesFull = `-- name: ListAssetSourcesFull :many
+SELECT id, asset_id, storage_root_id, link_path, link_target, parsed, present, first_seen_at, last_seen_at FROM asset_sources WHERE asset_id = ? ORDER BY id
+`
+
+func (q *Queries) ListAssetSourcesFull(ctx context.Context, assetID int64) ([]AssetSource, error) {
+	rows, err := q.query(ctx, q.listAssetSourcesFullStmt, listAssetSourcesFull, assetID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AssetSource{}
+	for rows.Next() {
+		var i AssetSource
+		if err := rows.Scan(
+			&i.ID,
+			&i.AssetID,
+			&i.StorageRootID,
+			&i.LinkPath,
+			&i.LinkTarget,
+			&i.Parsed,
+			&i.Present,
+			&i.FirstSeenAt,
+			&i.LastSeenAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAssets = `-- name: ListAssets :many
 SELECT id, storage_root_id, rel_path, size, mtime, state, missing_since FROM media_assets ORDER BY id
 `
@@ -931,6 +1101,39 @@ func (q *Queries) ListAssets(ctx context.Context) ([]ListAssetsRow, error) {
 			&i.State,
 			&i.MissingSince,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAssetsInRoot = `-- name: ListAssetsInRoot :many
+SELECT id, rel_path, state FROM media_assets WHERE storage_root_id = ? ORDER BY rel_path
+`
+
+type ListAssetsInRootRow struct {
+	ID      int64
+	RelPath string
+	State   string
+}
+
+func (q *Queries) ListAssetsInRoot(ctx context.Context, storageRootID int64) ([]ListAssetsInRootRow, error) {
+	rows, err := q.query(ctx, q.listAssetsInRootStmt, listAssetsInRoot, storageRootID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAssetsInRootRow{}
+	for rows.Next() {
+		var i ListAssetsInRootRow
+		if err := rows.Scan(&i.ID, &i.RelPath, &i.State); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1476,6 +1679,27 @@ func (q *Queries) SetAnimeFolderName(ctx context.Context, arg SetAnimeFolderName
 	return result.RowsAffected()
 }
 
+const setAssetEpisodePercent = `-- name: SetAssetEpisodePercent :exec
+UPDATE asset_episodes SET percent_start = ?, percent_end = ? WHERE asset_id = ? AND episode_id = ?
+`
+
+type SetAssetEpisodePercentParams struct {
+	PercentStart int64
+	PercentEnd   int64
+	AssetID      int64
+	EpisodeID    int64
+}
+
+func (q *Queries) SetAssetEpisodePercent(ctx context.Context, arg SetAssetEpisodePercentParams) error {
+	_, err := q.exec(ctx, q.setAssetEpisodePercentStmt, setAssetEpisodePercent,
+		arg.PercentStart,
+		arg.PercentEnd,
+		arg.AssetID,
+		arg.EpisodeID,
+	)
+	return err
+}
+
 const setIdentificationSuperseded = `-- name: SetIdentificationSuperseded :exec
 UPDATE identifications SET superseded_by = ? WHERE id = ?
 `
@@ -1660,6 +1884,31 @@ type UpdateStorageRootParams struct {
 
 func (q *Queries) UpdateStorageRoot(ctx context.Context, arg UpdateStorageRootParams) error {
 	_, err := q.exec(ctx, q.updateStorageRootStmt, updateStorageRoot,
+		arg.Path,
+		arg.MediaPath,
+		arg.Sentinel,
+		arg.AllowSameDevice,
+		arg.ID,
+	)
+	return err
+}
+
+const updateStorageRootFull = `-- name: UpdateStorageRootFull :exec
+UPDATE storage_roots SET name = ?, path = ?, media_path = ?, sentinel = ?, allow_same_device = ? WHERE id = ?
+`
+
+type UpdateStorageRootFullParams struct {
+	Name            string
+	Path            string
+	MediaPath       string
+	Sentinel        string
+	AllowSameDevice int64
+	ID              int64
+}
+
+func (q *Queries) UpdateStorageRootFull(ctx context.Context, arg UpdateStorageRootFullParams) error {
+	_, err := q.exec(ctx, q.updateStorageRootFullStmt, updateStorageRootFull,
+		arg.Name,
 		arg.Path,
 		arg.MediaPath,
 		arg.Sentinel,

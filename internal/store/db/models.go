@@ -37,6 +37,17 @@ type AnimeTitle struct {
 	Value   string
 }
 
+type ApiKey struct {
+	ID         int64
+	UserID     int64
+	Name       string
+	Prefix     string
+	KeyHash    string
+	CreatedAt  string
+	LastUsedAt sql.NullString
+	RevokedAt  sql.NullString
+}
+
 type AssetEpisode struct {
 	AssetID          int64
 	EpisodeID        int64
@@ -233,6 +244,15 @@ type PublishedLink struct {
 	Target         string
 }
 
+type Session struct {
+	ID         int64
+	TokenHash  string
+	UserID     int64
+	CreatedAt  string
+	LastSeenAt string
+	ExpiresAt  string
+}
+
 type Setting struct {
 	Key       string
 	Value     string
@@ -250,4 +270,13 @@ type StorageRoot struct {
 	AllowSameDevice int64
 	LastScanAt      sql.NullString
 	CreatedAt       string
+}
+
+type User struct {
+	ID           int64
+	Username     string
+	PasswordHash string
+	Role         string
+	CreatedAt    string
+	UpdatedAt    string
 }

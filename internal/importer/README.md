@@ -12,7 +12,7 @@ Per video entry (`mkv mp4 avi m4v webm ts mov ogm wmv flv`):
 
 States: target present → `available`; mount healthy and target gone → `missing` with `missing_since` set once; mount not healthy → an available asset becomes `mount_unavailable`, a missing one stays missing, sizes and identifications are untouched. Rows are never deleted. A link that disappears is marked `present = 0`, and only when the walk had no errors.
 
-A manual identification (`Engine.Confirm`) is never replaced. `Engine.Reidentify` (`kura identify --rerun`) recomputes every asset and writes only results that differ; the old row is kept with `superseded_by` set.
+A manual identification (`Engine.Confirm`, or `Engine.SetStatus` for `rejected` and `ignored`) is never replaced. `ReleaseFolder` gives the scope value of a `release_folder` match rule for an asset. `Engine.Reidentify` (`kura identify --rerun`) recomputes every asset and writes only results that differ; the old row is kept with `superseded_by` set.
 
 Idempotence: a second run over an unchanged tree writes no state rows and no events. It does write the run records: `storage_roots.last_scan_at`, one `io_counters` row per storage root, and its `jobs` row.
 

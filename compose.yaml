@@ -1,0 +1,88 @@
+# Example Compose file for Kura. Every host path here is a placeholder:
+# replace it before use. Nothing in this file is a secret; the media-server
+# API key is entered in the interface or through the API and stored in the
+# database.
+#
+# Build the image first:  docker build -t kura:local .
+# No image is published yet.
+
+services:
+  kura:
+    image: kura:local
+    # Run as the user that owns the directories below. The image default is
+    # UID 65532. Kura never needs root.
+    user: "1000:1000"
+    restart: unless-stopped
+    environment:
+      # Inside a container the server must listen on all interfaces; the
+      # port mapping below decides who can reach it.
+      KURA_LISTEN: "0.0.0.0:8484"
+      KURA_DATA_DIR: "/data"
+      # Set these two when a reverse proxy terminates TLS in front of Kura.
+      # KURA_TRUSTED_PROXY is the proxy's address or network: only from
+      # there are X-Forwarded-For and X-Forwarded-Proto believed.
+      # KURA_BASE_URL: "https://kura.example"
+      # KURA_TRUSTED_PROXY: "172.18.0.0/16"
+    ports:
+      # Loopback only. First-run setup creates the administrator without a
+      # password check, so do not publish the port to a network you do not
+      # trust before setup is done. Put a TLS reverse proxy in front for
+      # anything beyond the host itself.
+      - "127.0.0.1:8484:8484"
+    volumes:
+      # Data: the SQLite database and the raw dataset files. Back this up.
+      - /srv/kura/data:/data
+
+      # The published library: the symlink tree Kura writes. It must be on
+      # local disk, never on the remote mount. The media server mounts the
+      # same host directory.
+      - /srv/kura/library:/library
+
+      # The remote (FUSE) mount of the debrid or usenet backend.
+      #
+      # propagation: rslave is required. A bind mount is a snapshot of the
+      # host's mount tree at container start; without rslave, a FUSE mount
+      # that is created or re-created later never appears in the container,
+      # which then sees an empty directory. That looks exactly like every
+      # file having been deleted. rslave lets mount events flow from the
+      # host into the container and not back.
+      #
+      # The host path must itself be a shared mount, and the container that
+      # creates the FUSE mount must bind it rshared. Kura needs neither
+      # /dev/fuse nor any capability.
+      #
+      # read_only: Kura makes only readdir, lstat, stat and readlink calls
+      # here. Whether read-only also covers mounts that propagate in later
+      # depends on the Docker and kernel versions; treat it as a second
+      # barrier, not as the control.
+      - type: bind
+        source: /mnt/remote
+        target: /mnt/remote
+        read_only: true
+        bind:
+          propagation: rslave
+
+      # Optional: an existing library managed by another program, to import.
+      - /srv/media/anime:/import/anime:ro
+
+    # Path mapping. A symlink stores its target as text, and the media
+    # server is the one that follows it. So the target must be valid inside
+    # the media server's container.
+    #
+    #   - Simplest: mount the remote filesystem at the same absolute path
+    #     (/mnt/remote above) in the backend, in Kura and in the media
+    #     server. Then every path means the same thing everywhere.
+    #   - Otherwise set each storage root's "media_path" to the path the
+    #     media server sees, and add a path_map entry in the media-server
+    #     settings from Kura's library root (/library) to the media server's
+    #     path for the same directory, so scan requests name a path the
+    #     media server knows.
+    #
+    # No privileged mode, no added capabilities, no /dev/fuse.
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true        # the image needs no writable root filesystem
+    tmpfs:
+      - /tmp

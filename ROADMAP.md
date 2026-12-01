@@ -44,8 +44,8 @@ Acceptance criteria:
 - [ ] Nothing under a mount root is opened, unlinked or removed. Destructive reconciliation is refused when the mount probe is not `healthy`.
 - [ ] Import of a library of 1,000 anime and 50,000 assets is measured and recorded.
 - [ ] Web interface: library view, import preview with evidence and confidence, review queue, manual identification, mapping overrides. Everything in this phase can be done without the command line.
-- [ ] REST API with an OpenAPI document for the above, and SSE for live updates.
-- [ ] Authentication for the web interface and API.
+- [x] REST API with an OpenAPI document for the above, and SSE for live updates. (The OpenAPI document is checked against the route table, not against response bodies.)
+- [x] Authentication for the web interface and API. (One administrator; sessions and API keys. The web interface itself does not exist yet.)
 
 ## Phase 2: Silo integration
 
@@ -55,7 +55,7 @@ Acceptance criteria:
 
 - [ ] The naming contract in [docs/silo-integration.md](docs/silo-integration.md) is tested against a running Silo: shows, specials, films and multi-episode files appear as intended.
 - [ ] Sidecar `tvshow.nfo`, `season.nfo`, episode `.nfo` and images are written as regular files, and Silo displays AniDB titles, episode titles and artwork from them.
-- [ ] Kura calls `POST /api/v2/scan` with the smallest set of changed directories after each publish. Requests are queued, retried and not sent while a mount is unhealthy.
+- [ ] Kura calls `POST /api/v2/scan` with the smallest set of changed directories after each publish. Requests are queued, retried and not sent while a mount is unhealthy. (Implemented in `internal/mediaserver` and tested against a fake; the box stays open until it has run against a real Silo.)
 - [ ] A release upgrade that retargets a link keeps the Silo file row, episode and watch state. Tested live.
 - [ ] Mount outage test: with the remote mount down, a Silo scan does not remove items. Tested live.
 - [ ] Scan-time probing is documented with measured bytes read per new file. The "defer probe" change is proposed upstream, and kept as a documented patch until merged.

@@ -1,8 +1,8 @@
 # Deployment
 
-**State.** There is no Docker image, no release and no server process yet. Today Kura is a command-line program built from source. Everything under "Target deployment" is the plan, and the Compose file is illustrative. All paths in this document are placeholders.
+**State.** Kura is a command-line program and, since 2026-11-30, a server (`kura serve`). There is a `Dockerfile` and a `compose.yaml` example in the repository. No image is published and there is no release. The image was built and started once, for `linux/amd64`; it has not been run against a real library or a real remote mount. There is no web interface yet: the server answers `/` with a page that says so, and everything is done through the API or the command line. All paths in this document are placeholders.
 
-## Today: build from source
+## Build from source
 
 ```sh
 nix develop          # or: nix shell nixpkgs#go
@@ -12,14 +12,76 @@ bin/kura --help
 
 Run it on a host that can see the library tree and the remote mount. It needs read access to both (metadata calls only) and write access to its data directory and to the library root it publishes.
 
+## Running the server
+
+```sh
+bin/kura --data-dir /srv/kura/data serve
+```
+
+| Flag | Environment | Default | Meaning |
+|---|---|---|---|
+| `--data-dir` | `KURA_DATA_DIR` | `./data` | SQLite database and raw dataset files |
+| `--listen` | `KURA_LISTEN` | `127.0.0.1:8484` | Listen address. No TLS. |
+| `--trusted-proxy` | `KURA_TRUSTED_PROXY` | none | Comma-separated networks whose `X-Forwarded-For` and `X-Forwarded-Proto` are believed |
+| `--base-url` | `KURA_BASE_URL` | none | Public origin, for example `https://kura.example` |
+| `--shutdown-timeout` | | `30s` | How long running jobs may finish at shutdown |
+| `--no-scheduler` | | off | Do not schedule dataset updates and scans |
+
+What happens at start: the active datasets are parsed; the publish journal of every presentation is recovered; jobs whose leases expired are queued again; then the server listens. With no dataset imported yet, the scheduler downloads them at once (an outbound HTTPS request to the dataset sources) and then daily.
+
+First steps, with `curl` (the API is described at `/api/v1/openapi.yaml`):
+
+```sh
+# 1. Create the administrator. Works once.
+curl -sS -X POST localhost:8484/api/v1/setup -H 'Content-Type: application/json' \
+     -d '{"username":"admin","password":"<at least 10 characters>"}'
+# 2. Sign in, then create an API key for scripts.
+curl -sS -c jar -X POST localhost:8484/api/v1/auth/login -H 'Content-Type: application/json' \
+     -d '{"username":"admin","password":"<the password>"}'
+curl -sS -b jar -X POST localhost:8484/api/v1/auth/api-keys -H 'Content-Type: application/json' \
+     -H 'Origin: http://localhost:8484' -d '{"name":"scripts"}'
+# 3. From here on: -H 'X-Api-Key: <the key>'
+```
+
+Then add the storage roots (`POST /storage/roots`: the library to import as `library`, the remote mount as `mount` with its sentinel), test the mount (`POST /storage/roots/{id}/test`), scan (`POST /storage/roots/{id}/scan`), work through the review queue (`GET /identifications?status=review`), add a presentation (`POST /presentations`), look at the plan (`POST /presentations/{id}/plan`) and publish (`POST /presentations/{id}/publish`).
+
+Behaviour to know:
+
+- **Do first-run setup before the port is reachable by anyone else.** Until an administrator exists, whoever reaches the port can create one.
+- **Scans are scheduled** every 15 minutes per library root (`scan.interval_minutes`; 0 disables). A scan makes metadata calls only.
+- **Publishing is not automatic.** `publish.auto` is false until you set it; a scan alone never changes the published tree.
+- **Behind a reverse proxy**, set `--trusted-proxy` to the proxy's address or network and `--base-url` to the public origin. Without the first, the session cookie is not marked `Secure` and the login rate limit sees only the proxy. The proxy must not buffer `/api/v1/events/stream` (the response carries `X-Accel-Buffering: no`).
+- **Shutdown** on `SIGINT` or `SIGTERM` waits for running jobs up to `--shutdown-timeout`. A job cut off at the deadline runs again after the next start.
+
+## Docker
+
+```sh
+docker build -t kura:local .
+docker compose up -d          # after editing the paths in compose.yaml
+```
+
+| Property | Value |
+|---|---|
+| Base | `gcr.io/distroless/static-debian12:nonroot`: no shell, no package manager |
+| User | UID and GID 65532; override with `user:` to match the owner of the mounted directories |
+| Volume | `/data` |
+| Port | 8484 (`KURA_LISTEN=0.0.0.0:8484` inside the image) |
+| Health check | `kura healthcheck`, which requests `/api/v1/health` |
+| Size | 26.5 MB (`linux/amd64`, measured 2026-11-30) |
+| Web interface | Not included: the build has no Node stage because `web/` has no sources yet |
+
+Checked once on 2026-11-30: the image builds, a container with a read-only root filesystem and all capabilities dropped becomes healthy, answers `/api/v1/health`, and exits 0 on `SIGTERM`. Not checked: any bind mount, `rslave` propagation, a real library, `linux/arm64`. The Dockerfile cross-compiles from `TARGETARCH`, so a multi-architecture build with `docker buildx` is expected to work; it has not been run and is a later task, as is publishing an image.
+
+The image contains CA certificates from the base image and nothing to add more with. A media server behind a private certificate authority is not reachable over HTTPS from this image.
+
 ## Target deployment
 
-Two supported forms, both planned:
+Two supported forms:
 
-| Form | Contents |
-|---|---|
-| Single binary | One static Go binary with the web interface embedded. SQLite through `modernc.org/sqlite`, so no C library is needed. |
-| Docker Compose | The same binary in an image for `amd64` and `arm64`, running as a non-root user. |
+| Form | Contents | State |
+|---|---|---|
+| Single binary | One static Go binary. SQLite through `modernc.org/sqlite`, so no C library is needed. | Exists, without the web interface |
+| Docker Compose | The same binary in an image, running as a non-root user. | Exists for `amd64`, built locally; `arm64` and a published image are planned |
 
 No PostgreSQL, Redis, message broker or orchestrator is required.
 
@@ -32,15 +94,17 @@ No PostgreSQL, Redis, message broker or orchestrator is required.
 | Remote mount | Read-only | The backend's FUSE mount. Kura makes metadata calls only. |
 | Existing library (optional) | Read-only | A tree managed by another program, for import. |
 
-### Illustrative Compose file
+### Compose file
 
-Not runnable: no image is published. It shows the mounts and their options.
+[`compose.yaml`](../compose.yaml) in the repository root is the example, with comments on each mount. Its paths are placeholders. In outline:
 
 ```yaml
 services:
   kura:
-    image: kura:example            # placeholder; no image exists yet
+    image: kura:local              # built locally; no image is published
     user: "1000:1000"              # not root
+    ports:
+      - "127.0.0.1:8484:8484"      # loopback only
     volumes:
       - /srv/kura/data:/data
       - /srv/kura/library:/library
@@ -105,7 +169,9 @@ Three things must line up:
 
 1. **Targets.** Kura writes the target using the media server's path for the mount.
 2. **Kura's own checks.** Kura translates that target back to its own view before `Lstat`.
-3. **Scan requests.** Kura translates a changed library directory into the media server's path before calling the scan API.
+3. **Scan requests.** Kura translates a changed library directory into the media server's path before calling the scan API. This is the `path_map` of the media-server settings (`PUT /api/v1/settings/media-server`): one entry from the presentation root as Kura sees it to the same directory as the media server sees it. A directory under no entry is sent unchanged.
+
+In the server, the first two are the `path` and `media_path` of each storage root, and the `import.path_map` setting for links that were written in yet another namespace.
 
 **Recommendation:** mount the remote filesystem at the same absolute path in every container that touches it: the backend, Kura and the media server. Then targets are valid everywhere, links also resolve from the host and from inside Kura, and the mapping is the identity. Use different paths only when you must.
 
@@ -130,6 +196,8 @@ Planned guidance for Phase 3, from `research/acquisition-and-storage.md`. Check 
 ## Media-server settings
 
 See [silo-integration.md](silo-integration.md#library-settings-on-the-silo-side). Not validated live.
+
+On the Kura side, the connection is configured with `PUT /api/v1/settings/media-server`: `enabled`, `base_url`, `api_key` (a Silo admin API key; write-only), an optional `library_id` and the `path_map`. `POST /api/v1/settings/media-server/test` calls Silo's scan capability endpoint with the key. A pass shows that Silo accepted the key; it does not show that scans work. Kura refuses to send requests to link-local addresses; private addresses are allowed unless `network.allow_private` is set to false.
 
 ## Reference deployment
 
@@ -162,4 +230,4 @@ The last row is only partly solved today. See [silo-integration.md](silo-integra
 
 ## Backup and restore
 
-Planned (Phase 5). The database and configuration are the backup. After restoring them, `kura publish` rebuilds the library tree; stored folder names make the rebuilt paths identical. Raw dataset files are fetched again by `kura datasets update`.
+Planned (Phase 5). The database and configuration are the backup. The database now also holds the administrator's password hash, session and API-key hashes, and the media-server API key in clear: protect a copy of it accordingly. After restoring them, `kura publish` rebuilds the library tree; stored folder names make the rebuilt paths identical. Raw dataset files are fetched again by `kura datasets update`.

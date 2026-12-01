@@ -4,7 +4,7 @@ Silo is Kura's primary media server. This page records what was verified about S
 
 > **Not yet validated live.** Everything under "Verified Silo behaviour" was read from Silo's source and in-repository documents at the commits listed in `research/silo.md`. Nothing was tested against a running server. No part of the integration below has been run against Silo. Items marked **[not validated live]** are design, not fact.
 
-**State.** The publisher that writes the library tree exists (`internal/publish`). The naming layer (`internal/library`) was in progress on 2026-11-30. The Silo client, sidecar writing, any plugin and the upstream patch do not exist.
+**State.** The publisher that writes the library tree exists (`internal/publish`), and so does the naming layer (`internal/library`). A Silo scan client exists (`internal/mediaserver`) and is tested against a fake server written from Silo's source; it has **not** been run against a real Silo. Sidecar writing beyond `tvshow.nfo`, any plugin and the upstream patch do not exist.
 
 ## The integration boundary
 
@@ -149,14 +149,27 @@ Where the metadata comes from is a separate question. AniDB is the authority for
 
 After each publish, Kura has `Result.ChangedDirs`: the smallest set of directories that covers every change. For each one Kura calls `POST /api/v2/scan` with the path in Silo's namespace.
 
-- Kura first checks `GET /api/v2/scan/capabilities` at setup, as the Riven plugin does.
-- Requests are jobs. The scan API is not retry-safe, but a repeated scan of an unchanged directory costs one `stat` per file, so a duplicate is cheap.
-- When a show folder is removed, Kura reports the parent as well, because a scan of a vanished directory leaves its rows.
-- No request is sent for a path whose mount is not `healthy`.
+What is implemented (`internal/mediaserver`, `internal/app`), all of it tested only against a fake:
+
+- The request is `POST <base URL>/api/v2/scan` with `Authorization: Bearer <admin API key>` and the JSON body `{"path": "<directory>", "library_id": "<id>"}`. `library_id` is optional and is a decimal string. This shape was checked against `docs/scan-api.md` and `internal/apiv2/scan_controls.go` at commit `a78b690f137e`.
+- Directories from a burst of publishes are coalesced: one batch after 5 quiet seconds, at 100 directories, or after 30 seconds. A batch is one job.
+- A directory that no longer exists is not sent, because Silo answers `400` for a missing path. Its nearest existing ancestor is sent instead. For a removed show folder that ancestor is the library root, which Silo turns into a full library scan.
+- A failed request is tried three times, and the job five times, with backoff. Silo documents the operation as non-retryable; a repeated scan of an unchanged directory costs one `stat` per file, so Kura accepts a possible duplicate.
+- Every request is recorded as an event (`media_server.request`) with the directory, the status and the attempt number.
+- Nothing is sent for an operation that was withheld because its mount was not `healthy`: a withheld operation changes no directory.
+- The connection test calls `GET /api/v2/scan/capabilities`.
+
+Not implemented:
+
+- Reading the capability document at setup and refusing to enable the integration when scan controls are `not_configured`. The test endpoint reports the state; nothing enforces it.
+- Watching the scan's outcome. `202` means queued, and Kura stops there.
+
+Still true from the design:
+
 - Realtime monitoring will often see the change first. The explicit request makes the update independent of it.
 - A periodic full library scan on the Silo side remains the repair path.
 
-This needs an admin API key for Silo, stored in Kura's configuration.
+This needs an admin API key for Silo. It is stored in Kura's database, is write-only through Kura's API, and is sent only to the configured base URL.
 
 ## The probing gap
 
@@ -223,7 +236,7 @@ To be run against a disposable Silo instance with a throwaway library, never aga
 | 8 | Take the remote mount down, then scan. | Rows protected with a `partial_walk` warning; nothing marked missing by the walk. |
 | 9 | Hang the mount, then scan. | Record whether the scan stalls. |
 | 10 | Create and rename links with realtime monitoring on. | Changes are picked up; record what the vanished-file event does to a dangling link. |
-| 11 | `POST /api/v2/scan` on a changed directory, a removed directory and its parent. | Only the scope is scanned; removed titles are cleaned up through the parent. |
+| 11 | `POST /api/v2/scan` on a changed directory, a removed directory and its parent. Use Kura's own client for this, so the request shape in `internal/mediaserver` is validated at the same time. | Only the scope is scanned; removed titles are cleaned up through the parent. Record what a removed show folder costs when its parent is the library root. |
 | 12 | Change an `.nfo` and an image, then scan. | Record whether the change is picked up or needs `refresh-metadata`. |
 | 13 | Measure bytes read through the mount for one new file. | A number, recorded here. |
 | 14 | With the "defer probe" patch: scan, list, open the detail page, play. | No read at scan; the row is filled on first view; playback starts within the budget. |

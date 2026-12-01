@@ -22,6 +22,14 @@ st.Tx(ctx, func(q *db.Queries) error { … }) // one write transaction
 
 `Enqueue(kind, dedupeKey, payload)` adds a job unless a queued or running one has the same key (a partial unique index enforces it). `LeaseJob` claims the oldest runnable job of a kind, or a running one whose lease expired, and increments `lease_epoch`. `Heartbeat`, `CompleteJob` and `FailJob` match on the epoch; a worker whose lease was taken over gets `ErrStaleLease` and its write is not applied. A job whose lease expires after its last attempt is failed.
 
+`EnqueueWith` adds a retry budget and a start delay. `RequeueExpired` queues every running job whose lease has expired (a worker calls it at start-up). `FailJobPermanent` fails a job whatever attempts remain. `CancelJob` cancels a queued or running job; a running job's worker then fails its next fenced write. `RetryJob` queues a failed or cancelled job again with a fresh budget, unless an active job holds its dedupe key.
+
+## Accounts
+
+`0003_auth.sql` adds `users` (argon2id PHC string), `sessions` and `api_keys`. A session token and an API key are stored as the SHA-256 of a 256-bit random value; the value itself is never stored.
+
+`ReadDB()` exposes the read pool for hand-written list queries whose filters and ordering are chosen per request. It cannot write (`query_only`).
+
 ## Events
 
 `Emit` appends to `events`. Triggers refuse `UPDATE` and `DELETE` on the table.

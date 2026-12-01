@@ -224,3 +224,38 @@ SELECT reason, COUNT(*) AS n FROM identifications WHERE current = 1 AND status =
 
 -- name: CountAssetSources :one
 SELECT COUNT(*) FROM asset_sources WHERE present = 1;
+
+-- name: GetStorageRoot :one
+SELECT * FROM storage_roots WHERE id = ?;
+
+-- name: UpdateStorageRootFull :exec
+UPDATE storage_roots SET name = ?, path = ?, media_path = ?, sentinel = ?, allow_same_device = ? WHERE id = ?;
+
+-- name: DeleteStorageRoot :execrows
+DELETE FROM storage_roots WHERE id = ?;
+
+-- name: CountAssetsInRoot :one
+SELECT (SELECT COUNT(*) FROM media_assets m WHERE m.storage_root_id = sqlc.arg(id))
+     + (SELECT COUNT(*) FROM asset_sources s WHERE s.storage_root_id = sqlc.arg(id))
+     + (SELECT COUNT(*) FROM io_counters c WHERE c.storage_root_id = sqlc.arg(id)) AS n;
+
+-- name: ListAllMappingOverrides :many
+SELECT * FROM mapping_overrides ORDER BY id;
+
+-- name: DeleteMappingOverride :execrows
+DELETE FROM mapping_overrides WHERE id = ?;
+
+-- name: GetIdentification :one
+SELECT * FROM identifications WHERE id = ?;
+
+-- name: SetAssetEpisodePercent :exec
+UPDATE asset_episodes SET percent_start = ?, percent_end = ? WHERE asset_id = ? AND episode_id = ?;
+
+-- name: ListAssetSourcesFull :many
+SELECT * FROM asset_sources WHERE asset_id = ? ORDER BY id;
+
+-- name: ListAssetsInRoot :many
+SELECT id, rel_path, state FROM media_assets WHERE storage_root_id = ? ORDER BY rel_path;
+
+-- name: DeleteSetting :exec
+DELETE FROM settings WHERE key = ?;

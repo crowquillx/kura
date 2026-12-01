@@ -10,12 +10,15 @@ The long-term goal is to replace Sonarr, Shoko and the glue between them for ani
 
 | Exists today | Does not exist yet |
 |---|---|
-| Research reports and design documents | Web interface |
-| Release-name parser (`internal/parse`) | REST API, SSE, webhooks |
+| Research reports and design documents | Web interface (the server answers `/` with a placeholder page) |
+| Release-name parser (`internal/parse`) | Webhooks |
 | Mapping dataset parsers and resolver (`internal/mapping`) | Acquisition: indexers, Decypharr, quality profiles |
-| Metadata-only filesystem layer (`internal/fsmeta`) | Silo plugin and scan notifications |
-| Symlink library publisher (`internal/publish`) | Authentication |
-| A command-line slice, in progress (`cmd/kura`) | Docker image, releases |
+| Metadata-only filesystem layer (`internal/fsmeta`) | Any Silo plugin; sidecars beyond `tvshow.nfo` |
+| Symlink library publisher (`internal/publish`) | User management, API-key scopes, a TLS listener |
+| Import, identification, review and publishing from the command line (`cmd/kura`) | Published Docker image, releases, CI |
+| `kura serve`: REST API with OpenAPI, SSE, metrics, sessions and API keys, a job worker and scheduler | |
+| Scan notifications to Silo after a publish (`internal/mediaserver`), tested against a fake only | |
+| A `Dockerfile` and a `compose.yaml` example | |
 
 Nothing has been validated against a running Silo server. See [docs/development-status.md](docs/development-status.md) for the exact state, and [ROADMAP.md](ROADMAP.md) for what each phase must deliver.
 
@@ -66,7 +69,10 @@ make vet
 
 | Path | Contents |
 |---|---|
-| `cmd/kura/` | The command-line entry point (in progress). |
+| `cmd/kura/` | The command-line entry point, including `serve` and `healthcheck`. |
+| `internal/app/`, `internal/worker/`, `internal/api/`, `internal/mediaserver/` | Runtime wiring, the job worker, the HTTP server, the Silo scan client. Each has a README. |
+| `api/openapi.yaml` | The API description, served at `/api/v1/openapi.yaml`. |
+| `Dockerfile`, `compose.yaml` | Container image and an example deployment. See [docs/deployment.md](docs/deployment.md). |
 | `internal/domain/` | Shared types: `EpisodeRef`, `Segment`, `Tier`. No dependencies. |
 | `internal/parse/` | Deterministic release-name parser and its golden corpus. |
 | `internal/mapping/` | Anime-Lists and Animap parsers, merge with authority ranks, resolver. |

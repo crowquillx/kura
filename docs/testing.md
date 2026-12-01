@@ -1,6 +1,6 @@
 # Testing
 
-**State.** Unit, property, fuzz, crash-injection and benchmark tests exist for the five foundation packages. Database, API, adapter, frontend, end-to-end and live integration tests do not exist, because the code they would test does not exist yet. The "Exists" column below is the honest inventory on 2026-11-30.
+**State.** Unit, property, fuzz, crash-injection and benchmark tests exist for the foundation packages; database, end-to-end, API, worker and media-server-client tests exist for the layers above them. Frontend, backend-adapter and live integration tests do not exist, because the code or the environment they need does not exist yet. The "Exists" column below is the honest inventory on 2026-11-30.
 
 ## Running
 
@@ -35,11 +35,15 @@ Rules for the standard suite: no network, no paid credentials, no dependence on 
 | Crash injection | A crash at every step boundary of a publish is recovered | Yes: `internal/publish` |
 | Benchmark | Publishing speed at library scale | Yes: `internal/publish/bench_test.go` |
 | Local real-data | Parser and mapping against private real files | Yes, optional and skipped by default |
-| Database integration | Migrations and queries against a real SQLite file | Planned with `internal/store` |
+| Database integration | Migrations and queries against a real SQLite file | Yes: `internal/store`, and every API and worker test runs on a real SQLite file |
 | Migration | Every migration applies to the previous schema with data | Planned |
-| End-to-end import | Library tree in `MemFS` → claims → published tree, zero content reads | Planned (Phase 1 acceptance) |
-| Restart recovery | Kill between any two steps of import and publish; restart converges | Planned, on the SQLite journal |
-| API integration | Handlers against the OpenAPI document | Planned |
+| End-to-end import | Library tree in `MemFS` → claims → published tree, zero content reads | Yes: `cmd/kura` `TestSmoke` and `internal/api` `TestEndToEnd` |
+| Restart recovery | Kill between any two steps of import and publish; restart converges | Partly: one crash point of a publish on the SQLite journal (`internal/api` `TestRestartRecovery`), and job lease expiry (`internal/worker`). Not every step, and no crash during an import |
+| API integration | Handlers through `httptest` | Yes: `internal/api`. Routes are compared with the OpenAPI document; response bodies are not validated against its schemas |
+| Access control | Every non-public route refuses a missing, bad or forged credential | Yes: `TestEveryRouteNeedsAuth` walks the route table |
+| Event stream | Delivery, heartbeat, resume, slow client dropped | Yes: `TestEventStream`, `TestSlowStreamIsDropped` |
+| Job worker | Lease expiry, fencing, backoff, cancel, shutdown, scheduler | Yes: `internal/worker` |
+| Media-server client | Request shape, retries, permanent failures, outbound address guard | Yes, against `httptest`: `internal/mediaserver`. The fake was written from Silo's source, so these tests cannot catch a misreading of it |
 | Adapter contract | Each backend and indexer adapter against recorded or hand-written responses | Planned (Phase 3) |
 | Failure injection | Mount loss, provider outage, slow backend, auth failure, duplicate submit | Partly: mount loss and latency in `MemFS`; the rest planned |
 | Frontend component, browser end-to-end | Interface behaviour | Planned |

@@ -53,3 +53,15 @@ UPDATE publish_journal SET state = ?, error = ?, finished_at = ? WHERE id = ? AN
 
 -- name: ListPendingJournalOps :many
 SELECT id, op FROM publish_journal WHERE presentation_id = ? AND state = 'pending' ORDER BY id;
+
+-- name: GetPresentation :one
+SELECT * FROM presentations WHERE id = ?;
+
+-- name: UpdatePresentation :exec
+UPDATE presentations SET name = ?, root_path = ?, naming_options = ? WHERE id = ?;
+
+-- name: CountPublishedEntries :one
+SELECT (SELECT COUNT(*) FROM published_links l WHERE l.presentation_id = sqlc.arg(id))
+     + (SELECT COUNT(*) FROM published_files f WHERE f.presentation_id = sqlc.arg(id))
+     + (SELECT COUNT(*) FROM published_dirs d WHERE d.presentation_id = sqlc.arg(id))
+     + (SELECT COUNT(*) FROM publish_journal j WHERE j.presentation_id = sqlc.arg(id)) AS n;

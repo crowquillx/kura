@@ -1,0 +1,550 @@
+// Package api is Kura's HTTP server: the REST API under /api/v1, the event
+// stream, the metrics endpoint and the embedded web interface.
+//
+// Every route is declared once in Routes. The router, the authentication
+// middleware, the OpenAPI parity test and the access tests all read that
+// table, so a route cannot exist without an access rule.
+package api
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"net/netip"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/crowquillx/kura/internal/app"
+)
+
+// Prefix is the path prefix of API version 1.
+const Prefix = "/api/v1"
+
+const healthRoute = "GET " + Prefix + "/health"
+
+// MaxBodyBytes is the largest request body accepted.
+const MaxBodyBytes = 1 << 20
+
+// Config configures a Server.
+type Config struct {
+	App *app.App
+	Log *slog.Logger
+	// TrustedProxies are the networks whose X-Forwarded-For and
+	// X-Forwarded-Proto headers are believed. Empty means none.
+	TrustedProxies []netip.Prefix
+	// BaseURL is the public origin of the server ("https://kura.example").
+	// When set, a browser request from that origin passes the CSRF check
+	// even when the Host header differs.
+	BaseURL string
+	// SessionIdle and SessionAbsolute bound a session: it ends after this
+	// long without a request, and this long after login whatever happens
+	// (defaults 24 h and 30 days).
+	SessionIdle     time.Duration
+	SessionAbsolute time.Duration
+	// Argon2 sets the password-hash cost. Zero means DefaultArgon2.
+	Argon2 Argon2Params
+	// Heartbeat is the interval of the SSE keep-alive comment (default 20 s).
+	Heartbeat time.Duration
+	// StreamWriteTimeout is how long one write to an event stream may take
+	// before the client is dropped as too slow (default 15 s).
+	StreamWriteTimeout time.Duration
+	// UI is the built web interface. Nil means the embedded one.
+	UI fs.FS
+	// Version is reported by /health.
+	Version string
+}
+
+// Server is the HTTP server.
+type Server struct {
+	cfg     Config
+	app     *app.App
+	log     *slog.Logger
+	mux     *http.ServeMux
+	routes  []Route
+	hub     *hub
+	metrics *httpMetrics
+	limitIP *limiter
+	limitID *limiter
+	hashSem chan struct{}
+	ui      fs.FS
+	started time.Time
+	streams atomic.Int64 // open event streams
+}
+
+// Access is who may call a route.
+type Access int
+
+const (
+	// Public routes need no credential.
+	Public Access = iota
+	// Authenticated routes need a session cookie or an API key.
+	Authenticated
+	// MetricsAccess is Authenticated unless the metrics.public setting is on.
+	MetricsAccess
+)
+
+// Route is one API route. Path is relative to Prefix and uses net/http
+// pattern syntax.
+type Route struct {
+	Method string
+	Path   string
+	Access Access
+	// Stream marks a long-lived response that manages its own deadlines.
+	Stream  bool
+	handler func(http.ResponseWriter, *http.Request) error
+}
+
+// New builds a Server. Call Close when done.
+func New(cfg Config) *Server {
+	if cfg.Log == nil {
+		cfg.Log = slog.Default()
+	}
+	if cfg.SessionIdle <= 0 {
+		cfg.SessionIdle = 24 * time.Hour
+	}
+	if cfg.SessionAbsolute <= 0 {
+		cfg.SessionAbsolute = 30 * 24 * time.Hour
+	}
+	if cfg.Argon2 == (Argon2Params{}) {
+		cfg.Argon2 = DefaultArgon2
+	}
+	if cfg.StreamWriteTimeout <= 0 {
+		cfg.StreamWriteTimeout = 15 * time.Second
+	}
+	if cfg.Heartbeat <= 0 {
+		cfg.Heartbeat = 20 * time.Second
+	}
+	s := &Server{cfg: cfg, app: cfg.App, log: cfg.Log, mux: http.NewServeMux(), metrics: newHTTPMetrics(),
+		limitIP: newLimiter(20, 10*time.Minute), limitID: newLimiter(5, 10*time.Minute), hashSem: make(chan struct{}, 4),
+		ui: cfg.UI, started: time.Now()}
+	if s.ui == nil {
+		s.ui = embeddedUI()
+	}
+	s.hub = newHub(s.app.Store, s.log)
+	s.routes = s.table()
+	for _, rt := range s.routes {
+		s.mux.Handle(rt.Method+" "+Prefix+rt.Path, s.wrap(rt))
+	}
+	s.mux.HandleFunc(Prefix+"/", func(w http.ResponseWriter, r *http.Request) {
+		s.observe(w, r, "unmatched", func(w http.ResponseWriter, r *http.Request) error {
+			return &Error{Status: http.StatusNotFound, Code: "not_found", Message: "no such API route or method"}
+		})
+	})
+	s.mux.HandleFunc("/", s.serveUI)
+	return s
+}
+
+// Routes returns the route table.
+func (s *Server) Routes() []Route { return s.routes }
+
+// Handler returns the root handler.
+func (s *Server) Handler() http.Handler { return s.mux }
+
+// Close ends every event stream and stops the event broadcaster.
+func (s *Server) Close() { s.hub.close() }
+
+// Error is an API error. It is rendered as {"error":{code,message,details}}.
+type Error struct {
+	Status  int
+	Code    string
+	Message string
+	Details any
+	// RetryAfter, when positive, is sent as the Retry-After header.
+	RetryAfter time.Duration
+}
+
+func (e *Error) Error() string { return e.Code + ": " + e.Message }
+
+func errBadRequest(msg string) *Error {
+	return &Error{Status: http.StatusBadRequest, Code: "bad_request", Message: msg}
+}
+
+func errNotFound(what string) *Error {
+	return &Error{Status: http.StatusNotFound, Code: "not_found", Message: what + " not found"}
+}
+
+func errConflict(code, msg string) *Error {
+	return &Error{Status: http.StatusConflict, Code: code, Message: msg}
+}
+
+// errInvalid reports failed validation; fields maps a field name to what is
+// wrong with it.
+func errInvalid(fields map[string]string) *Error {
+	return &Error{Status: http.StatusUnprocessableEntity, Code: "validation_failed", Message: "the request is not valid", Details: map[string]any{"fields": fields}}
+}
+
+func errField(field, msg string) *Error { return errInvalid(map[string]string{field: msg}) }
+
+// M is a JSON object.
+type M = map[string]any
+
+func writeJSON(w http.ResponseWriter, status int, v any) error {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	return json.NewEncoder(w).Encode(v)
+}
+
+func (s *Server) writeError(w http.ResponseWriter, r *http.Request, err error) {
+	var ae *Error
+	if !errors.As(err, &ae) {
+		var tooBig *http.MaxBytesError
+		switch {
+		case errors.As(err, &tooBig):
+			ae = &Error{Status: http.StatusRequestEntityTooLarge, Code: "body_too_large", Message: fmt.Sprintf("the request body is larger than %d bytes", MaxBodyBytes)}
+		case errors.Is(err, context.Canceled):
+			ae = &Error{Status: 499, Code: "cancelled", Message: "the request was cancelled"}
+		default:
+			// The cause goes to the log, not to the client.
+			s.log.Error("request failed", "request_id", requestID(r), "error", err)
+			ae = &Error{Status: http.StatusInternalServerError, Code: "internal", Message: "internal error; the request ID identifies it in the server log",
+				Details: map[string]any{"request_id": requestID(r)}}
+		}
+	}
+	if ae.RetryAfter > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(int(ae.RetryAfter.Seconds())+1))
+	}
+	body := M{"code": ae.Code, "message": ae.Message}
+	if ae.Details != nil {
+		body["details"] = ae.Details
+	}
+	_ = writeJSON(w, ae.Status, M{"error": body})
+}
+
+// decode reads one JSON value into dst. Unknown fields, trailing data, a
+// wrong content type and an oversized body are errors.
+func decode(r *http.Request, dst any) error {
+	if ct := r.Header.Get("Content-Type"); ct != "" {
+		if base, _, _ := strings.Cut(ct, ";"); !strings.EqualFold(strings.TrimSpace(base), "application/json") {
+			return &Error{Status: http.StatusUnsupportedMediaType, Code: "unsupported_media_type", Message: "the body must be application/json"}
+		}
+	}
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			return err
+		}
+		if errors.Is(err, io.EOF) {
+			return errBadRequest("the request needs a JSON body")
+		}
+		return errBadRequest("invalid JSON body: " + err.Error())
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return errBadRequest("the body must hold exactly one JSON value")
+	}
+	return nil
+}
+
+// decodeOptional is decode for a body that may be absent.
+func decodeOptional(r *http.Request, dst any) error {
+	if r.ContentLength == 0 {
+		return nil
+	}
+	err := decode(r, dst)
+	var ae *Error
+	if errors.As(err, &ae) && ae.Message == "the request needs a JSON body" {
+		return nil
+	}
+	return err
+}
+
+// page is offset pagination.
+type page struct{ Limit, Offset int }
+
+func pageOf(r *http.Request) (page, error) {
+	p := page{Limit: 50}
+	q := r.URL.Query()
+	if v := q.Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 500 {
+			return p, errField("limit", "must be a whole number from 1 to 500")
+		}
+		p.Limit = n
+	}
+	if v := q.Get("offset"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 || n > 10_000_000 {
+			return p, errField("offset", "must be a whole number, 0 or more")
+		}
+		p.Offset = n
+	}
+	return p, nil
+}
+
+func (p page) envelope(items any, total int) M {
+	return M{"items": items, "total": total, "limit": p.Limit, "offset": p.Offset}
+}
+
+// slicePage cuts one page out of a list held in memory.
+func slicePage[T any](all []T, p page) []T {
+	if p.Offset >= len(all) {
+		return []T{}
+	}
+	return all[p.Offset:min(p.Offset+p.Limit, len(all))]
+}
+
+func pathID(r *http.Request, name string) (int64, error) {
+	v, err := strconv.ParseInt(r.PathValue(name), 10, 64)
+	if err != nil || v <= 0 {
+		return 0, errBadRequest(name + " must be a positive whole number")
+	}
+	return v, nil
+}
+
+// queryInt reads an optional whole-number query parameter.
+func queryInt(r *http.Request, name string, minimum, maximum int) (value int, present bool, err error) {
+	raw := r.URL.Query().Get(name)
+	if raw == "" {
+		return 0, false, nil
+	}
+	n, perr := strconv.Atoi(raw)
+	if perr != nil || n < minimum || n > maximum {
+		return 0, true, errField(name, fmt.Sprintf("must be a whole number from %d to %d", minimum, maximum))
+	}
+	return n, true, nil
+}
+
+func queryBool(r *http.Request, name string) (value, present bool, err error) {
+	switch r.URL.Query().Get(name) {
+	case "":
+		return false, false, nil
+	case "true", "1":
+		return true, true, nil
+	case "false", "0":
+		return false, true, nil
+	}
+	return false, true, errField(name, "must be true or false")
+}
+
+type ctxKey int
+
+const (
+	keyRequestID ctxKey = iota
+	keyPrincipal
+)
+
+func requestID(r *http.Request) string {
+	v, _ := r.Context().Value(keyRequestID).(string)
+	return v
+}
+
+func newRequestID() string {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
+
+// statusWriter records the status code and keeps Flush and deadlines
+// reachable through Unwrap.
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+	wrote  bool
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	if !w.wrote {
+		w.status, w.wrote = code, true
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusWriter) Write(b []byte) (int, error) {
+	if !w.wrote {
+		w.status, w.wrote = http.StatusOK, true
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// setSecurityHeaders sets the headers every response carries. The policy
+// fits a self-hosted single-page application with no inline script.
+func setSecurityHeaders(h http.Header) {
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("X-Frame-Options", "DENY")
+	h.Set("Cross-Origin-Opener-Policy", "same-origin")
+	h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "+
+		"font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'")
+}
+
+// observe runs fn with a request ID, security headers, a body limit, panic
+// recovery, the access log and the request metrics. route is the label used
+// in logs and metrics: the pattern, never the raw path.
+func (s *Server) observe(w http.ResponseWriter, r *http.Request, route string, fn func(http.ResponseWriter, *http.Request) error) {
+	start := time.Now()
+	id := newRequestID()
+	r = r.WithContext(context.WithValue(r.Context(), keyRequestID, id))
+	sw := &statusWriter{ResponseWriter: w}
+	h := sw.Header()
+	h.Set("X-Request-Id", id)
+	setSecurityHeaders(h)
+	if strings.HasPrefix(r.URL.Path, Prefix+"/") {
+		h.Set("Cache-Control", "no-store")
+	}
+	r.Body = http.MaxBytesReader(sw, r.Body, MaxBodyBytes)
+	func() {
+		defer func() {
+			if p := recover(); p != nil {
+				if p == http.ErrAbortHandler {
+					panic(p)
+				}
+				s.log.Error("handler panicked", "request_id", id, "route", route, "panic", fmt.Sprint(p))
+				if !sw.wrote {
+					s.writeError(sw, r, errors.New("panic"))
+				}
+			}
+		}()
+		if err := fn(sw, r); err != nil && !sw.wrote {
+			s.writeError(sw, r, err)
+		}
+	}()
+	if !sw.wrote {
+		sw.status = http.StatusOK
+	}
+	d := time.Since(start)
+	s.metrics.record(r.Method, route, sw.status, d)
+	// The access log holds the route and the path. It never holds a header,
+	// a cookie, a query string or a body.
+	attrs := []any{"request_id", id, "method", r.Method, "route", route, "path", r.URL.Path, "status", sw.status,
+		"duration_ms", d.Milliseconds(), "remote", s.clientIP(r).String()}
+	if p := principalOf(r); p != nil {
+		attrs = append(attrs, "user_id", p.UserID, "auth", p.Via)
+	}
+	level := slog.LevelInfo
+	if route == healthRoute && sw.status == http.StatusOK {
+		// A container health check asks every few seconds; a passing one
+		// is not worth a line.
+		level = slog.LevelDebug
+	}
+	s.log.Log(r.Context(), level, "http request", attrs...)
+}
+
+// wrap builds the handler of a route: access control, the CSRF check, then
+// the handler.
+func (s *Server) wrap(rt Route) http.Handler {
+	label := rt.Method + " " + Prefix + rt.Path
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.observe(w, r, label, func(w http.ResponseWriter, r *http.Request) error {
+			if !rt.Stream {
+				_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Minute))
+			}
+			need := rt.Access == Authenticated || (rt.Access == MetricsAccess && !s.app.SettingBool(r.Context(), app.SettingMetricsPublic))
+			p, err := s.authenticate(w, r)
+			if err != nil {
+				return err
+			}
+			if p != nil {
+				// Stored in the request the access log reads.
+				*r = *r.WithContext(context.WithValue(r.Context(), keyPrincipal, p))
+			}
+			if need && p == nil {
+				return &Error{Status: http.StatusUnauthorized, Code: "unauthenticated", Message: "sign in or send an API key in X-Api-Key"}
+			}
+			if err := s.checkCSRF(r, p); err != nil {
+				return err
+			}
+			err = rt.handler(w, r)
+			if r.Method != http.MethodGet && r.Method != http.MethodHead {
+				s.hub.poke()
+			}
+			return err
+		})
+	})
+}
+
+func (s *Server) table() []Route {
+	pub := func(m, p string, h func(http.ResponseWriter, *http.Request) error) Route {
+		return Route{Method: m, Path: p, Access: Public, handler: h}
+	}
+	auth := func(m, p string, h func(http.ResponseWriter, *http.Request) error) Route {
+		return Route{Method: m, Path: p, Access: Authenticated, handler: h}
+	}
+	const get, post, patch, put, del = http.MethodGet, http.MethodPost, http.MethodPatch, http.MethodPut, http.MethodDelete
+	return []Route{
+		pub(get, "/health", s.handleHealth),
+		pub(get, "/openapi.yaml", s.handleOpenAPI),
+		pub(get, "/setup/status", s.handleSetupStatus),
+		pub(post, "/setup", s.handleSetup),
+		pub(post, "/auth/login", s.handleLogin),
+		auth(post, "/auth/logout", s.handleLogout),
+		auth(get, "/auth/me", s.handleMe),
+		auth(get, "/auth/api-keys", s.handleListAPIKeys),
+		auth(post, "/auth/api-keys", s.handleCreateAPIKey),
+		auth(del, "/auth/api-keys/{id}", s.handleDeleteAPIKey),
+
+		auth(get, "/dashboard", s.handleDashboard),
+		auth(get, "/anime", s.handleListAnime),
+		auth(get, "/anime/{id}", s.handleGetAnime),
+		auth(get, "/anime/{id}/episodes", s.handleAnimeEpisodes),
+		auth(get, "/assets", s.handleListAssets),
+		auth(get, "/assets/{id}", s.handleGetAsset),
+
+		auth(get, "/identifications", s.handleListIdentifications),
+		auth(post, "/identifications/bulk", s.handleBulkIdentify),
+		auth(get, "/identifications/{id}", s.handleGetIdentification),
+		auth(get, "/identifications/{id}/candidates", s.handleCandidates),
+		auth(post, "/identifications/{id}/confirm", s.handleConfirm),
+		auth(post, "/identifications/{id}/reject", s.handleReject),
+		auth(post, "/identifications/{id}/ignore", s.handleIgnore),
+
+		auth(get, "/mapping/lookup", s.handleMappingLookup),
+		auth(get, "/mapping/overrides", s.handleListOverrides),
+		auth(post, "/mapping/overrides", s.handleCreateOverride),
+		auth(del, "/mapping/overrides/{id}", s.handleDeleteOverride),
+		auth(get, "/mapping/conflicts", s.handleMappingConflicts),
+
+		auth(get, "/storage/roots", s.handleListRoots),
+		auth(post, "/storage/roots", s.handleCreateRoot),
+		auth(patch, "/storage/roots/{id}", s.handleUpdateRoot),
+		auth(del, "/storage/roots/{id}", s.handleDeleteRoot),
+		auth(post, "/storage/roots/{id}/test", s.handleTestRoot),
+		auth(post, "/storage/roots/{id}/scan", s.handleScanRoot),
+		auth(get, "/storage/roots/{id}/health", s.handleRootHealth),
+
+		auth(get, "/presentations", s.handleListPresentations),
+		auth(post, "/presentations", s.handleCreatePresentation),
+		auth(patch, "/presentations/{id}", s.handleUpdatePresentation),
+		auth(post, "/presentations/{id}/plan", s.handlePlan),
+		auth(post, "/presentations/{id}/publish", s.handlePublish),
+
+		auth(get, "/datasets", s.handleDatasets),
+		auth(post, "/datasets/update", s.handleDatasetsUpdate),
+
+		auth(get, "/jobs", s.handleListJobs),
+		auth(get, "/jobs/{id}", s.handleGetJob),
+		auth(post, "/jobs/{id}/retry", s.handleRetryJob),
+		auth(post, "/jobs/{id}/cancel", s.handleCancelJob),
+
+		auth(get, "/events", s.handleListEvents),
+		{Method: get, Path: "/events/stream", Access: Authenticated, Stream: true, handler: s.handleEventStream},
+
+		auth(get, "/settings", s.handleGetSettings),
+		auth(patch, "/settings", s.handlePatchSettings),
+		auth(get, "/settings/media-server", s.handleGetMediaServer),
+		auth(put, "/settings/media-server", s.handlePutMediaServer),
+		auth(post, "/settings/media-server/test", s.handleTestMediaServer),
+
+		{Method: get, Path: "/metrics", Access: MetricsAccess, handler: s.handleMetrics},
+	}
+}
+
+// rawJSON passes stored JSON text through; an empty or invalid text becomes
+// null.
+func rawJSON(text string) json.RawMessage {
+	if text == "" || !json.Valid([]byte(text)) {
+		return json.RawMessage("null")
+	}
+	return json.RawMessage(text)
+}

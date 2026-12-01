@@ -43,7 +43,10 @@ This page maps every entity in specification section 5 to where it lives, explai
 | Synchronization event | `events` | Append-only. Media-server sync requests will be jobs; their outcomes are events. |
 | Background job | `jobs` | See [architecture.md](architecture.md#job-system). |
 | I/O observation | `io_counters` | Per storage root and job: metadata call counts, errors, timeouts, latency, and `content_opens` and `content_bytes_read`. |
-| Settings | `settings` | Key and JSON value. |
+| Settings | `settings` | Key and JSON value. The media-server configuration is one value under `media_server` and holds that server's API key. |
+| User | `users` | The administrator created by first-run setup. `password_hash` is an argon2id PHC string. (`0003_auth.sql`) |
+| Session | `sessions` | A login. `token_hash` is the SHA-256 of the cookie's random value; `expires_at` is the absolute end, and `last_seen_at` drives the idle timeout. |
+| API key | `api_keys` | `key_hash` is the SHA-256 of the key; `prefix` is its first characters, for telling keys apart; `revoked_at` ends it. |
 
 Two constraints in the schema enforce design rules directly:
 

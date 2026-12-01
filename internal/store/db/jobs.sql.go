@@ -10,6 +10,25 @@ import (
 	"database/sql"
 )
 
+const cancelJob = `-- name: CancelJob :execrows
+UPDATE jobs SET state = 'cancelled', finished_at = ?1, updated_at = ?1, lease_owner = '', lease_until = NULL,
+       last_error = 'cancelled by a user'
+WHERE id = ?2 AND state IN ('queued', 'running')
+`
+
+type CancelJobParams struct {
+	Now sql.NullString
+	ID  int64
+}
+
+func (q *Queries) CancelJob(ctx context.Context, arg CancelJobParams) (int64, error) {
+	result, err := q.exec(ctx, q.cancelJobStmt, cancelJob, arg.Now, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const completeJob = `-- name: CompleteJob :execrows
 UPDATE jobs SET state = 'succeeded', result = ?, finished_at = ?, updated_at = ?, lease_owner = '', lease_until = NULL, last_error = ''
 WHERE id = ? AND state = 'running' AND lease_epoch = ?
@@ -227,6 +246,34 @@ func (q *Queries) InsertJob(ctx context.Context, arg InsertJobParams) (int64, er
 	return id, err
 }
 
+const latestJobByDedupeKey = `-- name: LatestJobByDedupeKey :one
+SELECT id, kind, dedupe_key, payload, state, attempts, max_attempts, run_after, lease_owner, lease_until, lease_epoch, last_error, result, created_at, updated_at, finished_at FROM jobs WHERE dedupe_key = ? ORDER BY id DESC LIMIT 1
+`
+
+func (q *Queries) LatestJobByDedupeKey(ctx context.Context, dedupeKey string) (Job, error) {
+	row := q.queryRow(ctx, q.latestJobByDedupeKeyStmt, latestJobByDedupeKey, dedupeKey)
+	var i Job
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.DedupeKey,
+		&i.Payload,
+		&i.State,
+		&i.Attempts,
+		&i.MaxAttempts,
+		&i.RunAfter,
+		&i.LeaseOwner,
+		&i.LeaseUntil,
+		&i.LeaseEpoch,
+		&i.LastError,
+		&i.Result,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
 const leaseJob = `-- name: LeaseJob :one
 UPDATE jobs SET state = 'running', attempts = attempts + 1, lease_owner = ?1,
        lease_until = ?2, lease_epoch = lease_epoch + 1, updated_at = ?3
@@ -273,4 +320,63 @@ func (q *Queries) LeaseJob(ctx context.Context, arg LeaseJobParams) (Job, error)
 		&i.FinishedAt,
 	)
 	return i, err
+}
+
+const listQueuedKinds = `-- name: ListQueuedKinds :many
+SELECT DISTINCT kind FROM jobs WHERE state IN ('queued', 'running')
+`
+
+func (q *Queries) ListQueuedKinds(ctx context.Context) ([]string, error) {
+	rows, err := q.query(ctx, q.listQueuedKindsStmt, listQueuedKinds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var kind string
+		if err := rows.Scan(&kind); err != nil {
+			return nil, err
+		}
+		items = append(items, kind)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const requeueExpiredJobs = `-- name: RequeueExpiredJobs :execrows
+UPDATE jobs SET state = 'queued', lease_owner = '', lease_until = NULL, run_after = ?1, updated_at = ?1,
+       last_error = 'lease expired; queued again'
+WHERE state = 'running' AND lease_until < ?1 AND attempts < max_attempts
+`
+
+func (q *Queries) RequeueExpiredJobs(ctx context.Context, now string) (int64, error) {
+	result, err := q.exec(ctx, q.requeueExpiredJobsStmt, requeueExpiredJobs, now)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const retryJob = `-- name: RetryJob :execrows
+UPDATE jobs SET state = 'queued', attempts = 0, run_after = ?1, updated_at = ?1, finished_at = NULL, last_error = ''
+WHERE id = ?2 AND state IN ('failed', 'cancelled')
+`
+
+type RetryJobParams struct {
+	Now string
+	ID  int64
+}
+
+func (q *Queries) RetryJob(ctx context.Context, arg RetryJobParams) (int64, error) {
+	result, err := q.exec(ctx, q.retryJobStmt, retryJob, arg.Now, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }

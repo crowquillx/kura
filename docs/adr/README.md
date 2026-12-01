@@ -14,6 +14,7 @@ One record per significant decision: context, decision, consequences. A record i
 | [0008](0008-silo-plugin-boundary-metadata-only.md) | Silo plugin boundary: metadata only | Accepted |
 | [0009](0009-agpl-3.0-licence.md) | AGPL-3.0-only licence | Accepted |
 | [0010](0010-decypharr-integration-model.md) | Decypharr integration: one category, own reference counting | Accepted |
+| [0011](0011-argon2id-and-x-crypto.md) | argon2id password hashes; `golang.org/x/crypto` as a dependency | Accepted |
 
 ## Writing a new record
 

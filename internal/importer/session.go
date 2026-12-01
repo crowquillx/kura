@@ -146,6 +146,23 @@ func releaseName(root db.StorageRoot, rel string) string {
 	return rel
 }
 
+// ReleaseName is the path a release is parsed from: an asset's path inside
+// its mount without the mount's sentinel directory.
+func ReleaseName(root db.StorageRoot, rel string) string { return releaseName(root, rel) }
+
+// ReleaseFolder is the scope value of a "release_folder" match rule for an
+// asset: the directory that holds the file inside its mount. It is empty for
+// an asset that is not on a mount or that sits directly in the mount root.
+func ReleaseFolder(root db.StorageRoot, rel string) string {
+	if root.Kind != "mount" {
+		return ""
+	}
+	if d := path.Dir(releaseName(root, rel)); d != "." {
+		return path.Base(d)
+	}
+	return ""
+}
+
 // input builds the identifier's input for an asset from names only.
 func (s *session) input(a assetRow, links []string) identify.Input {
 	root := s.roots[a.rootID]
@@ -154,12 +171,9 @@ func (s *session) input(a assetRow, links []string) identify.Input {
 		in.Sources = append(in.Sources, identify.Source{Path: l, Parsed: s.parse(l)})
 	}
 	if root.Kind == "mount" {
-		name := releaseName(root, a.rel)
 		in.HasRelease = true
-		in.Release = s.parse(name)
-		if d := path.Dir(name); d != "." {
-			in.ReleaseFolder = path.Base(d)
-		}
+		in.Release = s.parse(releaseName(root, a.rel))
+		in.ReleaseFolder = ReleaseFolder(root, a.rel)
 	} else if len(in.Sources) == 0 {
 		in.Sources = []identify.Source{{Path: a.rel, Parsed: s.parse(a.rel)}}
 	}
@@ -387,6 +401,30 @@ func (e *Engine) Confirm(ctx context.Context, assetID int64, refs []domain.Episo
 		Summary: "confirmed by a person: " + identify.RefsLabel(refs),
 		Evidence: []identify.Evidence{{Kind: "manual", Provenance: "user", Verdict: identify.VerdictSupports, Weight: 1,
 			Detail: map[string]any{"note": note}, Readings: []identify.Reading{{Via: "manual", Refs: refs}}}}}
+	return e.Store.Tx(ctx, func(q *db.Queries) error {
+		return s.persist(ctx, q, assetID, res, res.Hash(), true)
+	})
+}
+
+// SetStatus records a person's decision to reject or ignore an asset. Like
+// Confirm it becomes the current identification with manual=1, so later runs
+// never replace it; it links no episode.
+func (e *Engine) SetStatus(ctx context.Context, assetID int64, status, note string) error {
+	if status != identify.StatusRejected && status != identify.StatusIgnored {
+		return fmt.Errorf("importer: status %q cannot be set by hand", status)
+	}
+	s, err := e.newSession(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err := e.Store.Q().GetAsset(ctx, assetID); errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("%w: %d", ErrNoAsset, assetID)
+	} else if err != nil {
+		return err
+	}
+	res := identify.Result{Status: status, Tier: domain.TierWeak, Reason: "manual_" + status, Summary: status + " by a person",
+		Evidence: []identify.Evidence{{Kind: "manual", Provenance: "user", Verdict: identify.VerdictNeutral, Weight: 1,
+			Detail: map[string]any{"note": note}}}}
 	return e.Store.Tx(ctx, func(q *db.Queries) error {
 		return s.persist(ctx, q, assetID, res, res.Hash(), true)
 	})

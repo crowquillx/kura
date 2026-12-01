@@ -10,6 +10,20 @@ import (
 	"database/sql"
 )
 
+const countPublishedEntries = `-- name: CountPublishedEntries :one
+SELECT (SELECT COUNT(*) FROM published_links l WHERE l.presentation_id = ?1)
+     + (SELECT COUNT(*) FROM published_files f WHERE f.presentation_id = ?1)
+     + (SELECT COUNT(*) FROM published_dirs d WHERE d.presentation_id = ?1)
+     + (SELECT COUNT(*) FROM publish_journal j WHERE j.presentation_id = ?1) AS n
+`
+
+func (q *Queries) CountPublishedEntries(ctx context.Context, id int64) (int64, error) {
+	row := q.queryRow(ctx, q.countPublishedEntriesStmt, countPublishedEntries, id)
+	var n int64
+	err := row.Scan(&n)
+	return n, err
+}
+
 const deletePublishedDir = `-- name: DeletePublishedDir :exec
 DELETE FROM published_dirs WHERE presentation_id = ? AND rel_path = ?
 `
@@ -92,6 +106,24 @@ func (q *Queries) GetPendingJournalOp(ctx context.Context, arg GetPendingJournal
 	var op string
 	err := row.Scan(&op)
 	return op, err
+}
+
+const getPresentation = `-- name: GetPresentation :one
+SELECT id, name, root_path, mode, naming_options, created_at FROM presentations WHERE id = ?
+`
+
+func (q *Queries) GetPresentation(ctx context.Context, id int64) (Presentation, error) {
+	row := q.queryRow(ctx, q.getPresentationStmt, getPresentation, id)
+	var i Presentation
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.RootPath,
+		&i.Mode,
+		&i.NamingOptions,
+		&i.CreatedAt,
+	)
+	return i, err
 }
 
 const getPresentationByName = `-- name: GetPresentationByName :one
@@ -332,6 +364,27 @@ type SetJournalOpJSONParams struct {
 
 func (q *Queries) SetJournalOpJSON(ctx context.Context, arg SetJournalOpJSONParams) error {
 	_, err := q.exec(ctx, q.setJournalOpJSONStmt, setJournalOpJSON, arg.Op, arg.ID)
+	return err
+}
+
+const updatePresentation = `-- name: UpdatePresentation :exec
+UPDATE presentations SET name = ?, root_path = ?, naming_options = ? WHERE id = ?
+`
+
+type UpdatePresentationParams struct {
+	Name          string
+	RootPath      string
+	NamingOptions string
+	ID            int64
+}
+
+func (q *Queries) UpdatePresentation(ctx context.Context, arg UpdatePresentationParams) error {
+	_, err := q.exec(ctx, q.updatePresentationStmt, updatePresentation,
+		arg.Name,
+		arg.RootPath,
+		arg.NamingOptions,
+		arg.ID,
+	)
 	return err
 }
 
