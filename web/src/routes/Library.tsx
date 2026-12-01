@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { animeListQuery } from "../api/queries";
-import type { Anime } from "../api/types";
+import { type Anime, displayTitle } from "../api/types";
 import { cx, num } from "../lib/format";
 import { readPref, writePref } from "../lib/prefs";
 import type { LibrarySearch, LibrarySort } from "../router";
@@ -41,7 +41,7 @@ export function Completeness({ a, compact }: { a: Anime; compact?: boolean }) {
   const done = a.episodes_missing === 0;
   return (
     <div className="flex flex-col gap-1">
-      <Progress value={Math.min(a.episodes_have, a.episodes_expected)} max={a.episodes_expected} label={`${a.title}: episodes in library`} tone={done ? "ok" : "accent"} />
+      <Progress value={Math.min(a.episodes_have, a.episodes_expected)} max={a.episodes_expected} label={`${displayTitle(a)}: episodes in library`} tone={done ? "ok" : "accent"} />
       <p className="flex justify-between gap-2 text-xs text-muted tnum">
         <span>
           {num(a.episodes_have)} / {num(a.episodes_expected)}
@@ -168,7 +168,7 @@ export function LibraryPage() {
             <li key={a.id} data-testid="anime-card">
               <Link to="/anime/$id" params={{ id: String(a.id) }} className="group flex flex-col gap-2 rounded-lg">
                 <div className="relative">
-                  <Cover aid={a.aid} id={a.id} title={a.title} className="transition-transform duration-150 group-hover:-translate-y-0.5" />
+                  <Cover aid={a.aid} id={a.id} title={displayTitle(a)} src={a.poster_url} className="transition-transform duration-150 group-hover:-translate-y-0.5" />
                   {a.review_count > 0 ? (
                     <Badge tone="warn" className="absolute right-1.5 top-1.5 shadow-pop">
                       {num(a.review_count)} to review
@@ -181,8 +181,8 @@ export function LibraryPage() {
                   ) : null}
                 </div>
                 <div className="min-w-0">
-                  <p className="line-clamp-2 text-sm font-medium leading-snug group-hover:text-accent" title={a.title}>
-                    {a.title}
+                  <p className="line-clamp-2 text-sm font-medium leading-snug group-hover:text-accent" title={displayTitle(a)}>
+                    {displayTitle(a)}
                   </p>
                   <p className="mb-1.5 mt-0.5 text-xs text-faint">{[a.type, a.year].filter(Boolean).join(" · ") || " "}</p>
                   <Completeness a={a} compact />
@@ -209,7 +209,7 @@ export function LibraryPage() {
                 <tr key={a.id}>
                   <td data-label="Title">
                     <Link to="/anime/$id" params={{ id: String(a.id) }} className="font-medium hover:text-accent">
-                      {a.title}
+                      {displayTitle(a)}
                     </Link>
                     {a.provisional ? <Badge className="ml-2">provisional</Badge> : null}
                   </td>

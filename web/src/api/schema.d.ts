@@ -736,6 +736,353 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/anime/{id}/refresh-metadata": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Queue a refresh of one anime's metadata.
+         * @description Queues a `metadata_refresh` job when AniList or ani.zip is enabled,
+         *     and an `anidb_metadata` job when the AniDB HTTP API is configured.
+         *
+         *     The `metadata_refresh` job asks ani.zip for the episode list and
+         *     AniList for the anime and the anime related to it. Both are cached:
+         *     7 days for a finished anime, 1 day for an airing one; `force` lowers
+         *     that to 12 hours and no further. A source that is switched off or
+         *     does not answer is skipped.
+         *
+         *     The `anidb_metadata` job asks the AniDB HTTP API only when the
+         *     stored answer has reached its re-fetch age: 7 days for a finished
+         *     anime, 1 day for an airing one. `force` lowers that age to 24 hours
+         *     and no further: Kura never asks AniDB for the same anime twice
+         *     within a day, whoever asks. The job can also end without a request
+         *     because the daily budget is used up or a back-off is in force; its
+         *     result says so in `stopped`.
+         *
+         *     When the stored metadata changed, the sidecar files of the anime
+         *     are rewritten in every presentation (`write_file` operations only;
+         *     no link is touched) and the changed show directories are reported
+         *     to the media server.
+         *
+         *     `job_id` is the `metadata_refresh` job when there is one, else the
+         *     AniDB job; `anidb_job_id` is present when an AniDB job was queued;
+         *     `sources` lists what will be asked.
+         *
+         *     Refused with `409` when the anime is provisional
+         *     (`provisional_anime`) or no source can be asked
+         *     (`anidb_not_configured`: the AniDB HTTP API is not enabled and
+         *     configured, and AniList and ani.zip are switched off).
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        force?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description The job. */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            job_id?: number;
+                            /** @description False when a refresh of this anime was already queued or running. */
+                            created?: boolean;
+                            aid?: number;
+                        };
+                    };
+                };
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/anime/{id}/poster": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The anime's poster, from Kura's image cache.
+         * @description Serves the cached file; it never fetches anything. `404` until the
+         *     image was downloaded by a metadata refresh, `409 provisional_anime`
+         *     for an anime without an AniDB ID.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The image. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "image/jpeg": unknown;
+                        "image/png": unknown;
+                        "image/webp": unknown;
+                        "image/gif": unknown;
+                    };
+                };
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/metadata/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What AniList and ani.zip have supplied, what is due, images waiting. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Status. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            anilist_enabled?: boolean;
+                            anizip_enabled?: boolean;
+                            images_enabled?: boolean;
+                            episode_thumbnails_enabled?: boolean;
+                            library_anime?: number;
+                            with_metadata?: number;
+                            due?: number;
+                            anilist_records?: number;
+                            anizip_replies?: number;
+                            /** @description Number of images per state (`pending`, `ok`, `failed`, `refused`). */
+                            images?: {
+                                [key: string]: number;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/anime/{id}/related": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The AniDB relations of an anime and its derived franchise.
+         * @description Relations come from the stored AniDB metadata: the ones the anime's
+         *     own record states (`outgoing`) and the ones other stored records
+         *     state about it (`incoming`). Empty until metadata was fetched.
+         *
+         *     `franchise_id` is the lowest AniDB ID among the anime connected to
+         *     this one by the relation types in `franchise_relations`, read in
+         *     both directions, unless a manual override says otherwise. It is
+         *     groundwork: nothing is presented by franchise yet.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Relations and franchise. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AnimeRelated"];
+                    };
+                };
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/anime/{id}/franchise": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put an anime into a franchise by hand. */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description The franchise ID, which is the AniDB ID of one of its anime. */
+                        franchise_id: number;
+                        note?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description The franchise after the change. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Franchise"];
+                    };
+                };
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+            };
+        };
+        post?: never;
+        /** Remove the manual franchise override of an anime. */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Removed, or there was none. */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/anidb/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * State of the AniDB integration. Sends nothing to AniDB.
+         * @description Per channel (`http`, `udp`, `images`): the spacing between requests,
+         *     the daily budget and how much of it is used, the time of the last
+         *     request, and the back-off in force with its kind (`banned`,
+         *     `server`, `timeout`, `auth`, `client`). Also the size of the HTTP
+         *     reply cache, the number of anime whose metadata is due, the file
+         *     lookups by state, and the request, cache-hit and back-off counters
+         *     since start-up.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Status. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AniDBStatus"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/assets": {
         parameters: {
             query?: never;
@@ -1880,10 +2227,12 @@ export interface paths {
                         name: string;
                         root_path: string;
                         /**
-                         * @default anidb
+                         * @description `franchise`: one show per franchise, one season per AniDB
+                         *     anime in it. `anidb`: one show per AniDB anime.
+                         * @default franchise
                          * @enum {string}
                          */
-                        mode?: "anidb";
+                        mode?: "franchise" | "anidb";
                     };
                 };
             };
@@ -2034,6 +2383,301 @@ export interface paths {
                 422: components["responses"]["Error"];
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/presentations/{id}/convert": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change the mode of a presentation and publish it in the new mode.
+         * @description Re-plans the presentation in `mode` and applies the plan in the
+         *     request. Every link keeps its key, so it is moved with one rename
+         *     (`move_link`) instead of being removed and created; the mass-removal
+         *     gate therefore sees no removal. Sidecars of the old layout are
+         *     removed, and its folders when they are empty; nothing Kura does not
+         *     own is touched. `dry_run` plans only: nothing changes on disk or in
+         *     the database. When the publish fails before it changed anything the
+         *     mode is set back. `force` needs `confirm` =
+         *     `force publish <presentation name>`, as for a publish.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        mode: "franchise" | "anidb";
+                        /** @default false */
+                        dry_run?: boolean;
+                        /** @default false */
+                        force?: boolean;
+                        confirm?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Operation counts, the result, and what the plan assigned. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            presentation?: components["schemas"]["Presentation"];
+                            dry_run?: boolean;
+                            from_mode?: string;
+                            to_mode?: string;
+                            op_counts?: {
+                                [key: string]: number;
+                            };
+                            ops_total?: number;
+                            removals?: number;
+                            remove_fraction?: number;
+                            result?: Record<string, never>;
+                            new_shows?: components["schemas"]["PlanNewShow"][];
+                            new_seasons?: components["schemas"]["PlanNewSeason"][];
+                            out_of_order_seasons?: components["schemas"]["PlanSeasonOrder"][];
+                            title_changes?: components["schemas"]["PlanTitleChange"][];
+                        };
+                    };
+                };
+                409: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/presentations/{id}/shows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The stored shows and seasons of a franchise presentation.
+         * @description A show and the season of each anime are assigned at the first publish
+         *     and stored; no later plan changes them. `409 not_franchise` for a
+         *     presentation in mode `anidb`.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Shows. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items?: components["schemas"]["PresentationShow"][];
+                            total?: number;
+                        };
+                    };
+                };
+                409: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/presentations/{id}/shows/{show_id}/renumber": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Number the seasons of one show in the order of first airing.
+         * @description The explicit action behind `out_of_order_seasons`: nothing renumbers
+         *     a published season by itself. It changes the stored layout only; the
+         *     next publish moves the links, and the Season 00 numbers of the
+         *     members that changed season with them.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                    show_id: components["parameters"]["show_id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The show. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PresentationShow"];
+                    };
+                };
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/presentations/{id}/shows/{show_id}/rename": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Name one show and its seasons again.
+         * @description With no body, the show's title, year and folder and the file-name
+         *     titles of its seasons are derived again from the metadata as it is
+         *     now. With a body, the given values are stored. It changes the stored
+         *     layout only; the next publish moves the links. `409 folder_taken`
+         *     when another show of the presentation has the resulting folder name.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                    show_id: components["parameters"]["show_id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        title?: string;
+                        /** @description 0 for no year in the folder name. */
+                        year?: number;
+                        /** @description File-name title per anime row ID. */
+                        season_titles?: {
+                            [key: string]: string;
+                        };
+                    };
+                };
+            };
+            responses: {
+                /** @description The show. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PresentationShow"];
+                    };
+                };
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/presentations/{id}/seasons/{anime_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Place one anime by hand.
+         * @description Moves the anime into another show (`show_id`), makes it a show of
+         *     its own (`own_show`), sets its season number, or sets the title its
+         *     file names carry. A moved anime gets the next free season of its new
+         *     show unless `season` is given. A show left without seasons is
+         *     deleted. It changes the stored layout only; the next publish moves
+         *     the links. `409 season_taken` when the show has that season already,
+         *     `409 not_placed` when the anime has no season yet and neither
+         *     `show_id` nor `own_show` is given.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                    anime_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        show_id?: number;
+                        own_show?: boolean;
+                        season?: number;
+                        title?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description The show the anime is in now. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PresentationShow"];
+                    };
+                };
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+            };
+        };
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2435,6 +3079,20 @@ export interface paths {
                         "publish.auto"?: boolean;
                         "metrics.public"?: boolean;
                         "network.allow_private"?: boolean;
+                        /** @description Languages of the title written to sidecars, most wanted first. A list, or one comma-separated string. */
+                        "metadata.title_language_order"?: string[] | string;
+                        /** @description Download posters from AniDB's image host. Off by default. */
+                        "metadata.anidb_images"?: boolean;
+                        /** @description Ask AniList's public GraphQL API for show metadata and relations. On by default. Off sends nothing; stored data stays in use. */
+                        "metadata.anilist.enabled"?: boolean;
+                        /** @description Ask ani.zip, an unofficial and undocumented community service, for episode metadata. On by default. Off sends nothing; stored data stays in use. */
+                        "metadata.anizip.enabled"?: boolean;
+                        /** @description Download posters, backdrops and banners into Kura's image cache and publish them as regular files. On by default. */
+                        "metadata.images"?: boolean;
+                        /** @description Also download a still per episode the library holds. On by default; needs `metadata.images`. */
+                        "metadata.episode_thumbnails"?: boolean;
+                        /** @description AniList relation types that put two anime into one franchise. A list, or one comma-separated string. */
+                        "metadata.franchise_relations"?: string[] | string;
                     };
                 };
             };
@@ -2561,6 +3219,120 @@ export interface paths {
                     };
                 };
                 422: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings/anidb": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** AniDB configuration. The password is never returned. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Configuration. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AniDBSettings"];
+                    };
+                };
+            };
+        };
+        /**
+         * Change the AniDB configuration.
+         * @description A field that is absent keeps its stored value. `password` is
+         *     write-only: absent or empty keeps the stored one, `clear_password`
+         *     removes it. The integration is off until `enabled` is true, and a
+         *     channel sends nothing until its client name and version are set
+         *     (and, for UDP, the account). A change of client name, version,
+         *     user name or password lifts a back-off that came from a refused
+         *     login or client; it never lifts a ban.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["AniDBSettingsInput"];
+                };
+            };
+            responses: {
+                /** @description Configuration after the change. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AniDBSettings"];
+                    };
+                };
+                422: components["responses"]["Error"];
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings/anidb/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test the stored AniDB configuration.
+         * @description Sends a UDP `PING`, a UDP `AUTH` and one HTTP request for a fixed
+         *     small anime, each through its limiter: the call takes several
+         *     seconds, counts against the daily budgets, and is refused by a
+         *     back-off like any other request. A second test within a day is
+         *     answered from the cache for the HTTP part. A step whose channel is
+         *     off or unconfigured is `skipped`.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The outcome. `ok` false is a completed test that failed, not an API error. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AniDBTestResult"];
+                    };
+                };
             };
         };
         delete?: never;
@@ -4231,6 +5003,14 @@ export interface components {
                 sources?: string[];
             };
             version?: string;
+            /** @description Whether the AniDB integration is in use and whether a back-off is in force. A back-off does not make the server unhealthy. */
+            anidb?: {
+                /** @enum {string} */
+                state?: "disabled" | "not_configured" | "ok" | "backoff" | "unknown";
+                banned?: boolean;
+                /** Format: date-time */
+                backoff_until?: string | null;
+            };
         };
         User: {
             id?: number;
@@ -4267,6 +5047,8 @@ export interface components {
             status?: components["schemas"]["IdentificationStatus"];
             /** @enum {string} */
             tier?: "verified" | "matched" | "inferred" | "weak";
+            /** @description The fixed wording of the tier. For `verified` it is "Verified by AniDB file record (hash from index)". */
+            tier_label?: string;
             confidence?: number;
             manual?: boolean;
             /** @constant */
@@ -4306,6 +5088,163 @@ export interface components {
             review_count?: number;
             /** @description The number of regular episodes a person stated for a provisional anime; null otherwise. */
             episode_count?: number | null;
+            /** @description The title in the first language of `metadata.title_language_order` that a source has. Null until metadata was fetched. */
+            preferred_title?: string | null;
+            description?: string | null;
+            /** @description Path of `GET /anime/{id}/poster` when the poster is in Kura's image cache; null otherwise. */
+            poster_url?: string | null;
+            /** @description Which source supplied which field (`anidb`, `anilist`, `ani.zip`, `dataset`). */
+            metadata_sources?: {
+                [key: string]: string;
+            } | null;
+            /** @description As AniDB writes it, a full date, a year and month, or a year. */
+            start_date?: string | null;
+            end_date?: string | null;
+            /** @description AniDB's file name of the anime's picture. */
+            picture?: string | null;
+            /** @description Provenance of AniDB's own metadata; null when AniDB supplied nothing. */
+            metadata?: {
+                /** @enum {string} */
+                source?: "anidb-http";
+                fetched_at?: string;
+                type?: string;
+                episode_count?: number;
+            } | null;
+            /** @description The derived franchise; the anime's own AniDB ID while no relation ties it to another. Null for a provisional anime. */
+            franchise_id?: number | null;
+        };
+        AnimeRelated: {
+            aid?: number;
+            franchise_id?: number;
+            franchise_members?: number[];
+            franchise_override?: boolean;
+            /** @description The relation types that tie two anime into one franchise. */
+            franchise_relations?: string[];
+            related?: {
+                aid?: number;
+                /** @description AniDB's relation in lower case with underscores: sequel, prequel, side_story, parent_story, summary, full_story, alternative_version, alternative_setting, same_setting, character, other. */
+                type?: string;
+                title?: string;
+                /** @enum {string} */
+                direction?: "outgoing" | "incoming";
+                in_franchise?: boolean;
+                /** @description The library's row of the related anime, null when the library does not hold it. */
+                anime_id?: number | null;
+            }[];
+        };
+        Franchise: {
+            aid?: number;
+            franchise_id?: number;
+            franchise_members?: number[];
+            franchise_override?: boolean;
+        };
+        AniDBSettings: {
+            /** @description The switch for everything. Off, nothing leaves Kura for AniDB. */
+            enabled?: boolean;
+            http_enabled?: boolean;
+            udp_enabled?: boolean;
+            /** @description The client name registered at AniDB for the HTTP API. */
+            http_client?: string;
+            http_client_version?: number;
+            /** @description The client name registered at AniDB for the UDP API. */
+            udp_client?: string;
+            udp_client_version?: number;
+            username?: string;
+            password_set?: boolean;
+            http_daily_budget?: number;
+            udp_daily_budget?: number;
+            /** @description 0 lets the operating system choose. */
+            udp_local_port?: number;
+            udp_keepalive?: boolean;
+            metadata_backfill?: boolean;
+            file_lookups?: boolean;
+            http_configured?: boolean;
+            udp_configured?: boolean;
+            limits?: {
+                http_daily_budget_max?: number;
+                udp_daily_budget_max?: number;
+            };
+        };
+        AniDBSettingsInput: {
+            enabled?: boolean;
+            http_enabled?: boolean;
+            udp_enabled?: boolean;
+            http_client?: string;
+            http_client_version?: number;
+            udp_client?: string;
+            udp_client_version?: number;
+            username?: string;
+            password?: string;
+            clear_password?: boolean;
+            http_daily_budget?: number;
+            udp_daily_budget?: number;
+            /** @description 0, or a port from 1025 to 65535. */
+            udp_local_port?: number;
+            udp_keepalive?: boolean;
+            metadata_backfill?: boolean;
+            file_lookups?: boolean;
+        };
+        AniDBLimiter: {
+            /** @enum {string} */
+            channel?: "http" | "udp" | "images";
+            min_interval_seconds?: number;
+            daily_budget?: number;
+            used_today?: number;
+            day?: string;
+            last_request_at?: string | null;
+            next_allowed_at?: string | null;
+            backoff_until?: string | null;
+            /** @enum {string} */
+            backoff_kind?: "banned" | "server" | "timeout" | "auth" | "client";
+            backoff_reason?: string;
+            banned?: boolean;
+        };
+        AniDBCount: {
+            channel?: string;
+            label?: string;
+            n?: number;
+        };
+        AniDBStatus: {
+            enabled?: boolean;
+            http_configured?: boolean;
+            udp_configured?: boolean;
+            images_enabled?: boolean;
+            /** @enum {string} */
+            state?: "disabled" | "not_configured" | "ok" | "backoff";
+            banned?: boolean;
+            http?: components["schemas"]["AniDBLimiter"];
+            udp?: components["schemas"]["AniDBLimiter"];
+            images?: components["schemas"]["AniDBLimiter"];
+            udp_session?: boolean;
+            cache?: {
+                entries?: number;
+                bytes?: number;
+            };
+            metadata?: {
+                anime?: number;
+                due?: number;
+            };
+            /** @description Lookups by state (`pending`, `found`, `not_found`, `no_record`) and `due`. */
+            file_lookups?: {
+                [key: string]: number;
+            };
+            queue_length?: number;
+            requests?: components["schemas"]["AniDBCount"][];
+            cache_hits?: components["schemas"]["AniDBCount"][];
+            backoffs?: components["schemas"]["AniDBCount"][];
+        };
+        AniDBTestStep: {
+            /** @enum {string} */
+            outcome?: "ok" | "skipped" | "failed";
+            detail?: string;
+        };
+        AniDBTestResult: {
+            ok?: boolean;
+            udp_ping?: components["schemas"]["AniDBTestStep"];
+            udp_auth?: components["schemas"]["AniDBTestStep"];
+            http?: components["schemas"]["AniDBTestStep"];
+            http_aid?: number;
+            status?: components["schemas"]["AniDBStatus"];
         };
         EpisodeRef: {
             aid: number;
@@ -4362,6 +5301,18 @@ export interface components {
             kind?: components["schemas"]["EpisodeKind"];
             number?: number;
             label?: string;
+            anidb_eid?: number | null;
+            /** @description The English title when AniDB has one, else the preferred title. */
+            title?: string | null;
+            /** @description The episode title by `metadata.title_language_order`. Null until AniDB metadata was fetched. */
+            preferred_title?: string | null;
+            /** @description Episode titles by language. */
+            titles?: {
+                [key: string]: string;
+            };
+            air_date?: string | null;
+            length_minutes?: number | null;
+            summary?: string | null;
             available?: boolean;
             assets?: Record<string, never>[];
             /** @description Published links whose target is one of the assets. */
@@ -4399,9 +5350,73 @@ export interface components {
             id?: number;
             name?: string;
             root_path?: string;
-            mode?: string;
+            /** @enum {string} */
+            mode?: "franchise" | "anidb";
             naming_options?: Record<string, never>;
             created_at?: string;
+        };
+        /** @description A stored show of a franchise presentation. */
+        PresentationShow: {
+            id?: number;
+            /** @description The show folder, frozen at first publish. */
+            folder_name?: string;
+            title?: string;
+            year?: number;
+            /** @description What the metadata gives now; differs from `folder_name` when a rename would change it. */
+            current_folder_name?: string;
+            out_of_order?: boolean;
+            title_changed?: boolean;
+            seasons?: {
+                anime_id?: number;
+                aid?: number;
+                season?: number;
+                /** @description The stored title the file names carry. */
+                title?: string;
+                current_title?: string;
+                /** @description The season's display title, written to `season.nfo`. */
+                season_title?: string;
+                start_date?: string;
+                manual?: boolean;
+                chronological_position?: number;
+            }[];
+        };
+        PlanNewShow: {
+            ref?: number;
+            folder_name?: string;
+            title?: string;
+            year?: number;
+        };
+        PlanNewSeason: {
+            anime_id?: number;
+            aid?: number;
+            /** @description The stored show; absent for a show this plan creates. */
+            show_id?: number;
+            /** @description The `ref` of a show in `new_shows`. */
+            show_ref?: number;
+            season?: number;
+            title?: string;
+        };
+        /** @description One season of a show whose numbers do not follow the order of first airing. */
+        PlanSeasonOrder: {
+            /** @description 0 for a show that is not stored yet. */
+            show_id?: number;
+            show?: string;
+            anime_id?: number;
+            aid?: number;
+            title?: string;
+            season?: number;
+            chronological_position?: number;
+        };
+        /** @description A stored title that differs from what the metadata gives now. */
+        PlanTitleChange: {
+            show_id?: number;
+            show?: string;
+            /** @description Absent for the show's own title. */
+            anime_id?: number;
+            /** @enum {string} */
+            what?: "show" | "season";
+            stored?: string;
+            current?: string;
         };
         Plan: {
             /** @constant */
@@ -4427,12 +5442,29 @@ export interface components {
             mounts?: {
                 [key: string]: string;
             };
+            /** @description Mode `franchise`. Shows this plan would create. */
+            new_shows?: components["schemas"]["PlanNewShow"][];
+            /** @description Mode `franchise`. Seasons this plan would assign. */
+            new_seasons?: components["schemas"]["PlanNewSeason"][];
+            /**
+             * @description Mode `franchise`. The seasons of every show whose season numbers
+             *     do not follow the order of first airing. An anime that joins a
+             *     show later is appended instead of renumbering published seasons;
+             *     `POST /presentations/{id}/shows/{show_id}/renumber` renumbers.
+             */
+            out_of_order_seasons?: components["schemas"]["PlanSeasonOrder"][];
+            /**
+             * @description Mode `franchise`. Stored names that differ from what the metadata
+             *     gives now; `POST /presentations/{id}/shows/{show_id}/rename`
+             *     renames.
+             */
+            title_changes?: components["schemas"]["PlanTitleChange"][];
         };
         /** @enum {string} */
         JobState: "queued" | "running" | "succeeded" | "failed" | "cancelled";
         Job: {
             id?: number;
-            /** @description scan_root, identify_rerun, publish, datasets_update, notify_media_server, or import (run by the command line). */
+            /** @description scan_root, identify_rerun, publish, datasets_update, notify_media_server, prune, the acquisition kinds, anidb_metadata, anidb_file_lookups, anidb_keepalive, or import (run by the command line). */
             kind?: string;
             dedupe_key?: string;
             payload?: Record<string, never>;
@@ -5003,6 +6035,7 @@ export interface components {
     };
     parameters: {
         id: number;
+        show_id: number;
         limit: number;
         offset: number;
     };

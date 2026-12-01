@@ -3,7 +3,7 @@ import { getRouteApi, Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { api, ApiError } from "../api/client";
 import { animeDetailQuery, qk } from "../api/queries";
-import type { Anime, AnimeLink, Episode, EpisodeAsset } from "../api/types";
+import { type Anime, type AnimeLink, displayTitle, type Episode, type EpisodeAsset } from "../api/types";
 import { MonitorControl } from "../features/monitor";
 import { WhyDrawer } from "../features/why";
 import { basename, bytes, cx, KIND_NAMES, KIND_ORDER, num } from "../lib/format";
@@ -223,7 +223,9 @@ export function AnimeDetailPage() {
 
   const a = q.data;
   const links = uniqueLinks(a.links);
-  const altTitles = a.titles.filter((t) => t.value !== a.title);
+  const name = displayTitle(a);
+  // The original title stays visible, first among the other titles, when the preferred one replaces it.
+  const altTitles = [...new Set([a.title, ...a.titles.map((t) => t.value)])].filter((t) => t !== name);
   const anyPublished = a.episodes.some((e) => e.published.length > 0);
 
   return (
@@ -231,13 +233,13 @@ export function AnimeDetailPage() {
       {back}
       <header className="mb-6 flex flex-col gap-5 sm:flex-row">
         <div className="w-28 shrink-0 sm:w-40">
-          <Cover aid={a.aid} id={a.id} title={a.title} />
+          <Cover aid={a.aid} id={a.id} title={name} src={a.poster_url} />
         </div>
         <div className="flex min-w-0 flex-1 flex-col gap-3">
           <div>
-            <h1 className="text-2xl font-semibold tracking-tight wrap-anywhere">{a.title}</h1>
+            <h1 className="text-2xl font-semibold tracking-tight wrap-anywhere">{name}</h1>
             {altTitles.length > 0 ? (
-              <p className="mt-1 text-sm text-muted wrap-anywhere">{altTitles.map((t) => t.value).join(" · ")}</p>
+              <p className="mt-1 text-sm text-muted wrap-anywhere" data-testid="other-titles">{altTitles.join(" · ")}</p>
             ) : null}
           </div>
           <p className="flex flex-wrap items-center gap-2 text-sm">
@@ -257,6 +259,11 @@ export function AnimeDetailPage() {
               </Link>
             ) : null}
           </p>
+          {a.description ? (
+            <p className="max-w-prose whitespace-pre-line text-sm text-muted wrap-anywhere" data-testid="anime-description">
+              {a.description}
+            </p>
+          ) : null}
           <div className="max-w-sm">
             <Completeness a={a} />
           </div>
@@ -298,7 +305,7 @@ export function AnimeDetailPage() {
           <div className="p-4">
             <MonitorControl
               aid={a.aid}
-              title={a.title}
+              title={name}
               onSearch={() => void navigate({ to: "/search/$aid", params: { aid: String(a.aid) } })}
             />
           </div>

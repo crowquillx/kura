@@ -4,7 +4,9 @@ Last updated: 2026-11-30.
 
 This file is the hand-over between sessions. It is updated in the same commit as any behaviour change. If you are starting cold, read [AGENTS.md](../AGENTS.md), then this file, then go to "Next steps for a cold start" at the bottom.
 
-**Summary of the AniDB session (2026-11-30, latest).** AniDB integration and episode metadata were added: `internal/anidb` (HTTP and UDP clients behind one persisted limiter per channel), the `verified` tier through `FILE size+ed2k`, stored anime and episode metadata, richer titles for identification and search, `season.nfo`, episode `.nfo` and optional poster sidecars, relations and a derived franchise ID, eight API routes and `kura anidb`. **None of it has been run against AniDB, and no test contacts AniDB.** Both clients are off until an operator registers a client at AniDB ([anidb.md](anidb.md)); without that, Kura behaves as before. Parts of the protocol are not in the research document and were written from recollection; `internal/anidb/README.md` lists them. See "AniDB integration added on 2026-11-30" below. `web/` was not touched.
+**Summary of the franchise and metadata session (2026-11-30, latest).** Two owner-reported problems with the first deployment were addressed: the tree was laid out one show per AniDB anime where the owner's main library is one show per franchise, and Silo showed no metadata at all. Added: presentation mode `franchise` (the default for a new presentation; `anidb` stays selectable), with show folders, season numbers and file-name titles assigned once and stored, explicit renumber, rename and place actions, and a conversion that moves links; metadata from AniList and ani.zip without any account (both on by default, each with a switch), merged per field with provenance behind AniDB when that is configured; `season.nfo` and episode `.nfo` for every published show, and artwork (poster, backdrop, banner, season posters, episode stills) as regular files from an image cache; jobs `metadata_refresh` and `metadata_images`; seven API routes; `kura presentation` and `kura metadata`. **Why nothing showed** was traced in Silo's source and the fix was checked against Silo's own parsing code in a throwaway test; **nothing was tested against a running Silo**. AniList and ani.zip were asked once, by hand, for the reference library. See "Franchise presentation and metadata added on 2026-11-30" below, and [ADR 0015](adr/0015-franchise-presentation-and-frozen-names.md).
+
+**Summary of the AniDB session (2026-11-30).** AniDB integration and episode metadata were added: `internal/anidb` (HTTP and UDP clients behind one persisted limiter per channel), the `verified` tier through `FILE size+ed2k`, stored anime and episode metadata, richer titles for identification and search, `season.nfo`, episode `.nfo` and optional poster sidecars, relations and a derived franchise ID, eight API routes and `kura anidb`. **None of it has been run against AniDB, and no test contacts AniDB.** Both clients are off until an operator registers a client at AniDB ([anidb.md](anidb.md)); without that, Kura behaves as before. Parts of the protocol are not in the research document and were written from recollection; `internal/anidb/README.md` lists them. See "AniDB integration added on 2026-11-30" below. `web/` was not touched.
 
 **Summary of the acquisition session (2026-11-30).** The acquisition engine of Phase 3 and the scoring core of Phase 4 were added at the owner's request, before Phase 1 was finished: indexer clients and search planning, an anime-native quality model, SeaDex, download backends, the acquisition lifecycle, post-acquisition import with upgrades, monitoring, RSS sync, the optional external index, and 45 API routes. All of it is tested against `httptest` fakes written from the research documents. **None of it has been run against a live Prowlarr, indexer, Decypharr, qBittorrent, SABnzbd, SeaDex or index.** The web interface has had screens for it since later the same day (see "Web interface" at the end). See "Acquisition engine added on 2026-11-30" below.
 
@@ -27,11 +29,11 @@ This file is the hand-over between sessions. It is updated in the same commit as
 | `internal/mapping` | Anime-Lists and Animap parsers, merge with authority and conflicts, resolver | Fixtures, fuzz, round trip, optional real-file test |
 | `internal/fsmeta` | `FS`, `OSFS`, `Counting`, `PathMap`, `MountProbe`, `MemFS`, `AssertNoContentReads` | Unit |
 | `internal/publish` | Plan, apply, journal, recover for the symlink library | Unit, crash injection, benchmark |
-| `internal/store` | SQLite (WAL), migrations 0001 to 0008, sqlc queries, publish journal, fenced job leases, accounts, source findings, retention of jobs and events, mergeable delayed jobs | Unit |
+| `internal/store` | SQLite (WAL), migrations 0001 to 0009 (a migration may ask for foreign-key enforcement to be off while it rebuilds a table), sqlc queries, publish journal, fenced job leases, accounts, source findings, retention of jobs and events, mergeable delayed jobs | Unit |
 | `internal/datasets` | Download, raw store by SHA-256, validation, `dataset_imports`, load | Unit |
 | `internal/identify` | Evidence grouped by origin and the decision rule; source findings; size plausibility | Table-driven; optional real-data test with pinned counts |
 | `internal/importer` | Walk a library through `fsmeta`, record assets, claims and source findings; confirm, reject, ignore; scoped re-identification; provisional anime and their promotion | Unit on `MemFS`; a synthetic performance test |
-| `internal/library` | Naming, layout, desired state, provisional anime included | Unit |
+| `internal/library` | Naming and layout of both presentation modes, stored franchise layout, metadata merge, sidecar writers, desired state, provisional anime included | Unit |
 | `internal/app` | Runtime wiring shared by the command line and the server: store, datasets, index with atomic swap, per-root counters, publish, job handlers, settings | Unit |
 | `internal/worker` | Job runner on fenced leases: heartbeat, backoff, cancel, graceful shutdown; a stateless scheduler | Unit, including lease expiry and stale completion |
 | `internal/mediaserver` | `Notifier`, Silo scan client, outbound address guard; a `Coalescer` type that `app` no longer uses | Unit against `httptest`. Not validated against a live Silo |
@@ -44,6 +46,9 @@ This file is the hand-over between sessions. It is updated in the same commit as
 | `internal/seadex` | SeaDex client; marks by info hash or exact file list; manifest evidence | Against a fake. Not validated live |
 | `internal/extindex` | AnimeTosho-successor client by info hash; manifest evidence; `AniDBFile` through a lookup the application installs; off by default | Against a fake. Not validated live |
 | `internal/anidb` | AniDB HTTP API client (`request=anime`), UDP API client (`AUTH`, `LOGOUT`, `PING`, `FILE`, `EPISODE`, minimal `ANIME`), the persisted limiter, the poster downloader. Disabled until configured | Protocol tables, limiter on a fake clock, both clients against in-process fakes, fuzz seeds. **Never run against AniDB** |
+| `internal/anilist` | AniList GraphQL client: batched media query, franchise walk, per-minute limit, cache through an interface | Against a fake on a fake clock. Run by hand against the live API once |
+| `internal/anizip` | ani.zip client: episode metadata by AniDB ID, tolerant parser, cache through an interface | Against a fake on a fake clock; fuzz. Run by hand against the live service once |
+| `internal/artwork` | Image cache: https, allow-listed hosts, type and size checks, atomic write | Against a TLS fake |
 | `internal/monitor` | Monitor modes and the wanted set | Table-driven; pure |
 | `internal/acquire` | Backend adapters (Decypharr torrent and usenet, qBittorrent, SABnzbd, manual), lifecycle state machine, import pipeline, reference counting, audit, health | Adapters against a fake here; the engine end to end in `internal/app` and `internal/api`. Not validated live |
 | `internal/testfakes` | Fakes of Prowlarr, Torznab, Decypharr (qBittorrent, SABnzbd and REST), SeaDex, the index, the AniDB UDP API (a loopback socket) and the AniDB HTTP API; a fake clock; a synthetic dataset | Used by the tests above |
@@ -53,7 +58,7 @@ This file is the hand-over between sessions. It is updated in the same commit as
 - `flake.nix` dev shell; `Makefile` that works without Go on `PATH`.
 - README, AGENTS, ROADMAP, CHANGELOG, CONTRIBUTING and the documents under `docs/`.
 - `Dockerfile` (distroless, non-root, health check through `kura healthcheck`), `compose.yaml` example, `.dockerignore`. Built and started once on 2026-11-30, `linux/amd64` only: the image is 26.5 MB. Multi-architecture builds have not been run.
-- `api/openapi.yaml`: hand-written OpenAPI 3.1 for the 113 routes, kept in step with the route table by a test (methods and paths only).
+- `api/openapi.yaml`: hand-written OpenAPI 3.1 for the 120 routes, kept in step with the route table by a test (methods and paths only).
 
 ## Current work
 
@@ -63,13 +68,66 @@ What the HTTP server session of 2026-11-30 added, and did not add:
 
 | Added | Not added |
 |---|---|
-| `kura serve`, `kura healthcheck`; the web interface | Artwork (covers are generated in the browser) |
+| `kura serve`, `kura healthcheck`; the web interface | Artwork (covers were generated in the browser; since the franchise session the poster is shown when Kura has it) |
 | REST API v1 with OpenAPI, SSE, Prometheus metrics | Validation of request and response bodies against the OpenAPI schemas |
 | First-run setup with a setup token, password login and change, sessions, API keys, CSRF check, Host allow-list, login rate limit | User management, roles, API-key scopes, TLS listener |
 | Job worker and scheduler; `scan_root`, `identify_rerun`, `publish`, `datasets_update`, `notify_media_server`, `prune` | Pruning of `io_counters` |
-| Silo scan client with coalescing, retries and an outbound address guard | Any run against a real Silo; sidecars beyond `tvshow.nfo`; any plugin |
+| Silo scan client with coalescing, retries and an outbound address guard | Any run against a real Silo; sidecars beyond `tvshow.nfo` (added since: see the franchise session); any plugin |
 | Review through the API: confirm (with a remembered rule, or as a provisional anime), reject, ignore, bulk by release folder, candidate search; list and delete match rules; scoped re-identification; source findings | A way to edit or disable a match rule; a way to dismiss a source finding |
 | Docker image and Compose example | Multi-architecture images, published images, CI |
+
+### Franchise presentation and metadata added on 2026-11-30
+
+Read [`internal/library/README.md`](../internal/library/README.md) for the layout rules and where each comes from, [silo-integration.md](silo-integration.md) for what Silo reads and what was proved, [ADR 0015](adr/0015-franchise-presentation-and-frozen-names.md) for the decision, and [deployment.md](deployment.md#outbound-services) for the outbound services. The API rule held: routes and optional fields were added; one default changed (`POST /presentations` without `mode` now creates a `franchise` presentation), and `kura publish --root` creates one too.
+
+| Area | What exists | Tests |
+|---|---|---|
+| Layout rules | `CleanSegment`, `RootSegment`, `FileTitle`, `SeasonZeroNumber`, `EpisodeTag`: the rules of the owner's Silo plugin, re-implemented (MIT, attribution in `naming.go`) | `internal/library` `TestCleanSegmentAndRootSegment`, `TestFileTitleDropsSplitPartTokens`, `TestSeasonZeroNumber` |
+| Mode `franchise` | One show per franchise, one season per anime, all kinds of non-regular episode in `Season 00`; identity tags in file names; the same link keys as mode `anidb` | `TestFranchiseLayout`, `TestGroupsAndProvisionalInFranchiseMode` |
+| Stability | `presentation_shows`, `presentation_seasons`; a late member takes its place only when that renumbers nothing, else it is appended and reported in `out_of_order_seasons`; stored names reported in `title_changes` | `TestSeasonNumbersAreStable`, `TestLateMemberTakesItsPlaceWhenThatRenumbersNothing`, `TestFrozenNamesAndTitleChanges` |
+| Explicit actions | Renumber a show, rename a show (from metadata or as given), place an anime (other show, own show, season, title); API and `kura presentation` | `internal/app` `TestLayoutActions`, `TestPublishDoesNotWaitForMetadata`; `internal/api` `TestFranchiseThroughTheAPI`; `cmd/kura` `TestSmoke` |
+| Conversion | `POST /presentations/{id}/convert`, `kura presentation convert [--dry-run]`: links moved with one rename each, old sidecars and empty folders removed, foreign entries untouched, no removal counted, a second run a no-op, the mode set back when nothing could be applied | `internal/app` `TestConvertPresentation`; `cmd/kura` `TestSmoke`, `TestRealManifest` (1,108 moves) |
+| Franchise membership | AniDB relations preferred; otherwise AniList's of the types in `metadata.franchise_relations`, walked through anime the library does not hold; overrides (another franchise, own show) | `internal/app` `TestFranchiseGroups`, `TestAniDBRelationsArePreferred`; `internal/anilist` `TestWalkThroughAbsentAndCycles` |
+| AniList client | One batched GraphQL query, 20 requests a minute, 1.5 s apart, SQL cache (7 days finished, 1 day airing, 12 hours floor), one wait on `429`, stale cache when unreachable | `internal/anilist` (6 tests on a fake clock) |
+| ani.zip client | 1 request a second, SQL cache (7 days, 1 day, 12 hours floor), 8 MiB cap, tolerant parser with a fuzz test, stale cache when unreachable | `internal/anizip` (6 tests and `FuzzParse`) |
+| Image cache | `https` only, allow-listed hosts, content type, 10 MiB, format from the bytes, atomic write; `metadata_images` records refused and failed URLs | `internal/artwork` (5 tests); `internal/app` `TestMetadataEndToEnd` |
+| Merge with provenance | AniDB, then AniList (show) and ani.zip (episodes), then the dataset title; per field; `metadata_sources` in the API | `internal/library` `TestMergePrecedence`, `TestStripHTML` |
+| Sidecars | `tvshow.nfo` with plot, dates, status, genres, studio, rating; `season.nfo` with the member's title and plot; episode `.nfo`; `poster`, `fanart`, `banner`, season posters, episode stills, all regular files in the manifest | `internal/library` `TestFranchiseSidecars`; `internal/app` `TestMetadataEndToEnd` |
+| Jobs | `metadata_refresh` (first sight, then weekly while airing and monthly when finished, six hours after a failure; a scan queues it before the automatic publish; three-minute budget), `metadata_images`; a change rewrites sidecars with `write_file` operations only and queues a media-server scan | `TestMetadataEndToEnd`, `TestPublishDoesNotWaitForMetadata`, `TestSourcesCanBeSwitchedOff` |
+| No network in tests | `app.Options.Metadata` is "none" unless set; `cmd/kura` tests replace the real addresses in an `init` | `TestSourcesCanBeSwitchedOff`; `cmd/kura` `TestSmoke` (`metadata refresh` fails for want of a source) |
+| API | `POST …/convert`, `GET …/shows`, `POST …/shows/{show_id}/renumber`, `POST …/shows/{show_id}/rename`, `PUT …/seasons/{anime_id}`, `GET /anime/{id}/poster`, `GET /metadata/status`; `mode` on create; four arrays on the plan; `preferred_title`, `description`, `poster_url`, `metadata_sources` on anime; five settings | `TestFranchiseThroughTheAPI`; the route, auth and OpenAPI tests read the route table (120 routes) |
+| Web interface | Mode selector (franchise preselected), mode badge, the renumber and rename actions in the plan preview, preferred title, description and poster on the library grid and the anime page | `web` unit tests (90); the Playwright flow was not run |
+
+**The one live run** (2026-11-30, by hand, the reference library's manifest under `local/`, manifest mode, temporary directories): `kura metadata refresh --thumbs 12`, then `kura publish`. Six anime refreshed; AniList returned 42 records, ani.zip six replies; 29 images downloaded (6 covers, 6 banners, 5 backdrops, 12 stills), 1,094 stills left waiting on purpose. Result: **3 shows, 1,108 links, 1,144 sidecars, 0 failed; a second publish planned nothing**:
+
+```
+Naruto (2002)/         Season 01  180 links  Naruto - S01E001 … S01E220                        [AniDB Anime=239]
+                       Season 02  500 links  Naruto_ Shippuden - S02E001 … S02E500             [AniDB Anime=4880]
+                       Season 03  293 links  Boruto_ Naruto Next Generations - S03E001 … E293  [AniDB Anime=12661]
+Black Clover (2017)/   Season 01   98 links  Black Clover - S01E001 … S01E170                  [AniDB Anime=12665]
+                       Season 02    9 links  Black Clover Season 2 - S02E01 … S02E09           [AniDB Anime=19433]
+InuYasha (2000)/       Season 01   28 links  InuYasha - S01E027 … S01E054                      [AniDB Anime=144]
+```
+
+The three Naruto series are joined by AniList's own `SEQUEL`/`PREQUEL` edges (20 to 1735 to 97938), not by a walk through films. The library holds no special, so no `Season 00` was written in this run.
+
+What is not done, or doubtful:
+
+- **Nothing was tested against a running Silo.** The check against Silo's code (silo-integration.md, "Checked against Silo's own code") calls its real parser and NFO provider on a Kura tree; it does not run its scanner, its match worker or its image cache. Whether the deployed library picks the new files up on a scan, or needs `refresh-metadata`, is open.
+- **What Silo does when every path moves** (the conversion of the deployed presentation) is untested: items, episode rows and watch state may be recreated.
+- ani.zip has no published terms (question M10). AniList's terms were not re-read during the session (M6). The image hosts' terms were not examined.
+- The default relation set rests on a recollection of Shoko's default exclusions (M11).
+- Episode stills are loaded into memory for every plan (about 100 KB each): a library of tens of thousands of episodes needs the publisher to take a file reference instead of bytes. `metadata.episode_thumbnails` switches them off.
+- A show published before its metadata arrived keeps dataset names (romanised title, no year) until a person renames it. `kura presentation convert` prints a note when library anime have no fresh metadata.
+- Relations that arrive after two anime were published as separate shows do not join them; that is a manual placement. Nothing reports "these two shows are one franchise now".
+- No season number is reserved for a franchise member the library does not hold.
+- The rating is written under the name `anilist`, which Silo ignores.
+- The AniList per-minute limit is in memory: the command line beside a running server counts separately. The SQL caches are shared.
+- AniList's `X-RateLimit-Remaining` is not read; a one-to-many AniDB-to-AniList link takes the earliest record for the show's facts, which is a rule of thumb.
+- The web settings screen shows the relation list as raw text, like the language list.
+- The conversion route runs in the request, not as a job.
+- `web/e2e/flow.spec.ts` creates a presentation named "anidb" through the form, which is now a franchise presentation; the Playwright flow was not run after the change.
+- Migration `0009` rebuilds `presentations` with foreign-key enforcement off; it was exercised on fresh databases and on the test databases only, not on a copy of the deployed one.
 
 ### AniDB integration added on 2026-11-30
 
@@ -101,13 +159,13 @@ What is not done, or doubtful:
 - The UDP password goes over the network in clear; `ENCRYPT` is not implemented. `comp=1` and `nat=1` are not implemented either.
 - The session is not persisted: each process that uses the UDP API logs in. The command line beside a running server logs in a second time. Two processes share the persisted limiter state but are not serialised against each other.
 - The worker has no priorities. The AniDB jobs are "low priority" only in that each does a small batch and ends; a lookup batch can still hold one of the two worker slots for about a minute.
-- Image download is off by default and its terms are unknown (I12). No fanart, season posters or episode thumbnails; no genres, studios or cast.
-- Episode `.nfo` and `season.nfo` files exist only for anime whose metadata was fetched; without AniDB configured the tree is what it was.
+- Image download from AniDB's host is off by default and its terms are unknown (I12). No cast. (Backdrops, season posters, episode stills, genres and studios come from AniList and ani.zip since the franchise session.)
+- Episode `.nfo` files exist only for episodes some source says something about. (Superseded in part: since the franchise session AniList and ani.zip supply metadata without AniDB, so this no longer needs an AniDB client.)
 - A metadata refresh writes sidecars only into show folders that are already published; anything else waits for the next full publish.
 - The reference library's `ambiguous_anime` file was not re-run with fetched titles.
 - A `verified` claim is never re-checked, and a lookup whose files were all decided by a person stays `pending`.
 - Tier `matched` is not started. The title dump is not used.
-- Relations are read in one direction per record, so a franchise is complete only once every member's metadata was fetched. AniList relations are not read.
+- AniDB relations are read in one direction per record, so a franchise is complete only once every member's metadata was fetched. (AniList relations are read since the franchise session, and used wherever AniDB has no record of both anime.)
 - `kura.db` and its `-wal` and `-shm` files are set to mode 0600 at every start. This is new behaviour for an existing deployment: another user that read the database file before (a backup job, for example) no longer can.
 
 ### Acquisition engine added on 2026-11-30
@@ -384,7 +442,15 @@ Things Kura cannot fix from its side.
 | CLI against a real FUSE mount, read-only (static binary, state in a scratch directory, nothing published) | 2,284 links walked (the reference anime library plus about 1,160 non-anime links under the same parent), 2,271 files, 1.32 s. Anime results equal the manifest run: 1,108 applied, 6 in review, 13 `wrong_link` findings. Every non-anime file was refused as `unknown_anime`. 244 `readdir`, 2,284 `readlink`, 2,274 `stat`; zero content opens, zero bytes read; no errors or timeouts; mount probe healthy | Run by the lead on 2026-12-01 UTC |
 | `kura serve` deployed beside a real stack (container, read-only view of the mount, its own library folder) | Running; import and publish as in the row above: 1,108 links in 6 shows, 6 `tvshow.nfo` files | Deployed by the lead on 2026-12-01 UTC |
 | Live Silo scan of the published tree (series library, provider chain `nfo` only at all three levels, trickplay, intro detection and chapter thumbnails off) | Full scan of 1,108 links in 5 min 58 s. 1,108 file rows, all probed (`probe_source=local`), all attached to episodes, none missing. Six shows with `local-` (path-hash) IDs, each in this library only: no merge with the TVDB-tagged library that holds the same files. Three-digit episode names parsed (1–500). `PATCH` of the library's `paths` starts a full scan by itself. Creating a library starts a scan at once, so the chain was set while the library pointed at an empty folder | Run by the lead on 2026-12-01 UTC with an admin API key from the host; Kura's own Silo client was not used |
+| Franchise and metadata on fakes (`internal/library`, `anilist`, `anizip`, `artwork`, `app`, `api`, `cmd/kura` as listed under "Franchise presentation and metadata added on 2026-11-30") | Pass | Run on 2026-11-30 |
+| Kura tree against Silo's own parser and NFO provider (throwaway test in a clone of `silo-server` at `a78b690f137e`, input from `internal/library` `TestWriteTreeForSilo`) | Pass: titles, plots, dates, genres, studio, status, season titles and posters, episode titles, air dates, runtimes, plots and stills, show poster, backdrop and banner all read; the rating and `anidb` IDs ignored | Run on 2026-11-30; not a test against a running Silo |
+| Reference library in mode `franchise` with the live AniList and ani.zip (by hand, manifest mode, temporary directories) | 3 shows, 1,108 links, 1,144 sidecars, 0 failed; second publish plans nothing; dry-run conversion back to `anidb` plans 1,108 `move_link` and no `remove_link` | Run once on 2026-11-30 |
+| Reference library converted `anidb` to `franchise` without metadata (`cmd/kura` `TestRealManifest`) | 1,108 `move_link`, no `remove_link`, 0 failed, second conversion plans nothing | Run on 2026-11-30 with the private files |
+| OpenAPI parity after the franchise session | 120 routes, 120 documented operations | Run on 2026-11-30 |
+| `gofmt -l`, `go vet ./...`, `go test ./...`, `go test ./... -race` after the franchise session | Clean; pass, 27 packages with tests | Run on 2026-11-30 |
+| Web: `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm build` after the franchise session | Pass; 11 test files, 90 tests | Run on 2026-11-30 |
 | Playback, watch state across a retarget, mount-down behaviour, bytes read per probe in Silo | Not run | — |
+| Silo's handling of the new sidecars on the deployed library, and of a converted (moved) tree | Not run | — |
 | Anything against a live Decypharr, Prowlarr, indexer, SeaDex, AniDB (HTTP, UDP or image host) or index | Not run | — |
 
 ## Next steps for a cold start
@@ -401,6 +467,7 @@ Do these in order. Do not skip step 1.
 2. **Read the invariants**: the numbered list and the "Never" list in [AGENTS.md](../AGENTS.md).
 3. **Run the server once.** `bin/kura --data-dir /tmp/k serve`, then `curl 127.0.0.1:8484/api/v1/health`. The wiring is in `internal/app`; the route table is `internal/api/server.go`, `table()`; the API description is `api/openapi.yaml`.
 4. **Check the open items in "Outstanding tasks"** that are marked "not re-checked", and fix this file where it is wrong.
+4a. **Settle the live Silo questions of the franchise session first**, if a Silo is at hand: publish a franchise presentation with metadata into a test library whose provider chain is `nfo` only, scan it, and record in [silo-integration.md](silo-integration.md) whether show, season and episode titles, plots, posters, season posters and stills appear; whether a later scan picks up a changed `.nfo`; and what happens to items and watch state when a show is renumbered or a presentation is converted. Use the playback test account, never the admin account, for anything that plays.
 5. **Continue with CI** (task 10), or check on the web interface (task 12), which is being built under `web/`. It builds into `web/dist` and is embedded by `web/embed.go`; the Dockerfile needs a Node stage for it.
 6. **Check the documents against the code**: [data-model.md](data-model.md) against `internal/store/migrations/`, [identification.md](identification.md) against `internal/identify`, and the naming contract in [silo-integration.md](silo-integration.md) against `internal/library`. Fix the document or the code, in the same commit.
 7. **Try a real import, read-only**, if a library and the dataset files are available locally: `kura datasets update`, `kura import`, `kura publish --dry-run`. Put private inputs under `local/`. Record counts here, with no paths, hostnames or names.

@@ -132,6 +132,9 @@ func (a *App) Handlers() map[string]worker.Handler {
 	for k, h := range a.anidbHandlers() {
 		out[k] = h
 	}
+	for k, h := range a.metadataHandlers() {
+		out[k] = h
+	}
 	return out
 }
 
@@ -179,8 +182,15 @@ func (a *App) runScan(ctx context.Context, j worker.Job) (any, error) {
 			"sources_gone": rep.SourcesGone, "identifications_created": rep.Identify.Created, "by_status": rep.Identify.ByStatus}); err != nil {
 			return nil, err
 		}
-		if err := a.AutoPublish(ctx); err != nil {
+		// A new anime gets its metadata first, so that its show and season
+		// are named from it; the refresh job publishes when it ends. With
+		// no source to ask, or nothing new, the publish is queued now.
+		if queued, err := a.metadataBeforePublish(ctx); err != nil {
 			return nil, err
+		} else if !queued {
+			if err := a.AutoPublish(ctx); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return rep, nil
@@ -575,6 +585,7 @@ func (a *App) Schedules(ctx context.Context) ([]worker.Schedule, error) {
 		out = append(out, worker.Schedule{Kind: KindDatasetsUpdate, DedupeKey: KindDatasetsUpdate, Payload: datasetsPayload{}, Every: time.Duration(h) * time.Hour})
 	}
 	out = append(out, a.anidbSchedules(ctx)...)
+	out = append(out, a.metadataSchedules(ctx)...)
 	if more, err := a.acquireSchedules(ctx); err != nil {
 		return out, err
 	} else {

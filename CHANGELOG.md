@@ -4,7 +4,22 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 
 ## [Unreleased]
 
+### Changed
+
+- **A new presentation is laid out by franchise.** `POST /api/v1/presentations` without `mode`, and `kura publish --root` for a presentation that does not exist yet, now create a presentation in mode `franchise`: one show per franchise named `<title> (<year>)`, one season per AniDB anime in the order of first airing, file names `<that anime's title> - SxxEyy [AniDB Anime=N] [AniDB Episode=L]`, and the specials, credits, trailers and other extras of every member in `Season 00`. It follows the layout of a Shoko-based Silo library. Pass `mode: "anidb"` (or `--mode anidb`) for the earlier layout, one show per AniDB anime. An existing presentation keeps its mode.
+- `tvshow.nfo` also carries `<sorttitle>`, and genres, studio and rating when a source has them.
+- `POST /api/v1/anime/{id}/refresh-metadata` also queues a refresh from AniList and ani.zip, and is accepted when either is enabled even without an AniDB client. Its answer gained `sources` and, when an AniDB job was queued, `anidb_job_id`.
+
 ### Added
+
+- **Metadata without an AniDB account.** Titles in English, descriptions, dates, genres, studios, covers and banners come from AniList's public API; episode titles, air dates, overviews and stills come from ani.zip. Both are **on by default** and each has a switch: `metadata.anilist.enabled` and `metadata.anizip.enabled`. ani.zip is an unofficial, undocumented community service with no published terms; switch it off if that is not acceptable to you. Both are asked slowly and everything is cached. AniDB, when configured, still wins every field it supplies. See `docs/deployment.md`, "Outbound services".
+- Every published show now gets a `season.nfo` per season and an `.nfo` per episode, and artwork as regular files: `poster`, `fanart`, `banner`, a poster per season, and a still per episode (`metadata.images`, `metadata.episode_thumbnails`, both on). Images are downloaded once, over `https`, from an allow-list of hosts, into `<data dir>/images`. This is what was missing when a media server showed "Episode N" without plots or pictures.
+- Metadata is refreshed in the background: when an anime is first seen, then weekly while it airs and monthly after. A refresh that changes something rewrites sidecar files only and tells the media server; it never moves a link. A publish never waits for it.
+- Season numbers, show folders and the titles in file names are assigned once and kept. An anime that joins a show later is appended instead of renumbering what is published; the publish preview lists such shows under "seasons out of airing order" with a one-step **renumber** action, and lists names the metadata has since changed with a one-step **rename** action. `kura presentation renumber|rename|place|shows` and the matching API routes do the same; `place` moves an anime to another show, makes it its own show, or sets its season or title.
+- `kura presentation convert --presentation NAME --mode franchise [--dry-run]` and `POST /api/v1/presentations/{id}/convert` re-plan an existing presentation in the other mode. Links are moved with one rename each, never removed and recreated; old sidecars and empty folders of Kura's own are removed; nothing else is touched. Convert back with `--mode anidb`.
+- Setting `metadata.franchise_relations`: the AniList relation types that put two anime into one show (default: prequel, sequel, parent, side story, alternative, summary, compilation).
+- `kura metadata refresh [--aid N] [--force] [--thumbs N]` and `kura metadata status`; `GET /api/v1/metadata/status`; `GET /api/v1/anime/{id}/poster`.
+- The library grid and the anime page show the preferred (usually English) title, the description and the poster when Kura has them.
 
 - AniDB integration, **off until you register a client at AniDB** and enter it under `PUT /api/v1/settings/anidb` (see `docs/anidb.md`). Nothing in it has been run against AniDB.
   - Anime and episode metadata from AniDB's HTTP API: titles in every language, description, dates, relations, episode titles and air dates. Fetched for library anime in the background within strict limits: four seconds between requests, 100 a day, the same anime never twice within a day.
@@ -12,7 +27,7 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
   - Posters as `poster.<ext>`, behind `metadata.anidb_images`, off by default.
   - The `verified` identification tier: when an index supplied an ED2K hash for a file of exactly this size and AniDB has a file record for it, the file is identified by that record and labelled "hash from index". Kura still reads no file. If the record contradicts what the names said, the file goes to review with reason `anidb_disagrees`. A manual decision is never replaced.
   - Releases named by an English or alternative title now resolve once the anime's metadata was fetched, and searches use those titles too.
-  - `GET /api/v1/anime/{id}/related` and a derived franchise ID per anime, with a manual override. Nothing is shown by franchise yet.
+  - `GET /api/v1/anime/{id}/related` and a derived franchise ID per anime, with a manual override.
   - `GET /api/v1/anidb/status`, `POST /api/v1/settings/anidb/test`, `POST /api/v1/anime/{id}/refresh-metadata`, and `kura anidb status|test|fetch`.
   - If AniDB answers with a ban, Kura stops that channel for 24 hours and says so in the status, the health check and the metrics.
 

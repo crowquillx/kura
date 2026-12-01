@@ -32,7 +32,21 @@ Commands:
   identify --rerun                   identify every asset again
   review list                        list identifications waiting for a person
   review confirm --asset N --episode AID:LABEL[,AID:LABEL...]
-  publish --presentation NAME        plan and apply the published tree
+  publish --presentation NAME        plan and apply the published tree (--mode franchise|anidb when it is created)
+  presentation list                  list presentations and their modes
+  presentation shows --presentation NAME
+                                     the stored shows and seasons of a franchise presentation
+  presentation convert --presentation NAME --mode franchise|anidb [--dry-run]
+                                     re-plan in another mode; links are moved, not removed
+  presentation renumber --presentation NAME --show ID
+                                     number the seasons of one show in the order of first airing
+  presentation rename --presentation NAME --show ID [--title T] [--year N]
+                                     name a show and its seasons from the metadata again, or as given
+  presentation place --presentation NAME --aid N [--show ID | --own-show] [--season N] [--title T]
+                                     move an anime to another show, make it its own show, set its season or title
+  metadata refresh [--aid N] [--force] [--thumbs N]
+                                     fetch metadata from AniList and ani.zip for library anime that are due
+  metadata status                    what is stored, what is due, images waiting
   report                             counts and I/O counters
   anidb status                       limiters, budgets, back-off, cache and queues of the AniDB integration
   anidb test                         one UDP PING, one UDP AUTH and one HTTP request, through the limiters
@@ -42,6 +56,11 @@ Commands:
 
 Global flags:
 `
+
+// metadataServices returns the services AniList, ani.zip and the image
+// hosts are reached at. The tests of this package replace it, so that no
+// test reaches the network.
+var metadataServices = app.DefaultMetadataServices
 
 // env is the state shared by every command. The wiring itself lives in
 // internal/app, which the HTTP server shares.
@@ -96,14 +115,16 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		return 2
 	}
 	cmds := map[string]func(args []string) error{
-		"datasets": a.cmdDatasets,
-		"import":   a.cmdImport,
-		"identify": a.cmdIdentify,
-		"review":   a.cmdReview,
-		"publish":  a.cmdPublish,
-		"report":   a.cmdReport,
-		"anidb":    a.cmdAniDB,
-		"serve":    a.cmdServe,
+		"datasets":     a.cmdDatasets,
+		"import":       a.cmdImport,
+		"identify":     a.cmdIdentify,
+		"review":       a.cmdReview,
+		"publish":      a.cmdPublish,
+		"report":       a.cmdReport,
+		"anidb":        a.cmdAniDB,
+		"presentation": a.cmdPresentation,
+		"metadata":     a.cmdMetadata,
+		"serve":        a.cmdServe,
 	}
 	cmd, ok := cmds[rest[0]]
 	if !ok {
@@ -111,7 +132,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		gf.Usage()
 		return 2
 	}
-	rt, err := app.Open(ctx, app.Options{DataDir: a.dataDir, Log: a.log, FS: a.filesystem})
+	rt, err := app.Open(ctx, app.Options{DataDir: a.dataDir, Log: a.log, FS: a.filesystem, Metadata: metadataServices()})
 	if err != nil {
 		fmt.Fprintf(errOut, "kura: %v\n", err)
 		return 1

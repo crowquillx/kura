@@ -501,14 +501,32 @@ func (a *App) publishMetadata(ctx context.Context, pres db.Presentation, want ma
 	l := a.pubLock(pres.ID)
 	l.Lock()
 	defer l.Unlock()
-	in, err := a.libraryInputs(ctx)
+	in, err := a.libraryInputs(ctx, pres)
 	if err != nil {
 		return nil, err
 	}
+	// The show folders these anime are published in: their own in mode
+	// "anidb", the folder of their show in mode "franchise".
 	folders := map[string]bool{}
-	for _, an := range in.Anime {
-		if want[an.AID] && an.FolderName != "" {
-			folders[an.FolderName] = true
+	if pres.Mode == library.ModeFranchise {
+		showFolder := map[int64]string{}
+		for _, s := range in.Layout.Shows {
+			showFolder[s.ID] = s.Folder
+		}
+		placed := map[int64]int64{}
+		for _, s := range in.Layout.Seasons {
+			placed[s.AnimeID] = s.ShowID
+		}
+		for _, an := range in.Anime {
+			if show, ok := placed[an.ID]; ok && want[an.AID] {
+				folders[showFolder[show]] = true
+			}
+		}
+	} else {
+		for _, an := range in.Anime {
+			if want[an.AID] && an.FolderName != "" {
+				folders[an.FolderName] = true
+			}
 		}
 	}
 	if len(folders) == 0 {
@@ -556,6 +574,11 @@ func (a *App) publishMetadata(ctx context.Context, pres db.Presentation, want ma
 		}
 		base := op.RelPath[slash+1:]
 		if strings.HasSuffix(base, ".nfo") && base != "tvshow.nfo" && base != "season.nfo" && !stems[strings.TrimSuffix(op.RelPath, ".nfo")] {
+			continue
+		}
+		// A still, like an episode's .nfo, goes only beside a link that is
+		// already published.
+		if i := strings.LastIndex(op.RelPath, "-thumb."); i > slash && !stems[op.RelPath[:i]] {
 			continue
 		}
 		ops = append(ops, op)

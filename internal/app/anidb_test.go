@@ -50,7 +50,11 @@ const anidbPass = "kura&pass"
 
 func ed2kOf(n int) string { return fmt.Sprintf("%032X", 0xA0000+n) }
 
-func newAniDBRig(t *testing.T) *anidbRig {
+func newAniDBRig(t *testing.T) *anidbRig { return newAniDBRigWith(t, nil) }
+
+// newAniDBRigWith is newAniDBRig with the application's options adjusted
+// before it is opened.
+func newAniDBRigWith(t *testing.T, mod func(*Options)) *anidbRig {
 	t.Helper()
 	r := &anidbRig{t: t, ctx: context.Background(), mem: fsmeta.NewMemFS(), pub: filepath.Join(t.TempDir(), "anime"),
 		clock: testfakes.NewFakeClock(), udp: testfakes.NewAniDBUDP(), http: testfakes.NewAniDBHTTP(), notifier: &recNotifier{}}
@@ -60,13 +64,17 @@ func newAniDBRig(t *testing.T) *anidbRig {
 	r.must(os.MkdirAll(r.pub, 0o755))
 	r.must(r.mem.Mount("/mnt/debrid", 7))
 	r.must(r.mem.AddDir("/mnt/debrid/__all__"))
-	a, err := Open(r.ctx, Options{DataDir: t.TempDir(), FS: func() (fsmeta.FS, error) { return r.mem, nil }, NotifyDebounce: time.Millisecond,
+	opts := Options{DataDir: t.TempDir(), FS: func() (fsmeta.FS, error) { return r.mem, nil }, NotifyDebounce: time.Millisecond,
 		NewNotifier: func(mediaserver.Config, bool, func(mediaserver.Attempt)) mediaserver.Notifier { return r.notifier },
 		TuneAniDB: func(h *anidb.HTTPConfig, u *anidb.UDPConfig, i *anidb.ImagesConfig, d *anidb.Deps) {
 			h.BaseURL, u.Addr, i.BaseURL = r.http.URL(), r.udp.Addr(), r.http.ImageURL()
 			u.Timeout = 250 * time.Millisecond
 			d.Clock = r.clock
-		}})
+		}}
+	if mod != nil {
+		mod(&opts)
+	}
+	a, err := Open(r.ctx, opts)
 	r.must(err)
 	r.a = a
 	a.Store.Clock = r.clock.Now

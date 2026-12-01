@@ -85,7 +85,7 @@ func TestRealManifest(t *testing.T) {
 	if !strings.Contains(review, "aid 239 ep 11 per") || !strings.Contains(review, "aid 239 ep 111 per") || !strings.Contains(review, "6 identifications need review") {
 		t.Errorf("review list:\n%.2000s", review)
 	}
-	if out := k.run(0, "publish", "--presentation", "anidb", "--root", lib); !strings.Contains(out, "6 shows, 1108 links, 6 sidecars") || !strings.Contains(out, "failed=0") {
+	if out := k.run(0, "publish", "--presentation", "anidb", "--root", lib, "--mode", "anidb"); !strings.Contains(out, "6 shows, 1108 links, 6 sidecars") || !strings.Contains(out, "failed=0") {
 		t.Errorf("publish:\n%s", out)
 	}
 	for _, p := range []string{
@@ -125,6 +125,25 @@ func TestRealManifest(t *testing.T) {
 	}
 	if after := report(); after.StateHash != before.StateHash || after.Events != before.Events {
 		t.Errorf("second run changed state: %s/%d -> %s/%d", before.StateHash, before.Events, after.StateHash, after.Events)
+	}
+	// Conversion to mode "franchise", without any metadata source (tests
+	// reach no network): no relation is known, so each anime is a show of
+	// its own, named from the datasets. Every link is moved, none removed.
+	if out := k.run(0, "presentation", "convert", "--presentation", "anidb", "--mode", "franchise"); !strings.Contains(out, "6 shows, 1108 links") ||
+		!strings.Contains(out, "move_link=1108") || strings.Contains(out, "remove_link") || !strings.Contains(out, "failed=0") {
+		t.Errorf("convert:\n%s", out)
+	}
+	for _, p := range []string{
+		"Naruto/Season 01/Naruto - S01E220 [AniDB Anime=239] [AniDB Episode=220].mkv",
+		"Black Clover (2017)/Season 01/Black Clover (2017) - S01E170 [AniDB Anime=12665] [AniDB Episode=170].mkv",
+	} {
+		target, err := os.Readlink(filepath.Join(lib, p))
+		if err != nil || !strings.HasPrefix(target, "/mnt/remote/decypharr/__all__/") {
+			t.Errorf("%s -> %q %v", p, target, err)
+		}
+	}
+	if out := k.run(0, "presentation", "convert", "--presentation", "anidb", "--mode", "franchise"); !strings.Contains(out, "planned ops: none") {
+		t.Errorf("second convert:\n%s", out)
 	}
 }
 

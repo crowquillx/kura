@@ -12,7 +12,15 @@ kura import --root NAME [--library-path P] [--library-media-path P]
 kura identify --rerun [--json]
 kura review list [--json]
 kura review confirm --asset N --episode AID:LABEL[,AID:LABEL...] [--note TEXT]
-kura publish --presentation NAME [--root PATH] [--dry-run] [--force] [--json]
+kura publish --presentation NAME [--root PATH] [--mode franchise|anidb] [--dry-run] [--force] [--json]
+kura presentation list
+kura presentation shows    --presentation NAME [--json]
+kura presentation convert  --presentation NAME --mode franchise|anidb [--dry-run] [--force] [--json]
+kura presentation renumber --presentation NAME --show ID
+kura presentation rename   --presentation NAME --show ID [--title T] [--year N] [--season-title ANIME_ROW_ID=TITLE]...
+kura presentation place    --presentation NAME (--aid N | --anime ROW_ID) [--show ID | --own-show] [--season N] [--title T]
+kura metadata refresh [--aid N] [--force] [--thumbs N] [--json]
+kura metadata status [--json]
 kura report [--json] [--state-hash]
 kura serve [--listen ADDR] [--trusted-proxy CIDR,...] [--base-url URL]
            [--allowed-host HOST]... [--shutdown-timeout D] [--no-scheduler]
@@ -25,7 +33,21 @@ The database is `<data dir>/kura.db`; dataset files are under `<data dir>/datase
 
 `import` defines or updates storage roots from its flags, queues a `scan_root` job for the library root and runs that job itself. The job has the same kind and dedupe key as a scan queued by `kura serve`, so the two cannot overlap on one root: when a scan of the root is already queued or running, `import` says so and does nothing, and when a running server's worker takes the job first, `import` reports the job ID and leaves the result to the server. `--map` stores the translation from the namespace the links were written in to Kura's own.
 
-`publish --root` creates the presentation on first use. It runs `Recover`, stores new folder names, plans and applies. `--dry-run` changes nothing on disk or in the database.
+`publish --root` creates the presentation on first use, in mode `franchise` unless `--mode anidb` is given. It runs `Recover`, stores new folder names (mode `anidb`) or new shows and seasons (mode `franchise`), plans and applies. `--dry-run` changes nothing on disk or in the database. `--mode` on an existing presentation of another mode is refused with a pointer to `presentation convert`.
+
+## presentation
+
+The stored layout of a franchise presentation and the explicit actions on it (`internal/library/README.md`, "Stability"). `shows` prints each show with its seasons, the title each season's file names carry, and whether its seasons are out of the order of first airing or its names differ from what the metadata gives now.
+
+`renumber`, `rename` and `place` change the stored layout only and say so; the next `publish` moves the links (`--dry-run` shows the moves first). `rename` without `--title`, `--year` or `--season-title` derives every name of the show again from the metadata.
+
+`convert` changes the mode and publishes in one step. Links keep their keys, so each is moved with one rename and the gate that refuses mass removals has nothing to count; the sidecars and the folders of the old layout are removed when they are Kura's own and, for a folder, empty. Names in the new mode are assigned from what is stored at that moment: when library anime have no fresh metadata the command prints a note, and `kura metadata refresh` should run first. When a server is running on the same data directory, prefer `POST /api/v1/presentations/{id}/convert`, which takes the server's publish lock.
+
+## metadata
+
+`refresh` asks ani.zip and AniList, through the same polite clients and SQL caches as the server, about every library anime that is due (never fetched, or past its weekly or monthly date), or about `--aid N`, or with `--force` about every library anime whose stored answer is older than twelve hours. It then downloads the queued images: covers, banners and backdrops always, and at most `--thumbs N` episode stills (all that are waiting by default). It publishes nothing. `status` prints which sources are enabled, how many library anime have metadata, how many are due, and the images per state.
+
+Only this command, `serve` and `anidb` cause outbound requests beyond the datasets. The tests of this package replace the service addresses with "none".
 
 `report` also counts the open source findings by kind (`source_findings` in the JSON form): library links that point at a file under the wrong episode.
 
@@ -40,7 +62,8 @@ kura --data-dir /tmp/k datasets import-file anime-lists local/anime-list-master.
 kura --data-dir /tmp/k datasets import-file animap local/animap.json
 kura --data-dir /tmp/k --manifest local/library-links.tsv --sizes local/library-sizes.tsv \
      import --root reference --library-path /library --mount-path /mnt/remote/decypharr --mount-sentinel __all__
-kura --data-dir /tmp/k --manifest … --sizes … publish --presentation anidb --root /tmp/k-library
+kura --data-dir /tmp/k --manifest … --sizes … metadata refresh --thumbs 12     # asks AniList and ani.zip
+kura --data-dir /tmp/k --manifest … --sizes … publish --presentation anime --root /tmp/k-library
 ```
 
 ## serve

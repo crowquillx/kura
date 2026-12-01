@@ -60,6 +60,13 @@ AniDB bans clients that ask too fast or ask twice, and a test suite does both. S
 - The rules are proved on `testfakes.FakeClock`, whose `Sleep` advances it and returns: six requests take exactly twenty fake seconds, a budget of three refuses the fourth request until the UTC day turns, and a ban reply stops a channel for twenty-four fake hours across a rebuild of the clients, during which the fakes count zero further packets or requests.
 - A change to an AniDB client is checked against these fakes and, when someone has a registered client, by hand against AniDB with `kura anidb status` and `kura anidb test`. What differs is recorded in `docs/research.md` and then in the fake.
 
+## AniList, ani.zip and image hosts are never contacted by a test
+
+- `app.Options.Metadata` names the three services. Its zero value disables them, so a test that does not set it cannot reach them. The tests that exercise metadata set it to `testfakes.AniList`, `testfakes.AniZip` and `testfakes.ImageHost` (a TLS server, because the image cache accepts `https` only; the test trusts its certificate).
+- `cmd/kura` is the only place the real addresses are passed. Its tests replace them in an `init` (`offline_test.go`), and `TestSmoke` checks that `kura metadata refresh` then fails for want of a source.
+- The clients' rules are proved on a fake clock: 33 AniList requests take more than a fake minute, five ani.zip requests take exactly four fake seconds, nothing is asked twice within twelve hours.
+- The fakes were written from AniList's published schema and from ani.zip replies seen by hand. Both clients were run against the live services once, by hand, on 2026-11-30, for the six anime of the reference library; the fakes agree with what that run returned. A change to either client is checked the same way: against the fake, and by hand with `kura metadata refresh --aid N` in a scratch data directory.
+
 ## The content-read lint
 
 Kura's central promise is that it never reads media content. Three mechanisms test it.
@@ -134,6 +141,17 @@ These read private files and are skipped unless enabled. They print statistics; 
 | `internal/mapping` `real_test.go` | `local/anime-list-master.xml` and `local/animap.json` at the repository root, or the directory named by `KURA_LOCAL_DATA` | Parses the real files, logs counts, warnings, timings and ten conflicts, checks real lookups and the round-trip property. |
 | `internal/parse` `TestLocal` | `KURA_PARSE_LOCAL=<tsv of link and target paths>` | Parses a private library listing and prints statistics. |
 | `internal/parse` `TestDump` | `KURA_PARSE_DUMP=<file of names>` | Prints the parse of each line. |
+| `internal/library` `TestWriteTreeForSilo` | `KURA_SILO_TREE=<empty directory>` | Writes an invented franchise tree with every kind of sidecar through the real publisher into `<directory>/library`, with link targets that exist under `<directory>/targets`. It is the input of the check against Silo's own code, below. |
+
+### Checking a Kura tree against Silo's code
+
+This is not a test of this repository and not a test against a running Silo. It runs Silo's own path parser and NFO provider over a tree Kura wrote.
+
+1. `KURA_SILO_TREE=/some/empty/dir go test ./internal/library/ -run TestWriteTreeForSilo`.
+2. In a clone of `silo-server` (AGPL; read it, do not copy from it), add a test in `internal/metadata/nfo` (package `nfo`) that walks `$KURA_TREE`, calls `naming.ParseFilename(path, "series", root)` and `naming.DetectSeriesRoot` on every symlink, builds the season-directory and episode-file maps from the answers, and calls `NewProvider().GetMetadata`, `GetImages`, `GetSeasons` and `GetEpisodes` with them, as `internal/metadata/service.go` does. Assert the titles, plots, dates and image paths. Do not commit it anywhere.
+3. `KURA_TREE=/some/empty/dir/library go test ./internal/metadata/nfo/ -run TestKuraTree -v`. The package links libvips through cgo: with Nix, `nix-shell -p go vips pkg-config gcc glib --run "…"`.
+
+Run on 2026-11-30 against commit `a78b690f137e`: pass. The findings are in [silo-integration.md](silo-integration.md), "Checked against Silo's own code".
 
 ## Results known so far
 
@@ -150,6 +168,10 @@ Recorded on 2026-11-30. Re-run before relying on them.
 | Publisher benchmark | 50,000 links published in 1.6 s on tmpfs (reported by the lead). tmpfs is not a disk: expect slower on real storage with directory fsync. |
 | Reference library, identification (run 2026-11-30, `internal/identify` `TestRealLibrary`, no sizes) | 1,114 files from 1,127 links. 1,109 applied (1,096 at 0.95, 13 at 0.90 with a `wrong_link` finding each); 5 in review (4 `positional_conflict`, 1 `ambiguous_anime`). The 17 links Sonarr created under the wrong episode are the 13 findings plus the 4 conflicts. Needs the private files under `local/`. |
 | Reference library, full flow with sizes (run 2026-11-30, `cmd/kura` `TestRealManifest`) | 1,108 applied (1,095 at 0.95, 13 at 0.90); 6 in review (4 `positional_conflict`, 1 `ambiguous_anime`, 1 `implausible_range`: a 294 MB file named as episodes 1 to 26); 13 open source findings; 1,108 links published in 6 shows; a second import, rerun and publish change nothing. |
+
+| Franchise layout, metadata clients, merge, sidecars, layout actions, conversion (run 2026-11-30) | Pass, on fakes. See development-status.md, "Franchise presentation and metadata added on 2026-11-30" |
+| Kura tree against Silo's own parser and NFO provider (run 2026-11-30) | Pass. Not a test against a running Silo |
+| Reference library in mode `franchise` with the live AniList and ani.zip, by hand (run once, 2026-11-30) | 3 shows, 1,108 links, 1,144 sidecars, 0 failed; second publish plans nothing |
 
 ## What still has to be proved
 

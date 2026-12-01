@@ -633,7 +633,7 @@ func TestProvisionalAnimeFlow(t *testing.T) {
 	// Publish.
 	pubRoot := filepath.Join(t.TempDir(), "published")
 	h.must(os.Mkdir(pubRoot, 0o755))
-	presID := h.want(h.do("POST", "/presentations", M{"name": "anidb", "root_path": pubRoot}), 201).Body["id"]
+	presID := h.want(h.do("POST", "/presentations", M{"name": "anidb", "root_path": pubRoot, "mode": "anidb"}), 201).Body["id"]
 	h.runJob(fmt.Sprintf("/presentations/%v/publish", presID), nil)
 	link := filepath.Join(pubRoot, "Brand New Show", "Season 01", "Brand New Show - S01E03.mkv")
 	target, err := os.Readlink(link)

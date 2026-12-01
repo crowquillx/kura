@@ -114,3 +114,23 @@ Added on 2026-11-30. `anidb.go` (settings, clients, status, test), `anidb_meta.g
 `Options.TuneAniDB` exists for tests: it points the clients at fakes and replaces the limiter clock.
 
 Limits: the session is per process; a lookup whose files were all decided by a person stays `pending` and counts as due; `PublishMetadata` holds the presentation's publish lock while it plans the whole tree.
+
+## Metadata without AniDB, and the franchise layout (added 2026-11-30)
+
+`metadata.go` wires `internal/anilist`, `internal/anizip` and `internal/artwork`: their SQL caches (`anilist_media`, `anizip_cache`), the per-anime state (`metadata_state`), the image queue (`metadata_images`), and the conversion of their answers into `library.Facts`, which `library.Merge` combines behind AniDB's metadata. `libraryInputsFor` is the one place the planner's inputs are assembled: `library.Load`, AniDB posters, the merge, the cached images, and for a franchise presentation the stored layout and the group of every anime.
+
+`Options.Metadata` names the three services. **Its zero value disables them**, whatever the settings say, so a test that does not set it reaches no network. The command line passes `DefaultMetadataServices()`.
+
+| Function | What it does |
+|---|---|
+| `RefreshMetadata(aid, force)` | ani.zip for the episodes; AniList for the anime and, over the relation types of `metadata.franchise_relations`, everything reachable from it; queues the images; records when the anime is due again. A source that is off or down is skipped |
+| `DownloadImages(limit, maxThumbs, beat)` | Posters, backdrops and banners first, then stills; a failure is recorded and tried again later, three times in all |
+| `DueMetadata` | Library anime never fetched, then those past `next_at` |
+| `runMetadataRefresh` | The job: a batch of 40 within three minutes, show-level images, then `PublishMetadata` for what changed, then the automatic publish when a scan asked for it. Stills are left to `metadata_images` |
+| `metadataBeforePublish` | Called by the scan job instead of `AutoPublish` when a source can be asked and something is due: the refresh job publishes when it ends, whatever it achieved |
+| `franchiseRoots`, `franchiseGroups` (`franchise.go`) | The connected components over AniDB's relations and AniList's, and the planner's group per anime with the overrides resolved |
+| `PresentationShows`, `RenumberShow`, `RenameShow`, `PlaceSeason`, `ConvertPresentation` (`layout.go`) | The stored layout and the explicit actions on it. Each of the first four changes rows only; the next publish moves links |
+
+`PublishMetadata` works in both modes: in mode `franchise` the folders it may write into are the shows the given anime are placed in. It applies `write_file` operations only, and a still, like an episode's `.nfo`, only beside a link that is already published.
+
+Not done: the per-minute AniList limit is per process; stills are held in memory for a plan; nothing proposes joining two published shows when relations arrive late.

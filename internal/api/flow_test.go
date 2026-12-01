@@ -239,7 +239,7 @@ func TestEndToEnd(t *testing.T) {
 	if r := h.do("POST", "/presentations", M{"name": "bad", "root_path": libRoot + "/inside"}); r.Status != 422 {
 		t.Fatalf("presentation inside a storage root: %d %s", r.Status, r.Raw)
 	}
-	pres := h.want(h.do("POST", "/presentations", M{"name": "anidb", "root_path": pubRoot}), 201)
+	pres := h.want(h.do("POST", "/presentations", M{"name": "anidb", "root_path": pubRoot, "mode": "anidb"}), 201)
 	presID := pres.Body["id"].(float64)
 	plan := h.want(h.do("POST", fmt.Sprintf("/presentations/%v/plan", presID), nil), 200)
 	// Episodes 1, 5, 103 and 104: four links.
@@ -375,7 +375,7 @@ func TestAutoPublishAndNotifyRetry(t *testing.T) {
 	pubRoot := filepath.Join(t.TempDir(), "published")
 	h.must(os.Mkdir(pubRoot, 0o755))
 	h.want(h.do("PUT", "/settings/media-server", M{"enabled": true, "kind": "silo", "base_url": silo.ts.URL, "api_key": siloSecret}), 200)
-	h.want(h.do("POST", "/presentations", M{"name": "anidb", "root_path": pubRoot}), 201)
+	h.want(h.do("POST", "/presentations", M{"name": "anidb", "root_path": pubRoot, "mode": "anidb"}), 201)
 
 	// Off by default: a scan publishes nothing.
 	h.runJob(fmt.Sprintf("/storage/roots/%v/scan", libID), nil)

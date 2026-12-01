@@ -666,7 +666,7 @@ func TestRestartRecovery(t *testing.T) {
 	h.runJob(fmt.Sprintf("/storage/roots/%v/scan", libID), nil)
 	pubRoot := filepath.Join(t.TempDir(), "published")
 	h.must(os.Mkdir(pubRoot, 0o755))
-	presID := h.want(h.do("POST", "/presentations", M{"name": "anidb", "root_path": pubRoot}), 201).Body["id"].(float64)
+	presID := h.want(h.do("POST", "/presentations", M{"name": "anidb", "root_path": pubRoot, "mode": "anidb"}), 201).Body["id"].(float64)
 	pres, err := h.rt.Store.Q().GetPresentation(h.ctx, int64(presID))
 	h.must(err)
 

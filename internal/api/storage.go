@@ -378,8 +378,8 @@ func (s *Server) validatePresentation(ctx context.Context, p db.Presentation, ch
 	if !nameRe.MatchString(p.Name) {
 		fields["name"] = "1 to 64 characters: letters, digits, space, . _ -; starting with a letter or digit"
 	}
-	if p.Mode != "anidb" {
-		fields["mode"] = "only anidb is supported"
+	if !library.ValidMode(p.Mode) {
+		fields["mode"] = "franchise or anidb"
 	}
 	if msg := checkPath(p.RootPath); msg != "" {
 		fields["root_path"] = msg
@@ -429,8 +429,9 @@ func (s *Server) handleCreatePresentation(w http.ResponseWriter, r *http.Request
 	if err := decode(r, &in); err != nil {
 		return err
 	}
+	// One show per franchise is the default for a new presentation.
 	if in.Mode == "" {
-		in.Mode = "anidb"
+		in.Mode = library.ModeFranchise
 	}
 	p := db.Presentation{Name: in.Name, RootPath: in.RootPath, Mode: in.Mode, NamingOptions: "{}"}
 	ctx, st := r.Context(), s.app.Store
@@ -557,7 +558,7 @@ func (s *Server) handlePlan(w http.ResponseWriter, r *http.Request) error {
 	}
 	return writeJSON(w, http.StatusOK, M{
 		"presentation": presentationDTO(p), "dry_run": true,
-		"desired":   M{"shows": lib.Shows, "links": lib.Links, "sidecars": lib.Sidecars, "new_folder_names": len(lib.NewFolderNames)},
+		"desired":   M{"shows": lib.Shows, "links": lib.Links, "sidecars": lib.Sidecars, "new_folder_names": len(lib.NewFolderNames) + len(lib.NewShows)},
 		"op_counts": out.OpCounts, "ops_total": len(out.Plan.Ops), "ops_sample": ops,
 		"removals": out.Plan.Removals(), "remove_fraction": out.Plan.RemoveFraction(), "owned_links": out.Plan.OwnedLinks,
 		"foreign_total": len(out.Plan.Foreign), "foreign_sample": foreign,
@@ -568,6 +569,10 @@ func (s *Server) handlePlan(w http.ResponseWriter, r *http.Request) error {
 		"unpublished_kinds": lib.UnpublishedKinds, "missing_kept": lib.MissingKept, "missing_expired": lib.MissingExpired,
 		"mount_unavailable_kept": lib.MountUnavailableKept, "provisional_anime_skipped": lib.Provisional, "notes": notes,
 		"mounts": out.Mounts,
+		// Mode "franchise": what this plan would assign, and what a person
+		// may want to act on (renumber a show, rename a show).
+		"new_shows": orEmpty(lib.NewShows), "new_seasons": orEmpty(lib.NewSeasons),
+		"out_of_order_seasons": orEmpty(lib.OutOfOrder), "title_changes": orEmpty(lib.TitleChanges),
 	})
 }
 

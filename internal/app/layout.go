@@ -1,0 +1,471 @@
+package app
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/crowquillx/kura/internal/library"
+	"github.com/crowquillx/kura/internal/store/db"
+)
+
+// Errors of the layout actions. The API maps them to 404, 409 and 422.
+var (
+	ErrNotFranchise   = errors.New("the presentation is not in mode franchise")
+	ErrNoSuchShow     = errors.New("no such show in this presentation")
+	ErrNoSuchSeason   = errors.New("the anime is not placed in this presentation")
+	ErrSeasonTaken    = errors.New("the show already has a season with this number")
+	ErrFolderTaken    = errors.New("another show of this presentation has this folder name")
+	ErrInvalidLayout  = errors.New("invalid layout change")
+	ErrUnknownMode    = errors.New("unknown presentation mode")
+	ErrNothingToPlace = errors.New("the anime is not in the library")
+)
+
+// SeasonView is one season of a stored show.
+type SeasonView struct {
+	AnimeID int64 `json:"anime_id"`
+	AID     int   `json:"aid"`
+	Season  int   `json:"season"`
+	// Title is the stored title the file names carry; CurrentTitle is what
+	// the metadata gives now.
+	Title        string `json:"title"`
+	CurrentTitle string `json:"current_title"`
+	SeasonTitle  string `json:"season_title"`
+	StartDate    string `json:"start_date"`
+	Manual       bool   `json:"manual"`
+	// Position is the anime's place in the order of first airing.
+	Position int `json:"chronological_position"`
+}
+
+// ShowView is one stored show of a franchise presentation.
+type ShowView struct {
+	ID            int64        `json:"id"`
+	Folder        string       `json:"folder_name"`
+	Title         string       `json:"title"`
+	Year          int          `json:"year"`
+	CurrentFolder string       `json:"current_folder_name"`
+	OutOfOrder    bool         `json:"out_of_order"`
+	Renamed       bool         `json:"title_changed"`
+	Seasons       []SeasonView `json:"seasons"`
+}
+
+// layoutState is the stored layout of one presentation with the anime it
+// refers to.
+type layoutState struct {
+	shows   []db.PresentationShow
+	seasons []db.PresentationSeason
+	anime   map[int64]*library.Anime
+}
+
+func (a *App) loadLayout(ctx context.Context, pres db.Presentation) (*layoutState, error) {
+	if pres.Mode != library.ModeFranchise {
+		return nil, ErrNotFranchise
+	}
+	in, err := a.libraryInputsFor(ctx, pres, false)
+	if err != nil {
+		return nil, err
+	}
+	st := &layoutState{anime: map[int64]*library.Anime{}}
+	for i := range in.Anime {
+		st.anime[in.Anime[i].ID] = &in.Anime[i]
+	}
+	q := a.Store.Q()
+	if st.shows, err = q.ListPresentationShows(ctx, pres.ID); err != nil {
+		return nil, err
+	}
+	if st.seasons, err = q.ListPresentationSeasons(ctx, pres.ID); err != nil {
+		return nil, err
+	}
+	return st, nil
+}
+
+// members returns the anime of a show that still exist, and their rows.
+func (st *layoutState) members(showID int64) ([]*library.Anime, []db.PresentationSeason) {
+	var anime []*library.Anime
+	var rows []db.PresentationSeason
+	for _, s := range st.seasons {
+		if s.ShowID != showID {
+			continue
+		}
+		rows = append(rows, s)
+		if an := st.anime[s.AnimeID]; an != nil {
+			anime = append(anime, an)
+		}
+	}
+	return anime, rows
+}
+
+func (st *layoutState) view(sh db.PresentationShow) ShowView {
+	v := ShowView{ID: sh.ID, Folder: sh.FolderName, Title: sh.Title, Year: int(sh.Year), Seasons: []SeasonView{}}
+	anime, rows := st.members(sh.ID)
+	title, year := library.ShowNaming(anime)
+	v.CurrentFolder = sh.FolderName
+	if len(anime) > 0 && (title != sh.Title || year != int(sh.Year)) {
+		v.CurrentFolder, v.Renamed = library.RootSegment(title, year), true
+	}
+	pos := library.Renumber(anime)
+	for _, r := range rows {
+		sv := SeasonView{AnimeID: r.AnimeID, Season: int(r.Season), Title: r.Title, CurrentTitle: r.Title, Manual: r.Manual != 0, Position: pos[r.AnimeID]}
+		if an := st.anime[r.AnimeID]; an != nil {
+			sv.AID, sv.SeasonTitle, sv.CurrentTitle = an.AID, library.MemberTitle(an), library.FileTitle(library.MemberTitle(an))
+			if an.Meta != nil {
+				sv.StartDate = an.Meta.StartDate
+			}
+			if sv.CurrentTitle != sv.Title {
+				v.Renamed = true
+			}
+		}
+		v.Seasons = append(v.Seasons, sv)
+	}
+	// Out of order: a later season that aired before an earlier one.
+	byPos := append([]SeasonView(nil), v.Seasons...)
+	sort.Slice(byPos, func(i, j int) bool { return byPos[i].Position < byPos[j].Position })
+	last := 0
+	for _, s := range byPos {
+		if s.Position == 0 {
+			continue
+		}
+		if s.Season < last {
+			v.OutOfOrder = true
+		}
+		last = s.Season
+	}
+	return v
+}
+
+// PresentationShows lists the stored shows of a franchise presentation.
+func (a *App) PresentationShows(ctx context.Context, pres db.Presentation) ([]ShowView, error) {
+	st, err := a.loadLayout(ctx, pres)
+	if err != nil {
+		return nil, err
+	}
+	out := []ShowView{}
+	for _, sh := range st.shows {
+		out = append(out, st.view(sh))
+	}
+	return out, nil
+}
+
+func (st *layoutState) show(id int64) (db.PresentationShow, bool) {
+	for _, sh := range st.shows {
+		if sh.ID == id {
+			return sh, true
+		}
+	}
+	return db.PresentationShow{}, false
+}
+
+// uniqueFolder returns folder, or folder with the AniDB ID of the show's
+// first member when another show of the presentation has that name.
+func (st *layoutState) folderTaken(folder string, except int64) bool {
+	for _, sh := range st.shows {
+		if sh.ID != except && sh.FolderName == folder {
+			return true
+		}
+	}
+	return false
+}
+
+// RenumberShow gives the seasons of one show the numbers 1 to n in the
+// order of first airing. It changes the stored layout only; the next
+// publish moves the links. It is the explicit action behind
+// out_of_order_seasons: nothing renumbers a published season by itself.
+func (a *App) RenumberShow(ctx context.Context, pres db.Presentation, showID int64) (ShowView, error) {
+	st, err := a.loadLayout(ctx, pres)
+	if err != nil {
+		return ShowView{}, err
+	}
+	sh, ok := st.show(showID)
+	if !ok {
+		return ShowView{}, ErrNoSuchShow
+	}
+	anime, rows := st.members(showID)
+	numbers := library.Renumber(anime)
+	// A row whose anime no longer exists keeps a number after the others.
+	next := len(numbers)
+	sort.Slice(rows, func(i, j int) bool { return rows[i].Season < rows[j].Season })
+	for i := range rows {
+		n, ok := numbers[rows[i].AnimeID]
+		if !ok {
+			next++
+			n = next
+		}
+		rows[i].Season = int64(n)
+	}
+	err = a.Store.Tx(ctx, func(q *db.Queries) error {
+		if err := q.DeletePresentationSeasonsOfShow(ctx, showID); err != nil {
+			return err
+		}
+		now := a.Store.Now()
+		for _, r := range rows {
+			r.UpdatedAt = now
+			if err := q.InsertPresentationSeason(ctx, db.InsertPresentationSeasonParams(r)); err != nil {
+				return err
+			}
+		}
+		return a.Store.Emit(ctx, q, "presentation.show_renumbered", map[string]any{"presentation": pres.Name, "show_id": showID, "show": sh.FolderName})
+	})
+	if err != nil {
+		return ShowView{}, err
+	}
+	return a.showView(ctx, pres, showID)
+}
+
+func (a *App) showView(ctx context.Context, pres db.Presentation, showID int64) (ShowView, error) {
+	st, err := a.loadLayout(ctx, pres)
+	if err != nil {
+		return ShowView{}, err
+	}
+	sh, ok := st.show(showID)
+	if !ok {
+		return ShowView{}, ErrNoSuchShow
+	}
+	return st.view(sh), nil
+}
+
+// RenameInput says what RenameShow sets. With nothing set, the show's
+// title, year and folder and the titles of its seasons are derived again
+// from the metadata as it is now.
+type RenameInput struct {
+	Title *string `json:"title"`
+	Year  *int    `json:"year"`
+	// SeasonTitles sets the file-name title of single seasons, by anime
+	// row ID.
+	SeasonTitles map[int64]string `json:"season_titles"`
+}
+
+// RenameShow changes the stored names of one show. It changes the stored
+// layout only; the next publish moves the links to the new names.
+func (a *App) RenameShow(ctx context.Context, pres db.Presentation, showID int64, in RenameInput) (ShowView, error) {
+	st, err := a.loadLayout(ctx, pres)
+	if err != nil {
+		return ShowView{}, err
+	}
+	sh, ok := st.show(showID)
+	if !ok {
+		return ShowView{}, ErrNoSuchShow
+	}
+	anime, rows := st.members(showID)
+	derive := in.Title == nil && in.Year == nil && len(in.SeasonTitles) == 0
+	title, year := sh.Title, int(sh.Year)
+	if derive && len(anime) > 0 {
+		title, year = library.ShowNaming(anime)
+	}
+	if in.Title != nil {
+		if title = strings.TrimSpace(*in.Title); title == "" || len(title) > 200 {
+			return ShowView{}, fmt.Errorf("%w: the title must have 1 to 200 characters", ErrInvalidLayout)
+		}
+	}
+	if in.Year != nil {
+		if year = *in.Year; year != 0 && (year < 1900 || year > 2200) {
+			return ShowView{}, fmt.Errorf("%w: the year must be 0 or between 1900 and 2200", ErrInvalidLayout)
+		}
+	}
+	folder := library.RootSegment(title, year)
+	if st.folderTaken(folder, showID) {
+		return ShowView{}, ErrFolderTaken
+	}
+	titles := map[int64]string{}
+	for _, r := range rows {
+		if derive {
+			if an := st.anime[r.AnimeID]; an != nil {
+				titles[r.AnimeID] = library.FileTitle(library.MemberTitle(an))
+			}
+		}
+	}
+	for id, t := range in.SeasonTitles {
+		found := false
+		for _, r := range rows {
+			found = found || r.AnimeID == id
+		}
+		if !found {
+			return ShowView{}, ErrNoSuchSeason
+		}
+		if strings.TrimSpace(t) == "" || len(t) > 200 {
+			return ShowView{}, fmt.Errorf("%w: a season title must have 1 to 200 characters", ErrInvalidLayout)
+		}
+		titles[id] = library.FileTitle(t)
+	}
+	err = a.Store.Tx(ctx, func(q *db.Queries) error {
+		now := a.Store.Now()
+		if err := q.UpdatePresentationShow(ctx, db.UpdatePresentationShowParams{FolderName: folder, Title: title, Year: int64(year), UpdatedAt: now, ID: showID}); err != nil {
+			return err
+		}
+		for id, t := range titles {
+			if err := q.SetPresentationSeasonTitle(ctx, db.SetPresentationSeasonTitleParams{Title: t, UpdatedAt: now, PresentationID: pres.ID, AnimeID: id}); err != nil {
+				return err
+			}
+		}
+		return a.Store.Emit(ctx, q, "presentation.show_renamed", map[string]any{"presentation": pres.Name, "show_id": showID, "from": sh.FolderName, "to": folder})
+	})
+	if err != nil {
+		return ShowView{}, err
+	}
+	return a.showView(ctx, pres, showID)
+}
+
+// PlaceInput is a manual placement of one anime: into another show, into a
+// show of its own, under another season number, or under another title.
+type PlaceInput struct {
+	// ShowID moves the anime into this show.
+	ShowID *int64 `json:"show_id"`
+	// OwnShow moves the anime into a new show named after it.
+	OwnShow bool `json:"own_show"`
+	// Season sets the season number; without it a moved anime gets the
+	// next free number of its new show.
+	Season *int `json:"season"`
+	// Title sets the title the anime's file names carry.
+	Title *string `json:"title"`
+}
+
+// PlaceSeason applies a manual placement. It changes the stored layout
+// only; the next publish moves the links. A show left without seasons is
+// deleted.
+func (a *App) PlaceSeason(ctx context.Context, pres db.Presentation, animeID int64, in PlaceInput) (ShowView, error) {
+	st, err := a.loadLayout(ctx, pres)
+	if err != nil {
+		return ShowView{}, err
+	}
+	an := st.anime[animeID]
+	if an == nil {
+		return ShowView{}, ErrNothingToPlace
+	}
+	if in.ShowID != nil && in.OwnShow {
+		return ShowView{}, fmt.Errorf("%w: show_id and own_show exclude each other", ErrInvalidLayout)
+	}
+	var cur *db.PresentationSeason
+	for i := range st.seasons {
+		if st.seasons[i].AnimeID == animeID {
+			cur = &st.seasons[i]
+		}
+	}
+	if cur == nil && in.ShowID == nil && !in.OwnShow {
+		return ShowView{}, ErrNoSuchSeason
+	}
+	now := a.Store.Now()
+	row := db.PresentationSeason{PresentationID: pres.ID, AnimeID: animeID, Title: library.FileTitle(library.MemberTitle(an)), CreatedAt: now}
+	if cur != nil {
+		row = *cur
+	}
+	row.Manual, row.UpdatedAt = 1, now
+	if in.Title != nil {
+		if strings.TrimSpace(*in.Title) == "" || len(*in.Title) > 200 {
+			return ShowView{}, fmt.Errorf("%w: the title must have 1 to 200 characters", ErrInvalidLayout)
+		}
+		row.Title = library.FileTitle(*in.Title)
+	}
+	moved := false
+	var newShow *db.InsertPresentationShowParams
+	switch {
+	case in.OwnShow:
+		title, year := library.ShowNaming([]*library.Anime{an})
+		folder := library.RootSegment(title, year)
+		if st.folderTaken(folder, 0) {
+			folder = fmt.Sprintf("%s [anidb-%d]", folder, an.AID)
+			if st.folderTaken(folder, 0) {
+				return ShowView{}, ErrFolderTaken
+			}
+		}
+		newShow = &db.InsertPresentationShowParams{PresentationID: pres.ID, FolderName: folder, Title: title, Year: int64(year), CreatedAt: now, UpdatedAt: now}
+		row.Season, moved = 1, true
+	case in.ShowID != nil && (cur == nil || *in.ShowID != cur.ShowID):
+		if _, ok := st.show(*in.ShowID); !ok {
+			return ShowView{}, ErrNoSuchShow
+		}
+		row.ShowID, moved = *in.ShowID, true
+		row.Season = 0
+		for _, s := range st.seasons {
+			if s.ShowID == row.ShowID && s.Season >= row.Season {
+				row.Season = s.Season
+			}
+		}
+		row.Season++
+	}
+	if in.Season != nil {
+		if *in.Season < 1 || *in.Season > 100 {
+			return ShowView{}, fmt.Errorf("%w: the season must be between 1 and 100", ErrInvalidLayout)
+		}
+		row.Season = int64(*in.Season)
+	}
+	if newShow == nil {
+		for _, s := range st.seasons {
+			if s.ShowID == row.ShowID && s.Season == row.Season && s.AnimeID != animeID {
+				return ShowView{}, ErrSeasonTaken
+			}
+		}
+	}
+	err = a.Store.Tx(ctx, func(q *db.Queries) error {
+		if newShow != nil {
+			id, err := q.InsertPresentationShow(ctx, *newShow)
+			if err != nil {
+				return err
+			}
+			row.ShowID = id
+		}
+		if err := q.DeletePresentationSeason(ctx, db.DeletePresentationSeasonParams{PresentationID: pres.ID, AnimeID: animeID}); err != nil {
+			return err
+		}
+		if err := q.InsertPresentationSeason(ctx, db.InsertPresentationSeasonParams(row)); err != nil {
+			return err
+		}
+		if moved {
+			if err := q.DeleteEmptyPresentationShows(ctx, pres.ID); err != nil {
+				return err
+			}
+		}
+		return a.Store.Emit(ctx, q, "presentation.season_placed", map[string]any{"presentation": pres.Name, "anime_id": animeID, "show_id": row.ShowID, "season": row.Season})
+	})
+	if err != nil {
+		return ShowView{}, err
+	}
+	return a.showView(ctx, pres, row.ShowID)
+}
+
+// ConvertPresentation changes the mode of a presentation and publishes it
+// in the new mode. Every link keeps its key, so the publisher moves it (one
+// rename each) instead of removing and creating it, and the mass-removal
+// gate sees no removal; the sidecars and the folders of the old layout are
+// removed when they are Kura's own and, for a folder, empty. With DryRun
+// nothing changes, on disk or in the database. When the publish fails
+// before it changed anything, the mode is set back.
+func (a *App) ConvertPresentation(ctx context.Context, pres db.Presentation, mode string, opts PublishOptions) (PublishOutcome, error) {
+	if !library.ValidMode(mode) {
+		return PublishOutcome{}, ErrUnknownMode
+	}
+	old := pres.Mode
+	pres.Mode = mode
+	if opts.DryRun || old == mode {
+		out, err := a.Publish(ctx, pres, opts)
+		out.FromMode = old
+		return out, err
+	}
+	q := a.Store.Q()
+	if err := q.SetPresentationMode(ctx, db.SetPresentationModeParams{Mode: mode, ID: pres.ID}); err != nil {
+		return PublishOutcome{}, err
+	}
+	out, err := a.Publish(ctx, pres, opts)
+	out.FromMode = old
+	if err != nil && out.Result.Counts.Changed == 0 {
+		if rerr := q.SetPresentationMode(ctx, db.SetPresentationModeParams{Mode: old, ID: pres.ID}); rerr != nil {
+			return out, errors.Join(err, rerr)
+		}
+		out.Presentation.Mode = old
+		return out, err
+	}
+	if eerr := a.Store.Emit(ctx, q, "presentation.converted", map[string]any{"presentation": pres.Name, "from": old, "to": mode}); eerr != nil && err == nil {
+		err = eerr
+	}
+	return out, err
+}
+
+// presentationByName is a small helper for the command line.
+func (a *App) PresentationByName(ctx context.Context, name string) (db.Presentation, error) {
+	p, err := a.Store.Q().GetPresentationByName(ctx, name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return p, fmt.Errorf("presentation %q does not exist", name)
+	}
+	return p, err
+}

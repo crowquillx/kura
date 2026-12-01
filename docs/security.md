@@ -1,6 +1,6 @@
 # Security
 
-Kura is pre-alpha. Since 2026-11-30 it has a network listener (`kura serve`), an authenticated API and one outbound integration. This page separates the controls that exist in code from those that are planned, so that nobody mistakes a plan for a protection.
+Kura is pre-alpha. Since 2026-11-30 it has a network listener (`kura serve`), an authenticated API and several outbound integrations (listed in [deployment.md](deployment.md#outbound-services)). This page separates the controls that exist in code from those that are planned, so that nobody mistakes a plan for a protection.
 
 Do not expose a pre-alpha build to a network you do not trust. `kura serve` listens on `127.0.0.1:8484` unless told otherwise and has no TLS listener. Until first-run setup is done, the administrator can be created from the machine itself, or from elsewhere with the one-time setup token.
 
@@ -161,6 +161,17 @@ Added on 2026-11-30 with `internal/anidb`. Not validated against AniDB.
 - **Outbound guard.** The HTTP client and the image client are built on `internal/netguard`; the UDP client checks the resolved address with the same rule before it opens its socket. Redirects are not followed.
 - **Untrusted replies.** A UDP reply is accepted only from the server's address and port and only with the tag of the packet it answers. Replies are size-capped (4 KiB per packet, 16 MiB per HTTP document, 4 MiB per image) and parsed by fuzz-tested code. A picture name from AniDB becomes part of a URL and of a cache path, so only a plain file name with an image extension is accepted; an image is accepted by its content, not by its name or its `Content-Type` alone.
 - **A wrong password is sent once.** A refused login puts the channel into a back-off that a configuration change lifts, so Kura does not hammer AniDB with a bad credential.
+
+### Metadata from AniList and ani.zip, and their images
+
+Added on 2026-11-30. On by default; see [deployment.md](deployment.md#outbound-services) for what is sent and how to switch each off.
+
+- **No credential is involved.** Both services are asked without an account, a key or a cookie.
+- **Their replies are untrusted.** The AniList and ani.zip clients cap a reply (4 MiB and 8 MiB), parse it with `encoding/json` into fixed shapes, and treat every string in it as data: a description has its HTML removed (`library.StripHTML`) and is then escaped into XML by the NFO writer; a title becomes a path component only after `CleanSegment` (no `/`, `\`, control character or leading dot survives) and a length cut, and the publisher checks every path again. ani.zip's parser is fuzz-tested.
+- **An image URL from a reply is the SSRF surface.** It is requested only when it uses `https`, has no credentials and names a host on a fixed allow-list (`s4.anilist.co`, `artworks.thetvdb.com`, `image.tmdb.org`); a URL that fails is recorded as `refused` and never requested. The address rule of `internal/netguard` applies to the address dialled, and a redirect is not followed. The reply must declare an image type, be at most 10 MiB, and begin with the bytes of a JPEG, PNG, WebP or GIF; the cached file's extension comes from those bytes. SVG is refused.
+- **The cache** is `<data dir>/images`, files named by the SHA-256 of the URL: nothing from a reply reaches a file name. `GET /api/v1/anime/{id}/poster` serves a cached file to an authenticated session only, with its sniffed type and `X-Content-Type-Options: nosniff`.
+- **A copy, not a link.** Images are written into the published tree as regular files by the publisher, inside the library root, like every other sidecar.
+- Not done: the image hosts' certificates are checked by Go's default verification only; there is no pinning. A compromised allow-listed host could serve a large number of valid images; the queue is bounded by the library's episodes.
 
 ### Outbound requests and SSRF (Phases 2 and 3)
 

@@ -34,12 +34,15 @@ type PublishOptions struct {
 // PublishOutcome is everything one Publish learned.
 type PublishOutcome struct {
 	Presentation db.Presentation
-	Library      library.Report
-	Plan         publish.Plan
-	OpCounts     map[string]int
-	Result       publish.Result
-	Recovered    int
-	Mounts       map[string]string
+	// FromMode is the mode the presentation had before a conversion; ""
+	// for a plain publish.
+	FromMode  string
+	Library   library.Report
+	Plan      publish.Plan
+	OpCounts  map[string]int
+	Result    publish.Result
+	Recovered int
+	Mounts    map[string]string
 }
 
 // publisher builds the publisher of a presentation. Mount health, probed
@@ -88,13 +91,20 @@ func (a *App) pubLock(presID int64) *sync.Mutex {
 	return a.pubLocks[presID]
 }
 
-// libraryInputs loads what the library planner reads: the database, the
-// episode counts of the datasets and the cached posters.
-func (a *App) libraryInputs(ctx context.Context) (library.Inputs, error) {
+// libraryInputs loads what the library planner reads for a presentation:
+// the database, the episode counts of the datasets, the merged metadata,
+// the cached images and, for a franchise presentation, the stored layout
+// and the franchise of every anime.
+func (a *App) libraryInputs(ctx context.Context, pres db.Presentation) (library.Inputs, error) {
+	return a.libraryInputsFor(ctx, pres, true)
+}
+
+func (a *App) libraryInputsFor(ctx context.Context, pres db.Presentation, images bool) (library.Inputs, error) {
 	// Episode counts from the datasets fix the zero padding; without
 	// datasets the counts in the database are used.
 	var last func(int) map[domain.EpKind]int
-	if data, _, err := a.Data(ctx); err == nil {
+	data, _, err := a.Data(ctx)
+	if err == nil {
 		last = func(aid int) map[domain.EpKind]int {
 			rec, _ := data.Index.Anime(aid)
 			return rec.Last
@@ -106,7 +116,32 @@ func (a *App) libraryInputs(ctx context.Context) (library.Inputs, error) {
 	if err != nil {
 		return in, err
 	}
-	a.addPosters(ctx, &in)
+	if images {
+		a.addPosters(ctx, &in)
+	}
+	ext, err := a.mergeExternal(ctx, &in, data)
+	if err != nil {
+		return in, err
+	}
+	if images {
+		a.addImages(ctx, &in)
+	}
+	in.Mode = pres.Mode
+	if pres.Mode != library.ModeFranchise {
+		return in, nil
+	}
+	if pres.ID != 0 {
+		if in.Layout, err = library.LoadLayout(ctx, a.Store, pres.ID); err != nil {
+			return in, err
+		}
+	}
+	groups, err := a.franchiseGroups(ctx, ext, data)
+	if err != nil {
+		return in, err
+	}
+	for i := range in.Anime {
+		in.Anime[i].Group = groups[in.Anime[i].AID]
+	}
 	return in, nil
 }
 
@@ -120,7 +155,7 @@ func (a *App) Publish(ctx context.Context, pres db.Presentation, opts PublishOpt
 		l.Lock()
 		defer l.Unlock()
 	}
-	in, err := a.libraryInputs(ctx)
+	in, err := a.libraryInputs(ctx, pres)
 	if err != nil {
 		return out, err
 	}
@@ -142,6 +177,9 @@ func (a *App) Publish(ctx context.Context, pres db.Presentation, opts PublishOpt
 		}
 		out.Recovered = len(rec.Committed) + len(rec.Failed)
 		if err := library.StoreFolderNames(ctx, a.Store, lrep.NewFolderNames); err != nil {
+			return out, err
+		}
+		if err := library.StoreLayout(ctx, a.Store, pres.ID, lrep); err != nil {
 			return out, err
 		}
 	}
@@ -224,6 +262,10 @@ func (a *App) RecoverAll(ctx context.Context) error {
 // be scanned (the server rejects a missing path), so its nearest existing
 // ancestor inside the presentation root is reported instead. Only metadata
 // calls on Kura's own tree are made.
+func (a *App) ScanDirs(ctx context.Context, root string, res publish.Result) []string {
+	return a.scanDirs(ctx, root, res)
+}
+
 func (a *App) scanDirs(ctx context.Context, root string, res publish.Result) []string {
 	set := map[string]struct{}{}
 	for _, d := range res.ChangedDirs {

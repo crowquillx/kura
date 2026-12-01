@@ -18,6 +18,7 @@ import (
 type publishOutput struct {
 	Presentation string            `json:"presentation"`
 	Root         string            `json:"root"`
+	Mode         string            `json:"mode"`
 	DryRun       bool              `json:"dry_run"`
 	Library      library.Report    `json:"library"`
 	Ops          map[string]int    `json:"planned_ops"`
@@ -36,6 +37,7 @@ func (a *env) cmdPublish(args []string) error {
 	fs := a.flags("publish")
 	name := fs.String("presentation", "", "presentation name (required)")
 	root := fs.String("root", "", "create the presentation with this library root if it does not exist")
+	mode := fs.String("mode", "", "mode of a presentation this command creates: franchise (default) or anidb")
 	dryRun := fs.Bool("dry-run", false, "plan only; change nothing on disk or in the database")
 	force := fs.Bool("force", false, "apply even when the plan removes more than 20% of the published links")
 	asJSON := fs.Bool("json", false, "print JSON")
@@ -51,6 +53,12 @@ func (a *env) cmdPublish(args []string) error {
 		if *root == "" {
 			return fmt.Errorf("presentation %q does not exist; pass --root PATH to create it", *name)
 		}
+		if *mode == "" {
+			*mode = library.ModeFranchise
+		}
+		if !library.ValidMode(*mode) {
+			return fmt.Errorf("unknown --mode %q: franchise or anidb", *mode)
+		}
 		abs, err := filepath.Abs(*root)
 		if err != nil {
 			return err
@@ -58,7 +66,7 @@ func (a *env) cmdPublish(args []string) error {
 		if err := os.MkdirAll(abs, 0o755); err != nil {
 			return err
 		}
-		if _, err := q.InsertPresentation(ctx, db.InsertPresentationParams{Name: *name, RootPath: abs, Mode: "anidb", NamingOptions: "{}", CreatedAt: a.store.Now()}); err != nil {
+		if _, err := q.InsertPresentation(ctx, db.InsertPresentationParams{Name: *name, RootPath: abs, Mode: *mode, NamingOptions: "{}", CreatedAt: a.store.Now()}); err != nil {
 			return err
 		}
 		if pres, err = q.GetPresentationByName(ctx, *name); err != nil {
@@ -66,9 +74,14 @@ func (a *env) cmdPublish(args []string) error {
 		}
 	} else if err != nil {
 		return err
-	} else if *root != "" {
-		if abs, _ := filepath.Abs(*root); abs != pres.RootPath {
-			return fmt.Errorf("presentation %q already has root %s", *name, pres.RootPath)
+	} else {
+		if *root != "" {
+			if abs, _ := filepath.Abs(*root); abs != pres.RootPath {
+				return fmt.Errorf("presentation %q already has root %s", *name, pres.RootPath)
+			}
+		}
+		if *mode != "" && *mode != pres.Mode {
+			return fmt.Errorf("presentation %q is in mode %s; change it with: kura presentation convert --presentation %s --mode %s", *name, pres.Mode, *name, *mode)
 		}
 	}
 
@@ -76,15 +89,20 @@ func (a *env) cmdPublish(args []string) error {
 	if err != nil {
 		return err
 	}
+	return a.printPublish("publish", pres, res, *dryRun, *asJSON)
+}
+
+// printPublish prints the outcome of a publish or a conversion.
+func (a *env) printPublish(verb string, pres db.Presentation, res app.PublishOutcome, dryRun, asJSON bool) error {
 	lrep := res.Library
-	out := publishOutput{Presentation: pres.Name, Root: pres.RootPath, DryRun: *dryRun, Library: lrep, Ops: res.OpCounts, Mounts: res.Mounts,
+	out := publishOutput{Presentation: pres.Name, Root: pres.RootPath, Mode: pres.Mode, DryRun: dryRun, Library: lrep, Ops: res.OpCounts, Mounts: res.Mounts,
 		Held: len(res.Plan.Held), Conflicts: res.Plan.Conflicts, Drifted: res.Plan.Drifted, Foreign: len(res.Plan.Foreign), Recovered: res.Recovered,
 		Result: res.Result.Counts, Warnings: res.Result.Warnings, ChangedDirs: app.ChangedRel(res.Result)}
-	if *asJSON {
+	if asJSON {
 		return a.printJSON(out)
 	}
-	fmt.Fprintf(a.out, "publish %s -> %s (dry-run=%v)\n", pres.Name, pres.RootPath, *dryRun)
-	fmt.Fprintf(a.out, "  desired: %d shows, %d links, %d sidecars; new folder names %d\n", lrep.Shows, lrep.Links, lrep.Sidecars, len(lrep.NewFolderNames))
+	fmt.Fprintf(a.out, "%s %s -> %s (mode %s, dry-run=%v)\n", verb, pres.Name, pres.RootPath, pres.Mode, dryRun)
+	fmt.Fprintf(a.out, "  desired: %d shows, %d links, %d sidecars; new folder names %d\n", lrep.Shows, lrep.Links, lrep.Sidecars, len(lrep.NewFolderNames)+len(lrep.NewShows))
 	fmt.Fprintf(a.out, "  alternates %d, unpublished_kinds %v, missing kept %d, missing expired %d, mount-unavailable kept %d, notes %d\n",
 		len(lrep.Alternates), lrep.UnpublishedKinds, lrep.MissingKept, lrep.MissingExpired, lrep.MountUnavailableKept, len(lrep.Notes))
 	kinds := make([]string, 0, len(out.Ops))
@@ -103,6 +121,16 @@ func (a *env) cmdPublish(args []string) error {
 	fmt.Fprintf(a.out, "  result: done=%d skipped=%d drifted=%d failed=%d changed=%d\n", out.Result.Done, out.Result.Skipped, out.Result.Drifted, out.Result.Failed, out.Result.Changed)
 	for _, n := range lrep.Notes {
 		fmt.Fprintf(a.out, "  note: aid %d asset %d: %s\n", n.AID, n.AssetID, n.What)
+	}
+	for _, s := range lrep.NewSeasons {
+		fmt.Fprintf(a.out, "  new season: aid %d is season %d (%s)\n", s.AID, s.Season, s.Title)
+	}
+	for _, o := range lrep.OutOfOrder {
+		fmt.Fprintf(a.out, "  out of order: %s: season %d is aid %d (%s), number %d by first airing; to renumber: kura presentation renumber --presentation %s --show %d\n",
+			o.Show, o.Season, o.AID, o.Title, o.Position, pres.Name, o.ShowID)
+	}
+	for _, c := range lrep.TitleChanges {
+		fmt.Fprintf(a.out, "  title changed: %s %q is now %q; to rename: kura presentation rename --presentation %s --show %d\n", c.What, c.Stored, c.Current, pres.Name, c.ShowID)
 	}
 	if out.Result.Failed > 0 {
 		return fmt.Errorf("%d operations failed", out.Result.Failed)

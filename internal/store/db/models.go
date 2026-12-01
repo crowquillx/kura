@@ -131,6 +131,13 @@ type AnidbTitle struct {
 	Value string
 }
 
+type AnilistMedium struct {
+	ID        int64
+	FetchedAt string
+	NotFound  int64
+	Body      string
+}
+
 type Anime struct {
 	ID           int64
 	AnidbAid     sql.NullInt64
@@ -159,6 +166,14 @@ type AnimeTitle struct {
 	Lang    string
 	Type    string
 	Value   string
+}
+
+type AnizipCache struct {
+	Aid       int64
+	FetchedAt string
+	NotFound  int64
+	Finished  int64
+	Body      string
 }
 
 type ApiKey struct {
@@ -418,6 +433,31 @@ type MediaAsset struct {
 	IdentHints     string
 }
 
+type MetadataImage struct {
+	Url       string
+	Aid       int64
+	Kind      string
+	State     string
+	Ext       string
+	Size      int64
+	Attempts  int64
+	Error     string
+	CreatedAt string
+	UpdatedAt string
+}
+
+type MetadataState struct {
+	Aid         int64
+	AnilistIds  string
+	LinkSource  string
+	Airing      int64
+	RefreshedAt string
+	NextAt      string
+	ContentHash string
+	ChangedAt   string
+	Error       string
+}
+
 type Monitor struct {
 	ID           int64
 	AnidbAid     int64
@@ -439,6 +479,27 @@ type Presentation struct {
 	Mode          string
 	NamingOptions string
 	CreatedAt     string
+}
+
+type PresentationSeason struct {
+	PresentationID int64
+	AnimeID        int64
+	ShowID         int64
+	Season         int64
+	Title          string
+	Manual         int64
+	CreatedAt      string
+	UpdatedAt      string
+}
+
+type PresentationShow struct {
+	ID             int64
+	PresentationID int64
+	FolderName     string
+	Title          string
+	Year           int64
+	CreatedAt      string
+	UpdatedAt      string
 }
 
 type PublishJournal struct {

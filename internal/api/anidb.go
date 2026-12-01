@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 
 	"github.com/crowquillx/kura/internal/app"
 	"github.com/crowquillx/kura/internal/domain"
@@ -149,9 +150,11 @@ func (s *Server) animeAID(r *http.Request) (animeAgg, int, error) {
 	return a, int(a.row.AnidbAid.Int64), nil
 }
 
-// handleRefreshMetadata queues a metadata refresh of one anime. The job
-// asks AniDB only when the stored answer is at least a day old; force
-// lowers the usual re-fetch age to that day and no further.
+// handleRefreshMetadata queues a metadata refresh of one anime: from
+// AniList and ani.zip when either is enabled, and from AniDB when its HTTP
+// API is configured. The AniDB job asks AniDB only when the stored answer is
+// at least a day old; force lowers the usual re-fetch age to that day and
+// no further, and to twelve hours for the other two sources.
 func (s *Server) handleRefreshMetadata(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	var in struct {
@@ -168,14 +171,39 @@ func (s *Server) handleRefreshMetadata(w http.ResponseWriter, r *http.Request) e
 	if err != nil {
 		return err
 	}
-	if !cfg.HTTPConfigured() {
-		return errConflict("anidb_not_configured", "the AniDB HTTP API is not enabled and configured")
+	al, az := s.app.MetadataSources(ctx)
+	if !cfg.HTTPConfigured() && !al && !az {
+		return errConflict("anidb_not_configured", "no metadata source can be asked: the AniDB HTTP API is not enabled and configured, and AniList and ani.zip are switched off")
 	}
-	id, created, err := s.app.EnqueueMetadataRefresh(ctx, aid, in.Force)
-	if err != nil {
-		return err
+	out := M{"aid": aid, "sources": []string{}}
+	var sources []string
+	if al || az {
+		id, created, err := s.app.EnqueueMetadata(ctx, aid, in.Force)
+		if err != nil {
+			return err
+		}
+		out["job_id"], out["created"] = id, created
+		if al {
+			sources = append(sources, app.SourceAniList)
+		}
+		if az {
+			sources = append(sources, app.SourceAniZip)
+		}
 	}
-	return writeJSON(w, http.StatusAccepted, M{"job_id": id, "created": created, "aid": aid})
+	if cfg.HTTPConfigured() {
+		id, created, err := s.app.EnqueueMetadataRefresh(ctx, aid, in.Force)
+		if err != nil {
+			return err
+		}
+		// The AniDB job is the one reported when it is the only one.
+		if _, ok := out["job_id"]; !ok {
+			out["job_id"], out["created"] = id, created
+		}
+		out["anidb_job_id"] = id
+		sources = append(sources, app.SourceAniDB)
+	}
+	out["sources"] = sources
+	return writeJSON(w, http.StatusAccepted, out)
 }
 
 func (s *Server) handleRelatedAnime(w http.ResponseWriter, r *http.Request) error {
@@ -245,6 +273,12 @@ func (s *Server) handleDeleteFranchise(w http.ResponseWriter, r *http.Request) e
 type animeMeta struct {
 	title, description, start, end, picture, typ, source, fetchedAt string
 	episodeCount                                                    int64
+	// poster is true when the anime's poster is in Kura's image cache.
+	poster bool
+	// sources says which source supplied which field.
+	sources map[string]string
+	// anidb is true when the row holds AniDB's own metadata.
+	anidb bool
 }
 
 // animeMetaIndex loads the anime-level metadata of every anime, with the
@@ -271,8 +305,35 @@ func (s *Server) animeMetaIndex(ctx context.Context) (map[int64]animeMeta, map[i
 		}
 		for _, r := range rows {
 			out[r.Aid] = animeMeta{title: library.PreferredTitle(titles[r.Aid], order, ""), description: library.CleanDescription(r.Description),
-				start: r.StartDate, end: r.EndDate, picture: r.Picture, typ: r.Type, source: r.Source, fetchedAt: r.FetchedAt, episodeCount: r.EpisodeCount}
+				start: r.StartDate, end: r.EndDate, picture: r.Picture, typ: r.Type, source: r.Source, fetchedAt: r.FetchedAt, episodeCount: r.EpisodeCount, anidb: true}
 		}
+	}
+	// What AniList and ani.zip supplied fills what AniDB did not: the
+	// merge rule is the planner's own.
+	merged, err := s.app.MergedMeta(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	cached, err := s.app.CachedImages(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	for aid, m := range merged {
+		am := out[int64(aid)]
+		if am.title == "" {
+			am.title = m.Title
+		}
+		if am.description == "" {
+			am.description = m.Plot
+		}
+		if am.start == "" {
+			am.start = m.StartDate
+		}
+		if am.end == "" {
+			am.end = m.EndDate
+		}
+		am.poster, am.sources = cached[m.PosterURL], m.Sources
+		out[int64(aid)] = am
 	}
 	franchises, err := s.app.FranchiseIDs(ctx)
 	if err != nil {
@@ -293,6 +354,7 @@ func optStr(v string) any {
 func addAnimeMeta(out M, aid int64, hasAID bool, meta map[int64]animeMeta, franchises map[int]int) {
 	out["preferred_title"], out["description"], out["start_date"], out["end_date"] = nil, nil, nil, nil
 	out["picture"], out["metadata"], out["franchise_id"] = nil, nil, nil
+	out["poster_url"], out["metadata_sources"] = nil, nil
 	if !hasAID {
 		return
 	}
@@ -306,7 +368,16 @@ func addAnimeMeta(out M, aid int64, hasAID bool, meta map[int64]animeMeta, franc
 	}
 	out["preferred_title"], out["description"] = optStr(m.title), optStr(m.description)
 	out["start_date"], out["end_date"], out["picture"] = optStr(m.start), optStr(m.end), optStr(m.picture)
-	out["metadata"] = M{"source": m.source, "fetched_at": m.fetchedAt, "type": m.typ, "episode_count": m.episodeCount}
+	if m.anidb {
+		out["metadata"] = M{"source": m.source, "fetched_at": m.fetchedAt, "type": m.typ, "episode_count": m.episodeCount}
+	}
+	if m.sources != nil {
+		out["metadata_sources"] = m.sources
+	}
+	// The poster is served from Kura's image cache by GET /anime/{id}/poster.
+	if id, ok := out["id"].(int64); ok && m.poster {
+		out["poster_url"] = Prefix + "/anime/" + strconv.FormatInt(id, 10) + "/poster"
+	}
 }
 
 // episodeMeta is the stored AniDB metadata of one episode.

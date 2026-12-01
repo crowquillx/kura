@@ -166,6 +166,10 @@ func migrationFiles() ([]Migration, error) {
 	return out, nil
 }
 
+// migrationFKOff is the first line of a migration that must run with
+// foreign-key enforcement off.
+const migrationFKOff = "-- kura:foreign_keys=off\n"
+
 // Migrate applies every migration that is not yet recorded in
 // schema_migrations, each in its own transaction, and returns the ones it
 // applied. Running it again applies nothing.
@@ -191,21 +195,60 @@ func (s *Store) Migrate(ctx context.Context) ([]Migration, error) {
 		if err != nil {
 			return applied, err
 		}
+		// A migration that rebuilds a table other tables reference asks, on
+		// its first line, for foreign-key enforcement to be off while it
+		// runs. The pragma has no effect inside a transaction, so it is set
+		// on the single writer connection before one starts; the migration
+		// is then checked as a whole before it commits.
+		fkOff := strings.HasPrefix(string(body), migrationFKOff)
+		if fkOff {
+			if _, err := s.w.ExecContext(ctx, `PRAGMA foreign_keys = OFF`); err != nil {
+				return applied, fmt.Errorf("store: migration %s: %w", m.Name, err)
+			}
+		}
+		restoreFK := func() error {
+			if !fkOff {
+				return nil
+			}
+			_, err := s.w.ExecContext(ctx, `PRAGMA foreign_keys = ON`)
+			return err
+		}
 		tx, err := s.w.BeginTx(ctx, nil)
 		if err != nil {
+			_ = restoreFK()
 			return applied, err
 		}
 		if _, err := tx.ExecContext(ctx, string(body)); err != nil {
 			_ = tx.Rollback()
+			_ = restoreFK()
 			return applied, fmt.Errorf("store: migration %s: %w", m.Name, err)
+		}
+		if fkOff {
+			var table string
+			err := tx.QueryRowContext(ctx, `SELECT "table" FROM pragma_foreign_key_check LIMIT 1`).Scan(&table)
+			if err == nil {
+				err = fmt.Errorf("rows of table %s refer to rows that no longer exist", table)
+			} else if errors.Is(err, sql.ErrNoRows) {
+				err = nil
+			}
+			if err != nil {
+				_ = tx.Rollback()
+				_ = restoreFK()
+				return applied, fmt.Errorf("store: migration %s: %w", m.Name, err)
+			}
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)`,
 			m.Version, m.Name, s.Now()); err != nil {
 			_ = tx.Rollback()
+			_ = restoreFK()
 			return applied, err
 		}
 		if err := tx.Commit(); err != nil {
+			_ = restoreFK()
 			return applied, err
+		}
+		if err := restoreFK(); err != nil {
+			return applied, fmt.Errorf("store: migration %s: %w", m.Name, err)
 		}
 		applied = append(applied, m)
 	}

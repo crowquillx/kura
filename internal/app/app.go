@@ -62,6 +62,11 @@ type Options struct {
 	// TuneAniDB adjusts the AniDB clients as they are built: tests point
 	// them at fakes and replace the limiter clock. Nothing else should.
 	TuneAniDB func(*anidb.HTTPConfig, *anidb.UDPConfig, *anidb.ImagesConfig, *anidb.Deps)
+	// Metadata names the services AniList, ani.zip and the image hosts are
+	// reached at. The zero value disables all three, so that a test which
+	// does not set it can never reach the network; the command line passes
+	// DefaultMetadataServices.
+	Metadata MetadataServices
 }
 
 // App is the wired runtime.
@@ -83,6 +88,7 @@ type App struct {
 	notified map[int64]map[string]bool // job ID -> directories already accepted
 	acquire  *acquireState
 	anidbSt  anidbState
+	meta     metaState
 
 	// eventFloor, when set, returns the lowest event ID a connected event
 	// stream has not been sent yet; retention never deletes at or above it.

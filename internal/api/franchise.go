@@ -1,0 +1,217 @@
+package api
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+
+	"github.com/crowquillx/kura/internal/app"
+	"github.com/crowquillx/kura/internal/library"
+	"github.com/crowquillx/kura/internal/publish"
+)
+
+// layoutError maps the errors of the layout actions to API errors.
+func layoutError(err error) error {
+	switch {
+	case errors.Is(err, app.ErrNotFranchise):
+		return errConflict("not_franchise", "the presentation is not in mode franchise; it has no stored shows")
+	case errors.Is(err, app.ErrNoSuchShow):
+		return errNotFound("show")
+	case errors.Is(err, app.ErrNoSuchSeason):
+		return errConflict("not_placed", "the anime has no season in this presentation yet; give show_id or own_show")
+	case errors.Is(err, app.ErrNothingToPlace):
+		return errNotFound("anime")
+	case errors.Is(err, app.ErrSeasonTaken):
+		return errConflict("season_taken", err.Error())
+	case errors.Is(err, app.ErrFolderTaken):
+		return errConflict("folder_taken", err.Error())
+	case errors.Is(err, app.ErrInvalidLayout):
+		return errField("layout", err.Error())
+	}
+	return err
+}
+
+// handleListShows lists the stored shows and seasons of a franchise
+// presentation.
+func (s *Server) handleListShows(w http.ResponseWriter, r *http.Request) error {
+	p, err := s.presentationByID(r)
+	if err != nil {
+		return err
+	}
+	shows, err := s.app.PresentationShows(r.Context(), p)
+	if err != nil {
+		return layoutError(err)
+	}
+	return writeJSON(w, http.StatusOK, M{"items": shows, "total": len(shows)})
+}
+
+// handleRenumberShow numbers the seasons of one show in the order of first
+// airing. It changes the stored layout; the next publish moves the links.
+func (s *Server) handleRenumberShow(w http.ResponseWriter, r *http.Request) error {
+	p, err := s.presentationByID(r)
+	if err != nil {
+		return err
+	}
+	show, err := pathID(r, "show_id")
+	if err != nil {
+		return err
+	}
+	if err := decodeOptional(r, &struct{}{}); err != nil {
+		return err
+	}
+	out, err := s.app.RenumberShow(r.Context(), p, show)
+	if err != nil {
+		return layoutError(err)
+	}
+	return writeJSON(w, http.StatusOK, out)
+}
+
+// handleRenameShow names one show and its seasons again: from the metadata
+// with an empty body, or as the body says.
+func (s *Server) handleRenameShow(w http.ResponseWriter, r *http.Request) error {
+	p, err := s.presentationByID(r)
+	if err != nil {
+		return err
+	}
+	show, err := pathID(r, "show_id")
+	if err != nil {
+		return err
+	}
+	var in struct {
+		Title        *string           `json:"title"`
+		Year         *int              `json:"year"`
+		SeasonTitles map[string]string `json:"season_titles"`
+	}
+	if err := decodeOptional(r, &in); err != nil {
+		return err
+	}
+	req := app.RenameInput{Title: in.Title, Year: in.Year}
+	for k, v := range in.SeasonTitles {
+		id, err := strconv.ParseInt(k, 10, 64)
+		if err != nil || id <= 0 {
+			return errField("season_titles", "keys are anime row IDs")
+		}
+		if req.SeasonTitles == nil {
+			req.SeasonTitles = map[int64]string{}
+		}
+		req.SeasonTitles[id] = v
+	}
+	out, err := s.app.RenameShow(r.Context(), p, show, req)
+	if err != nil {
+		return layoutError(err)
+	}
+	return writeJSON(w, http.StatusOK, out)
+}
+
+// handlePlaceSeason is the manual override of one anime's place: another
+// show, a show of its own, another season number, another title.
+func (s *Server) handlePlaceSeason(w http.ResponseWriter, r *http.Request) error {
+	p, err := s.presentationByID(r)
+	if err != nil {
+		return err
+	}
+	anime, err := pathID(r, "anime_id")
+	if err != nil {
+		return err
+	}
+	var in app.PlaceInput
+	if err := decode(r, &in); err != nil {
+		return err
+	}
+	out, err := s.app.PlaceSeason(r.Context(), p, anime, in)
+	if err != nil {
+		return layoutError(err)
+	}
+	return writeJSON(w, http.StatusOK, out)
+}
+
+// handleConvert changes the mode of a presentation and publishes it in the
+// new mode, or plans that with dry_run. It runs in the request: a
+// conversion moves links with one rename each and writes small files.
+func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) error {
+	p, err := s.presentationByID(r)
+	if err != nil {
+		return err
+	}
+	var in struct {
+		Mode    string `json:"mode"`
+		DryRun  bool   `json:"dry_run"`
+		Force   bool   `json:"force"`
+		Confirm string `json:"confirm"`
+	}
+	if err := decode(r, &in); err != nil {
+		return err
+	}
+	if !library.ValidMode(in.Mode) {
+		return errField("mode", "franchise or anidb")
+	}
+	if want := "force publish " + p.Name; in.Force && in.Confirm != want {
+		return errField("confirm", fmt.Sprintf("force lifts the mass-removal gate; send confirm = %q to proceed", want))
+	}
+	out, err := s.app.ConvertPresentation(r.Context(), p, in.Mode, app.PublishOptions{DryRun: in.DryRun, Force: in.Force})
+	if err != nil {
+		switch {
+		case errors.Is(err, app.ErrNoTargets):
+			return errConflict("no_targets", err.Error())
+		case errors.Is(err, publish.ErrTooManyRemovals):
+			return errConflict("too_many_removals", err.Error())
+		}
+		return errConflict("convert_failed", err.Error())
+	}
+	if !in.DryRun && len(out.Result.ChangedDirs) > 0 {
+		s.app.NotifyChanged(r.Context(), p.ID, s.app.ScanDirs(r.Context(), p.RootPath, out.Result))
+	}
+	p.Mode = in.Mode
+	lib := out.Library
+	return writeJSON(w, http.StatusOK, M{
+		"presentation": presentationDTO(p), "dry_run": in.DryRun, "from_mode": out.FromMode, "to_mode": in.Mode,
+		"desired":   M{"shows": lib.Shows, "links": lib.Links, "sidecars": lib.Sidecars},
+		"op_counts": out.OpCounts, "ops_total": len(out.Plan.Ops),
+		"removals": out.Plan.Removals(), "remove_fraction": out.Plan.RemoveFraction(), "owned_links": out.Plan.OwnedLinks,
+		"conflicts_total": len(out.Plan.Conflicts), "drifted_total": len(out.Plan.Drifted), "held_total": len(out.Plan.Held),
+		"foreign_total": len(out.Plan.Foreign), "result": out.Result.Counts,
+		"new_shows": orEmpty(lib.NewShows), "new_seasons": orEmpty(lib.NewSeasons),
+		"out_of_order_seasons": orEmpty(lib.OutOfOrder), "title_changes": orEmpty(lib.TitleChanges),
+	})
+}
+
+func orEmpty[T any](v []T) []T {
+	if v == nil {
+		return []T{}
+	}
+	return v
+}
+
+// handleAnimePoster serves the anime's poster from Kura's image cache. It
+// never fetches anything: 404 until the image was downloaded.
+func (s *Server) handleAnimePoster(w http.ResponseWriter, r *http.Request) error {
+	_, aid, err := s.animeAID(r)
+	if err != nil {
+		return err
+	}
+	data, ext, ok := s.app.PosterOf(r.Context(), aid)
+	if !ok {
+		return errNotFound("poster")
+	}
+	ct := map[string]string{"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp", "gif": "image/gif"}[ext]
+	if ct == "" {
+		return errNotFound("poster")
+	}
+	w.Header().Set("Content-Type", ct)
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusOK)
+	_, err = w.Write(data)
+	return err
+}
+
+// handleMetadataStatus reports what AniList and ani.zip have supplied.
+func (s *Server) handleMetadataStatus(w http.ResponseWriter, r *http.Request) error {
+	st, err := s.app.MetadataStatus(r.Context())
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusOK, st)
+}

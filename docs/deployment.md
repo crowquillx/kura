@@ -28,6 +28,8 @@ bin/kura --data-dir /srv/kura/data serve
 | `--shutdown-timeout` | | `30s` | How long running jobs may finish at shutdown |
 | `--no-scheduler` | | off | Do not schedule dataset updates and scans |
 
+What happens at start, besides: within a minute the scheduler queues a `metadata_refresh` job for the library anime whose metadata was never fetched or is due (see [Outbound services](#outbound-services)).
+
 What happens at start: the active datasets are parsed; the publish journal of every presentation is recovered; jobs whose leases expired are queued again; then the server listens. With no dataset imported yet, the scheduler downloads them at once (an outbound HTTPS request to the dataset sources) and then daily.
 
 First steps, with `curl` (the API is described at `/api/v1/openapi.yaml`):
@@ -236,6 +238,24 @@ Planned guidance for Phase 3, from `research/acquisition-and-storage.md`. Check 
 See [silo-integration.md](silo-integration.md#library-settings-on-the-silo-side). Not validated live.
 
 On the Kura side, the connection is configured with `PUT /api/v1/settings/media-server`: `enabled`, `base_url`, `api_key` (a Silo admin API key; write-only), an optional `library_id` and the `path_map`. `POST /api/v1/settings/media-server/test` calls Silo's scan capability endpoint with the key. A pass shows that Silo accepted the key; it does not show that scans work. Kura refuses to send requests to link-local addresses; private addresses are allowed unless `network.allow_private` is set to false.
+
+## Outbound services
+
+Every outbound request Kura can make, by destination. All go through `internal/netguard` (no redirects, no proxy from the environment, link-local addresses refused, URL-free errors). A deployment that restricts egress needs the hosts of the rows it leaves on.
+
+| Destination | What for | Default | Switch |
+|---|---|---|---|
+| The dataset sources (`raw.githubusercontent.com` for Anime-Lists, `github.com` release downloads for Animap) | Mapping datasets, daily | On | `datasets.update_interval_hours` = 0 |
+| `graphql.anilist.co` | Show metadata and franchise relations. AniList's official public GraphQL API; no account. At most 20 requests a minute, up to 50 anime per request, everything cached in SQL | **On** | `metadata.anilist.enabled` |
+| `api.ani.zip` | Episode titles, air dates, overviews, stills. **An unofficial, undocumented community service with no published terms**; it can change or stop without notice. At most one request a second; a reply is cached for a week (a day for an airing anime) and never asked for twice within twelve hours | **On** | `metadata.anizip.enabled` |
+| `s4.anilist.co`, `artworks.thetvdb.com`, `image.tmdb.org` | Images named by the two services above: covers, banners, backdrops, one still per library episode. `https` only, this allow-list only, 10 MiB a file, at most two a second, each file once | **On** | `metadata.images`; `metadata.episode_thumbnails` for the stills alone |
+| `api.anidb.net` (HTTP and UDP), `cdn.anidb.net` | AniDB metadata, file lookups, posters | Off until a client is registered ([anidb.md](anidb.md)) | `PUT /settings/anidb`; `metadata.anidb_images` |
+| The media server | Scan requests after a publish | Off until configured | `PUT /settings/media-server` |
+| Indexers, download backends, SeaDex, the external index | Acquisition | Off until configured | Their own settings ([acquisition.md](acquisition.md)) |
+
+Switching a metadata source off stops the requests; what is already stored stays in use, and the published sidecars stay. With both off and no AniDB client, a new anime is published with the dataset title and its numbers only, and in a franchise presentation as a show of its own.
+
+What leaves the machine in a metadata request: AniList receives AniList IDs (of library anime and of the anime related to them); ani.zip receives AniDB anime IDs; the image hosts receive image URLs those services returned. No file name, path, account or token is sent, and the `User-Agent` is `kura (anime library manager)`.
 
 ## Reference deployment
 

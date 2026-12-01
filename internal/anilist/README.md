@@ -1,0 +1,27 @@
+# internal/anilist
+
+Reads anime records and their relations from AniList's public GraphQL API (`https://graphql.anilist.co`). No account, no key: reads need none. It is the only package that talks to AniList.
+
+Kura uses it for two things when AniDB is not configured: the facts of a show (titles in English, romanised and native form, description, dates, status, genres, studios, score, cover and banner) and the relations that tie anime into a franchise.
+
+```go
+c := anilist.New(anilist.Config{Endpoint: anilist.DefaultEndpoint}, cache)
+media, err := c.Media(ctx, []int{20, 1735}, false)
+found, truncated, err := c.Walk(ctx, []int{20}, map[string]bool{"PREQUEL": true, "SEQUEL": true}, 0, false)
+```
+
+## Conduct
+
+- One query, `Page.media(id_in: …, type: ANIME)`, for up to 50 anime per request. A franchise walk asks for one level of the relation graph per request.
+- At most `PerMinute` requests in any minute (default 20) and at least `Interval` between two (default 1.5 s). AniList documents a limit per minute (90, lowered to 30 while the API is degraded).
+- A `429` is answered by waiting for `Retry-After` once; a second one fails the call. Nothing else is retried more than once.
+- Every record is cached by the caller's `Cache` (SQL table `anilist_media`): 7 days for a finished anime, 1 day otherwise, and never fetched again within 12 hours whoever asks. An ID AniList does not know is cached as such.
+- When AniList cannot be reached, whatever the cache holds is returned together with the error. A failure is never cached.
+- A client without an endpoint is disabled (`ErrDisabled`) and serves the cache only. The application passes no endpoint in tests.
+- Replies are capped at 4 MiB. Errors carry no URL.
+
+## What is and is not validated
+
+The tests run against `testfakes.AniList`, written from AniList's published schema. The client was run against the live API once, by hand, on 2026-11-30 (six anime, 42 records fetched; see `docs/development-status.md`). No automated test contacts AniList.
+
+Not handled: pagination of the answer (a request never asks for more than one page holds), authenticated queries, and AniList's `X-RateLimit-Remaining` header (the client's own limit is lower than the documented one).

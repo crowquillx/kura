@@ -490,24 +490,38 @@ paths:
   /anime/{id}/refresh-metadata:
     post:
       tags: [library]
-      summary: Queue a refresh of one anime's AniDB metadata.
+      summary: Queue a refresh of one anime's metadata.
       description: |
-        Queues an `anidb_metadata` job for the anime. The job asks the AniDB
-        HTTP API only when the stored answer has reached its re-fetch age:
-        7 days for a finished anime, 1 day for an airing one. `force` lowers
-        that age to 24 hours and no further: Kura never asks AniDB for the
-        same anime twice within a day, whoever asks. The job can also end
-        without a request because the daily budget is used up or a back-off
-        is in force; its result says so in `stopped`.
+        Queues a `metadata_refresh` job when AniList or ani.zip is enabled,
+        and an `anidb_metadata` job when the AniDB HTTP API is configured.
+
+        The `metadata_refresh` job asks ani.zip for the episode list and
+        AniList for the anime and the anime related to it. Both are cached:
+        7 days for a finished anime, 1 day for an airing one; `force` lowers
+        that to 12 hours and no further. A source that is switched off or
+        does not answer is skipped.
+
+        The `anidb_metadata` job asks the AniDB HTTP API only when the
+        stored answer has reached its re-fetch age: 7 days for a finished
+        anime, 1 day for an airing one. `force` lowers that age to 24 hours
+        and no further: Kura never asks AniDB for the same anime twice
+        within a day, whoever asks. The job can also end without a request
+        because the daily budget is used up or a back-off is in force; its
+        result says so in `stopped`.
 
         When the stored metadata changed, the sidecar files of the anime
         are rewritten in every presentation (`write_file` operations only;
         no link is touched) and the changed show directories are reported
         to the media server.
 
+        `job_id` is the `metadata_refresh` job when there is one, else the
+        AniDB job; `anidb_job_id` is present when an AniDB job was queued;
+        `sources` lists what will be asked.
+
         Refused with `409` when the anime is provisional
-        (`provisional_anime`) or the AniDB HTTP API is not enabled and
-        configured (`anidb_not_configured`).
+        (`provisional_anime`) or no source can be asked
+        (`anidb_not_configured`: the AniDB HTTP API is not enabled and
+        configured, and AniList and ani.zip are switched off).
       parameters:
         - $ref: "#/components/parameters/id"
       requestBody:
@@ -539,6 +553,63 @@ paths:
           $ref: "#/components/responses/Error"
         "409":
           $ref: "#/components/responses/Error"
+  /anime/{id}/poster:
+    get:
+      tags: [library]
+      summary: The anime's poster, from Kura's image cache.
+      description: |
+        Serves the cached file; it never fetches anything. `404` until the
+        image was downloaded by a metadata refresh, `409 provisional_anime`
+        for an anime without an AniDB ID.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200":
+          description: The image.
+          content:
+            image/jpeg: {}
+            image/png: {}
+            image/webp: {}
+            image/gif: {}
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+  /metadata/status:
+    get:
+      tags: [library]
+      summary: What AniList and ani.zip have supplied, what is due, images waiting.
+      responses:
+        "200":
+          description: Status.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  anilist_enabled:
+                    type: boolean
+                  anizip_enabled:
+                    type: boolean
+                  images_enabled:
+                    type: boolean
+                  episode_thumbnails_enabled:
+                    type: boolean
+                  library_anime:
+                    type: integer
+                  with_metadata:
+                    type: integer
+                  due:
+                    type: integer
+                  anilist_records:
+                    type: integer
+                  anizip_replies:
+                    type: integer
+                  images:
+                    type: object
+                    description: Number of images per state (`pending`, `ok`, `failed`, `refused`).
+                    additionalProperties:
+                      type: integer
   /anime/{id}/related:
     get:
       tags: [library]
@@ -1376,8 +1447,11 @@ paths:
                   type: string
                 mode:
                   type: string
-                  enum: [anidb]
-                  default: anidb
+                  enum: [franchise, anidb]
+                  default: franchise
+                  description: |
+                    `franchise`: one show per franchise, one season per AniDB
+                    anime in it. `anidb`: one show per AniDB anime.
       responses:
         "201":
           description: The presentation.
@@ -1460,6 +1534,235 @@ paths:
       responses:
         "202":
           $ref: "#/components/responses/Enqueued"
+        "422":
+          $ref: "#/components/responses/Error"
+  /presentations/{id}/convert:
+    post:
+      tags: [presentations]
+      summary: Change the mode of a presentation and publish it in the new mode.
+      description: |
+        Re-plans the presentation in `mode` and applies the plan in the
+        request. Every link keeps its key, so it is moved with one rename
+        (`move_link`) instead of being removed and created; the mass-removal
+        gate therefore sees no removal. Sidecars of the old layout are
+        removed, and its folders when they are empty; nothing Kura does not
+        own is touched. `dry_run` plans only: nothing changes on disk or in
+        the database. When the publish fails before it changed anything the
+        mode is set back. `force` needs `confirm` =
+        `force publish <presentation name>`, as for a publish.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [mode]
+              properties:
+                mode:
+                  type: string
+                  enum: [franchise, anidb]
+                dry_run:
+                  type: boolean
+                  default: false
+                force:
+                  type: boolean
+                  default: false
+                confirm:
+                  type: string
+      responses:
+        "200":
+          description: Operation counts, the result, and what the plan assigned.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  presentation:
+                    $ref: "#/components/schemas/Presentation"
+                  dry_run:
+                    type: boolean
+                  from_mode:
+                    type: string
+                  to_mode:
+                    type: string
+                  op_counts:
+                    type: object
+                    additionalProperties:
+                      type: integer
+                  ops_total:
+                    type: integer
+                  removals:
+                    type: integer
+                  remove_fraction:
+                    type: number
+                  result:
+                    type: object
+                  new_shows:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/PlanNewShow"
+                  new_seasons:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/PlanNewSeason"
+                  out_of_order_seasons:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/PlanSeasonOrder"
+                  title_changes:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/PlanTitleChange"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /presentations/{id}/shows:
+    get:
+      tags: [presentations]
+      summary: The stored shows and seasons of a franchise presentation.
+      description: |
+        A show and the season of each anime are assigned at the first publish
+        and stored; no later plan changes them. `409 not_franchise` for a
+        presentation in mode `anidb`.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200":
+          description: Shows.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/PresentationShow"
+                  total:
+                    type: integer
+        "409":
+          $ref: "#/components/responses/Error"
+  /presentations/{id}/shows/{show_id}/renumber:
+    post:
+      tags: [presentations]
+      summary: Number the seasons of one show in the order of first airing.
+      description: |
+        The explicit action behind `out_of_order_seasons`: nothing renumbers
+        a published season by itself. It changes the stored layout only; the
+        next publish moves the links, and the Season 00 numbers of the
+        members that changed season with them.
+      parameters:
+        - $ref: "#/components/parameters/id"
+        - $ref: "#/components/parameters/show_id"
+      responses:
+        "200":
+          description: The show.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PresentationShow"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+  /presentations/{id}/shows/{show_id}/rename:
+    post:
+      tags: [presentations]
+      summary: Name one show and its seasons again.
+      description: |
+        With no body, the show's title, year and folder and the file-name
+        titles of its seasons are derived again from the metadata as it is
+        now. With a body, the given values are stored. It changes the stored
+        layout only; the next publish moves the links. `409 folder_taken`
+        when another show of the presentation has the resulting folder name.
+      parameters:
+        - $ref: "#/components/parameters/id"
+        - $ref: "#/components/parameters/show_id"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                title:
+                  type: string
+                year:
+                  type: integer
+                  description: 0 for no year in the folder name.
+                season_titles:
+                  type: object
+                  description: File-name title per anime row ID.
+                  additionalProperties:
+                    type: string
+      responses:
+        "200":
+          description: The show.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PresentationShow"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /presentations/{id}/seasons/{anime_id}:
+    put:
+      tags: [presentations]
+      summary: Place one anime by hand.
+      description: |
+        Moves the anime into another show (`show_id`), makes it a show of
+        its own (`own_show`), sets its season number, or sets the title its
+        file names carry. A moved anime gets the next free season of its new
+        show unless `season` is given. A show left without seasons is
+        deleted. It changes the stored layout only; the next publish moves
+        the links. `409 season_taken` when the show has that season already,
+        `409 not_placed` when the anime has no season yet and neither
+        `show_id` nor `own_show` is given.
+      parameters:
+        - $ref: "#/components/parameters/id"
+        - name: anime_id
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                show_id:
+                  type: integer
+                own_show:
+                  type: boolean
+                season:
+                  type: integer
+                  minimum: 1
+                  maximum: 100
+                title:
+                  type: string
+      responses:
+        "200":
+          description: The show the anime is in now.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PresentationShow"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
         "422":
           $ref: "#/components/responses/Error"
   /datasets:
@@ -1705,6 +2008,25 @@ paths:
                 metadata.anidb_images:
                   type: boolean
                   description: Download posters from AniDB's image host. Off by default.
+                metadata.anilist.enabled:
+                  type: boolean
+                  description: Ask AniList's public GraphQL API for show metadata and relations. On by default. Off sends nothing; stored data stays in use.
+                metadata.anizip.enabled:
+                  type: boolean
+                  description: Ask ani.zip, an unofficial and undocumented community service, for episode metadata. On by default. Off sends nothing; stored data stays in use.
+                metadata.images:
+                  type: boolean
+                  description: Download posters, backdrops and banners into Kura's image cache and publish them as regular files. On by default.
+                metadata.episode_thumbnails:
+                  type: boolean
+                  description: Also download a still per episode the library holds. On by default; needs `metadata.images`.
+                metadata.franchise_relations:
+                  description: AniList relation types that put two anime into one franchise. A list, or one comma-separated string.
+                  oneOf:
+                    - type: array
+                      items:
+                        type: string
+                    - type: string
               additionalProperties: false
       responses:
         "200":
@@ -2622,6 +2944,13 @@ components:
       schema:
         type: integer
         minimum: 1
+    show_id:
+      name: show_id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
     limit:
       name: limit
       in: query
@@ -2904,9 +3233,17 @@ components:
           description: The number of regular episodes a person stated for a provisional anime; null otherwise.
         preferred_title:
           type: [string, "null"]
-          description: The title in the first language of `metadata.title_language_order` that has an official one. Null until AniDB metadata was fetched.
+          description: The title in the first language of `metadata.title_language_order` that a source has. Null until metadata was fetched.
         description:
           type: [string, "null"]
+        poster_url:
+          type: [string, "null"]
+          description: Path of `GET /anime/{id}/poster` when the poster is in Kura's image cache; null otherwise.
+        metadata_sources:
+          type: [object, "null"]
+          description: Which source supplied which field (`anidb`, `anilist`, `ani.zip`, `dataset`).
+          additionalProperties:
+            type: string
         start_date:
           type: [string, "null"]
           description: As AniDB writes it, a full date, a year and month, or a year.
@@ -2917,7 +3254,7 @@ components:
           description: AniDB's file name of the anime's picture.
         metadata:
           type: [object, "null"]
-          description: Provenance of the fields above.
+          description: Provenance of AniDB's own metadata; null when AniDB supplied nothing.
           properties:
             source:
               type: string
@@ -3392,9 +3729,120 @@ components:
           type: string
         mode:
           type: string
+          enum: [franchise, anidb]
         naming_options:
           type: object
         created_at:
+          type: string
+    PresentationShow:
+      type: object
+      description: A stored show of a franchise presentation.
+      properties:
+        id:
+          type: integer
+        folder_name:
+          type: string
+          description: The show folder, frozen at first publish.
+        title:
+          type: string
+        year:
+          type: integer
+        current_folder_name:
+          type: string
+          description: What the metadata gives now; differs from `folder_name` when a rename would change it.
+        out_of_order:
+          type: boolean
+        title_changed:
+          type: boolean
+        seasons:
+          type: array
+          items:
+            type: object
+            properties:
+              anime_id:
+                type: integer
+              aid:
+                type: integer
+              season:
+                type: integer
+              title:
+                type: string
+                description: The stored title the file names carry.
+              current_title:
+                type: string
+              season_title:
+                type: string
+                description: The season's display title, written to `season.nfo`.
+              start_date:
+                type: string
+              manual:
+                type: boolean
+              chronological_position:
+                type: integer
+    PlanNewShow:
+      type: object
+      properties:
+        ref:
+          type: integer
+        folder_name:
+          type: string
+        title:
+          type: string
+        year:
+          type: integer
+    PlanNewSeason:
+      type: object
+      properties:
+        anime_id:
+          type: integer
+        aid:
+          type: integer
+        show_id:
+          type: integer
+          description: The stored show; absent for a show this plan creates.
+        show_ref:
+          type: integer
+          description: The `ref` of a show in `new_shows`.
+        season:
+          type: integer
+        title:
+          type: string
+    PlanSeasonOrder:
+      type: object
+      description: One season of a show whose numbers do not follow the order of first airing.
+      properties:
+        show_id:
+          type: integer
+          description: 0 for a show that is not stored yet.
+        show:
+          type: string
+        anime_id:
+          type: integer
+        aid:
+          type: integer
+        title:
+          type: string
+        season:
+          type: integer
+        chronological_position:
+          type: integer
+    PlanTitleChange:
+      type: object
+      description: A stored title that differs from what the metadata gives now.
+      properties:
+        show_id:
+          type: integer
+        show:
+          type: string
+        anime_id:
+          type: integer
+          description: Absent for the show's own title.
+        what:
+          type: string
+          enum: [show, season]
+        stored:
+          type: string
+        current:
           type: string
     Plan:
       type: object
@@ -3450,6 +3898,33 @@ components:
           type: object
           additionalProperties:
             type: string
+        new_shows:
+          type: array
+          description: Mode `franchise`. Shows this plan would create.
+          items:
+            $ref: "#/components/schemas/PlanNewShow"
+        new_seasons:
+          type: array
+          description: Mode `franchise`. Seasons this plan would assign.
+          items:
+            $ref: "#/components/schemas/PlanNewSeason"
+        out_of_order_seasons:
+          type: array
+          description: |
+            Mode `franchise`. The seasons of every show whose season numbers
+            do not follow the order of first airing. An anime that joins a
+            show later is appended instead of renumbering published seasons;
+            `POST /presentations/{id}/shows/{show_id}/renumber` renumbers.
+          items:
+            $ref: "#/components/schemas/PlanSeasonOrder"
+        title_changes:
+          type: array
+          description: |
+            Mode `franchise`. Stored names that differ from what the metadata
+            gives now; `POST /presentations/{id}/shows/{show_id}/rename`
+            renames.
+          items:
+            $ref: "#/components/schemas/PlanTitleChange"
     JobState:
       type: string
       enum: [queued, running, succeeded, failed, cancelled]

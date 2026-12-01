@@ -1,0 +1,275 @@
+package testfakes
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"sort"
+	"strconv"
+	"sync"
+)
+
+// AniListRel is one relation edge of a fake AniList record.
+type AniListRel struct {
+	Type string // PREQUEL, SEQUEL, SIDE_STORY, ADAPTATION, …
+	ID   int
+	// Manga marks the target as a manga: the client must not follow it.
+	Manga bool
+}
+
+// AniListMedia builds a media object the way AniList's GraphQL API returns
+// one for the query in internal/anilist. start is {year, month, day}.
+func AniListMedia(id int, english, romaji string, start [3]int, status string, rels ...AniListRel) map[string]any {
+	edges := []any{}
+	for _, r := range rels {
+		typ := "ANIME"
+		if r.Manga {
+			typ = "MANGA"
+		}
+		edges = append(edges, map[string]any{"relationType": r.Type, "node": map[string]any{"id": r.ID, "type": typ, "format": "TV"}})
+	}
+	var en any
+	if english != "" {
+		en = english
+	}
+	return map[string]any{
+		"id": id, "idMal": id + 1000000, "type": "ANIME",
+		"title":    map[string]any{"romaji": romaji, "english": en, "native": "ネイティブ" + strconv.Itoa(id)},
+		"synonyms": []string{}, "format": "TV", "status": status, "episodes": 12, "duration": 24,
+		"startDate": map[string]any{"year": start[0], "month": start[1], "day": start[2]},
+		"endDate":   map[string]any{"year": nil, "month": nil, "day": nil},
+		"season":    "FALL", "seasonYear": start[0],
+		"description": "The story of <i>" + romaji + "</i>.<br><br>Second paragraph &amp; more.<br>(Source: Fake)",
+		"coverImage":  map[string]any{"extraLarge": nil, "large": nil, "color": "#e4a15d"},
+		"bannerImage": nil, "genres": []string{"Action", "Adventure"}, "averageScore": 79, "meanScore": 80,
+		"studios":   map[string]any{"nodes": []any{map[string]any{"name": "Fake Studio"}}},
+		"relations": map[string]any{"edges": edges},
+	}
+}
+
+// AniList is a fake of AniList's GraphQL endpoint for the one query Kura
+// sends: Page.media by id_in. It was written from AniList's published
+// schema; it is not AniList.
+type AniList struct {
+	*httptest.Server
+	mu sync.Mutex
+	// Media holds the records by ID. An ID that is absent is not returned,
+	// as AniList does for an ID it does not know.
+	Media map[int]map[string]any
+	// Batches records the IDs of each request.
+	Batches [][]int
+	// TooMany answers the next n requests with 429 and Retry-After: 1.
+	TooMany int
+	// Broken answers every request with 500.
+	Broken bool
+}
+
+// NewAniList starts the fake.
+func NewAniList() *AniList {
+	f := &AniList{Media: map[int]map[string]any{}}
+	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
+	return f
+}
+
+// Requests is the number of requests answered with 200.
+func (f *AniList) Requests() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.Batches)
+}
+
+func (f *AniList) serve(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if r.Method != http.MethodPost || r.Header.Get("Content-Type") != "application/json" {
+		http.Error(w, "POST application/json only", http.StatusBadRequest)
+		return
+	}
+	if f.Broken {
+		http.Error(w, "broken", http.StatusInternalServerError)
+		return
+	}
+	if f.TooMany > 0 {
+		f.TooMany--
+		w.Header().Set("Retry-After", "1")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = io.WriteString(w, `{"errors":[{"message":"Too Many Requests.","status":429}],"data":null}`)
+		return
+	}
+	var req struct {
+		Query     string `json:"query"`
+		Variables struct {
+			IDs  []int `json:"ids"`
+			Page int   `json:"page"`
+		} `json:"variables"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Query == "" {
+		http.Error(w, `{"errors":[{"message":"bad request"}]}`, http.StatusBadRequest)
+		return
+	}
+	if len(req.Variables.IDs) > 50 {
+		http.Error(w, `{"errors":[{"message":"perPage is at most 50"}]}`, http.StatusBadRequest)
+		return
+	}
+	f.Batches = append(f.Batches, append([]int(nil), req.Variables.IDs...))
+	ids := append([]int(nil), req.Variables.IDs...)
+	sort.Ints(ids)
+	media := []any{}
+	for _, id := range ids {
+		if m, ok := f.Media[id]; ok {
+			media = append(media, m)
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"Page": map[string]any{"pageInfo": map[string]any{"hasNextPage": false}, "media": media}}})
+}
+
+// AniZipEpisode is one episode of a fake ani.zip reply.
+type AniZipEpisode struct {
+	Label    string // "1", "S1"
+	Title    string
+	AirDate  string
+	Overview string
+	Image    string
+	EID      int
+}
+
+// AniZipReply builds a reply shaped like ani.zip's /mappings answer, as it
+// was seen by hand; the service documents nothing.
+func AniZipReply(aid, anilistID int, title string, images map[string]string, eps ...AniZipEpisode) string {
+	episodes := map[string]any{}
+	for _, e := range eps {
+		episodes[e.Label] = map[string]any{
+			"episode": e.Label, "anidbEid": e.EID, "title": map[string]any{"en": e.Title, "x-jat": "Romaji " + e.Label, "ja": nil},
+			"airDate": e.AirDate, "airdate": e.AirDate, "runtime": 24, "length": 25, "overview": e.Overview, "image": e.Image, "rating": "7.5",
+		}
+	}
+	imgs := []any{}
+	for _, kind := range []string{"Banner", "Poster", "Fanart", "Clearlogo"} {
+		if u := images[kind]; u != "" {
+			imgs = append(imgs, map[string]any{"coverType": kind, "url": u})
+		}
+	}
+	var al any
+	if anilistID > 0 {
+		al = anilistID
+	}
+	b, _ := json.Marshal(map[string]any{
+		"titles": map[string]any{"en": title, "x-jat": title + " (romaji)", "ja": nil}, "episodes": episodes, "episodeCount": len(eps), "specialCount": 0,
+		"images": imgs, "mappings": map[string]any{"anidb_id": aid, "anilist_id": al, "type": "TV", "thetvdb_id": 1},
+	})
+	return string(b)
+}
+
+// AniZip is a fake of ani.zip's /mappings?anidb_id=N.
+type AniZip struct {
+	*httptest.Server
+	mu sync.Mutex
+	// Replies holds the body per AniDB ID; an absent ID is answered 404.
+	Replies map[int]string
+	// Hits counts the requests per AniDB ID.
+	Hits   map[int]int
+	Broken bool
+}
+
+// NewAniZip starts the fake.
+func NewAniZip() *AniZip {
+	f := &AniZip{Replies: map[int]string{}, Hits: map[int]int{}}
+	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		aid, err := strconv.Atoi(r.URL.Query().Get("anidb_id"))
+		if r.URL.Path != "/mappings" || err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		f.Hits[aid]++
+		if f.Broken {
+			http.Error(w, "broken", http.StatusBadGateway)
+			return
+		}
+		body, ok := f.Replies[aid]
+		if !ok {
+			http.Error(w, `{"error":"not found"}`, http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, body)
+	}))
+	return f
+}
+
+// Total is the number of requests the fake has seen.
+func (f *AniZip) Total() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, v := range f.Hits {
+		n += v
+	}
+	return n
+}
+
+// TinyJPEG, TinyPNG and TinyWebP start with the bytes of their format; they
+// are not images a viewer could show.
+var (
+	TinyJPEG = append([]byte{0xFF, 0xD8, 0xFF, 0xE0}, []byte("fake jpeg body")...)
+	TinyPNG  = append([]byte("\x89PNG\r\n\x1a\n"), []byte("fake png body")...)
+	TinyWebP = []byte("RIFF\x10\x00\x00\x00WEBPfake webp")
+)
+
+// ImageHost is a fake image host. It speaks HTTPS, as the downloader
+// accepts nothing else; a test trusts its certificate through
+// Server.Client().
+type ImageHost struct {
+	*httptest.Server
+	mu sync.Mutex
+	// Files maps a path to a body; Types overrides the content type of a
+	// path (the default is taken from the body).
+	Files map[string][]byte
+	Types map[string]string
+	Hits  map[string]int
+}
+
+// NewImageHost starts the fake.
+func NewImageHost() *ImageHost {
+	f := &ImageHost{Files: map[string][]byte{}, Types: map[string]string{}, Hits: map[string]int{}}
+	f.Server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.Hits[r.URL.Path]++
+		body, ok := f.Files[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		ct := f.Types[r.URL.Path]
+		if ct == "" {
+			ct = http.DetectContentType(body)
+		}
+		w.Header().Set("Content-Type", ct)
+		_, _ = w.Write(body)
+	}))
+	return f
+}
+
+// Total is the number of requests the fake has seen.
+func (f *ImageHost) Total() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, v := range f.Hits {
+		n += v
+	}
+	return n
+}
+
+// Put stores a file and returns its URL.
+func (f *ImageHost) Put(path string, body []byte) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Files[path] = body
+	return fmt.Sprintf("%s%s", f.URL, path)
+}

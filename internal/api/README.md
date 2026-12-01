@@ -131,6 +131,25 @@ Fields added to existing answers, all optional for a client:
 
 Tests: `TestAniDBThroughTheAPI`, `TestAniDBRoutesNeedAnAnimeWithAnID`, and the route, auth and OpenAPI tests, which read the route table.
 
+## Franchise presentation and metadata routes (added 2026-11-30)
+
+| Route | What it does |
+|---|---|
+| `POST /presentations` | `mode` is `franchise` (the default when omitted) or `anidb` |
+| `POST /presentations/{id}/plan` | The answer gained `new_shows`, `new_seasons`, `out_of_order_seasons` and `title_changes`; always arrays. `show_id` is 0 for a show that is not stored yet |
+| `POST /presentations/{id}/convert` | `{mode, dry_run, force, confirm}`. Changes the mode and publishes in the request, under the presentation's publish lock; `dry_run` changes nothing. Reports the changed directories to the media server like a publish job |
+| `GET /presentations/{id}/shows` | The stored shows with their seasons; `409 not_franchise` for mode `anidb` |
+| `POST /presentations/{id}/shows/{show_id}/renumber` | Seasons 1 to n by first airing, in the stored layout |
+| `POST /presentations/{id}/shows/{show_id}/rename` | No body: derive the names again from the metadata. Or `{title, year, season_titles}` |
+| `PUT /presentations/{id}/seasons/{anime_id}` | `{show_id | own_show, season, title}`: the manual placement of one anime |
+| `GET /anime/{id}/poster` | The cached poster, `image/…`, `nosniff`, private cache for a day; `404` until it was downloaded. Authenticated like every other route |
+| `GET /metadata/status` | Sources enabled, library anime with metadata, due, images per state |
+| `POST /anime/{id}/refresh-metadata` | Also queues `metadata_refresh` when AniList or ani.zip is enabled; `sources` says what will be asked |
+
+Anime objects gained `poster_url` and `metadata_sources`, and `preferred_title`, `description`, `start_date` and `end_date` are now filled from the merged metadata (AniDB first, then AniList and ani.zip); `metadata` stays the provenance of AniDB's own record and is null without one.
+
+The three layout actions change the stored layout and nothing on disk; the interface re-runs the plan after each. `layoutError` in `franchise.go` maps the application's errors: `not_franchise`, `not_placed`, `season_taken`, `folder_taken` (409), an unknown show or anime (404), an invalid value (422).
+
 ## Events
 
 `GET /events/stream` is Server-Sent Events over the `events` table. Each stream has its own cursor and reads the table itself; the in-process broadcaster (`hub`) only tells the streams that the table has grown, on a 500 ms poll and at once after a request that changed state. So an event written by any code path, in any transaction, also by the command line in another process, reaches the stream in ID order.

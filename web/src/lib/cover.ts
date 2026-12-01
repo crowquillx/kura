@@ -1,6 +1,6 @@
 /**
- * Generated covers. The API has no artwork yet, so a cover is the title's
- * initials on a colour derived from the AniDB ID: stable across sessions and
+ * Generated covers, for an anime whose poster is not cached: the title's
+ * initials on a colour derived from the AniDB ID, stable across sessions and
  * machines, and distinct between neighbours in a grid.
  */
 export interface CoverSpec {

@@ -88,7 +88,7 @@ func TestSmoke(t *testing.T) {
 	}
 
 	// Dry run: a plan, nothing on disk, no folder name stored.
-	if out := k.run(0, "publish", "--presentation", "anidb", "--root", lib, "--dry-run"); !strings.Contains(out, "create_link=3") || !strings.Contains(out, "changed=0") {
+	if out := k.run(0, "publish", "--presentation", "anidb", "--root", lib, "--mode", "anidb", "--dry-run"); !strings.Contains(out, "create_link=3") || !strings.Contains(out, "changed=0") {
 		t.Errorf("dry run:\n%s", out)
 	}
 	if entries, _ := os.ReadDir(lib); len(entries) != 0 {
@@ -148,6 +148,73 @@ func TestSmoke(t *testing.T) {
 	}
 	if out := k.run(0, "review", "list"); !strings.Contains(out, "0 identifications need review") {
 		t.Errorf("review list after confirm:\n%s", out)
+	}
+
+	// Conversion to mode "franchise": every link is moved, none removed,
+	// every target stays; a second run does nothing.
+	targets := func() map[string]bool {
+		out := map[string]bool{}
+		_ = filepath.WalkDir(lib, func(p string, d os.DirEntry, err error) error {
+			if err == nil && d.Type()&os.ModeSymlink != 0 {
+				target, _ := os.Readlink(p)
+				out[target] = true
+			}
+			return nil
+		})
+		return out
+	}
+	before2 := targets()
+	if out := k.run(0, "presentation", "convert", "--presentation", "anidb", "--mode", "franchise", "--dry-run"); !strings.Contains(out, "move_link=4") || strings.Contains(out, "remove_link") || !strings.Contains(out, "changed=0") {
+		t.Errorf("convert --dry-run:\n%s", out)
+	}
+	if out := k.run(0, "presentation", "list"); !strings.Contains(out, "anidb  anidb") {
+		t.Errorf("the dry run changed the mode:\n%s", out)
+	}
+	if out := k.run(0, "presentation", "convert", "--presentation", "anidb", "--mode", "franchise"); !strings.Contains(out, "move_link=4") || strings.Contains(out, "remove_link") || !strings.Contains(out, "failed=0") {
+		t.Errorf("convert:\n%s", out)
+	}
+	if after := targets(); len(after) != 4 || len(before2) != 4 {
+		t.Errorf("targets before %d, after %d", len(before2), len(after))
+	} else {
+		for target := range before2 {
+			if !after[target] {
+				t.Errorf("target %s lost its link", target)
+			}
+		}
+	}
+	// Without a metadata source the names are the datasets': no English
+	// title and no year.
+	if _, err := os.Readlink(filepath.Join(lib, "Naruto", "Season 01", "Naruto - S01E103 [AniDB Anime=239] [AniDB Episode=103].mkv")); err != nil {
+		t.Error(err)
+	}
+	if _, err := os.Lstat(filepath.Join(lib, "Naruto [anidb-239]")); !os.IsNotExist(err) {
+		t.Errorf("the old show folder is still there: %v", err)
+	}
+	if out := k.run(0, "presentation", "convert", "--presentation", "anidb", "--mode", "franchise"); !strings.Contains(out, "planned ops: none") {
+		t.Errorf("second convert:\n%s", out)
+	}
+	if out := k.run(0, "presentation", "shows", "--presentation", "anidb"); !strings.Contains(out, "show 1: Naruto\n") || !strings.Contains(out, "Season 01  aid 239") {
+		t.Errorf("presentation shows:\n%s", out)
+	}
+	// The layout actions through the command line: a title, a season.
+	if out := k.run(0, "presentation", "rename", "--presentation", "anidb", "--show", "1", "--title", "Naruto: Classic"); !strings.Contains(out, "show 1: Naruto_ Classic") {
+		t.Errorf("presentation rename:\n%s", out)
+	}
+	if out := k.run(0, "presentation", "place", "--presentation", "anidb", "--aid", "239", "--season", "2"); !strings.Contains(out, "Season 02  aid 239") {
+		t.Errorf("presentation place:\n%s", out)
+	}
+	if out := k.run(0, "presentation", "renumber", "--presentation", "anidb", "--show", "1"); !strings.Contains(out, "Season 01  aid 239") {
+		t.Errorf("presentation renumber:\n%s", out)
+	}
+	if out := k.run(0, "publish", "--presentation", "anidb"); !strings.Contains(out, "move_link=4") || strings.Contains(out, "remove_link") {
+		t.Errorf("publish after the rename:\n%s", out)
+	}
+	k.run(1, "publish", "--presentation", "anidb", "--mode", "anidb")
+	k.run(1, "presentation", "convert", "--presentation", "anidb", "--mode", "tvdb")
+	// No test of this package has a metadata source.
+	k.run(1, "metadata", "refresh")
+	if out := k.run(0, "metadata", "status"); !strings.Contains(out, "AniList false, ani.zip false") {
+		t.Errorf("metadata status:\n%s", out)
 	}
 }
 

@@ -58,7 +58,21 @@ export type EpisodeInput = S["EpisodeInput"];
 
 /* ---------- library ---------- */
 
-export type Anime = Req<S["Anime"]> & { created_at: string };
+export type Anime = Req<S["Anime"]> & {
+  created_at: string;
+  /** The title in the preferred language; null or empty until metadata was fetched. */
+  preferred_title: string | null;
+  description: string | null;
+  /** A same-origin path to the cached poster. It answers 404 until the image is cached. */
+  poster_url: string | null;
+  /** Which source filled which field. */
+  metadata_sources: Record<string, string> | null;
+};
+
+/** The name to show for an anime: the preferred-language title when there is one. */
+export function displayTitle(a: Pick<Anime, "title" | "preferred_title">): string {
+  return a.preferred_title || a.title;
+}
 
 export const PROVISIONAL_TYPES = ["TV", "Movie", "OVA", "ONA", "Special", "Music Video", "Other"] as const;
 export type ProvisionalType = (typeof PROVISIONAL_TYPES)[number];
@@ -510,6 +524,70 @@ export interface RootHealth extends RootHealthFields {
 
 export type Presentation = Req<S["Presentation"]>;
 
+/** `franchise`: one show per franchise, one season per AniDB anime. `anidb`: one show per AniDB anime. */
+export type PresentationMode = "franchise" | "anidb";
+
+export interface PlanNewShow {
+  ref: string;
+  folder_name: string;
+  title: string;
+  year: number | null;
+}
+
+export interface PlanNewSeason {
+  anime_id: number;
+  aid: number | null;
+  show_id?: number;
+  show_ref?: string;
+  season: number;
+  title: string;
+}
+
+/** A season of a show whose season numbers do not follow first-airing order. `show_id` is 0 until the show is stored. */
+export interface PlanOutOfOrderSeason {
+  show_id: number;
+  show: string;
+  anime_id: number;
+  aid: number | null;
+  title: string;
+  season: number;
+  chronological_position: number;
+}
+
+/** A stored (frozen) name that differs from what metadata gives now. `show_id` is 0 until the show is stored. */
+export interface PlanTitleChange {
+  show_id: number;
+  show: string;
+  anime_id?: number;
+  what: "show" | "season";
+  stored: string;
+  current: string;
+}
+
+export interface PresentationShowSeason {
+  anime_id: number;
+  aid: number | null;
+  season: number;
+  title: string;
+  current_title: string;
+  season_title: string;
+  start_date: string | null;
+  manual: boolean;
+  chronological_position: number;
+}
+
+/** A stored show of a franchise presentation, as the renumber and rename actions answer it. */
+export interface PresentationShow {
+  id: number;
+  folder_name: string;
+  title: string;
+  year: number | null;
+  current_folder_name: string;
+  out_of_order: boolean;
+  title_changed: boolean;
+  seasons: PresentationShowSeason[];
+}
+
 export interface PlanOp {
   kind: string;
   rel_path: string;
@@ -552,6 +630,10 @@ export interface Plan {
   provisional_anime_skipped: number;
   notes: { aid: number; asset_id: number; what: string }[];
   mounts: Record<string, string> | null;
+  new_shows: PlanNewShow[];
+  new_seasons: PlanNewSeason[];
+  out_of_order_seasons: PlanOutOfOrderSeason[];
+  title_changes: PlanTitleChange[];
 }
 
 export interface Enqueued {

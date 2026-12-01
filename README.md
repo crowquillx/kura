@@ -10,15 +10,17 @@ The long-term goal is to replace Sonarr, Shoko and the glue between them for ani
 
 | Exists today | Does not exist yet |
 |---|---|
-| Research reports and design documents | Artwork in the web interface (covers are generated) |
-| Release-name parser (`internal/parse`) | Webhooks |
+| Research reports and design documents | Webhooks |
+| Release-name parser (`internal/parse`) | A check of any of this against a running Silo beyond one scan |
 | Mapping dataset parsers and resolver (`internal/mapping`) | Acquisition: indexers, Decypharr, quality profiles |
-| Metadata-only filesystem layer (`internal/fsmeta`) | Any Silo plugin; sidecars beyond `tvshow.nfo` |
+| Metadata-only filesystem layer (`internal/fsmeta`) | Any Silo plugin |
 | Symlink library publisher (`internal/publish`) | User management, API-key scopes, a TLS listener |
 | Import, identification, review and publishing from the command line (`cmd/kura`) | Published Docker image, releases, CI |
 | `kura serve`: REST API with OpenAPI, SSE, metrics, sessions and API keys, a job worker and scheduler | |
 | Scan notifications to Silo after a publish (`internal/mediaserver`), tested against a fake only | |
 | A `Dockerfile` and a `compose.yaml` example | |
+| A library laid out by franchise (one show per franchise, one season per AniDB anime), with names assigned once | |
+| Metadata and artwork without an account: AniList and ani.zip, both on by default and each with a switch ([outbound services](docs/deployment.md#outbound-services)) | |
 
 Nothing has been validated against a running Silo server. See [docs/development-status.md](docs/development-status.md) for the exact state, and [ROADMAP.md](ROADMAP.md) for what each phase must deliver.
 

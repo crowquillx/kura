@@ -1,0 +1,273 @@
+package main
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/crowquillx/kura/internal/app"
+	"github.com/crowquillx/kura/internal/library"
+)
+
+const presentationUsage = "usage: kura presentation list | shows | convert | renumber | rename | place  (each with --presentation NAME)"
+
+// cmdPresentation is "kura presentation …": the stored layout of a
+// franchise presentation and the explicit actions that change it. Every
+// action except convert changes the stored layout only; the next publish
+// moves the links.
+func (a *env) cmdPresentation(args []string) error {
+	if len(args) == 0 {
+		return errors.New(presentationUsage)
+	}
+	ctx := a.ctx
+	if args[0] == "list" {
+		rows, err := a.store.Q().ListPresentations(ctx)
+		if err != nil {
+			return err
+		}
+		w := a.table()
+		fmt.Fprintln(w, "ID\tNAME\tMODE\tROOT")
+		for _, p := range rows {
+			fmt.Fprintf(w, "%d\t%s\t%s\t%s\n", p.ID, p.Name, p.Mode, p.RootPath)
+		}
+		return w.Flush()
+	}
+	fs := a.flags("presentation " + args[0])
+	name := fs.String("presentation", "", "presentation name (required)")
+	asJSON := fs.Bool("json", false, "print JSON")
+	show := fs.Int64("show", 0, "show ID, from: kura presentation shows")
+	mode := fs.String("mode", "", "convert: the new mode, franchise or anidb")
+	dryRun := fs.Bool("dry-run", false, "convert: plan only; change nothing on disk or in the database")
+	force := fs.Bool("force", false, "convert: apply even when the plan removes more than 20% of the published links")
+	title := fs.String("title", "", "rename: the show title; place: the title in the anime's file names")
+	year := fs.Int("year", -1, "rename: the show's year, 0 for none")
+	aid := fs.Int("aid", 0, "place: AniDB ID of the anime")
+	animeID := fs.Int64("anime", 0, "place: row ID of the anime, for one without an AniDB ID")
+	own := fs.Bool("own-show", false, "place: make the anime a show of its own")
+	season := fs.Int("season", 0, "place: the season number")
+	var seasonTitles mapFlag
+	fs.Var(&seasonTitles, "season-title", "rename: ANIME_ROW_ID=TITLE, the title in one season's file names (repeatable)")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	if *name == "" {
+		return errors.New("presentation " + args[0] + " needs --presentation NAME")
+	}
+	pres, err := a.app.PresentationByName(ctx, *name)
+	if err != nil {
+		return err
+	}
+	printShow := func(sh app.ShowView) error {
+		if *asJSON {
+			return a.printJSON(sh)
+		}
+		a.printShows([]app.ShowView{sh})
+		fmt.Fprintf(a.out, "stored; publish to move the links: kura publish --presentation %s --dry-run\n", pres.Name)
+		return nil
+	}
+	switch args[0] {
+	case "shows":
+		shows, err := a.app.PresentationShows(ctx, pres)
+		if err != nil {
+			return err
+		}
+		if *asJSON {
+			return a.printJSON(shows)
+		}
+		a.printShows(shows)
+		return nil
+	case "convert":
+		if !library.ValidMode(*mode) {
+			return errors.New("presentation convert needs --mode franchise or --mode anidb")
+		}
+		// Names are frozen at the first publish in the new mode. Say so
+		// when they would be taken from the datasets for want of metadata.
+		if *mode == library.ModeFranchise && pres.Mode != *mode && !*asJSON {
+			if al, az := a.app.MetadataSources(ctx); al || az {
+				if due, err := a.app.DueMetadata(ctx); err == nil && len(due) > 0 {
+					fmt.Fprintf(a.out, "note: %d library anime have no fresh metadata; show and season names would come from what is stored now. Run first: kura metadata refresh\n", len(due))
+				}
+			}
+		}
+		res, err := a.app.ConvertPresentation(ctx, pres, *mode, app.PublishOptions{DryRun: *dryRun, Force: *force})
+		if err != nil {
+			return err
+		}
+		pres.Mode = *mode
+		if err := a.printPublish("convert", pres, res, *dryRun, *asJSON); err != nil {
+			return err
+		}
+		if res.Result.Counts.Failed > 0 {
+			return fmt.Errorf("%d operations failed", res.Result.Counts.Failed)
+		}
+		return nil
+	case "renumber":
+		if *show == 0 {
+			return errors.New("presentation renumber needs --show ID")
+		}
+		sh, err := a.app.RenumberShow(ctx, pres, *show)
+		if err != nil {
+			return err
+		}
+		return printShow(sh)
+	case "rename":
+		if *show == 0 {
+			return errors.New("presentation rename needs --show ID")
+		}
+		var in app.RenameInput
+		if *title != "" {
+			in.Title = title
+		}
+		if *year >= 0 {
+			in.Year = year
+		}
+		for _, m := range seasonTitles {
+			k, v := m.From, m.To
+			id, err := strconv.ParseInt(k, 10, 64)
+			if err != nil {
+				return fmt.Errorf("--season-title %s: the part before = is an anime row ID", k)
+			}
+			if in.SeasonTitles == nil {
+				in.SeasonTitles = map[int64]string{}
+			}
+			in.SeasonTitles[id] = v
+		}
+		sh, err := a.app.RenameShow(ctx, pres, *show, in)
+		if err != nil {
+			return err
+		}
+		return printShow(sh)
+	case "place":
+		id := *animeID
+		if *aid > 0 {
+			row, err := a.store.Q().GetAnimeByAID(ctx, sql.NullInt64{Int64: int64(*aid), Valid: true})
+			if err != nil {
+				return fmt.Errorf("aid %d: %w", *aid, err)
+			}
+			id = row.ID
+		}
+		if id == 0 {
+			return errors.New("presentation place needs --aid N or --anime ROW_ID")
+		}
+		in := app.PlaceInput{OwnShow: *own}
+		if *show != 0 {
+			in.ShowID = show
+		}
+		if *season != 0 {
+			in.Season = season
+		}
+		if *title != "" {
+			in.Title = title
+		}
+		sh, err := a.app.PlaceSeason(ctx, pres, id, in)
+		if err != nil {
+			return err
+		}
+		return printShow(sh)
+	}
+	return errors.New(presentationUsage)
+}
+
+func (a *env) printShows(shows []app.ShowView) {
+	for _, sh := range shows {
+		flags := ""
+		if sh.OutOfOrder {
+			flags += "  [seasons out of order]"
+		}
+		if sh.Renamed {
+			flags += fmt.Sprintf("  [metadata now gives %q or other season titles]", sh.CurrentFolder)
+		}
+		fmt.Fprintf(a.out, "show %d: %s%s\n", sh.ID, sh.Folder, flags)
+		for _, s := range sh.Seasons {
+			manual := ""
+			if s.Manual {
+				manual = " (placed by hand)"
+			}
+			fmt.Fprintf(a.out, "  Season %02d  aid %-6d anime %-5d %s  [%s]  starts %s, #%d by first airing%s\n", s.Season, s.AID, s.AnimeID, s.SeasonTitle, s.Title,
+				strings.TrimSpace(s.StartDate+" "), s.Position, manual)
+		}
+	}
+	if len(shows) == 0 {
+		fmt.Fprintln(a.out, "no shows stored yet; they are assigned at the first publish")
+	}
+}
+
+// cmdMetadata is "kura metadata refresh|status". Every request goes
+// through the same polite clients and the same SQL caches as the server's.
+func (a *env) cmdMetadata(args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: kura metadata refresh [--aid N] [--force] [--thumbs N] | status")
+	}
+	ctx := a.ctx
+	switch args[0] {
+	case "status":
+		fs := a.flags("metadata status")
+		asJSON := fs.Bool("json", false, "print JSON")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		st, err := a.app.MetadataStatus(ctx)
+		if err != nil {
+			return err
+		}
+		if *asJSON {
+			return a.printJSON(st)
+		}
+		fmt.Fprintf(a.out, "sources: AniList %v, ani.zip %v, images %v, episode stills %v\n", st.AniList, st.AniZip, st.Images, st.EpisodeThumbnails)
+		fmt.Fprintf(a.out, "library anime %d, with metadata %d, due %d\n", st.LibraryAnime, st.WithMetadata, st.Due)
+		fmt.Fprintf(a.out, "stored: %d AniList records, %d ani.zip replies\n", st.AniListRecords, st.AniZipReplies)
+		fmt.Fprintf(a.out, "images: %v\n", st.ImageStates)
+		return nil
+	case "refresh":
+		fs := a.flags("metadata refresh")
+		aid := fs.Int("aid", 0, "refresh this anime only")
+		force := fs.Bool("force", false, "ask again for anything older than 12 hours")
+		thumbs := fs.Int("thumbs", -1, "download at most this many episode stills now; -1 for all that are waiting")
+		asJSON := fs.Bool("json", false, "print JSON")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		al, az := a.app.MetadataSources(ctx)
+		if !al && !az {
+			return errors.New("no metadata source is enabled (settings metadata.anilist.enabled, metadata.anizip.enabled)")
+		}
+		var aids []int
+		var err error
+		if *aid > 0 {
+			aids = []int{*aid}
+		} else if *force {
+			aids, err = a.app.LibraryAIDs(ctx)
+		} else {
+			aids, err = a.app.DueMetadata(ctx)
+		}
+		if err != nil {
+			return err
+		}
+		out := struct {
+			Refreshed []app.SourceRefresh `json:"refreshed"`
+			Images    app.ImageDownloads  `json:"images"`
+		}{Refreshed: []app.SourceRefresh{}}
+		for _, id := range aids {
+			r, err := a.app.RefreshMetadata(ctx, id, *force)
+			if err != nil {
+				return err
+			}
+			out.Refreshed = append(out.Refreshed, r)
+			if !*asJSON {
+				fmt.Fprintf(a.out, "aid %d: ani.zip %s, AniList %s %v (%d related records), changed=%v, images queued %d %s\n", r.AID, r.AniZip, r.AniList, r.AniListIDs,
+					r.Related, r.Changed, r.Images, strings.Join(r.Errors, "; "))
+			}
+		}
+		if out.Images, err = a.app.DownloadImages(ctx, 0, *thumbs, nil); err != nil {
+			return err
+		}
+		if *asJSON {
+			return a.printJSON(out)
+		}
+		fmt.Fprintf(a.out, "%d anime refreshed; images: %d downloaded, %d failed, %d waiting\n", len(out.Refreshed), out.Images.Downloaded, out.Images.Failed, out.Images.Remaining)
+		return nil
+	}
+	return errors.New("usage: kura metadata refresh [--aid N] [--force] [--thumbs N] | status")
+}

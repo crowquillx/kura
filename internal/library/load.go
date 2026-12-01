@@ -213,3 +213,57 @@ func StoreFolderNames(ctx context.Context, st *store.Store, names map[int64]stri
 		return nil
 	})
 }
+
+// LoadLayout reads what a franchise presentation has stored: its shows and
+// the season of every anime placed so far.
+func LoadLayout(ctx context.Context, st *store.Store, presentationID int64) (Layout, error) {
+	var l Layout
+	q := st.Q()
+	shows, err := q.ListPresentationShows(ctx, presentationID)
+	if err != nil {
+		return l, err
+	}
+	for _, s := range shows {
+		l.Shows = append(l.Shows, StoredShow{ID: s.ID, Folder: s.FolderName, Title: s.Title, Year: int(s.Year)})
+	}
+	seasons, err := q.ListPresentationSeasons(ctx, presentationID)
+	if err != nil {
+		return l, err
+	}
+	for _, s := range seasons {
+		l.Seasons = append(l.Seasons, StoredSeason{AnimeID: s.AnimeID, ShowID: s.ShowID, Season: int(s.Season), Title: s.Title})
+	}
+	return l, nil
+}
+
+// StoreLayout records the shows and seasons a plan assigned. It runs
+// before the plan is applied, in one transaction, and only ever inserts: a
+// stored show or season is not changed by a plan.
+func StoreLayout(ctx context.Context, st *store.Store, presentationID int64, rep Report) error {
+	if len(rep.NewShows) == 0 && len(rep.NewSeasons) == 0 {
+		return nil
+	}
+	return st.Tx(ctx, func(q *db.Queries) error {
+		now := st.Now()
+		ids := map[int]int64{}
+		for _, s := range rep.NewShows {
+			id, err := q.InsertPresentationShow(ctx, db.InsertPresentationShowParams{PresentationID: presentationID, FolderName: s.Folder,
+				Title: s.Title, Year: int64(s.Year), CreatedAt: now, UpdatedAt: now})
+			if err != nil {
+				return fmt.Errorf("show %q: %w", s.Folder, err)
+			}
+			ids[s.Ref] = id
+		}
+		for _, s := range rep.NewSeasons {
+			show := s.ShowID
+			if show == 0 {
+				show = ids[s.ShowRef]
+			}
+			if err := q.InsertPresentationSeason(ctx, db.InsertPresentationSeasonParams{PresentationID: presentationID, AnimeID: s.AnimeID,
+				ShowID: show, Season: int64(s.Season), Title: s.Title, CreatedAt: now, UpdatedAt: now}); err != nil {
+				return fmt.Errorf("season %d of show %d: %w", s.Season, show, err)
+			}
+		}
+		return nil
+	})
+}

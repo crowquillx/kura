@@ -223,7 +223,9 @@ Consolidated from the five reports and de-duplicated. "Owner" is the phase that 
 | M3 | Longevity of Animap and the offline-database continuation. Whether Courmap returns. | Mappings q8, q9 | Ongoing |
 | M4 | A source for franchise-wide absolute numbering across AniDB entries. | Mappings q13 | Phase 1 |
 | M5 | TVDB v4 terms for an open-source project. | Mappings q4 | Phase 2 |
-| M6 | AniList OAuth details, documented limit and terms. | Mappings q5 | Phase 4 |
+| M6 | AniList OAuth details, documented limit and terms. Partly settled on 2026-11-30 for unauthenticated reads; see "AniList and ani.zip" below. OAuth (list sync) is still open. | Mappings q5 | Phase 4 |
+| M10 | ani.zip: who runs it, under what terms, with what limits, and where its data comes from. Nothing is published. See "AniList and ani.zip" below. | 2026-11-30 | Open |
+| M11 | Shoko's default for `AutoGroupSeriesRelationExclusions`. Kura's default relation set assumes "same setting", "character" and "other" are excluded, from recollection. | 2026-11-30 | Open |
 | M7 | SeaDex terms, limits, `tracker` and `tags` vocabulary; one-to-many between AniList and AniDB entries. | Mappings q6; Prior art q6, q7 | Phase 4 |
 | M8 | How group tiers are maintained after the first import from TRaSH. | Prior art q10 | Phase 4 |
 | M9 | May episode IDs taken from Animap be exported, given ODbL and AniDB's licence? | Mappings q12 | Phase 5 |
@@ -233,7 +235,7 @@ Consolidated from the five reports and de-duplicated. "Owner" is the phase that 
 | # | Question | Source | Owner |
 |---|---|---|---|
 | S1 | Does an NFO-only show with no TMDB, TVDB or IMDb ID reach a stable matched state without repeated refreshes? | Silo q1 | Phase 2 |
-| S2 | Does a scan re-read a changed `.nfo` or image, or must Kura call `refresh-metadata`? | Silo q2 | Phase 2 |
+| S2 | Does a scan re-read a changed `.nfo` or image, or must Kura call `refresh-metadata`? From the source (read 2026-11-30): a rescan of a matched item compares the path, size and modification time of its sidecars and re-applies local data on a difference (`metadata/local_sidecar.go`, `CheckLocalSidecars`), after a first pass that only records a baseline. **Not tested live.** | Silo q2 | Phase 2 |
 | S3 | With untagged shows, does a request ever show as "in library"? | Silo q3 | Phase 2 |
 | S4 | Would tagging only the AniDB entry whose numbering equals TVDB season 1 be safe? | Silo q4 | Phase 2 |
 | S5 | Does realtime monitoring follow leaf links into a FUSE mount, and does its vanished-file event skip the root check? | Silo q5 | Phase 2 |
@@ -261,6 +263,26 @@ Consolidated from the five reports and de-duplicated. "Owner" is the phase that 
 | A10 | Release identity on usenet for blocklisting and SeaDex matching. | Prior art q11 | Phase 3 |
 | A11 | Per-file selection per provider, and whether a subset changes cache status. | Prior art q9 | Phase 6 |
 | A12 | TorBox and Premiumize API details; Real-Debrid `instantAvailability`. | Acquisition q7, q8 | Phase 6 |
+
+### AniList and ani.zip
+
+Added on 2026-11-30, when both became metadata sources. These are notes by the implementer, not a research report: nothing here was fetched from the services' sites during the session, and the statements about terms are from recollection unless marked otherwise. **Read the current terms before relying on them.**
+
+**AniList** (`https://graphql.anilist.co`).
+
+- An official, documented, public GraphQL API. Reading public data needs no authentication.
+- Rate limit: the documentation states 90 requests a minute, and has for some time stated that the limit is lowered to 30 while the API is in a degraded state; a `429` carries `Retry-After` and the replies carry `X-RateLimit-Limit` and `X-RateLimit-Remaining` (recollection). Kura stays at 20 a minute, 1.5 s apart, and batches up to 50 anime in a request.
+- Terms (recollection of the API terms of use): free for non-commercial use; no mass collection or redistribution of the data as a competing service; attribution appreciated. Kura caches what it asks for, for the library's anime and their relations only, and republishes nothing. Whether writing AniList's description text into NFO files on the owner's own disk needs attribution is not settled; the provenance is recorded per field (`metadata_sources`).
+- Seen in the one live run (six anime, 42 records): the query in `internal/anilist` is accepted as written; one AniDB anime can be tied to several AniList records (the television series plus specials: aid 239 to 20, 594 and 761), in which case Kura takes the record that started first for the show's facts and all of them for relations; `Naruto` to `Naruto: Shippuuden` to `Boruto` is a chain of `SEQUEL`/`PREQUEL` edges; covers and banners are on `s4.anilist.co`.
+
+**ani.zip** (`https://api.ani.zip`).
+
+- A community service that answers `GET /mappings?anidb_id=N` (and other ID kinds) with a JSON object: `titles`, `episodes` keyed by AniDB episode label, `images`, `mappings` (IDs at other databases). It is widely used by anime clients.
+- **It publishes no documentation, no terms of use and no rate limit** that the implementer knows of, and names no operator to ask. Its episode data appears to join AniDB's episode list with TheTVDB's titles, overviews and stills; the licences of those sources apply to the data whatever ani.zip says, and were not examined.
+- For that reason it is one setting (`metadata.anizip.enabled`), asked once a second at most, cached for a week, and nothing depends on it. If its use is not acceptable for a deployment, switch it off; AniDB's HTTP API (with a registered client) supplies episode titles and air dates instead, without overviews or stills.
+- Seen in the one live run (six anime): the reply shape `internal/anizip` expects; every image URL was on `artworks.thetvdb.com`; `mappings.anilist_id` was present.
+
+**Images.** AniList's and TheTVDB's image hosts were asked for 29 files in the live run. Their terms for automated downloads were not examined. Kura downloads each file once, for library anime only, and serves it to nobody but the owner's own media server and interface.
 
 ### Closed by decision
 

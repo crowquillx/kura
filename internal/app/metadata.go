@@ -1,0 +1,1078 @@
+package app
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/crowquillx/kura/internal/anilist"
+	"github.com/crowquillx/kura/internal/anizip"
+	"github.com/crowquillx/kura/internal/artwork"
+	"github.com/crowquillx/kura/internal/datasets"
+	"github.com/crowquillx/kura/internal/domain"
+	"github.com/crowquillx/kura/internal/library"
+	"github.com/crowquillx/kura/internal/store"
+	"github.com/crowquillx/kura/internal/store/db"
+	"github.com/crowquillx/kura/internal/worker"
+)
+
+// Settings of the metadata sources that need no account.
+const (
+	SettingAniListEnabled     = "metadata.anilist.enabled"
+	SettingAniZipEnabled      = "metadata.anizip.enabled"
+	SettingMetadataImages     = "metadata.images"
+	SettingEpisodeThumbnails  = "metadata.episode_thumbnails"
+	SettingFranchiseRelations = "metadata.franchise_relations"
+)
+
+// DefaultFranchiseRelations are the AniList relation types that tie two
+// anime into one franchise. They are the counterparts of the AniDB types in
+// FranchiseRelations, which in turn are what Shoko's automatic grouping
+// keeps when it leaves out "same setting", "character" and "other" (that
+// default is from recollection of Shoko's settings; the plugin Kura mirrors
+// reads Shoko's groups and never sees a relation type). SPIN_OFF, CHARACTER
+// and OTHER are left out: on AniList they connect works that share a world
+// or a cast member.
+var DefaultFranchiseRelations = []string{"PREQUEL", "SEQUEL", "PARENT", "SIDE_STORY", "ALTERNATIVE", "SUMMARY", "COMPILATION"}
+
+// Provenance names of the sources.
+const (
+	SourceAniDB   = "anidb"
+	SourceAniList = "anilist"
+	SourceAniZip  = "ani.zip"
+	SourceDataset = "dataset"
+)
+
+// Job kinds of this file.
+const (
+	KindMetadataRefresh = "metadata_refresh"
+	KindMetadataImages  = "metadata_images"
+)
+
+const (
+	// MetadataRefreshInterval is how often the scheduler looks for anime
+	// whose metadata is due.
+	MetadataRefreshInterval = 30 * time.Minute
+	MetadataImagesInterval  = 15 * time.Minute
+	// metadataBatch bounds one scheduled run.
+	metadataBatch = 40
+	// metadataBudget bounds the time a run that a publish waits for may
+	// take: a publish never waits longer than this on metadata.
+	metadataBudget     = 3 * time.Minute
+	imagesBudget       = 4 * time.Minute
+	airingRefreshAge   = 7 * 24 * time.Hour
+	finishedRefreshAge = 30 * 24 * time.Hour
+	failedRefreshAge   = 6 * time.Hour
+	imageMaxAttempts   = 3
+)
+
+func init() {
+	SettingDefs = append(SettingDefs,
+		SettingDef{Key: SettingAniListEnabled, Type: "bool", Default: true,
+			Description: "Ask AniList's public GraphQL API (graphql.anilist.co, no account) for titles, descriptions, dates, covers, genres, studios and the relations that group anime into franchises. Off sends nothing; what is already stored stays in use."},
+		SettingDef{Key: SettingAniZipEnabled, Type: "bool", Default: true,
+			Description: "Ask ani.zip (api.ani.zip) for episode titles, air dates, overviews and stills. It is an unofficial, undocumented community service with no published terms. Off sends nothing; what is already stored stays in use."},
+		SettingDef{Key: SettingMetadataImages, Type: "bool", Default: true,
+			Description: "Download posters, backdrops and banners named by the metadata sources into Kura's image cache and publish them as regular files."},
+		SettingDef{Key: SettingEpisodeThumbnails, Type: "bool", Default: true,
+			Description: "Also download a still for each episode the library holds and publish it as <episode>-thumb.<ext>. Needs metadata.images."},
+		SettingDef{Key: SettingFranchiseRelations, Type: "word_list", Default: DefaultFranchiseRelations,
+			Description: "AniList relation types that put two anime into one franchise. Anime already placed in a show stay there when this changes."},
+	)
+	JobKinds = append(JobKinds, KindMetadataImages, KindMetadataRefresh)
+	sort.Strings(JobKinds)
+}
+
+// MetadataServices names the services the metadata clients talk to. The
+// zero value is "none": every client is then disabled, whatever the
+// settings say. The command line passes DefaultMetadataServices; tests pass
+// the addresses of their fakes or nothing.
+type MetadataServices struct {
+	AniListEndpoint string
+	AniZipURL       string
+	// ImageHosts is the allow-list of image hosts; nil means
+	// artwork.DefaultHosts.
+	ImageHosts []string
+	// Tune adjusts the clients as they are built. Tests use it to remove
+	// rate-limit waits and to trust a fake's certificate.
+	Tune func(*anilist.Client, *anizip.Client, *artwork.Cache)
+}
+
+// DefaultMetadataServices are the real services.
+func DefaultMetadataServices() MetadataServices {
+	return MetadataServices{AniListEndpoint: anilist.DefaultEndpoint, AniZipURL: anizip.DefaultBaseURL}
+}
+
+type metaClients struct {
+	anilist *anilist.Client
+	anizip  *anizip.Client
+	images  *artwork.Cache
+}
+
+type metaState struct {
+	once    sync.Once
+	clients *metaClients
+}
+
+type anilistCache struct{ st *store.Store }
+
+func (c anilistCache) Get(ctx context.Context, id int) (anilist.Entry, bool, error) {
+	r, err := c.st.Q().GetAniListMedia(ctx, int64(id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return anilist.Entry{}, false, nil
+	}
+	if err != nil {
+		return anilist.Entry{}, false, err
+	}
+	at, err := store.ParseTime(r.FetchedAt)
+	if err != nil {
+		return anilist.Entry{}, false, nil
+	}
+	return anilist.Entry{ID: id, FetchedAt: at, NotFound: r.NotFound != 0, Body: []byte(r.Body)}, true, nil
+}
+
+func (c anilistCache) Put(ctx context.Context, e anilist.Entry) error {
+	body := string(e.Body)
+	if body == "" {
+		body = "{}"
+	}
+	return c.st.Q().UpsertAniListMedia(ctx, db.UpsertAniListMediaParams{ID: int64(e.ID), FetchedAt: store.FormatTime(e.FetchedAt), NotFound: store.Bool(e.NotFound), Body: body})
+}
+
+type anizipCache struct{ st *store.Store }
+
+func (c anizipCache) Get(ctx context.Context, aid int) (anizip.Entry, bool, error) {
+	r, err := c.st.Q().GetAniZipCache(ctx, int64(aid))
+	if errors.Is(err, sql.ErrNoRows) {
+		return anizip.Entry{}, false, nil
+	}
+	if err != nil {
+		return anizip.Entry{}, false, err
+	}
+	at, err := store.ParseTime(r.FetchedAt)
+	if err != nil {
+		return anizip.Entry{}, false, nil
+	}
+	return anizip.Entry{AID: aid, FetchedAt: at, NotFound: r.NotFound != 0, Finished: r.Finished != 0, Body: []byte(r.Body)}, true, nil
+}
+
+func (c anizipCache) Put(ctx context.Context, e anizip.Entry) error {
+	body := string(e.Body)
+	if body == "" {
+		body = "{}"
+	}
+	return c.st.Q().UpsertAniZipCache(ctx, db.UpsertAniZipCacheParams{Aid: int64(e.AID), FetchedAt: store.FormatTime(e.FetchedAt),
+		NotFound: store.Bool(e.NotFound), Finished: store.Bool(e.Finished), Body: body})
+}
+
+// metaClients builds the metadata clients once. Whether a client may send
+// anything is decided per call from the settings.
+func (a *App) metaClients(ctx context.Context) *metaClients {
+	a.meta.once.Do(func() {
+		svc := a.opts.Metadata
+		allowPrivate := a.SettingBool(ctx, SettingAllowPrivate)
+		count := func(integration string) func(int, error) {
+			return func(status int, err error) {
+				outcome := "ok"
+				if err != nil || status >= 400 || status == 0 {
+					outcome = "error"
+				}
+				a.CountOutbound(integration, outcome)
+			}
+		}
+		c := &metaClients{
+			anilist: anilist.New(anilist.Config{Endpoint: svc.AniListEndpoint, AllowPrivate: allowPrivate, OnRequest: count("anilist")}, anilistCache{a.Store}),
+			anizip:  anizip.New(anizip.Config{BaseURL: svc.AniZipURL, AllowPrivate: allowPrivate, OnRequest: count("anizip")}, anizipCache{a.Store}),
+			images: artwork.New(artwork.Config{Dir: filepath.Join(a.DataDir, "images"), Hosts: svc.ImageHosts, AllowPrivate: allowPrivate,
+				OnRequest: count("images")}),
+		}
+		clock := a.Store.Clock
+		c.anilist.HTTP.Now, c.anizip.HTTP.Now = clock, clock
+		if svc.Tune != nil {
+			svc.Tune(c.anilist, c.anizip, c.images)
+		}
+		a.meta.clients = c
+	})
+	return a.meta.clients
+}
+
+// MetadataSources reports which sources may be asked now.
+func (a *App) MetadataSources(ctx context.Context) (aniList, aniZip bool) {
+	c := a.metaClients(ctx)
+	return c.anilist.Enabled() && a.SettingBool(ctx, SettingAniListEnabled), c.anizip.Enabled() && a.SettingBool(ctx, SettingAniZipEnabled)
+}
+
+// franchiseRelations reads the relation types that form a franchise.
+func (a *App) franchiseRelations(ctx context.Context) map[string]bool {
+	list, _ := a.settingValue(ctx, SettingFranchiseRelations).([]string)
+	out := map[string]bool{}
+	for _, r := range list {
+		out[strings.ToUpper(r)] = true
+	}
+	return out
+}
+
+// animeLinks returns the AniList IDs an AniDB anime is tied to: from the
+// mapping datasets, else what ani.zip said (stored in metadata_state).
+func animeLinks(data *datasets.Loaded, aid int) []int {
+	if data == nil {
+		return nil
+	}
+	var ids []int
+	seen := map[int]bool{}
+	for _, l := range data.Index.Links(aid) {
+		if l.Provider != "anilist" {
+			continue
+		}
+		if id, err := strconv.Atoi(l.ExternalID); err == nil && id > 0 && !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	sort.Ints(ids)
+	return ids
+}
+
+func decodeIDs(raw string) []int {
+	var ids []int
+	_ = json.Unmarshal([]byte(raw), &ids)
+	return ids
+}
+
+// anilistStatus maps AniList's status to the three words the sidecars use.
+func anilistStatus(s string) string {
+	switch s {
+	case "FINISHED", "CANCELLED":
+		return "Ended"
+	case "RELEASING", "HIATUS":
+		return "Continuing"
+	case "NOT_YET_RELEASED":
+		return "Upcoming"
+	}
+	return ""
+}
+
+func anilistFacts(m *anilist.Media) library.Facts {
+	f := library.Facts{Source: SourceAniList, Titles: map[string]string{"en": m.Title.English, "x-jat": m.Title.Romaji, "ja": m.Title.Native},
+		Plot: library.StripHTML(m.Description), StartDate: m.StartDate.String(), EndDate: m.EndDate.String(), Status: anilistStatus(m.Status),
+		Genres: m.Genres, PosterURL: m.CoverImage.ExtraLarge, BannerURL: m.BannerImage}
+	if f.PosterURL == "" {
+		f.PosterURL = m.CoverImage.Large
+	}
+	for _, s := range m.Studios.Nodes {
+		if s.Name != "" {
+			f.Studios = append(f.Studios, s.Name)
+		}
+	}
+	score := m.AverageScore
+	if score == 0 {
+		score = m.MeanScore
+	}
+	f.Rating = float64(score) / 10
+	return f
+}
+
+func anizipFacts(m *anizip.Mapping) library.Facts {
+	f := library.Facts{Source: SourceAniZip, Titles: m.Titles, PosterURL: m.Image("Poster"), FanartURL: m.Image("Fanart"), BannerURL: m.Image("Banner"),
+		Episodes: map[library.EpisodeKey]library.EpisodeFacts{}}
+	for _, e := range m.Episodes {
+		f.Episodes[library.EpisodeKey{Kind: domain.EpKind(e.Kind), Number: e.Number}] = library.EpisodeFacts{EID: e.AniDBEID, Titles: e.Titles,
+			AirDate: e.AirDate, Plot: library.StripHTML(e.Overview), Runtime: e.Runtime, ThumbURL: e.Image}
+	}
+	return f
+}
+
+// externalMeta is the stored AniList and ani.zip data, read once.
+type externalMeta struct {
+	media  map[int]*anilist.Media  // by AniList ID
+	zip    map[int]*anizip.Mapping // by AniDB ID
+	links  map[int][]int           // AniDB ID -> AniList IDs
+	states map[int]db.MetadataState
+}
+
+// loadExternal reads everything the metadata sources have stored. It sends
+// nothing.
+func (a *App) loadExternal(ctx context.Context) (*externalMeta, error) {
+	q := a.Store.Q()
+	ext := &externalMeta{media: map[int]*anilist.Media{}, zip: map[int]*anizip.Mapping{}, links: map[int][]int{}, states: map[int]db.MetadataState{}}
+	rows, err := q.ListAniListMedia(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		if m, err := anilist.Decode([]byte(r.Body)); err == nil && m.ID > 0 {
+			ext.media[m.ID] = m
+		}
+	}
+	zrows, err := q.ListAniZipCache(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range zrows {
+		if m, err := anizip.Parse([]byte(r.Body)); err == nil {
+			ext.zip[int(r.Aid)] = m
+		}
+	}
+	states, err := q.ListMetadataState(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range states {
+		ext.states[int(s.Aid)] = s
+		if ids := decodeIDs(s.AnilistIds); len(ids) > 0 {
+			ext.links[int(s.Aid)] = ids
+		}
+	}
+	return ext, nil
+}
+
+// linksOf returns the AniList IDs of an anime: the stored resolution, else
+// the datasets' links.
+func (ext *externalMeta) linksOf(data *datasets.Loaded, aid int) []int {
+	if ids := ext.links[aid]; len(ids) > 0 {
+		return ids
+	}
+	return animeLinks(data, aid)
+}
+
+// primary picks the AniList record that stands for an AniDB anime when it
+// is tied to several: the one that started first, then the lowest ID.
+func (ext *externalMeta) primary(ids []int) *anilist.Media {
+	var best *anilist.Media
+	for _, id := range ids {
+		m := ext.media[id]
+		if m == nil {
+			continue
+		}
+		if best == nil {
+			best = m
+			continue
+		}
+		a, b := m.StartDate.String(), best.StartDate.String()
+		if (a != "" && (b == "" || a < b)) || (a == b && m.ID < best.ID) {
+			best = m
+		}
+	}
+	return best
+}
+
+// layers returns what AniList and ani.zip say about one anime, in the
+// order Merge reads them.
+func (ext *externalMeta) layers(data *datasets.Loaded, aid int) []library.Facts {
+	var out []library.Facts
+	if m := ext.primary(ext.linksOf(data, aid)); m != nil {
+		out = append(out, anilistFacts(m))
+	}
+	if z := ext.zip[aid]; z != nil {
+		out = append(out, anizipFacts(z))
+	}
+	return out
+}
+
+// mergeExternal merges the stored AniList and ani.zip data into the
+// planner's inputs. AniDB's metadata, when Kura has it, stays first; the
+// dataset title is last. An anime no source knows keeps a nil Meta.
+func (a *App) mergeExternal(ctx context.Context, in *library.Inputs, data *datasets.Loaded) (*externalMeta, error) {
+	ext, err := a.loadExternal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	order, err := library.TitleOrder(ctx, a.Store)
+	if err != nil {
+		return nil, err
+	}
+	for i := range in.Anime {
+		an := &in.Anime[i]
+		if an.AID == 0 {
+			continue
+		}
+		layers := ext.layers(data, an.AID)
+		if len(layers) == 0 {
+			if an.Meta != nil {
+				an.Meta = library.Merge(an.Meta, order)
+			}
+			continue
+		}
+		layers = append(layers, library.Facts{Source: SourceDataset, Titles: map[string]string{"x-jat": an.Title, "ja": an.OriginalTitle}})
+		an.Meta = library.Merge(an.Meta, order, layers...)
+	}
+	return ext, nil
+}
+
+// MergedMeta returns the merged metadata of every anime that has any, by
+// AniDB ID, without images. It reads the stored AniDB, AniList and ani.zip
+// data and sends nothing.
+func (a *App) MergedMeta(ctx context.Context) (map[int]*library.Meta, error) {
+	base, err := library.LoadMeta(ctx, a.Store)
+	if err != nil {
+		return nil, err
+	}
+	ext, err := a.loadExternal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	order, err := library.TitleOrder(ctx, a.Store)
+	if err != nil {
+		return nil, err
+	}
+	var data *datasets.Loaded
+	if d, _, derr := a.Data(ctx); derr == nil {
+		data = d
+	}
+	aids := map[int]bool{}
+	for aid := range base {
+		aids[aid] = true
+	}
+	for aid := range ext.states {
+		aids[aid] = true
+	}
+	for aid := range ext.zip {
+		aids[aid] = true
+	}
+	out := map[int]*library.Meta{}
+	for aid := range aids {
+		if m := library.Merge(base[aid], order, ext.layers(data, aid)...); m != nil {
+			out[aid] = m
+		}
+	}
+	return out, nil
+}
+
+// CachedImages returns the URLs of the images that are in the cache.
+func (a *App) CachedImages(ctx context.Context) (map[string]bool, error) {
+	rows, err := a.Store.Q().ListMetadataImages(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, r := range rows {
+		if r.State == "ok" {
+			out[r.Url] = true
+		}
+	}
+	return out, nil
+}
+
+// addImages fills the images of the planner's inputs from the cache. Only
+// files already downloaded are read. A still is loaded only for an episode
+// the library has a file for.
+func (a *App) addImages(ctx context.Context, in *library.Inputs) {
+	if !a.SettingBool(ctx, SettingMetadataImages) {
+		return
+	}
+	rows, err := a.Store.Q().ListMetadataImages(ctx)
+	if err != nil || len(rows) == 0 {
+		return
+	}
+	ext := map[string]string{}
+	for _, r := range rows {
+		if r.State == "ok" {
+			ext[r.Url] = r.Ext
+		}
+	}
+	cache := a.metaClients(ctx).images
+	load := func(url string) library.Image {
+		if e := ext[url]; url != "" && e != "" {
+			if data, ok := cache.Load(url, e); ok {
+				return library.Image{Data: data, Ext: e}
+			}
+		}
+		return library.Image{}
+	}
+	thumbs := a.SettingBool(ctx, SettingEpisodeThumbnails)
+	have := map[int64]map[library.EpisodeKey]bool{}
+	for _, it := range in.Items {
+		if have[it.AnimeID] == nil {
+			have[it.AnimeID] = map[library.EpisodeKey]bool{}
+		}
+		have[it.AnimeID][library.EpisodeKey{Kind: it.Kind, Number: it.Number}] = true
+	}
+	for i := range in.Anime {
+		m := in.Anime[i].Meta
+		if m == nil {
+			continue
+		}
+		if len(m.Poster) == 0 {
+			if img := load(m.PosterURL); len(img.Data) > 0 {
+				m.Poster, m.PosterExt = img.Data, img.Ext
+			}
+		}
+		m.Fanart, m.Banner = load(m.FanartURL), load(m.BannerURL)
+		if !thumbs {
+			continue
+		}
+		for k := range have[in.Anime[i].ID] {
+			if e, ok := m.Episodes[k]; ok && e.ThumbURL != "" {
+				e.Thumb = load(e.ThumbURL)
+				m.Episodes[k] = e
+			}
+		}
+	}
+}
+
+// PosterOf returns the cached poster of an anime.
+func (a *App) PosterOf(ctx context.Context, aid int) (data []byte, ext string, ok bool) {
+	meta, err := a.MergedMeta(ctx)
+	if err != nil || meta[aid] == nil || meta[aid].PosterURL == "" {
+		return nil, "", false
+	}
+	row, err := a.Store.Q().GetMetadataImage(ctx, meta[aid].PosterURL)
+	if err != nil || row.State != "ok" {
+		return nil, "", false
+	}
+	data, ok = a.metaClients(ctx).images.Load(row.Url, row.Ext)
+	return data, row.Ext, ok
+}
+
+// SourceRefresh is the outcome of refreshing one anime.
+type SourceRefresh struct {
+	AID        int    `json:"aid"`
+	AniListIDs []int  `json:"anilist_ids"`
+	LinkSource string `json:"link_source,omitempty"`
+	// AniZip and AniList are "fetched", "cached", "not_found", "disabled",
+	// "no_link" or "error".
+	AniZip  string `json:"ani_zip"`
+	AniList string `json:"anilist"`
+	// Related is how many AniList records the franchise walk holds.
+	Related   int      `json:"related"`
+	Truncated bool     `json:"walk_truncated,omitempty"`
+	Changed   bool     `json:"changed"`
+	Images    int      `json:"images_queued"`
+	Errors    []string `json:"errors,omitempty"`
+}
+
+// RefreshMetadata asks ani.zip and AniList about one anime, walks its
+// franchise on AniList, queues its images and records when it is due
+// again. A source that is switched off or unreachable is skipped: the
+// refresh succeeds with what the others gave, and an anime no source can be
+// asked about is tried again in six hours.
+func (a *App) RefreshMetadata(ctx context.Context, aid int, force bool) (SourceRefresh, error) {
+	res := SourceRefresh{AID: aid, AniListIDs: []int{}, AniZip: "disabled", AniList: "disabled"}
+	if aid <= 0 {
+		return res, fmt.Errorf("invalid AniDB ID %d", aid)
+	}
+	c := a.metaClients(ctx)
+	useAL, useAZ := a.MetadataSources(ctx)
+	q := a.Store.Q()
+	prev, err := q.GetMetadataState(ctx, int64(aid))
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return res, err
+	}
+	failed, asked := 0, 0
+	var zip *anizip.Mapping
+	if useAZ {
+		asked++
+		r, err := c.anizip.Get(ctx, aid, force)
+		zip = r.Mapping
+		switch {
+		case errors.Is(err, anizip.ErrNotFound):
+			res.AniZip = "not_found"
+		case err != nil:
+			if ctx.Err() != nil {
+				return res, ctx.Err()
+			}
+			res.AniZip, failed = "error", failed+1
+			res.Errors = append(res.Errors, err.Error())
+		case r.Cached:
+			res.AniZip = "cached"
+		default:
+			res.AniZip = "fetched"
+		}
+	}
+	var data *datasets.Loaded
+	if d, _, err := a.Data(ctx); err == nil {
+		data = d
+	}
+	ids, source := animeLinks(data, aid), "animap"
+	if len(ids) == 0 && zip != nil && zip.AniListID > 0 {
+		ids, source = []int{zip.AniListID}, SourceAniZip
+	}
+	if len(ids) == 0 {
+		ids, source = decodeIDs(prev.AnilistIds), prev.LinkSource
+	}
+	if len(ids) == 0 {
+		source = ""
+	}
+	res.AniListIDs, res.LinkSource = append(res.AniListIDs, ids...), source
+	airing := false
+	var own *anilist.Media
+	switch {
+	case useAL && len(ids) == 0:
+		res.AniList = "no_link"
+	case useAL:
+		asked++
+		found, truncated, err := c.anilist.Walk(ctx, ids, a.franchiseRelations(ctx), 0, force)
+		res.Related, res.Truncated = len(found), truncated
+		res.AniList = "fetched"
+		if err != nil {
+			if ctx.Err() != nil {
+				return res, ctx.Err()
+			}
+			res.AniList, failed = "error", failed+1
+			res.Errors = append(res.Errors, err.Error())
+		}
+		ext := &externalMeta{media: found}
+		if own = ext.primary(ids); own == nil && err == nil {
+			res.AniList = "not_found"
+		}
+	}
+	if own != nil {
+		airing = !own.Finished()
+	} else if zip != nil {
+		for _, e := range zip.Episodes {
+			if e.Kind == "R" && e.AirDate > a.Store.Clock().Add(-30*24*time.Hour).UTC().Format("2006-01-02") {
+				airing = true
+			}
+		}
+	}
+
+	// What the sidecars of this anime are rendered from.
+	var layers []library.Facts
+	if own != nil {
+		layers = append(layers, anilistFacts(own))
+	}
+	if zip != nil {
+		layers = append(layers, anizipFacts(zip))
+	}
+	// fmt prints a map in key order, whatever the key type: the episode
+	// maps have struct keys, which encoding/json refuses.
+	h := sha256.New()
+	fmt.Fprintf(h, "%v", layers)
+	hash := hex.EncodeToString(h.Sum(nil))
+	res.Changed = hash != prev.ContentHash && len(layers) > 0
+	if n, err := a.queueImages(ctx, aid, layers); err != nil {
+		return res, err
+	} else {
+		res.Images = n
+	}
+
+	now := a.Store.Clock()
+	next := now.Add(finishedRefreshAge)
+	if airing {
+		next = now.Add(airingRefreshAge)
+	}
+	if asked == 0 || failed == asked {
+		next = now.Add(failedRefreshAge)
+	}
+	st := db.UpsertMetadataStateParams{Aid: int64(aid), LinkSource: source, Airing: store.Bool(airing), RefreshedAt: store.FormatTime(now),
+		NextAt: store.FormatTime(next), ContentHash: prev.ContentHash, ChangedAt: prev.ChangedAt, Error: strings.Join(res.Errors, "; ")}
+	if len(st.Error) > 500 {
+		st.Error = st.Error[:500]
+	}
+	b, _ := json.Marshal(res.AniListIDs)
+	st.AnilistIds = string(b)
+	if st.ChangedAt == "" {
+		st.ChangedAt = st.RefreshedAt
+	}
+	if res.Changed {
+		st.ContentHash, st.ChangedAt = hash, st.RefreshedAt
+	}
+	if err := q.UpsertMetadataState(ctx, st); err != nil {
+		return res, err
+	}
+	return res, nil
+}
+
+// queueImages records the images an anime's sidecars need, so that the
+// image job downloads them. A still is queued only for an episode the
+// library has a file for.
+func (a *App) queueImages(ctx context.Context, aid int, layers []library.Facts) (int, error) {
+	if !a.SettingBool(ctx, SettingMetadataImages) || len(layers) == 0 {
+		return 0, nil
+	}
+	order, err := library.TitleOrder(ctx, a.Store)
+	if err != nil {
+		return 0, err
+	}
+	m := library.Merge(nil, order, layers...)
+	if m == nil {
+		return 0, nil
+	}
+	type want struct{ url, kind string }
+	wants := []want{{m.PosterURL, "poster"}, {m.FanartURL, "fanart"}, {m.BannerURL, "banner"}}
+	if a.SettingBool(ctx, SettingEpisodeThumbnails) {
+		rows, err := a.Store.Q().ListPublishableEpisodesOfAID(ctx, sql.NullInt64{Int64: int64(aid), Valid: true})
+		if err != nil {
+			return 0, err
+		}
+		for _, r := range rows {
+			if e, ok := m.Episodes[library.EpisodeKey{Kind: domain.EpKind(r.Kind), Number: int(r.Number)}]; ok {
+				wants = append(wants, want{e.ThumbURL, "thumb"})
+			}
+		}
+	}
+	cache := a.metaClients(ctx).images
+	n := 0
+	now := a.Store.Now()
+	for _, w := range wants {
+		if w.url == "" {
+			continue
+		}
+		if _, err := a.Store.Q().GetMetadataImage(ctx, w.url); err == nil {
+			continue
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return n, err
+		}
+		if err := a.Store.Q().InsertMetadataImage(ctx, db.InsertMetadataImageParams{Url: w.url, Aid: int64(aid), Kind: w.kind, CreatedAt: now, UpdatedAt: now}); err != nil {
+			return n, err
+		}
+		if err := cache.Check(w.url); err != nil {
+			// A URL the rules refuse is recorded as such and never tried.
+			if err := a.Store.Q().SetMetadataImage(ctx, db.SetMetadataImageParams{State: "refused", Error: err.Error(), UpdatedAt: now, Url: w.url}); err != nil {
+				return n, err
+			}
+			continue
+		}
+		n++
+	}
+	return n, nil
+}
+
+// ImageDownloads is the outcome of one run of the image downloader.
+type ImageDownloads struct {
+	Downloaded int   `json:"downloaded"`
+	Failed     int   `json:"failed"`
+	Remaining  int64 `json:"remaining"`
+	// AIDs are the anime that got a new image.
+	AIDs []int `json:"aids"`
+}
+
+// DownloadImages downloads queued images: posters, backdrops and banners
+// first, then stills, at most limit of them (0 means no limit) and at most
+// maxThumbs stills (negative means no limit). A failure never blocks
+// anything: the image is tried again on a later run, three times in all.
+func (a *App) DownloadImages(ctx context.Context, limit, maxThumbs int, beat func(context.Context) error) (ImageDownloads, error) {
+	res := ImageDownloads{AIDs: []int{}}
+	if !a.SettingBool(ctx, SettingMetadataImages) {
+		return res, nil
+	}
+	cache := a.metaClients(ctx).images
+	q := a.Store.Q()
+	tried := map[string]bool{}
+	aids := map[int]bool{}
+	thumbs := 0
+	for limit <= 0 || res.Downloaded+res.Failed < limit {
+		rows, err := q.ListPendingMetadataImages(ctx, 50)
+		if err != nil {
+			return res, err
+		}
+		progress := false
+		for _, r := range rows {
+			if tried[r.Url] || (r.Kind == "thumb" && maxThumbs >= 0 && thumbs >= maxThumbs) {
+				continue
+			}
+			if limit > 0 && res.Downloaded+res.Failed >= limit {
+				break
+			}
+			if err := ctx.Err(); err != nil {
+				return res, err
+			}
+			tried[r.Url], progress = true, true
+			if r.Kind == "thumb" {
+				thumbs++
+			}
+			ext, size, err := cache.Fetch(ctx, r.Url)
+			set := db.SetMetadataImageParams{State: "ok", Ext: ext, Size: size, UpdatedAt: a.Store.Now(), Url: r.Url}
+			switch {
+			case errors.Is(err, artwork.ErrRefused), errors.Is(err, artwork.ErrNotImage):
+				set.State, set.Error = "refused", err.Error()
+				res.Failed++
+			case errors.Is(err, artwork.ErrDisabled):
+				return res, nil
+			case err != nil:
+				if ctx.Err() != nil {
+					return res, ctx.Err()
+				}
+				set.State, set.Error = "pending", err.Error()
+				if r.Attempts+1 >= imageMaxAttempts {
+					set.State = "failed"
+				}
+				res.Failed++
+			default:
+				res.Downloaded++
+				aids[int(r.Aid)] = true
+			}
+			if len(set.Error) > 300 {
+				set.Error = set.Error[:300]
+			}
+			if err := q.SetMetadataImage(ctx, set); err != nil {
+				return res, err
+			}
+			if beat != nil {
+				_ = beat(ctx)
+			}
+		}
+		if !progress {
+			break
+		}
+	}
+	for aid := range aids {
+		res.AIDs = append(res.AIDs, aid)
+	}
+	sort.Ints(res.AIDs)
+	n, err := q.CountPendingMetadataImages(ctx)
+	res.Remaining = n
+	return res, err
+}
+
+// libraryAIDs lists the AniDB IDs of the anime the library holds a
+// publishable file of.
+func (a *App) libraryAIDs(ctx context.Context) ([]int, error) {
+	rows, err := a.Store.Q().ListLibraryAIDs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]int, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, int(r.Int64))
+	}
+	return out, nil
+}
+
+// DueMetadata lists the library anime whose metadata was never fetched or
+// is due again, never-fetched first.
+func (a *App) DueMetadata(ctx context.Context) ([]int, error) {
+	aids, err := a.libraryAIDs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	states, err := a.Store.Q().ListMetadataState(ctx)
+	if err != nil {
+		return nil, err
+	}
+	next := map[int]string{}
+	for _, s := range states {
+		next[int(s.Aid)] = s.NextAt
+	}
+	now := a.Store.Now()
+	var fresh, due []int
+	for _, aid := range aids {
+		switch at, ok := next[aid]; {
+		case !ok:
+			fresh = append(fresh, aid)
+		case at <= now:
+			due = append(due, aid)
+		}
+	}
+	return append(fresh, due...), nil
+}
+
+type metadataPayload struct {
+	// AIDs are the anime to refresh; empty means every library anime that
+	// is due.
+	AIDs  []int `json:"aids,omitempty"`
+	Force bool  `json:"force,omitempty"`
+	// Publish queues a publish of every presentation when the run ends,
+	// whatever it achieved: a scan sets it so that a new anime is published
+	// with its metadata when the sources answer in time, and without it
+	// when they do not.
+	Publish bool `json:"publish,omitempty"`
+}
+
+// MetadataJobResult is the stored result of a metadata_refresh job.
+type MetadataJobResult struct {
+	Refreshed   []SourceRefresh `json:"refreshed"`
+	Remaining   int             `json:"remaining"`
+	Images      ImageDownloads  `json:"images"`
+	Republished []string        `json:"media_server_dirs"`
+	Stopped     string          `json:"stopped,omitempty"`
+}
+
+// EnqueueMetadata queues a refresh of one anime from AniList and ani.zip.
+func (a *App) EnqueueMetadata(ctx context.Context, aid int, force bool) (int64, bool, error) {
+	return a.enqueue(ctx, KindMetadataRefresh, fmt.Sprintf("%s:%d", KindMetadataRefresh, aid), metadataPayload{AIDs: []int{aid}, Force: force}, store.EnqueueOptions{MaxAttempts: 1})
+}
+
+// metadataBeforePublish queues a refresh of the library anime that have no
+// metadata yet, to be followed by an automatic publish, and reports whether
+// it did. It does nothing when no source may be asked or nothing is new:
+// the caller then publishes at once.
+func (a *App) metadataBeforePublish(ctx context.Context) (bool, error) {
+	if al, az := a.MetadataSources(ctx); !al && !az {
+		return false, nil
+	}
+	due, err := a.DueMetadata(ctx)
+	if err != nil || len(due) == 0 {
+		return false, err
+	}
+	_, _, err = a.enqueue(ctx, KindMetadataRefresh, KindMetadataRefresh, metadataPayload{Publish: true}, store.EnqueueOptions{MaxAttempts: 1})
+	return err == nil, err
+}
+
+func (a *App) runMetadataRefresh(ctx context.Context, j worker.Job) (res any, err error) {
+	var p metadataPayload
+	if err := decodePayload(j, &p); err != nil {
+		return nil, err
+	}
+	out := MetadataJobResult{Refreshed: []SourceRefresh{}, Republished: []string{}}
+	if p.Publish {
+		// The publish follows whatever happens here.
+		defer func() {
+			if perr := a.AutoPublish(context.WithoutCancel(ctx)); perr != nil && err == nil {
+				err = perr
+			}
+		}()
+	}
+	aids := p.AIDs
+	if len(aids) == 0 {
+		if aids, err = a.DueMetadata(ctx); err != nil {
+			return nil, err
+		}
+		if len(aids) > metadataBatch {
+			out.Remaining = len(aids) - metadataBatch
+			aids = aids[:metadataBatch]
+		}
+	}
+	if al, az := a.MetadataSources(ctx); !al && !az {
+		out.Stopped = "no metadata source is enabled"
+		return out, nil
+	}
+	deadline := a.Store.Clock().Add(metadataBudget)
+	var changed []int
+	for i, aid := range aids {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if a.Store.Clock().After(deadline) {
+			out.Stopped = "time budget used"
+			out.Remaining += len(aids) - i
+			break
+		}
+		r, err := a.RefreshMetadata(ctx, aid, p.Force)
+		if err != nil {
+			return nil, err
+		}
+		out.Refreshed = append(out.Refreshed, r)
+		if r.Changed {
+			changed = append(changed, aid)
+		}
+		_ = j.Beat(ctx)
+	}
+	// Posters and backdrops now; stills are left to the image job, which
+	// can take minutes for a long show.
+	img, err := a.DownloadImages(ctx, 0, 0, j.Beat)
+	if err != nil {
+		a.Log.Warn("image download stopped", "error", err)
+	}
+	out.Images = img
+	if img.Remaining > 0 {
+		if _, _, err := a.enqueue(ctx, KindMetadataImages, KindMetadataImages, struct{}{}, store.EnqueueOptions{MaxAttempts: 1}); err != nil {
+			return nil, err
+		}
+	}
+	changed = append(changed, img.AIDs...)
+	if len(changed) > 0 {
+		dirs, err := a.PublishMetadata(ctx, changed)
+		if err != nil {
+			a.Log.Warn("sidecars not rewritten after a metadata refresh", "error", err)
+		}
+		out.Republished = append(out.Republished, dirs...)
+	}
+	return out, nil
+}
+
+func (a *App) runMetadataImages(ctx context.Context, j worker.Job) (any, error) {
+	ctx2, cancel := context.WithTimeout(ctx, imagesBudget)
+	defer cancel()
+	res, err := a.DownloadImages(ctx2, 0, -1, j.Beat)
+	if err != nil && ctx.Err() != nil {
+		return nil, err
+	}
+	out := struct {
+		ImageDownloads
+		Republished []string `json:"media_server_dirs"`
+	}{ImageDownloads: res, Republished: []string{}}
+	if len(res.AIDs) > 0 {
+		dirs, err := a.PublishMetadata(ctx, res.AIDs)
+		if err != nil {
+			a.Log.Warn("sidecars not rewritten after an image download", "error", err)
+		}
+		out.Republished = append(out.Republished, dirs...)
+	}
+	return out, nil
+}
+
+func (a *App) metadataHandlers() map[string]worker.Handler {
+	return map[string]worker.Handler{KindMetadataRefresh: a.runMetadataRefresh, KindMetadataImages: a.runMetadataImages}
+}
+
+// metadataSchedules: a look for due anime every half hour while a source
+// may be asked, and the image job while images are waiting.
+func (a *App) metadataSchedules(ctx context.Context) []worker.Schedule {
+	var out []worker.Schedule
+	if al, az := a.MetadataSources(ctx); al || az {
+		out = append(out, worker.Schedule{Kind: KindMetadataRefresh, DedupeKey: KindMetadataRefresh, Payload: metadataPayload{}, Every: MetadataRefreshInterval, MaxAttempts: 1})
+	}
+	if n, err := a.Store.Q().CountPendingMetadataImages(ctx); err == nil && n > 0 && a.SettingBool(ctx, SettingMetadataImages) && (a.opts.Metadata.AniListEndpoint != "" || a.opts.Metadata.AniZipURL != "") {
+		out = append(out, worker.Schedule{Kind: KindMetadataImages, DedupeKey: KindMetadataImages, Payload: struct{}{}, Every: MetadataImagesInterval, MaxAttempts: 1})
+	}
+	return out
+}
+
+// LibraryAIDs lists the AniDB IDs of the anime the library holds a
+// publishable file of.
+func (a *App) LibraryAIDs(ctx context.Context) ([]int, error) { return a.libraryAIDs(ctx) }
+
+// MetadataStatus is what the metadata sources hold.
+type MetadataStatus struct {
+	AniList           bool             `json:"anilist_enabled"`
+	AniZip            bool             `json:"anizip_enabled"`
+	Images            bool             `json:"images_enabled"`
+	EpisodeThumbnails bool             `json:"episode_thumbnails_enabled"`
+	LibraryAnime      int              `json:"library_anime"`
+	WithMetadata      int              `json:"with_metadata"`
+	Due               int              `json:"due"`
+	AniListRecords    int              `json:"anilist_records"`
+	AniZipReplies     int              `json:"anizip_replies"`
+	ImageStates       map[string]int64 `json:"images"`
+}
+
+// MetadataStatus reports what is stored and what is due.
+func (a *App) MetadataStatus(ctx context.Context) (MetadataStatus, error) {
+	var st MetadataStatus
+	st.AniList, st.AniZip = a.MetadataSources(ctx)
+	st.Images, st.EpisodeThumbnails = a.SettingBool(ctx, SettingMetadataImages), a.SettingBool(ctx, SettingEpisodeThumbnails)
+	aids, err := a.libraryAIDs(ctx)
+	if err != nil {
+		return st, err
+	}
+	st.LibraryAnime = len(aids)
+	due, err := a.DueMetadata(ctx)
+	if err != nil {
+		return st, err
+	}
+	st.Due = len(due)
+	ext, err := a.loadExternal(ctx)
+	if err != nil {
+		return st, err
+	}
+	st.AniListRecords, st.AniZipReplies = len(ext.media), len(ext.zip)
+	var data *datasets.Loaded
+	if d, _, err := a.Data(ctx); err == nil {
+		data = d
+	}
+	for _, aid := range aids {
+		if len(ext.layers(data, aid)) > 0 {
+			st.WithMetadata++
+		}
+	}
+	st.ImageStates = map[string]int64{}
+	rows, err := a.Store.Q().ListMetadataImages(ctx)
+	if err != nil {
+		return st, err
+	}
+	for _, r := range rows {
+		st.ImageStates[r.State]++
+	}
+	return st, nil
+}

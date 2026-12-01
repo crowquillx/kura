@@ -9,7 +9,7 @@ One record per significant decision: context, decision, consequences. A record i
 | [0003](0003-datasets-at-run-time-in-memory-index.md) | Datasets downloaded at run time, indexed in memory | Accepted |
 | [0004](0004-own-deterministic-parser.md) | Own deterministic release-name parser | Accepted |
 | [0005](0005-metadata-only-filesystem-interface.md) | Metadata-only filesystem interface | Accepted |
-| [0006](0006-kura-owned-symlink-library.md) | Kura-owned symlink library with stable link names | Accepted |
+| [0006](0006-kura-owned-symlink-library.md) | Kura-owned symlink library with stable link names | Accepted; "one show folder per AniDB anime" revised by 0015 |
 | [0007](0007-identification-claims-and-tiers.md) | Identification as claims with provenance, in four tiers | Accepted |
 | [0008](0008-silo-plugin-boundary-metadata-only.md) | Silo plugin boundary: metadata only | Accepted |
 | [0009](0009-agpl-3.0-licence.md) | AGPL-3.0-only licence | Accepted |
@@ -18,6 +18,7 @@ One record per significant decision: context, decision, consequences. A record i
 | [0012](0012-anime-native-quality-model.md) | Anime-native quality model: typed attributes with provenance, banded scoring | Accepted |
 | [0013](0013-not-cached-and-the-uncached-backend.md) | A cache miss is a state; an "uncached" backend instance replaces the second download client | Accepted |
 | [0014](0014-anidb-politeness-in-code.md) | AniDB's rules are enforced in the client, persisted, and not overridable by callers | Accepted |
+| [0015](0015-franchise-presentation-and-frozen-names.md) | Franchise presentation as the default mode; show folders, season numbers and file-name titles assigned once | Accepted |
 
 ## Writing a new record
 

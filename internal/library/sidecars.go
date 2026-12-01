@@ -16,25 +16,80 @@ import (
 // English, then romanised Japanese, then Japanese.
 var DefaultTitleOrder = []string{"en", "x-jat", "ja"}
 
-// Meta is what AniDB's HTTP API said about an anime, reduced to what the
-// sidecar files state. Provenance and fetch time stay in the database.
+// Image is one picture from Kura's image cache: its bytes and its
+// extension without the dot.
+type Image struct {
+	Data []byte
+	Ext  string
+}
+
+func (i Image) ok() bool { return len(i.Data) > 0 && i.Ext != "" }
+
+// Meta is what Kura knows about an anime beyond its dataset record, reduced
+// to what the sidecar files state. It is merged from AniDB (when
+// configured), AniList and ani.zip by Merge; Sources says which source each
+// field came from.
 type Meta struct {
 	// Title is the title in the preferred language; "" means the anime's
 	// stored main title.
 	Title         string
 	OriginalTitle string
 	Plot          string
-	// StartDate and EndDate are as AniDB writes them: a full date, a year
-	// and a month, or a year.
+	// StartDate and EndDate are a full date, a year and a month, or a year.
 	StartDate string
 	EndDate   string
-	// Tags are tag names, heaviest first.
-	Tags     []string
-	Episodes map[EpisodeKey]EpisodeMeta
+	// Status is "Ended", "Continuing" or "Upcoming" when a source states
+	// it; "" derives it from the dates.
+	Status string
+	// Tags are tag names, heaviest first. Genres are a source's own genre
+	// list.
+	Tags    []string
+	Genres  []string
+	Studios []string
+	// Rating is on a scale of 0 to 10; 0 means unknown. RatingSource names
+	// who gave it.
+	Rating       float64
+	RatingSource string
+	Episodes     map[EpisodeKey]EpisodeMeta
 	// Poster is the poster image and PosterExt its extension without the
-	// dot; empty unless image download is on and the image is cached.
+	// dot; empty unless the image is in Kura's cache.
 	Poster    []byte
 	PosterExt string
+	Fanart    Image
+	Banner    Image
+	// PosterURL, FanartURL and BannerURL are where the images come from.
+	// The planner never reads them: the application fills Poster, Fanart
+	// and Banner from its cache.
+	PosterURL string
+	FanartURL string
+	BannerURL string
+	// Sources maps a field name ("title", "plot", "start_date", …) to the
+	// source that supplied it: "anidb", "anilist", "ani.zip" or "dataset".
+	Sources map[string]string
+}
+
+func (m *Meta) poster() Image {
+	if m == nil {
+		return Image{}
+	}
+	return Image{Data: m.Poster, Ext: m.PosterExt}
+}
+
+// fanart is the show's backdrop. A banner never stands in for it: a strip
+// of 1900 by 400 pixels makes a poor backdrop, and Silo reads banner.<ext>
+// as a banner of its own.
+func (m *Meta) fanart() Image {
+	if m == nil {
+		return Image{}
+	}
+	return m.Fanart
+}
+
+func (m *Meta) banner() Image {
+	if m == nil {
+		return Image{}
+	}
+	return m.Banner
 }
 
 // EpisodeKey addresses an episode inside one anime.
@@ -51,6 +106,19 @@ type EpisodeMeta struct {
 	Plot    string
 	// Runtime is in minutes.
 	Runtime int
+	// Thumb is the episode's still from the image cache; ThumbURL is where
+	// it comes from.
+	Thumb    Image
+	ThumbURL string
+	// Sources maps "title", "air_date", "plot", "runtime" and "thumb" to
+	// the source that supplied the value.
+	Sources map[string]string
+}
+
+// worthAnNFO reports whether there is anything to say about the episode
+// beyond its numbers, which the file name states already.
+func (e EpisodeMeta) worthAnNFO() bool {
+	return e.Title != "" || e.Plot != "" || e.AirDate != "" || e.Runtime > 0 || e.EID > 0
 }
 
 func (m *Meta) episode(kind domain.EpKind, number int) (EpisodeMeta, bool) {
@@ -150,6 +218,9 @@ func yearOf(date string) int {
 // showstatus.Normalize knows: "Ended", "Continuing", "Upcoming". "" when
 // the dates do not say.
 func status(m *Meta, now time.Time) string {
+	if m.Status != "" {
+		return m.Status
+	}
 	today := now.UTC().Format("2006-01-02")
 	switch {
 	case isoDate.MatchString(m.EndDate) && m.EndDate < today:
@@ -198,6 +269,7 @@ func tvShowNFO(a Anime, now time.Time) []byte {
 		orig = a.Title
 	}
 	w.el("originaltitle", orig)
+	w.el("sorttitle", SortTitle(title))
 	if m := a.Meta; m != nil {
 		w.opt("plot", m.Plot)
 	}
@@ -217,6 +289,7 @@ func tvShowNFO(a Anime, now time.Time) []byte {
 			}
 			w.el("tag", t)
 		}
+		w.showFacts(m)
 	}
 	// A provisional anime has no AniDB ID to state; the element appears
 	// when the anime is bound to one.
@@ -265,4 +338,140 @@ func EpisodeNFO(season, number int, e EpisodeMeta) []byte {
 		fmt.Fprintf(&w.b, "  <uniqueid type=\"anidb\" default=\"true\">%d</uniqueid>\n", e.EID)
 	}
 	return w.close("episodedetails")
+}
+
+// SortTitle is the title a show sorts under: the title without a leading
+// English article.
+func SortTitle(title string) string {
+	for _, article := range []string{"The ", "A ", "An "} {
+		if len(title) > len(article) && strings.EqualFold(title[:len(article)], article) {
+			return title[len(article):]
+		}
+	}
+	return title
+}
+
+// showFacts writes the genres, the studios and the rating of a show.
+// Silo's reader takes <genre> and <studio> as lists, and a rating from
+// <ratings><rating name max><value>.
+func (w *nfoWriter) showFacts(m *Meta) {
+	for _, g := range m.Genres {
+		w.el("genre", g)
+	}
+	for _, st := range m.Studios {
+		w.el("studio", st)
+	}
+	if m.Rating > 0 {
+		name := m.RatingSource
+		if name == "" {
+			name = "kura"
+		}
+		w.b.WriteString("  <ratings>\n    <rating name=\"")
+		_ = xml.EscapeText(&w.b, []byte(name))
+		fmt.Fprintf(&w.b, "\" max=\"10\" default=\"true\">\n      <value>%.1f</value>\n    </rating>\n  </ratings>\n", m.Rating)
+	}
+}
+
+// FranchiseNFO renders the tvshow.nfo of a franchise show: the stored
+// title and year of the show, and the facts of its members. The plot, the
+// original title, the studios and the rating are the first member's; the
+// premiere date is the earliest; the status is "Continuing" while any
+// member is, "Upcoming" when none has aired, else "Ended"; the genres are
+// every member's. It carries no <uniqueid>: a franchise is not one AniDB
+// anime, Silo's reader keeps only tmdb, tvdb and imdb IDs, and Kura writes
+// none of those.
+func FranchiseNFO(title string, year int, members []*Anime, now time.Time) []byte {
+	var w nfoWriter
+	w.open("tvshow")
+	w.el("title", title)
+	var lead *Meta
+	for _, a := range members {
+		if a.Meta != nil {
+			lead = a.Meta
+			break
+		}
+	}
+	orig := ""
+	if len(members) > 0 {
+		orig = members[0].OriginalTitle
+	}
+	if lead != nil && lead.OriginalTitle != "" && members[0].Meta == lead {
+		orig = lead.OriginalTitle
+	}
+	if orig == "" {
+		orig = title
+	}
+	w.el("originaltitle", orig)
+	w.el("sorttitle", SortTitle(title))
+	if lead != nil {
+		w.opt("plot", lead.Plot)
+	}
+	if year > 0 {
+		w.el("year", strconv.Itoa(year))
+	}
+	premiered := ""
+	states := map[string]int{}
+	var genres, tags []string
+	seen := map[string]bool{}
+	known := 0
+	for _, a := range members {
+		m := a.Meta
+		if m == nil {
+			continue
+		}
+		known++
+		if isoDate.MatchString(m.StartDate) && (premiered == "" || m.StartDate < premiered) {
+			premiered = m.StartDate
+		}
+		states[status(m, now)]++
+		for _, g := range m.Genres {
+			if !seen["g:"+g] {
+				seen["g:"+g] = true
+				genres = append(genres, g)
+			}
+		}
+		for _, t := range m.Tags {
+			if !seen["t:"+t] && len(tags) < MaxNFOTags {
+				seen["t:"+t] = true
+				tags = append(tags, t)
+			}
+		}
+	}
+	w.opt("premiered", premiered)
+	if !now.IsZero() && known > 0 {
+		switch {
+		case states["Continuing"] > 0:
+			w.el("status", "Continuing")
+		case states["Ended"] > 0:
+			w.el("status", "Ended")
+		case states["Upcoming"] > 0:
+			w.el("status", "Upcoming")
+		}
+	}
+	for _, t := range tags {
+		w.el("tag", t)
+	}
+	if lead != nil {
+		all := *lead
+		all.Genres = genres
+		w.showFacts(&all)
+	}
+	return w.close("tvshow")
+}
+
+// MemberSeasonNFO renders the season.nfo of one member of a franchise
+// show: the member's own title as the season title, its description and
+// its premiere date.
+func MemberSeasonNFO(season int, a *Anime) []byte {
+	var w nfoWriter
+	w.open("season")
+	w.el("title", MemberTitle(a))
+	w.el("seasonnumber", strconv.Itoa(season))
+	if m := a.Meta; m != nil {
+		w.opt("plot", m.Plot)
+		if isoDate.MatchString(m.StartDate) {
+			w.el("premiered", m.StartDate)
+		}
+	}
+	return w.close("season")
 }

@@ -111,7 +111,7 @@ func TestAcquisitionThroughTheAPI(t *testing.T) {
 	h.addRoots()
 	pubRoot := filepath.Join(t.TempDir(), "published")
 	h.must(os.MkdirAll(pubRoot, 0o755))
-	h.want(h.do("POST", "/presentations", M{"name": "anidb", "root_path": pubRoot}), 201)
+	h.want(h.do("POST", "/presentations", M{"name": "anidb", "root_path": pubRoot, "mode": "anidb"}), 201)
 	h.want(h.do("PATCH", "/settings", M{"publish.auto": true}), 200)
 	h.want(h.do("PUT", "/settings/media-server", M{"enabled": true, "kind": "silo", "base_url": silo.ts.URL, "api_key": siloSecret}), 200)
 

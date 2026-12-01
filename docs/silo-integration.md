@@ -81,45 +81,50 @@ Verified in source only. Paths are relative to the Silo server repository unless
 
 ## Library layout and naming contract
 
-**[not validated live]**
+**[not validated live: nothing below was tested against a running Silo. What was checked against Silo's own code is listed under "Checked against Silo's own code".]**
 
-Kura writes one tree on local disk and Silo has one series library rooted at it.
+Kura writes one tree on local disk and Silo has one series library rooted at it. A presentation has a mode; `franchise` is the default for a new one since 2026-11-30 ([ADR 0015](adr/0015-franchise-presentation-and-frozen-names.md)), and `anidb` is what the first deployment used.
+
+Mode `franchise`, which mirrors the main anime library that the owner's Silo plugin builds from Shoko data (the rules and their sources are in [`internal/library/README.md`](../internal/library/README.md)):
 
 ```
 <library root>/
-  <Title> [AniDB Anime=<aid>]/
-    tvshow.nfo                       regular file
-    poster.jpg, fanart.jpg           regular files
-    Season 01/
-      <Title> - S01E<nn> [AniDB Anime=<aid>].<ext>      symlink -> <mount, in Silo's namespace>/…
-      <Title> - S01E<nn> [AniDB Anime=<aid>].nfo        regular file
-      <Title> - S01E<nn> [AniDB Anime=<aid>]-thumb.jpg  regular file
-    Season 00/
-      <Title> - S00E<nnn> [AniDB Anime=<aid>].<ext>     specials and other AniDB episode kinds
+  <Show title> (<year>)/                       one show per franchise
+    tvshow.nfo  poster.<ext>  fanart.<ext>  banner.<ext>          regular files
+    Season 01/                                 one season per AniDB anime, in the order of first airing
+      season.nfo  poster.<ext>
+      <Member title> - S01E<nn> [AniDB Anime=<aid>] [AniDB Episode=<label>].<ext>       symlink -> <mount, in Silo's namespace>/…
+      <Member title> - S01E<nn> [AniDB Anime=<aid>] [AniDB Episode=<label>].nfo         regular file
+      <Member title> - S01E<nn> [AniDB Anime=<aid>] [AniDB Episode=<label>]-thumb.<ext> regular file
+    Season 02/ …
+    Season 00/                                 specials, credits, trailers, parodies and others of every member
+      season.nfo  poster.<ext>
+      <Member title> - S00E<n> [AniDB Anime=<aid>] [AniDB Episode=S1].<ext>
 ```
+
+Mode `anidb`: `<Title> [anidb-<aid>]/Season 01/<Title> - S01E<nn>.<ext>`, one show per AniDB anime, specials in `Season 00`, the same sidecars beside them.
 
 The contract:
 
 | Rule | Reason |
 |---|---|
-| One show folder per AniDB anime. | AniDB entries are the unit of identity. Bakemonogatari and Nisemonogatari are two shows. |
-| The folder name is assigned once (`anime.folder_name`) and never changed automatically. | Silo's fallback series ID is derived from a file path. A title change must not create a new item. (`research/prior-art.md`, Shokofin "Stable identity") |
+| Mode `franchise`: one show per franchise, one season per AniDB anime in it. Mode `anidb`: one show per AniDB anime. | The first is how the owner's main library is laid out; the second is the unit of identity shown directly. |
+| The show folder, the season number of each anime and the title in its file names are assigned once, stored (`presentation_shows`, `presentation_seasons`; `anime.folder_name` in mode `anidb`) and never changed automatically. | Silo's fallback series ID is derived from a file path, and a file row is keyed on its path. A title change, or an anime that joins a franchise later, must not move what is published. Renumbering and renaming are explicit actions. |
 | Leaf symlinks, never directory symlinks. | Silo deduplicates directory links and keys file rows on the leaf path. |
 | The link name carries AniDB numbering and **no release details**: no group, resolution, codec or version. | An upgrade must not change the path. |
-| Regular episodes are `Season 01`, numbered by the AniDB regular episode number. | Silo takes numbers from the file name. Every AniDB entry is its own show, so it has one season. |
-| Other AniDB kinds (`S`, `C`, `T`, `P`, `O`) go in `Season 00` with a fixed number range per kind. | Silo treats season 0 as Specials. The ranges are a Kura convention; see the note below. |
+| Mode `franchise`: after the `SxxEyy` token the name carries `[AniDB Anime=<aid>] [AniDB Episode=<label>]`, the label being AniDB's own (`7`, `S2`, `C1`). | The identity a metadata plugin can read from the path, in the form the owner's plugin already uses for `[AniDB Anime=N]`. The label is used, not the AniDB episode ID, which may arrive after the first publish. Silo itself does not understand the tags; its parser ignores them (checked, below). |
+| Regular episodes are numbered by the AniDB regular episode number. | Silo takes numbers from the file name. |
+| `Season 00` numbers in mode `franchise` are `(season - 1) * 1000 + offset + AniDB number`: offset 0 for specials, 400 credits, 600 trailers, 800 parodies, 900 others. An episode that does not fit its range is not published. | The plugin's scheme: a number is derived from the episode and so never moves when other files appear. `S00E1401` is credit 1 of the second member. Silo reads up to five digits. |
 | The link target is written in the media server's path namespace. | Silo, not Kura, resolves the link. See [deployment.md](deployment.md#path-namespaces). |
-| `.nfo` and image sidecars are regular files. | Silo skips symlinked sidecars. |
-| No `{tvdb-N}`-style tag in any path. No TVDB, TMDB or IMDb ID in a show NFO. | Several AniDB entries map to one TVDB series, and Silo merges shows across libraries on those IDs. |
+| `.nfo` and image sidecars are regular files; an image is a copy from Kura's image cache. | Silo skips a symlinked NFO (`nfo/lookup.go`, `load`) and a symlinked image (`nfo/images.go`, `usableSource`). |
+| No `{tvdb-N}`-style tag in any path. No TVDB, TMDB or IMDb ID in any NFO. | Several AniDB entries map to one TVDB series, and Silo merges shows across libraries on those IDs. |
 | An upgrade retargets the same path: a temporary symlink is created beside it and renamed over it. | A reader sees the old target or the new one. Silo keeps the file row, the episode and the watch state, and probes the file once. |
-
-The `[AniDB Anime=<aid>]` token is the form an existing third-party Silo plugin already reads (`research/silo.md`, "Library tree"). It is not a tag Silo itself understands.
-
-**Season 0 number ranges.** The research says "fixed number ranges per type" without fixing them. The proposal is the encoding Anime-Lists uses: special `n` → `n`, credit `n` → `100 + n`, trailer `n` → `200 + n`, parody `n` → `300 + n`, other `n` → `400 + n`. This is a proposal: check `internal/library` for what is implemented, and note that whether Silo's clients handle large season 0 numbers is an open question.
 
 **Known edge: container changes.** The link name ends with the target's extension. If an upgrade changes the container (`.mkv` to `.mp4`), the path changes. Silo then marks the old row missing and links the new file to the existing episode by its number, so watch state survives as long as the show keeps a present file within the grace period (`research/silo.md`, section 4, "Release upgrades").
 
-**Films** are AniDB entries and are published as a show with one or more episodes in `Season 01`. How Silo presents this in a series library has not been tested.
+**Films** are AniDB entries and are published as a season with one or more episodes (mode `franchise`), or as a show with `Season 01` (mode `anidb`). How Silo presents this in a series library has not been tested.
+
+**Changing the layout moves paths.** A conversion between modes, a renumbered show and a renamed show move links with one rename each. Silo keys a file on its path: what it does with the item, its random episode IDs and its watch state when a path moves **has not been tested**. Expect a rescan to see new files; plan the conversion of a library that already has watch state accordingly.
 
 ### Library settings on the Silo side
 
@@ -129,38 +134,86 @@ The `[AniDB Anime=<aid>]` token is the form an existing third-party Silo plugin 
 |---|---|---|
 | Trickplay, chapter thumbnails, intro detection | Off (the defaults) | Each reads large parts of every file. |
 | Realtime monitoring | On | The tree is on local disk, so link creation and rename are seen within seconds. |
-| Provider chain at series, season and episode level | Local metadata only | Keeps TVDB and TMDB from adding episodes at their own numbers and from attaching unique episode IDs (issues #4605, #4613). |
+| Provider chain at series, season and episode level | Local metadata only (`nfo`) | Keeps TVDB and TMDB from adding episodes at their own numbers and from attaching unique episode IDs (issues #4605, #4613). The `nfo` row covers both the text and the artwork: there is no separate local-artwork provider. |
+| `metadata.cache_images` | On (the default) | Local artwork is copied into Silo's artwork storage; it is not used with the setting off (`metadata/service.go`, `localArtworkUsable`). |
 | `scanner.file_removal_grace` | Well above the 24 h default | Protects items and watch state through a long outage. |
 | `scanner.workers` | Lower than 8 if the mount throttles | Each worker probes a new file through the mount. |
 
 ## Metadata
 
-**[not validated live]**
-
 **First choice: sidecars.** This is Silo's built-in first tier. It needs no plugin and no Silo credentials, and artwork is copied from disk.
 
-What Kura writes since 2026-11-30, all as regular files through the publisher (`internal/library`, whose README cites the Silo source for every element and file name):
+### Why the first deployment showed nothing
 
-| File | Content | Source |
+Observed on the live library on 2026-12-01: every episode was `Episode N` with `metadata_source = scanner_fallback`, with no plots and no artwork. Traced in Silo's source at commit `a78b690f137e`:
+
+- **Episode titles and plots come only from `<episode basename>.nfo`** beside each episode file (`internal/metadata/nfo/series_depth.go`, `findEpisodeSidecars`). `GetEpisodes` returns an entry only for an episode that has such a file or a still (`if parsed == nil && thumb == "" { continue }`). Kura wrote these files only for anime whose AniDB metadata had been fetched, and AniDB was not configured: there were none.
+- With no provider entry, `synthesizeFallbackSeriesStructure` (`internal/metadata/service.go`) creates the episode rows: title `Episode N`, `metadata_source = "scanner_fallback"`. That happens whether or not the series itself matched.
+- **Artwork is found only as files** (`internal/metadata/nfo/images.go`, `series_depth.go`). The tree held none.
+- `<uniqueid type="anidb">` is ignored: `uniqueIDKey` (`nfo/ids.go`) keeps only tmdb, imdb and tvdb.
+- The `tvshow.nfo` itself was most likely read: a title-only NFO is enough for a `local-` match (`Search` returns a candidate from it; the item stays unmatched only when there is neither metadata nor a title). **Whether the six shows carried the NFO's title was not checked on the live server.**
+- Symlinked episode files are not the cause. The scanner catalogs the symlink's own path (`scanner/scanner.go`, `walkLogicalTree`), and sidecars are looked up beside that path.
+
+So the fix is on Kura's side: write an `.nfo` per episode, a `season.nfo` per season and the artwork, from sources that need no AniDB client.
+
+### What Kura writes
+
+All as regular files through the publisher, tracked in its manifest (`internal/library`, whose README cites the Silo source for every element and file name):
+
+| File | Content |
+|---|---|
+| `tvshow.nfo` | `<title>` (the stored show title), `<originaltitle>`, `<sorttitle>`, `<plot>`, `<year>`, `<premiered>`, `<status>`, `<genre>`, `<studio>`, `<ratings><rating name="anilist" max="10">`, `<tag>` (AniDB's, when AniDB supplied them). No ID in a franchise show; `<uniqueid type="anidb">` in mode `anidb` |
+| `Season NN/season.nfo` | Mode `franchise`: `<title>` (the member's own title), `<seasonnumber>`, `<plot>`, `<premiered>`; "Specials" for season 0 |
+| `<link base name>.nfo` | `<title>`, `<season>` and `<episode>` as in the link name, `<aired>`, `<plot>`, `<runtime>`, `<uniqueid type="anidb">` with the AniDB episode ID when known |
+| `poster.<ext>`, `fanart.<ext>`, `banner.<ext>` | The first member's cover, backdrop and banner |
+| `Season NN/poster.<ext>` | Each member's own cover; the show's for `Season 00` |
+| `<link base name>-thumb.<ext>` | The episode's still, with `metadata.episode_thumbnails` on |
+
+### Where it comes from
+
+| Source | What | Needs |
 |---|---|---|
-| `tvshow.nfo` | Title by `metadata.title_language_order`, original title, plot, year, premiere date, status, tags, `<uniqueid type="anidb">` and no other ID | AniDB HTTP API, once fetched; before that the title, year and ID only |
-| `Season NN/season.nfo` | Season number; "Specials" for season 0; the premiere date for season 1 | Same |
-| `<link base name>.nfo` | Episode title, season and episode as in the link name, air date, plot, runtime, `<uniqueid type="anidb">` with the AniDB episode ID | Same, per episode that has metadata |
-| `poster.<ext>` | The anime's picture | AniDB's image host; **off by default** (`metadata.anidb_images`), because the terms for automated downloads are unknown |
+| AniDB HTTP API | Everything it has; it wins every field it supplies | A client the operator registers ([anidb.md](anidb.md)). Optional, and never run against AniDB |
+| AniList (`graphql.anilist.co`) | Titles (English, romanised, native), description, dates, status, genres, studios, score, cover, banner, relations | Nothing: public, no account. Setting `metadata.anilist.enabled`, default on |
+| ani.zip (`api.ani.zip`) | Per episode: titles, air date, overview, runtime, still, AniDB episode ID. Per show: a backdrop | Nothing. **Unofficial, undocumented, no published terms.** Setting `metadata.anizip.enabled`, default on |
+| Mapping datasets | The title, when nothing else has one | Nothing |
 
-Not written: `fanart`, `seasonNN-poster`, `<basename>-thumb`, genres, studios, cast. AniDB's HTTP reply has no artwork beyond one picture, its tags are not genres, and Kura does not read creators or characters.
+The merge is per field, in that order, and each field's source is recorded (`metadata_sources` in the API). Images are downloaded once into `<data dir>/images` over `https` from an allow-list of hosts (`s4.anilist.co`, `artworks.thetvdb.com`, `image.tmdb.org`), checked for content type, size (10 MiB) and format, and copied into the tree. A failed image never blocks a publish.
 
-Three rules hold for metadata:
+Rules that hold for metadata:
 
-- **Metadata never moves a link.** Folder and link names are fixed without it; a re-plan after a metadata change holds `write_file` operations only (`internal/app` `TestMetadataReplanIsWriteOnly`).
-- **A refresh rewrites and reports.** When stored metadata changed, Kura rewrites the sidecars of that show, in show folders that are already published, and queues a scan of the show directory at the media server. Whether Silo re-reads a changed `.nfo` on a scan is open question S2.
-- **Without AniDB configured nothing changes**: the tree holds the one `tvshow.nfo` per show it always held.
+- **Metadata never moves a link.** Names are assigned once and stored; a re-plan after a metadata change holds `write_file` operations only (`internal/app` `TestMetadataEndToEnd`, `TestMetadataReplanIsWriteOnly`).
+- **A publish does not wait for metadata.** A new anime is refreshed before its first publish when the sources answer within three minutes; otherwise it is published with what is stored (at worst a `tvshow.nfo` and a `season.nfo` with names only) and filled in later.
+- **A refresh rewrites and reports.** When stored metadata changed, Kura rewrites the sidecars of that show, in show folders that are already published, and queues a scan of the show directory at the media server.
 
-Operator steps for AniDB are in [anidb.md](anidb.md).
+### Checked against Silo's own code
 
-**Fallback: a metadata plugin.** If NFO proves too limited (title aliases, rating sources, person photos), a `metadata_provider.v1` plugin can serve AniDB titles, episodes and artwork from Kura's API. It would read the `[AniDB Anime=<aid>]` token from the `_filepath` hint that Silo passes in `Search`, as an existing plugin does. Its artwork URLs would have to be publicly reachable, because Silo's image cache refuses private addresses. This stays inside the boundary: it returns metadata and touches no file.
+On 2026-11-30 a tree written by Kura's planner through the real publisher (`internal/library` `TestWriteTreeForSilo`: two shows, three members, regular episodes, specials, a credit, a two-episode file, every kind of sidecar, link targets that exist) was fed to Silo's own functions in a throwaway test placed inside a clone of `silo-server` at commit `a78b690f137e` (`internal/metadata/nfo`, not committed anywhere). It called `naming.ParseFilename` and `naming.DetectSeriesRoot` on every symlink path, built the season and episode maps from their answers as the metadata service does, and called `nfo.NewProvider().GetMetadata`, `Search`, `GetImages`, `GetSeasons` and `GetEpisodes`. The test passed. What it showed:
 
-Where the metadata comes from: AniDB is the authority for titles and episode lists, and Kura reads it through AniDB's HTTP API with a client the operator registers ([anidb.md](anidb.md)). That client has never been run against AniDB.
+| Checked | Result |
+|---|---|
+| Path parsing | Every link parses to the folder's title and year (`Naruto`, 2002) and the file name's season and episode: `S00E1`, `S00E401`, `S00E1001`, `S03E1`. The member title in the file name and both bracket tags are ignored. The series root is the show folder |
+| `tvshow.nfo` | Title, original title, sort title, year, premiere date (`FirstAirDate`), plot with a line break and `&`, `<`, three genres, the studio. `Continuing` is stored as `returning`. No provider ID |
+| `Search` | One candidate from the title-only NFO, so the series matches without any external ID |
+| Show artwork | `poster.jpg` as poster, `fanart.jpg` as backdrop, `banner.png` as banner, each as `file://<symlink-side path>?v=<size>-<mtime>` |
+| `season.nfo` | Four seasons: `Specials`, and the three members' own titles, plots and premiere dates |
+| Season posters | `Season NN/poster.<ext>` for each season, `Season 00` included |
+| Episode `.nfo` | Title, air date, runtime and plot for every episode, in every season; the two-episode file gives its first episode's |
+| Episode stills | `<basename>-thumb.<ext>` for each episode that has one |
+| A show without metadata | Title and year from the minimal `tvshow.nfo`; the season's title from `season.nfo`; no episode entries, so Silo's `Episode N` fallback applies |
+| Not honoured | The rating: Silo keeps a named rating only for sources it knows (`nfo/ratings.go`), and `anilist` is not one. `<uniqueid type="anidb">` on an episode |
+
+What that test cannot show, and **still needs a live Silo**:
+
+- That the scanner and the match worker call these functions with these arguments on the real library (the roots, the season directories and the per-episode file lists come from the catalog, which needs Postgres).
+- That local images are copied into Silo's artwork storage and shown (`image_cache_processor.go` confines the copy to the library roots and needs `metadata.cache_images`).
+- **When Silo re-reads.** From the source: a rescan of an already matched item runs `CheckLocalSidecars` (`metadata/local_sidecar.go`), which compares the path, size and modification time of the sidecars against what it applied and re-applies local data on a difference; the first check of an item records a baseline without re-applying. The six shows of the first deployment were matched with a `tvshow.nfo` only, so new episode files should count as a difference on the next scan of the show folder; if they do not, `POST /api/v2/admin/items/{id}/refresh-metadata` with `{"mode": "complete"}` per show, or `POST /api/v2/libraries/{id}/refresh-metadata`, is the fallback. Not tested.
+- What Silo does with an item, its episode rows and its watch state when the layout changes and every path moves.
+- How a show with thirteen seasons and a `Season 00` numbered up to `S00E99xxx` looks in Silo's clients.
+
+Operator steps for AniDB are in [anidb.md](anidb.md); the outbound services are listed in [deployment.md](deployment.md#outbound-services).
+
+**Fallback: a metadata plugin.** If NFO proves too limited (title aliases, rating sources, person photos), a `metadata_provider.v1` plugin can serve titles, episodes and artwork from Kura's API. It would read the `[AniDB Anime=<aid>]` and `[AniDB Episode=<label>]` tokens from the `_filepath` hint that Silo passes in `Search`, as the owner's plugin reads its own. Its artwork URLs would have to be publicly reachable, because Silo's image cache refuses private addresses. This stays inside the boundary: it returns metadata and touches no file.
 
 ## Targeted scans
 

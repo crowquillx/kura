@@ -13,7 +13,7 @@ These are decided. Each has an ADR in [docs/adr/](docs/adr/). Do not reopen one 
 3. **Datasets.** Mapping datasets are downloaded at run time, stored as raw files keyed by SHA-256, recorded in `dataset_imports`, and parsed into an in-memory index at start-up. SQL stores import metadata and user overrides only. Authority for AniDB↔TVDB episodes: Anime-Lists rank 1, Animap rank 2. Conflicts are surfaced. (ADR 0003)
 4. **Parser.** Kura has its own deterministic release-name parser. It reports numbers as written and never decides what a number means. (ADR 0004)
 5. **Zero content reads.** All media access goes through `fsmeta.FS`, which has `ReadDir`, `Lstat`, `Stat` and `Readlink` and nothing else. `fsmeta.AssertNoContentReads` lints the source. (ADR 0005)
-6. **Published library.** Kura owns a symlink tree on local disk. One show folder per AniDB anime; the folder name is assigned once and never changed automatically. One leaf symlink per episode, named with AniDB numbering and no release details. An upgrade retargets the same path atomically. No `{tvdb-N}`-style tags and no TVDB, TMDB or IMDb IDs in show NFOs. (ADR 0006)
+6. **Published library.** Kura owns a symlink tree on local disk. A presentation is in mode `franchise` (the default: one show per franchise, one season per AniDB anime in it) or `anidb` (one show folder per AniDB anime). Whatever a path is made of (show folder, season number, the title in a file name) is assigned once, stored, and never changed automatically; renumbering a show, renaming it and converting a presentation are explicit actions that move links. One leaf symlink per episode, named with AniDB numbering and no release details. An upgrade retargets the same path atomically. No `{tvdb-N}`-style tags and no TVDB, TMDB or IMDb IDs in any NFO. (ADRs 0006, 0015)
 7. **Identification.** A match is a claim with evidence and a tier: `verified`, `matched`, `inferred`, `weak`. `verified` means an AniDB file record matched exact size and an ED2K supplied by an external index; it is labelled "hash from index" with `content_verified=false`. Ambiguity goes to the review queue. (ADR 0007)
 8. **Silo boundary.** Any Silo plugin is limited to metadata-type capabilities (`metadata_provider.v1`, `request_router.v1`, `watch_sync_provider.v1`). It never creates, moves or serves media files or symlinks. Kura itself calls `POST /api/v2/scan`. No `scan_source.v1` plugin. (ADR 0008)
 9. **Licence.** `AGPL-3.0-only`. No GPL code is imported or ported. Ideas only. (ADR 0009)
@@ -29,6 +29,8 @@ These are decided. Each has an ADR in [docs/adr/](docs/adr/). Do not reopen one 
 - Never call a backend's `get_config` or `config`: Decypharr answers with provider passwords. Never log, return or put into an event an indexer key, a backend secret, a magnet or a download URL.
 - Never present something tested against a fake as validated against the live service.
 - Never let a test contact AniDB, and never send AniDB anything except through `internal/anidb`'s limiter. Never ship or borrow an AniDB client name.
+- Never let a test contact AniList, ani.zip or an image host. Never call either service except through its package's polite client and SQL cache.
+- Never let a plan change a stored show folder, season number or file-name title. Only the explicit layout actions do.
 - Never run destructive reconciliation when a mount probe is not `healthy`.
 - Never pick automatically between two real episodes. Send the file to review.
 - Never present an external or filename-derived checksum as verified content.
@@ -60,6 +62,9 @@ These are decided. Each has an ADR in [docs/adr/](docs/adr/). Do not reopen one 
 | `internal/seadex` | SeaDex client; marks and manifest evidence. | Exists; not validated live |
 | `internal/extindex` | AnimeTosho-successor client by info hash: manifest evidence, and `AniDBFile` through a lookup the application installs. Off by default. | Exists; not validated live |
 | `internal/anidb` | AniDB HTTP and UDP clients, the limiter, the poster downloader. Disabled until configured. | Exists; never run against AniDB |
+| `internal/anilist` | AniList GraphQL client: show metadata and the relations that form a franchise. No account. | Exists; run by hand against the live API once |
+| `internal/anizip` | ani.zip client: episode metadata by AniDB ID. Unofficial, undocumented service; one setting switches it off. | Exists; run by hand against the live service once |
+| `internal/artwork` | Image cache under the data directory: https only, allow-listed hosts, type and size checked. | Exists |
 | `internal/monitor` | Monitor modes and the wanted set. Pure. | Exists |
 | `internal/acquire` | Backend adapters, acquisition lifecycle, post-acquisition import, reference counting, audit. | Exists; not validated live |
 | `internal/testfakes` | `httptest` fakes of external services and a synthetic dataset. Imported by tests only. | Exists |
@@ -70,14 +75,14 @@ These are decided. Each has an ADR in [docs/adr/](docs/adr/). Do not reopen one 
 | `web` | Embed of the built web interface (`web/dist`). | Placeholder only |
 | `cmd/kura` | Command-line entry point, `serve`, `healthcheck`. | Exists |
 
-Checked on 2026-11-30, after the acquisition engine was added. Check the tree.
+Checked on 2026-11-30, after the franchise presentation and the AniList and ani.zip metadata were added. Check the tree.
 
 ### Dependency direction
 
 An arrow points from a package to the packages that may import it. Nothing imports upward.
 
 ```
-domain  <-  parse, mapping, fsmeta, netguard  <-  publish, identify, release  <-  quality, indexer, seadex, extindex, anidb, monitor, importer, library  <-  acquire  <-  app  <-  api, cmd
+domain  <-  parse, mapping, fsmeta, netguard  <-  publish, identify, release  <-  quality, indexer, seadex, extindex, anidb, anilist, anizip, artwork, monitor, importer, library  <-  acquire  <-  app  <-  api, cmd
 ```
 
 - `domain` imports nothing from Kura.
@@ -87,7 +92,8 @@ domain  <-  parse, mapping, fsmeta, netguard  <-  publish, identify, release  <-
 - `netguard` imports nothing from Kura. Every outbound HTTP client is built on it.
 - `mediaserver` and `worker` are infrastructure for `app`: `mediaserver` imports only `netguard`, and `worker` imports only `store`.
 - `release`, `quality` and `monitor` are pure: no database, no network, no clock. `quality` never reads a release title.
-- `acquire` is the only package that calls a download backend, and `indexer`, `seadex`, `extindex` and `anidb` the only ones that call their services. `anidb` imports only `domain` and `netguard`; it reaches the database through two small interfaces that `app` implements. Each has an `httptest` fake in `internal/testfakes`, written from `docs/research/`, and a README that says it is not validated against a live service.
+- `acquire` is the only package that calls a download backend, and `indexer`, `seadex`, `extindex`, `anidb`, `anilist`, `anizip` and `artwork` the only ones that call their services. `anidb` imports only `domain` and `netguard`; it reaches the database through two small interfaces that `app` implements. `anilist`, `anizip` and `artwork` import only `netguard`; `app` implements their caches in SQL and turns their answers into `library.Facts`, so `library` stays free of them.
+- `app.Options.Metadata` names the services AniList, ani.zip and the image hosts are reached at. Its zero value disables all three: a test that does not set it cannot reach the network. Only `cmd/kura` passes the real addresses, and its tests replace them. Each has an `httptest` fake in `internal/testfakes`, written from `docs/research/`, and a README that says it is not validated against a live service.
 - `app` is the only package that wires the others together. `cmd` and `api` build on it.
 - Every API route is declared once, in the table in `internal/api/server.go`, with its access rule, and must also be in `api/openapi.yaml`; a test compares the two.
 

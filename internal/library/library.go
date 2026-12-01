@@ -1,8 +1,9 @@
-// Package library plans the published tree of a presentation. For mode
-// "anidb" that is one show folder per AniDB anime, with episodes numbered as
-// AniDB numbers them, each a symlink straight to the content in the media
-// server's namespace. The package produces a publish.Desired; the publisher
-// applies it.
+// Package library plans the published tree of a presentation. Mode
+// "franchise" is one show folder per franchise with one season per AniDB
+// anime in it; mode "anidb" is one show folder per AniDB anime. Episodes
+// are numbered as AniDB numbers them, each a symlink straight to the
+// content in the media server's namespace. The package produces a
+// publish.Desired; the publisher applies it.
 package library
 
 import (
@@ -36,10 +37,16 @@ type Anime struct {
 	// Last is the highest known episode number per kind (datasets and the
 	// episodes table); it fixes the zero padding.
 	Last map[domain.EpKind]int
-	// Meta is the anime's AniDB metadata, nil until it was fetched. It
-	// changes sidecar files only: no link name, link target or folder name
-	// is derived from it.
+	// Meta is the anime's metadata, merged from the sources Kura has; nil
+	// until something was fetched. In mode "anidb" it changes sidecar files
+	// only. In mode "franchise" its title and start date are also read when
+	// a show or a season is assigned for the first time; what was assigned
+	// is stored and no later change of the metadata moves it.
 	Meta *Meta
+	// Group is the franchise the anime belongs to: anime with the same
+	// non-zero Group form one show in mode "franchise". 0 means the anime
+	// is a show of its own.
+	Group int
 }
 
 // Item is one (asset, episode) pair with a current auto or confirmed
@@ -62,12 +69,26 @@ type Item struct {
 	HasScore bool
 }
 
+// The presentation modes.
+const (
+	ModeAniDB     = "anidb"
+	ModeFranchise = "franchise"
+)
+
+// ValidMode reports whether mode names a presentation mode.
+func ValidMode(mode string) bool { return mode == ModeAniDB || mode == ModeFranchise }
+
 // Inputs is everything Plan reads. Plan is a pure function of it.
 type Inputs struct {
 	Anime        []Anime
 	Items        []Item
 	Now          time.Time
 	MissingGrace time.Duration // 0 means DefaultMissingGrace
+	// Mode is the presentation mode; "" means ModeAniDB.
+	Mode string
+	// Layout is what a franchise presentation has stored: its shows and
+	// the season of every anime placed so far.
+	Layout Layout
 }
 
 // Alternate lists the assets that cover an episode but are not published.
@@ -92,8 +113,9 @@ type Report struct {
 	Sidecars int `json:"sidecars"`
 	// Alternates: assets covering an episode another asset is published for.
 	Alternates []Alternate `json:"alternates,omitempty"`
-	// UnpublishedKinds counts identified episodes of kinds this slice does
-	// not publish: credits, trailers, parodies, others.
+	// UnpublishedKinds counts identified episodes that are not published:
+	// in mode "anidb" credits, trailers, parodies and others; in mode
+	// "franchise" an episode whose number does not fit its Season 00 range.
 	UnpublishedKinds map[string]int `json:"unpublished_kinds,omitempty"`
 	// MissingKept: links kept for missing assets inside the grace period.
 	// MissingExpired: assets dropped because the grace period passed.
@@ -110,6 +132,20 @@ type Report struct {
 	// NewFolderNames holds folder names assigned by this plan, by anime row
 	// ID. They must be stored before the plan is applied.
 	NewFolderNames map[int64]string `json:"new_folder_names,omitempty"`
+	// NewShows and NewSeasons are the shows and seasons this plan assigned
+	// in mode "franchise". They must be stored before the plan is applied
+	// (StoreLayout), and are then never assigned again.
+	NewShows   []NewShow   `json:"new_shows,omitempty"`
+	NewSeasons []NewSeason `json:"new_seasons,omitempty"`
+	// OutOfOrder lists the seasons of every show whose season numbers do
+	// not follow the order of first airing. That happens when an anime
+	// joins a show after later ones were numbered: it is appended instead
+	// of renumbering what is published. Renumbering the show is an explicit
+	// action.
+	OutOfOrder []SeasonOrder `json:"out_of_order_seasons,omitempty"`
+	// TitleChanges lists stored show and season titles that differ from
+	// what the metadata gives now. Renaming is an explicit action.
+	TitleChanges []TitleChange `json:"title_changes,omitempty"`
 }
 
 // SanitizeTitle makes a title safe as one path component on common
@@ -210,6 +246,171 @@ func episodesLabel(kind domain.EpKind, nums []int) string {
 	return first + "-" + domain.EpisodeRef{Kind: kind, Number: nums[len(nums)-1]}.Label()
 }
 
+// selection is what selectUnits decided for one anime.
+type selection struct {
+	published []*unit
+	alts      map[*unit][]int64
+}
+
+// selectUnits picks the assets to publish for one anime: the best asset
+// first, an asset being published when none of its episodes is already
+// covered. A blocked asset that is the only one for some episode is
+// published too, so no identified episode goes without a link.
+func selectUnits(a *Anime, us []*unit, rep *Report) selection {
+	for _, u := range us {
+		sort.Ints(u.numbers)
+	}
+	sort.SliceStable(us, func(i, j int) bool { return better(us[i], us[j]) })
+	type ek struct {
+		kind domain.EpKind
+		n    int
+	}
+	owner := map[ek]*unit{}
+	sel := selection{alts: map[*unit][]int64{}}
+	var blocked []*unit
+	for _, u := range us {
+		free := true
+		for _, n := range u.numbers {
+			if owner[ek{u.kind, n}] != nil {
+				free = false
+			}
+		}
+		if !free {
+			blocked = append(blocked, u)
+			continue
+		}
+		for _, n := range u.numbers {
+			owner[ek{u.kind, n}] = u
+		}
+		sel.published = append(sel.published, u)
+	}
+	for _, u := range blocked {
+		uncovered := false
+		for _, n := range u.numbers {
+			if owner[ek{u.kind, n}] == nil {
+				uncovered = true
+			}
+		}
+		if uncovered {
+			for _, n := range u.numbers {
+				if owner[ek{u.kind, n}] == nil {
+					owner[ek{u.kind, n}] = u
+				}
+			}
+			sel.published = append(sel.published, u)
+			rep.Notes = append(rep.Notes, Note{AID: a.AID, AssetID: u.item.AssetID,
+				What: "multi-episode file overlaps a preferred single-episode file; both are published"})
+			continue
+		}
+		o := owner[ek{u.kind, u.numbers[0]}]
+		sel.alts[o] = append(sel.alts[o], u.item.AssetID)
+	}
+	return sel
+}
+
+// place says where the links of one anime go.
+type place struct {
+	folder string // show folder
+	title  string // title in file names
+	// tagged adds the AniDB identity tag after the SxxEyy token.
+	tagged bool
+	// number maps an AniDB episode to the season, the episode number and
+	// the zero padding it is published with; ok is false for an episode
+	// that is not published.
+	number func(kind domain.EpKind, n int) (season, number, width int, ok bool)
+}
+
+// emitted is what emit wrote for one anime.
+type emitted struct {
+	links   int
+	seasons map[int]bool
+}
+
+// emit writes the links of one anime, with the .nfo and the thumbnail of
+// each episode that has metadata, into des.
+func emit(a *Anime, pl place, sel selection, des *publish.Desired, rep *Report, used map[string]bool) emitted {
+	out := emitted{seasons: map[int]bool{}}
+	for _, u := range sel.published {
+		nums := u.numbers
+		consecutive := true
+		for i := 1; i < len(nums); i++ {
+			if nums[i] != nums[i-1]+1 {
+				consecutive = false
+			}
+		}
+		if !consecutive {
+			rep.Notes = append(rep.Notes, Note{AID: a.AID, AssetID: u.item.AssetID,
+				What: fmt.Sprintf("covers non-consecutive episodes %v; published under the first only", nums)})
+			nums = nums[:1]
+		}
+		season, first, w, ok := pl.number(u.kind, nums[0])
+		if !ok {
+			rep.UnpublishedKinds[string(u.kind)] += len(u.numbers)
+			rep.Notes = append(rep.Notes, Note{AID: a.AID, AssetID: u.item.AssetID,
+				What: fmt.Sprintf("episode %s has no number in Season 00; not published", episodesLabel(u.kind, nums[:1]))})
+			continue
+		}
+		// Silo reads "S01E01-E02" as episodes 1 to 2 (nextEpisodeInRange
+		// in its internal/naming/episode.go) and accepts up to five
+		// digits after E.
+		token := fmt.Sprintf(" - S%02dE%0*d", season, w, first)
+		if len(nums) > 1 {
+			if _, last, _, ok := pl.number(u.kind, nums[len(nums)-1]); ok && last == first+len(nums)-1 {
+				token += fmt.Sprintf("-E%0*d", w, last)
+			} else {
+				nums = nums[:1]
+			}
+		}
+		if pl.tagged {
+			token += EpisodeTag(a.AID, episodesLabel(u.kind, nums))
+		}
+		ext := ".mkv"
+		if i := strings.LastIndexByte(u.item.Target, '.'); i > strings.LastIndexByte(u.item.Target, '/') {
+			ext = strings.ToLower(u.item.Target[i:])
+		}
+		// The title is cut, never the token: the numbers and the identity
+		// always survive. The longest sidecar name is the stem plus
+		// "-thumb.jpeg".
+		const sidecarRoom = len("-thumb.jpeg")
+		name := truncateBytes(pl.title, MaxNameBytes-len(token)-max(len(ext), sidecarRoom)) + token
+		stem := fmt.Sprintf("%s/Season %02d/%s", pl.folder, season, name)
+		if used[stem] {
+			continue
+		}
+		used[stem] = true
+		des.Links = append(des.Links, publish.Link{RelPath: stem + ext, Target: u.item.Target,
+			Key: domain.EpisodeKeyPrefix(a.AID, a.ID) + episodesLabel(u.kind, nums)})
+		out.links++
+		out.seasons[season] = true
+		// The episode's .nfo sits beside the link under the link's base
+		// name, which is where Silo looks for it. A file that covers
+		// several episodes gets the first one's: Silo reads one
+		// <episodedetails> per file.
+		if em, ok := a.Meta.episode(u.kind, nums[0]); ok {
+			label := episodesLabel(u.kind, nums[:1])
+			if em.worthAnNFO() {
+				des.Files = append(des.Files, publish.Sidecar{RelPath: stem + ".nfo",
+					Content: EpisodeNFO(season, first, em), Key: fmt.Sprintf("nfo:ep:%d:%s", a.AID, label)})
+			}
+			if em.Thumb.ok() {
+				des.Files = append(des.Files, publish.Sidecar{RelPath: stem + "-thumb." + em.Thumb.Ext,
+					Content: em.Thumb.Data, Key: fmt.Sprintf("thumb:ep:%d:%s", a.AID, label)})
+			}
+		}
+		switch u.item.State {
+		case "missing":
+			rep.MissingKept++
+		case "mount_unavailable":
+			rep.MountUnavailableKept++
+		}
+		if l := sel.alts[u]; len(l) > 0 {
+			sort.Slice(l, func(i, j int) bool { return l[i] < l[j] })
+			rep.Alternates = append(rep.Alternates, Alternate{AID: a.AID, Episodes: episodesLabel(u.kind, u.numbers), Published: u.item.AssetID, Alternates: l})
+		}
+	}
+	return out
+}
+
 // Plan builds the desired tree.
 //
 // Link names carry no release details, so replacing an asset with a better
@@ -221,6 +422,7 @@ func Plan(in Inputs) (publish.Desired, Report) {
 	if grace == 0 {
 		grace = DefaultMissingGrace
 	}
+	franchise := in.Mode == ModeFranchise
 	rep := Report{UnpublishedKinds: map[string]int{}, NewFolderNames: map[int64]string{}}
 	var des publish.Desired
 	animeByID := map[int64]*Anime{}
@@ -244,7 +446,9 @@ func Plan(in Inputs) (publish.Desired, Report) {
 			expired[it.AssetID] = true
 			continue
 		}
-		if _, ok := seasonOf(it.Kind); !ok {
+		// Mode "franchise" publishes every kind, as the plugin it mirrors
+		// does; mode "anidb" publishes regular episodes and specials.
+		if _, ok := seasonOf(it.Kind); !ok && !franchise {
 			rep.UnpublishedKinds[string(it.Kind)]++
 			continue
 		}
@@ -259,6 +463,40 @@ func Plan(in Inputs) (publish.Desired, Report) {
 	}
 	rep.MissingExpired = len(expired)
 
+	ids := make([]int64, 0, len(perAnime))
+	for id := range perAnime {
+		if animeByID[id] == nil {
+			rep.Provisional++
+			continue
+		}
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	sels := map[int64]selection{}
+	for _, id := range ids {
+		sels[id] = selectUnits(animeByID[id], perAnime[id], &rep)
+	}
+	if franchise {
+		planFranchise(in, ids, animeByID, sels, &des, &rep)
+	} else {
+		planAniDB(in, ids, animeByID, sels, &des, &rep)
+	}
+	sort.Slice(des.Links, func(i, j int) bool { return des.Links[i].RelPath < des.Links[j].RelPath })
+	sort.Slice(des.Files, func(i, j int) bool { return des.Files[i].RelPath < des.Files[j].RelPath })
+	sort.Slice(rep.Alternates, func(i, j int) bool {
+		x, y := rep.Alternates[i], rep.Alternates[j]
+		if x.AID != y.AID {
+			return x.AID < y.AID
+		}
+		return x.Published < y.Published
+	})
+	rep.Links, rep.Sidecars = len(des.Links), len(des.Files)
+	return des, rep
+}
+
+// planAniDB lays out mode "anidb": one show folder per anime, regular
+// episodes in Season 01 and specials in Season 00.
+func planAniDB(in Inputs, ids []int64, animeByID map[int64]*Anime, sels map[int64]selection, des *publish.Desired, rep *Report) {
 	// Folder names already assigned, so a new untagged name cannot collide.
 	takenFolders := map[string]bool{}
 	for _, a := range in.Anime {
@@ -266,17 +504,9 @@ func Plan(in Inputs) (publish.Desired, Report) {
 			takenFolders[a.FolderName] = true
 		}
 	}
-	ids := make([]int64, 0, len(perAnime))
-	for id := range perAnime {
-		ids = append(ids, id)
-	}
-	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	used := map[string]bool{}
 	for _, id := range ids {
 		a := animeByID[id]
-		if a == nil {
-			rep.Provisional++
-			continue
-		}
 		folder := a.FolderName
 		if folder == "" {
 			if a.AID != 0 {
@@ -293,148 +523,38 @@ func Plan(in Inputs) (publish.Desired, Report) {
 			rep.NewFolderNames[a.ID] = folder
 		}
 		takenFolders[folder] = true
-		title := folderTitle(folder)
-		us := perAnime[id]
-		for _, u := range us {
-			sort.Ints(u.numbers)
+		pl := place{folder: folder, title: folderTitle(folder), number: func(kind domain.EpKind, n int) (int, int, int, bool) {
+			season, ok := seasonOf(kind)
+			return season, n, width(a.Last[kind]), ok
+		}}
+		out := emit(a, pl, sels[id], des, rep, used)
+		if out.links == 0 {
+			continue
 		}
-		sort.SliceStable(us, func(i, j int) bool { return better(us[i], us[j]) })
-
-		// Best asset first; an asset is published when none of its episodes
-		// is already covered.
-		type ek struct {
-			kind domain.EpKind
-			n    int
+		rep.Shows++
+		nfoKey := fmt.Sprintf("nfo:%d", a.AID)
+		if a.AID == 0 {
+			rep.ProvisionalShows++
+			nfoKey = fmt.Sprintf("nfo:p%d", a.ID)
 		}
-		owner := map[ek]*unit{}
-		var published, blocked []*unit
-		for _, u := range us {
-			free := true
-			for _, n := range u.numbers {
-				if owner[ek{u.kind, n}] != nil {
-					free = false
-				}
-			}
-			if !free {
-				blocked = append(blocked, u)
-				continue
-			}
-			for _, n := range u.numbers {
-				owner[ek{u.kind, n}] = u
-			}
-			published = append(published, u)
+		des.Files = append(des.Files, publish.Sidecar{RelPath: folder + "/tvshow.nfo", Content: tvShowNFO(*a, in.Now), Key: nfoKey})
+		if a.Meta == nil {
+			continue
 		}
-		alts := map[*unit][]int64{}
-		for _, u := range blocked {
-			// A blocked asset that is the only one for some episode is
-			// published too, so no identified episode goes without a link.
-			uncovered := false
-			for _, n := range u.numbers {
-				if owner[ek{u.kind, n}] == nil {
-					uncovered = true
-				}
-			}
-			if uncovered {
-				for _, n := range u.numbers {
-					if owner[ek{u.kind, n}] == nil {
-						owner[ek{u.kind, n}] = u
-					}
-				}
-				published = append(published, u)
-				rep.Notes = append(rep.Notes, Note{AID: a.AID, AssetID: u.item.AssetID,
-					What: "multi-episode file overlaps a preferred single-episode file; both are published"})
-				continue
-			}
-			o := owner[ek{u.kind, u.numbers[0]}]
-			alts[o] = append(alts[o], u.item.AssetID)
-		}
-
-		used := map[string]bool{}
-		seasons := map[int]bool{}
-		for _, u := range published {
-			season, _ := seasonOf(u.kind)
-			w := width(a.Last[u.kind])
-			nums := u.numbers
-			consecutive := true
-			for i := 1; i < len(nums); i++ {
-				if nums[i] != nums[i-1]+1 {
-					consecutive = false
-				}
-			}
-			if !consecutive {
-				rep.Notes = append(rep.Notes, Note{AID: a.AID, AssetID: u.item.AssetID,
-					What: fmt.Sprintf("covers non-consecutive episodes %v; published under the first only", nums)})
-				nums = nums[:1]
-			}
-			// Silo reads "S01E01-E02" as episodes 1 to 2 (nextEpisodeInRange
-			// in its internal/naming/episode.go) and accepts up to five
-			// digits after E.
-			name := fmt.Sprintf("%s - S%02dE%0*d", title, season, w, nums[0])
-			if len(nums) > 1 {
-				name += fmt.Sprintf("-E%0*d", w, nums[len(nums)-1])
-			}
-			ext := ".mkv"
-			if i := strings.LastIndexByte(u.item.Target, '.'); i > strings.LastIndexByte(u.item.Target, '/') {
-				ext = strings.ToLower(u.item.Target[i:])
-			}
-			rel := fmt.Sprintf("%s/Season %02d/%s%s", folder, season, name, ext)
-			if used[strings.TrimSuffix(rel, ext)] {
-				continue
-			}
-			used[strings.TrimSuffix(rel, ext)] = true
-			des.Links = append(des.Links, publish.Link{RelPath: rel, Target: u.item.Target,
-				Key: domain.EpisodeKeyPrefix(a.AID, a.ID) + episodesLabel(u.kind, nums)})
-			seasons[season] = true
-			// The episode's .nfo sits beside the link under the link's
-			// base name, which is where Silo looks for it. A file that
-			// covers several episodes gets the first one's: Silo reads one
-			// <episodedetails> per file.
-			if em, ok := a.Meta.episode(u.kind, nums[0]); ok {
-				des.Files = append(des.Files, publish.Sidecar{RelPath: strings.TrimSuffix(rel, ext) + ".nfo",
-					Content: EpisodeNFO(season, nums[0], em), Key: fmt.Sprintf("nfo:ep:%d:%s", a.AID, episodesLabel(u.kind, nums[:1]))})
-			}
-			switch u.item.State {
-			case "missing":
-				rep.MissingKept++
-			case "mount_unavailable":
-				rep.MountUnavailableKept++
-			}
-			if l := alts[u]; len(l) > 0 {
-				sort.Slice(l, func(i, j int) bool { return l[i] < l[j] })
-				rep.Alternates = append(rep.Alternates, Alternate{AID: a.AID, Episodes: episodesLabel(u.kind, u.numbers), Published: u.item.AssetID, Alternates: l})
+		for _, season := range []int{0, 1} {
+			if out.seasons[season] {
+				des.Files = append(des.Files, publish.Sidecar{RelPath: fmt.Sprintf("%s/Season %02d/season.nfo", folder, season),
+					Content: SeasonNFO(season, a.Meta), Key: fmt.Sprintf("nfo:season:%d:%d", a.AID, season)})
 			}
 		}
-		if len(published) > 0 {
-			rep.Shows++
-			nfoKey := fmt.Sprintf("nfo:%d", a.AID)
-			if a.AID == 0 {
-				rep.ProvisionalShows++
-				nfoKey = fmt.Sprintf("nfo:p%d", a.ID)
-			}
-			des.Files = append(des.Files, publish.Sidecar{RelPath: folder + "/tvshow.nfo", Content: tvShowNFO(*a, in.Now), Key: nfoKey})
-			if a.Meta != nil {
-				for _, season := range []int{0, 1} {
-					if seasons[season] {
-						des.Files = append(des.Files, publish.Sidecar{RelPath: fmt.Sprintf("%s/Season %02d/season.nfo", folder, season),
-							Content: SeasonNFO(season, a.Meta), Key: fmt.Sprintf("nfo:season:%d:%d", a.AID, season)})
-					}
-				}
-				if len(a.Meta.Poster) > 0 && a.Meta.PosterExt != "" {
-					des.Files = append(des.Files, publish.Sidecar{RelPath: folder + "/poster." + a.Meta.PosterExt,
-						Content: a.Meta.Poster, Key: fmt.Sprintf("poster:%d", a.AID)})
-				}
+		for _, art := range []struct {
+			name string
+			img  Image
+		}{{"poster", a.Meta.poster()}, {"fanart", a.Meta.Fanart}, {"banner", a.Meta.Banner}} {
+			if art.img.ok() {
+				des.Files = append(des.Files, publish.Sidecar{RelPath: folder + "/" + art.name + "." + art.img.Ext,
+					Content: art.img.Data, Key: fmt.Sprintf("%s:%d", art.name, a.AID)})
 			}
 		}
 	}
-	sort.Slice(des.Links, func(i, j int) bool { return des.Links[i].RelPath < des.Links[j].RelPath })
-	sort.Slice(des.Files, func(i, j int) bool { return des.Files[i].RelPath < des.Files[j].RelPath })
-	sort.Slice(rep.Alternates, func(i, j int) bool {
-		x, y := rep.Alternates[i], rep.Alternates[j]
-		if x.AID != y.AID {
-			return x.AID < y.AID
-		}
-		return x.Published < y.Published
-	})
-	rep.Links, rep.Sidecars = len(des.Links), len(des.Files)
-	return des, rep
 }
