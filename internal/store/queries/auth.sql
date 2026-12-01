@@ -32,7 +32,11 @@ INSERT INTO api_keys (user_id, name, prefix, key_hash, scopes, created_at) VALUE
 RETURNING id;
 
 -- name: ListAPIKeys :many
-SELECT id, user_id, name, prefix, scopes, created_at, last_used_at, revoked_at FROM api_keys WHERE user_id = ? ORDER BY id;
+SELECT id, user_id, name, prefix, scopes, created_at, last_used_at, revoked_at FROM api_keys
+WHERE user_id = sqlc.narg(user_id) OR user_id IS NULL ORDER BY id;
+
+-- name: ListAllAPIKeys :many
+SELECT id, user_id, name, prefix, scopes, created_at, last_used_at, revoked_at FROM api_keys ORDER BY id;
 
 -- name: GetAPIKeyByHash :one
 SELECT * FROM api_keys WHERE key_hash = ? AND revoked_at IS NULL;
@@ -41,7 +45,11 @@ SELECT * FROM api_keys WHERE key_hash = ? AND revoked_at IS NULL;
 UPDATE api_keys SET last_used_at = ? WHERE id = ?;
 
 -- name: RevokeAPIKey :execrows
-UPDATE api_keys SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL;
+UPDATE api_keys SET revoked_at = sqlc.arg(revoked_at) WHERE id = sqlc.arg(id)
+  AND (user_id = sqlc.narg(user_id) OR user_id IS NULL) AND revoked_at IS NULL;
+
+-- name: RevokeAnyAPIKey :execrows
+UPDATE api_keys SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL;
 
 -- name: UpdateUserPassword :exec
 UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?;

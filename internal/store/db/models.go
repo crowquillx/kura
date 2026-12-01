@@ -202,7 +202,7 @@ type AnizipCache struct {
 
 type ApiKey struct {
 	ID         int64
-	UserID     int64
+	UserID     sql.NullInt64
 	Name       string
 	Prefix     string
 	KeyHash    string

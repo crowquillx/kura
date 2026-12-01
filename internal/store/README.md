@@ -35,6 +35,8 @@ st.Tx(ctx, func(q *db.Queries) error { … }) // one write transaction
 
 ## Accounts
 
+`0017_system_api_keys.sql` rebuilds `api_keys` so that `user_id` may be NULL: a system key, owned by no user, which `kura apikey create` makes. `apikeys.go` is the one place a key is made, listed and revoked (`CreateAPIKey`, `ListAPIKeys`, `ListAllAPIKeys`, `RevokeAPIKey`, `RevokeAnyAPIKey`, `HashToken`, `NewToken`, the scope names); the HTTP API and the command line both call it.
+
 `0016_show_ids_and_key_scopes.sql` adds `presentations.show_id_mode`, `presentation_shows.show_id_mode` and `presentation_shows.synthetic_imdb` (ADR 0022), and `api_keys.scopes`. All four are added columns with defaults that keep an existing database behaving as before.
 
 `0003_auth.sql` adds `users` (argon2id PHC string), `sessions` and `api_keys`. A session token and an API key are stored as the SHA-256 of a 256-bit random value; the value itself is never stored.

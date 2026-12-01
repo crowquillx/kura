@@ -61,7 +61,7 @@ This page maps every entity in specification section 5 to where it lives, explai
 | Settings | `settings` | Key and JSON value. The media-server configuration is one value under `media_server` and holds that server's API key. |
 | User | `users` | The administrator created by first-run setup. `password_hash` is an argon2id PHC string. (`0003_auth.sql`) |
 | Session | `sessions` | A login. `token_hash` is the SHA-256 of the cookie's random value; `expires_at` is the absolute end, and `last_seen_at` drives the idle timeout. |
-| API key | `api_keys` | `key_hash` is the SHA-256 of the key; `prefix` is its first characters, for telling keys apart; `revoked_at` ends it. `scopes` (since `0016`) is a JSON list; empty means no limits. |
+| API key | `api_keys` | `key_hash` is the SHA-256 of the key; `prefix` is its first characters, for telling keys apart; `revoked_at` ends it. `scopes` (since `0016`) is a JSON list; empty means no limits. `user_id` may be NULL since `0017`: a system key, made by `kura apikey create` and owned by no user. |
 
 Two constraints in the schema enforce design rules directly:
 

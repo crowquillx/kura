@@ -6703,6 +6703,8 @@ export interface components {
             prefix?: string;
             /** @description The scopes the key is limited to; empty for a key without limits. */
             scopes?: components["schemas"]["APIKeyScope"][];
+            /** @description True for a key that belongs to no user; `kura apikey create` makes one. */
+            system?: boolean;
             created_at?: string;
             last_used_at?: string | null;
             revoked_at?: string | null;

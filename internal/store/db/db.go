@@ -555,6 +555,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listActiveDatasetImportsStmt, err = db.PrepareContext(ctx, listActiveDatasetImports); err != nil {
 		return nil, fmt.Errorf("error preparing query ListActiveDatasetImports: %w", err)
 	}
+	if q.listAllAPIKeysStmt, err = db.PrepareContext(ctx, listAllAPIKeys); err != nil {
+		return nil, fmt.Errorf("error preparing query ListAllAPIKeys: %w", err)
+	}
 	if q.listAllMappingOverridesStmt, err = db.PrepareContext(ctx, listAllMappingOverrides); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAllMappingOverrides: %w", err)
 	}
@@ -827,6 +830,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.revokeAPIKeyStmt, err = db.PrepareContext(ctx, revokeAPIKey); err != nil {
 		return nil, fmt.Errorf("error preparing query RevokeAPIKey: %w", err)
+	}
+	if q.revokeAnyAPIKeyStmt, err = db.PrepareContext(ctx, revokeAnyAPIKey); err != nil {
+		return nil, fmt.Errorf("error preparing query RevokeAnyAPIKey: %w", err)
 	}
 	if q.runQueuedJobsNowStmt, err = db.PrepareContext(ctx, runQueuedJobsNow); err != nil {
 		return nil, fmt.Errorf("error preparing query RunQueuedJobsNow: %w", err)
@@ -1922,6 +1928,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listActiveDatasetImportsStmt: %w", cerr)
 		}
 	}
+	if q.listAllAPIKeysStmt != nil {
+		if cerr := q.listAllAPIKeysStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listAllAPIKeysStmt: %w", cerr)
+		}
+	}
 	if q.listAllMappingOverridesStmt != nil {
 		if cerr := q.listAllMappingOverridesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listAllMappingOverridesStmt: %w", cerr)
@@ -2375,6 +2386,11 @@ func (q *Queries) Close() error {
 	if q.revokeAPIKeyStmt != nil {
 		if cerr := q.revokeAPIKeyStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing revokeAPIKeyStmt: %w", cerr)
+		}
+	}
+	if q.revokeAnyAPIKeyStmt != nil {
+		if cerr := q.revokeAnyAPIKeyStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing revokeAnyAPIKeyStmt: %w", cerr)
 		}
 	}
 	if q.runQueuedJobsNowStmt != nil {
@@ -2933,6 +2949,7 @@ type Queries struct {
 	listActiveAcquisitionsStmt             *sql.Stmt
 	listActiveBlocksStmt                   *sql.Stmt
 	listActiveDatasetImportsStmt           *sql.Stmt
+	listAllAPIKeysStmt                     *sql.Stmt
 	listAllMappingOverridesStmt            *sql.Stmt
 	listAllMatchRulesStmt                  *sql.Stmt
 	listAniDBAnimeStmt                     *sql.Stmt
@@ -3024,6 +3041,7 @@ type Queries struct {
 	retireIdentificationStmt               *sql.Stmt
 	retryJobStmt                           *sql.Stmt
 	revokeAPIKeyStmt                       *sql.Stmt
+	revokeAnyAPIKeyStmt                    *sql.Stmt
 	runQueuedJobsNowStmt                   *sql.Stmt
 	setAcquisitionCandidateStmt            *sql.Stmt
 	setAcquisitionCandidatesStmt           *sql.Stmt
@@ -3275,6 +3293,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listActiveAcquisitionsStmt:             q.listActiveAcquisitionsStmt,
 		listActiveBlocksStmt:                   q.listActiveBlocksStmt,
 		listActiveDatasetImportsStmt:           q.listActiveDatasetImportsStmt,
+		listAllAPIKeysStmt:                     q.listAllAPIKeysStmt,
 		listAllMappingOverridesStmt:            q.listAllMappingOverridesStmt,
 		listAllMatchRulesStmt:                  q.listAllMatchRulesStmt,
 		listAniDBAnimeStmt:                     q.listAniDBAnimeStmt,
@@ -3366,6 +3385,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		retireIdentificationStmt:               q.retireIdentificationStmt,
 		retryJobStmt:                           q.retryJobStmt,
 		revokeAPIKeyStmt:                       q.revokeAPIKeyStmt,
+		revokeAnyAPIKeyStmt:                    q.revokeAnyAPIKeyStmt,
 		runQueuedJobsNowStmt:                   q.runQueuedJobsNowStmt,
 		setAcquisitionCandidateStmt:            q.setAcquisitionCandidateStmt,
 		setAcquisitionCandidatesStmt:           q.setAcquisitionCandidatesStmt,

@@ -145,7 +145,7 @@ RETURNING id
 `
 
 type InsertAPIKeyParams struct {
-	UserID    int64
+	UserID    sql.NullInt64
 	Name      string
 	Prefix    string
 	KeyHash   string
@@ -218,12 +218,13 @@ func (q *Queries) InsertUser(ctx context.Context, arg InsertUserParams) (int64, 
 }
 
 const listAPIKeys = `-- name: ListAPIKeys :many
-SELECT id, user_id, name, prefix, scopes, created_at, last_used_at, revoked_at FROM api_keys WHERE user_id = ? ORDER BY id
+SELECT id, user_id, name, prefix, scopes, created_at, last_used_at, revoked_at FROM api_keys
+WHERE user_id = ?1 OR user_id IS NULL ORDER BY id
 `
 
 type ListAPIKeysRow struct {
 	ID         int64
-	UserID     int64
+	UserID     sql.NullInt64
 	Name       string
 	Prefix     string
 	Scopes     string
@@ -232,7 +233,7 @@ type ListAPIKeysRow struct {
 	RevokedAt  sql.NullString
 }
 
-func (q *Queries) ListAPIKeys(ctx context.Context, userID int64) ([]ListAPIKeysRow, error) {
+func (q *Queries) ListAPIKeys(ctx context.Context, userID sql.NullInt64) ([]ListAPIKeysRow, error) {
 	rows, err := q.query(ctx, q.listAPIKeysStmt, listAPIKeys, userID)
 	if err != nil {
 		return nil, err
@@ -264,18 +265,83 @@ func (q *Queries) ListAPIKeys(ctx context.Context, userID int64) ([]ListAPIKeysR
 	return items, nil
 }
 
+const listAllAPIKeys = `-- name: ListAllAPIKeys :many
+SELECT id, user_id, name, prefix, scopes, created_at, last_used_at, revoked_at FROM api_keys ORDER BY id
+`
+
+type ListAllAPIKeysRow struct {
+	ID         int64
+	UserID     sql.NullInt64
+	Name       string
+	Prefix     string
+	Scopes     string
+	CreatedAt  string
+	LastUsedAt sql.NullString
+	RevokedAt  sql.NullString
+}
+
+func (q *Queries) ListAllAPIKeys(ctx context.Context) ([]ListAllAPIKeysRow, error) {
+	rows, err := q.query(ctx, q.listAllAPIKeysStmt, listAllAPIKeys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAllAPIKeysRow{}
+	for rows.Next() {
+		var i ListAllAPIKeysRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.Name,
+			&i.Prefix,
+			&i.Scopes,
+			&i.CreatedAt,
+			&i.LastUsedAt,
+			&i.RevokedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const revokeAPIKey = `-- name: RevokeAPIKey :execrows
-UPDATE api_keys SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL
+UPDATE api_keys SET revoked_at = ?1 WHERE id = ?2
+  AND (user_id = ?3 OR user_id IS NULL) AND revoked_at IS NULL
 `
 
 type RevokeAPIKeyParams struct {
 	RevokedAt sql.NullString
 	ID        int64
-	UserID    int64
+	UserID    sql.NullInt64
 }
 
 func (q *Queries) RevokeAPIKey(ctx context.Context, arg RevokeAPIKeyParams) (int64, error) {
 	result, err := q.exec(ctx, q.revokeAPIKeyStmt, revokeAPIKey, arg.RevokedAt, arg.ID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const revokeAnyAPIKey = `-- name: RevokeAnyAPIKey :execrows
+UPDATE api_keys SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL
+`
+
+type RevokeAnyAPIKeyParams struct {
+	RevokedAt sql.NullString
+	ID        int64
+}
+
+func (q *Queries) RevokeAnyAPIKey(ctx context.Context, arg RevokeAnyAPIKeyParams) (int64, error) {
+	result, err := q.exec(ctx, q.revokeAnyAPIKeyStmt, revokeAnyAPIKey, arg.RevokedAt, arg.ID)
 	if err != nil {
 		return 0, err
 	}

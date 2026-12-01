@@ -48,6 +48,17 @@ curl -sS -b jar -X POST localhost:8484/api/v1/auth/api-keys -H 'Content-Type: ap
 # 3. From here on: -H 'X-Api-Key: <the key>'
 ```
 
+An API key can also be made on the command line, before any account exists, by whoever can write the data directory:
+
+```sh
+kura --data-dir /data apikey create --name scripts                        # full access
+kura --data-dir /data apikey create --name silo-plugin --scope read:mapping
+kura --data-dir /data apikey list
+kura --data-dir /data apikey revoke --id 2
+```
+
+`create` prints the key once, alone on standard output (`KEY=$(kura ... apikey create --name scripts)`), and a line about it on standard error; the key is not logged and only its SHA-256 is stored. Such a key is a "system" key, owned by no user. A running server on the same data directory accepts it at once and refuses it at once after `revoke`; no restart is needed. In a container: `docker exec <container> kura --data-dir /data apikey create --name scripts`. The administrator sees and can revoke system keys under Settings → API keys.
+
 Then add the storage roots (`POST /storage/roots`: the library to import as `library`, the remote mount as `mount` with its sentinel), test the mount (`POST /storage/roots/{id}/test`), scan (`POST /storage/roots/{id}/scan`), work through the review queue (`GET /identifications?status=review`), add a presentation (`POST /presentations`), look at the plan (`POST /presentations/{id}/plan`) and publish (`POST /presentations/{id}/publish`).
 
 Behaviour to know:

@@ -267,6 +267,8 @@ Why: Silo calls marker providers for a file only when its show has a TMDB, TVDB 
 | 4 | **`GET /presentations/resolve-episode`.** `app.ResolvePublishedEpisode`; `library.DecodeSeasonZero` is the inverse of `SeasonZeroNumber` | `library` `TestDecodeSeasonZero` (every number of four blocks round-trips); the API test | |
 | 5 | **API key scopes.** `api_keys.scopes`; `Route.Scopes`; scope `read:mapping`; a selector in Settings → API keys | `api` `TestScopedKeyRouteTable` walks all 153 routes; `web` `Settings.test.tsx` | |
 
+| 6 | **API keys from the command line (2026-12-01).** `kura apikey create\|list\|revoke`; migration `0017` (`api_keys.user_id` may be NULL: a system key); key creation, listing and revocation moved from `internal/api` into `internal/store/apikeys.go`, which both callers use; `system` on the API key object | `cmd/kura` `TestAPIKeyCLI` (against a running `kura serve` with no account: works at once, scope enforced, revoked at once, key in no log and not in the database); `api` `TestSystemAPIKey` | The web interface does not mark a system key as such. |
+
 What was read in Silo's source for this, and where, is in `docs/silo-integration.md`, "Markers and the show ID".
 
 Weaknesses found or accepted:

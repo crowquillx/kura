@@ -58,6 +58,9 @@ Commands:
   settings list | get KEY | set KEY VALUE | unset KEY
                                      the typed settings the API validates, and the media server, AniDB and
                                      SeaDex configurations; secrets are write-only (set KEY --value-file -)
+  apikey create --name NAME [--scope SCOPE ...]
+                                     create an API key owned by no user and print it once, on standard output
+  apikey list | revoke --id N        list every API key; end one, at once, also for a running server
   backup --out FILE [--with-images] [--with-key]
                                      archive the database (online), the dataset files and optionally the
                                      image cache and the secret key
@@ -152,6 +155,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		"ownership":    a.cmdOwnership,
 		"settings":     a.cmdSettings,
 		"backup":       a.cmdBackup,
+		"apikey":       a.cmdAPIKey,
 		"library":      a.cmdLibrary,
 		"secrets":      a.cmdSecrets,
 		"serve":        a.cmdServe,
