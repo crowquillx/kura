@@ -70,7 +70,6 @@ type harness struct {
 	clock  *clock
 	logs   *syncBuffer
 	client *http.Client
-	apiKey string
 	closed bool
 	// setupDone counts calls of Config.OnSetup.
 	setupDone atomic.Int64
@@ -137,7 +136,7 @@ func newHarness(t *testing.T, o harnessOptions) *harness {
 	if !o.noStart {
 		h.must(h.worker.Start(h.ctx))
 	}
-	cfg := Config{App: rt, Log: log, Argon2: Argon2Params{MemoryKiB: 64, Time: 1, Threads: 1}, Heartbeat: 50 * time.Millisecond, StreamWriteTimeout: 300 * time.Millisecond, Version: "test",
+	cfg := Config{App: rt, Log: log, Argon2: Argon2Params{MemoryKiB: 64, Time: 1, Threads: 1}, Heartbeat: 50 * time.Millisecond, StreamWriteTimeout: 300 * time.Millisecond, Version: "test", Commit: "abc1234", BuildDate: "2026-12-01T00:00:00Z",
 		SetupToken: o.setupToken, AllowedHosts: o.allowedHosts, AllowIPHosts: o.allowIPHosts, OnSetup: func() { h.setupDone.Add(1) }}
 	if o.trusted {
 		cfg.TrustedProxies = mustPrefixes(t, "127.0.0.0/8", "::1/128")

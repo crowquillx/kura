@@ -194,3 +194,146 @@ test("acquisition screenshots @screenshots", async ({ browser, server, indexer, 
   }
   expect(violations, "no Content-Security-Policy violation and no page error").toEqual([]);
 });
+
+/**
+ * The screens added for the back end of 2026-12-01, dark theme, desktop and
+ * phone: metadata, AniDB and backup settings, ownership conflicts, the
+ * decided list with its undo, the stored shows of a franchise presentation,
+ * and the anime page with its metadata and relations. From the real seed
+ * when local/ holds it. Nothing is fetched from a metadata source and AniDB
+ * is not configured, so the pictures show these screens before any metadata
+ * exists; the warning states of the AniDB panel are covered by component
+ * tests, not here.
+ */
+test("screens of 2026-12-01 @screenshots", async ({ browser, server, seedName }) => {
+  test.skip(seedName === "synthetic" && realSeedAvailable(), "taken from the real seed instead");
+  test.setTimeout(240_000);
+  mkdirSync(SCREENSHOTS, { recursive: true });
+  const baseURL = server.baseURL;
+  const headers = { Origin: baseURL };
+
+  const setup = await browser.newContext({ baseURL });
+  const first = await setup.newPage();
+  await signInByApi(first, baseURL);
+  const api = first.request;
+  const get = async <T>(path: string) => (await (await api.get(`/api/v1${path}`)).json()) as T;
+  const post = async <T>(path: string, data: unknown) => {
+    const res = await api.post(`/api/v1${path}`, { data, headers });
+    expect(res.ok(), `${path}: ${await res.text()}`).toBe(true);
+    return (await res.json()) as T;
+  };
+  const settled = async (jobId: number) => {
+    await expect.poll(async () => (await get<{ state: string }>(`/jobs/${jobId}`)).state, { timeout: 90_000 }).toMatch(/succeeded|failed|cancelled/);
+  };
+
+  // A franchise presentation with its layout stored by one publish.
+  let presentations = (await get<{ items: { id: number; mode: string }[] }>("/presentations")).items;
+  if (presentations.length === 0) {
+    await post("/presentations", { name: "anidb", root_path: server.seeded.presentationDir });
+    presentations = (await get<{ items: { id: number; mode: string }[] }>("/presentations")).items;
+  }
+  const presentation = presentations.find((p) => p.mode === "franchise") ?? presentations[0];
+  expect(presentation, "a presentation exists").toBeTruthy();
+  const presentationId = presentation?.id ?? 1;
+  if ((await get<{ total: number }>(`/presentations/${presentationId}/shows`)).total === 0) {
+    await settled((await post<{ job_id: number }>(`/presentations/${presentationId}/publish`, {})).job_id);
+  }
+  // One backup, and one decision by a person to undo.
+  if ((await get<{ total: number }>("/backups")).total === 0) await settled((await post<{ job_id: number }>("/backups", {})).job_id);
+  if ((await get<{ total: number }>("/identifications?status=confirmed&limit=1")).total === 0) {
+    const queue = await get<{ items: { id: number; candidates: { refs: { aid: number; kind: string; number: number }[] }[] }[] }>("/identifications?status=review&limit=50");
+    const item = queue.items.find((i) => i.candidates.length > 0);
+    expect(item, "the seed leaves a review item with a candidate").toBeTruthy();
+    await post(`/identifications/${item?.id}/confirm`, { episodes: item?.candidates[0]?.refs });
+  }
+  const anime = await get<{ items: { id: number; title: string }[] }>("/anime?q=Naruto&sort=title");
+  const animeId = (anime.items.find((a) => a.title === "Naruto") ?? anime.items[0])?.id ?? 1;
+  const storageState = await setup.storageState();
+  await setup.close();
+
+  const violations: string[] = [];
+  for (const [device, viewport] of Object.entries(VIEWPORTS)) {
+    const context = await browser.newContext({ baseURL, viewport, colorScheme: "dark", storageState, deviceScaleFactor: 1 });
+    const page = await context.newPage();
+    page.on("console", (m) => {
+      if (/content security policy|refused to (load|execute|apply|connect)/i.test(m.text())) violations.push(m.text());
+    });
+    page.on("pageerror", (e) => violations.push(`pageerror: ${e.message}`));
+    const shot = async (name: string, fullPage = true) => {
+      await noHorizontalScroll(page, `${name} dark ${device}`);
+      await page.screenshot({ path: join(SCREENSHOTS, `${name}-dark-${device}.png`), fullPage, animations: "disabled" });
+    };
+
+    await page.goto("/settings/metadata");
+    await expect(page.getByTestId("metadata-status")).toBeVisible();
+    await expect(page.getByRole("list", { name: "Title language order" })).toBeVisible();
+    await shot("settings-metadata");
+
+    await page.goto("/settings/anidb");
+    await expect(page.getByTestId("anidb-status")).toBeVisible();
+    await expect(page.getByRole("form", { name: "AniDB settings" })).toBeVisible();
+    await shot("settings-anidb");
+
+    await page.goto("/settings/backups");
+    await expect(page.getByTestId("backup-row").first()).toBeVisible();
+    await shot("settings-backups");
+
+    await page.goto("/settings/storage");
+    await expect(page.getByTestId("root-reference")).toBeVisible();
+    await page.getByRole("button", { name: "Add storage root" }).click();
+    await page.getByRole("dialog", { name: "Add storage root" }).getByLabel("Kind").selectOption("reference");
+    await shot("storage-reference-form", false);
+    await page.keyboard.press("Escape");
+
+    await page.goto("/ownership");
+    await expect(page.getByTestId("ownership-conflicts")).toBeVisible();
+    await expect(page.getByTestId("owned-policy")).toBeVisible();
+    await shot("ownership-conflicts");
+
+    await page.goto("/review?view=decided");
+    await expect(page.getByTestId("decided-row").first()).toBeVisible();
+    await shot("review-decided");
+
+    await page.goto(`/settings/presentations?shows=${presentationId}`);
+    await expect(page.getByTestId("stored-show").first()).toBeVisible();
+    await shot("presentation-shows");
+    await page.getByTestId("stored-show").first().getByRole("button", { name: /from metadata$/ }).click();
+    await expect(page.getByTestId("show-action-preview")).toBeVisible();
+    await shot("presentation-show-rename", false);
+    await page.keyboard.press("Escape");
+    await page.getByTestId("stored-season").first().getByRole("button", { name: /^Place / }).click();
+    await expect(page.getByTestId("show-action-preview")).toBeVisible();
+    await shot("presentation-season-place", false);
+    await page.keyboard.press("Escape");
+
+    await page.goto("/settings/presentations");
+    await page.getByRole("button", { name: "Delete" }).first().click();
+    await page.getByRole("dialog", { name: /^Delete / }).getByRole("button", { name: "Delete presentation" }).click();
+    await expect(page.getByTestId("in-use-counts")).toBeVisible();
+    await page.getByRole("checkbox", { name: "Unpublish first" }).check();
+    await shot("presentation-delete", false);
+    await page.keyboard.press("Escape");
+
+    await page.goto(`/anime/${animeId}`);
+    await expect(page.getByTestId("related-panel")).toBeVisible();
+    await expect(page.getByTestId("episode-row").first()).toBeVisible();
+    await shot("anime-metadata", false);
+
+    await page.goto("/");
+    await expect(page.getByTestId("ownership-card")).toBeVisible();
+    await expect(page.getByTestId("connection-state").first()).toHaveAttribute("data-state", "open");
+    await shot("dashboard-2026-12-01");
+
+    await page.goto("/activity");
+    await expect(page.getByTestId("jobs-table")).toBeVisible();
+    await shot("activity-jobs", false);
+
+    await page.goto("/mapping?tab=overrides");
+    await page.getByRole("button", { name: "Add override" }).click();
+    await expect(page.getByRole("form", { name: "Create override" })).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    await context.close();
+  }
+  expect(violations, "no Content-Security-Policy violation and no page error").toEqual([]);
+});

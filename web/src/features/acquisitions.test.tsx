@@ -1,10 +1,9 @@
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { countNotCached } from "../api/queries";
 import type { AcquisitionDetail, Transition, TriedCandidate } from "../api/types";
 import { ACQUISITION_STATES } from "../api/types";
 import { ACQUISITION } from "../test/fixtures";
-import { AcquisitionStateBadge, candidateOutcomes, CandidatesTried, STATE_HELP, Timeline } from "./acquisitions";
+import { AcquisitionStateBadge, candidateStatus, CandidatesTried, STATE_HELP, Timeline } from "./acquisitions";
 
 const base = ACQUISITION.candidates[0] as TriedCandidate;
 const cand = (index: number, title: string): TriedCandidate => ({ ...base, index, title, current: false });
@@ -20,7 +19,20 @@ const MISSES: Transition[] = [
   { id: 7, ts: "2026-11-30T10:00:06Z", from: "searching", to: "submitted", cause: "accepted", detail: { backend: "decypharr", candidate: "C", uncached: false, adopted: false } },
   { id: 8, ts: "2026-11-30T10:00:20Z", from: "submitted", to: "available", cause: "complete", detail: null },
 ];
-const WITH_MISSES: AcquisitionDetail = { ...ACQUISITION, state: "available", candidate_index: 2, candidates_total: 4, candidates: [cand(0, "A"), cand(1, "B"), { ...cand(2, "C"), current: true }, cand(3, "D")], history: MISSES };
+const missed = (at: string) => ({ state: "not_cached", reason: "torrent_not_cached", at });
+const WITH_MISSES: AcquisitionDetail = {
+  ...ACQUISITION,
+  state: "available",
+  candidate_index: 2,
+  candidates_total: 4,
+  candidates: [
+    { ...cand(0, "A"), outcome: missed("2026-11-30T10:00:02Z") },
+    { ...cand(1, "B"), outcome: missed("2026-11-30T10:00:04Z") },
+    { ...cand(2, "C"), current: true, outcome: { state: "submitted", reason: "accepted", at: "2026-11-30T10:00:06Z" } },
+    { ...cand(3, "D"), outcome: null },
+  ],
+  history: MISSES,
+};
 
 describe("Timeline", () => {
   it("lists the transitions oldest first, whatever order they arrive in", () => {
@@ -64,19 +76,36 @@ describe("Timeline", () => {
 });
 
 describe("candidates tried", () => {
-  it("reads each candidate's outcome from the history", () => {
-    expect(candidateOutcomes(WITH_MISSES).map((o) => o.outcome)).toEqual(["not_cached", "not_cached", "in_use", "untried"]);
-    expect(candidateOutcomes(ACQUISITION).map((o) => o.outcome)).toEqual(["in_use"]);
+  it("takes each candidate's outcome from the API, not from the history", () => {
+    expect(WITH_MISSES.candidates.map(candidateStatus)).toEqual(["not_cached", "not_cached", "submitted", "untried"]);
+    // No outcome yet: the current candidate is the one being worked on, the others were not reached.
+    expect(candidateStatus({ outcome: null, current: true })).toBe("current");
+    expect(candidateStatus({ current: false })).toBe("untried");
+    expect(candidateStatus({ outcome: { state: "skipped", reason: "blocklisted", at: "" }, current: false })).toBe("skipped");
+    expect(candidateStatus({ outcome: { state: "rejected", reason: "backend_refused", at: "" }, current: true })).toBe("rejected");
+    // A history that names no candidate changes nothing: the outcome alone decides.
+    expect({ ...WITH_MISSES, history: [] }.candidates.map(candidateStatus)).toEqual(["not_cached", "not_cached", "submitted", "untried"]);
   });
 
-  it("marks cache misses, the current candidate and those never tried", () => {
+  it("marks cache misses, the current candidate and those never tried, with the recorded reason", () => {
     render(<CandidatesTried acquisition={WITH_MISSES} />);
     const rows = within(screen.getByTestId("candidates-tried")).getAllByRole("listitem");
-    expect(rows.map((r) => r.dataset.outcome)).toEqual(["not_cached", "not_cached", "in_use", "untried"]);
+    expect(rows.map((r) => r.dataset.outcome)).toEqual(["not_cached", "not_cached", "submitted", "untried"]);
     expect(within(rows[0] as HTMLElement).getByText("not cached")).toBeInTheDocument();
     expect(within(rows[0] as HTMLElement).getByText("A")).toBeInTheDocument();
+    expect(within(rows[0] as HTMLElement).getByTestId("candidate-outcome")).toHaveTextContent("Torrent not cached");
+    expect(within(rows[2] as HTMLElement).getByText("submitted")).toBeInTheDocument();
     expect(within(rows[2] as HTMLElement).getByText("current")).toBeInTheDocument();
+    expect(rows[2]).toHaveAttribute("data-current", "true");
     expect(within(rows[3] as HTMLElement).getByText("not tried")).toBeInTheDocument();
+    expect(within(rows[3] as HTMLElement).queryByTestId("candidate-outcome")).not.toBeInTheDocument();
+  });
+
+  it("shows the current candidate of an acquisition that recorded no outcome", () => {
+    render(<CandidatesTried acquisition={ACQUISITION} />);
+    const row = within(screen.getByTestId("candidates-tried")).getByRole("listitem");
+    expect(row.dataset.outcome).toBe("current");
+    expect(within(row).getByText("current")).toBeInTheDocument();
   });
 
   it("explains an acquisition that has no candidate", () => {
@@ -112,19 +141,5 @@ describe("AcquisitionStateBadge", () => {
     expect(tone("available")).toContain("text-ok");
     expect(tone("processing")).toContain("text-accent");
     expect(tone("replacement_pending")).toContain("text-info");
-  });
-});
-
-describe("countNotCached", () => {
-  const now = new Date("2026-11-30T12:00:00Z").getTime();
-  const ev = (id: number, ts: string, to: string) => ({ id, ts, kind: "acquisition.transition", payload: { to } });
-  it("counts the cache misses of the last day", () => {
-    const events = [ev(4, "2026-11-30T11:00:00Z", "not_cached"), ev(3, "2026-11-30T10:00:00Z", "searching"), ev(2, "2026-11-29T13:00:00Z", "not_cached"), ev(1, "2026-11-28T10:00:00Z", "not_cached")];
-    expect(countNotCached(events, now, 500)).toEqual({ count: 2, complete: true });
-  });
-  it("reports a lower bound when a full page did not reach a day back", () => {
-    const events = [ev(2, "2026-11-30T11:00:00Z", "not_cached"), ev(1, "2026-11-30T10:00:00Z", "not_cached")];
-    expect(countNotCached(events, now, 2)).toEqual({ count: 2, complete: false });
-    expect(countNotCached(events, now, 500)).toEqual({ count: 2, complete: true });
   });
 });

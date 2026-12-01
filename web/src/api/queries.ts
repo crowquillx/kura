@@ -1,5 +1,6 @@
-import { keepPreviousData, queryOptions } from "@tanstack/react-query";
+import { infiniteQueryOptions, keepPreviousData, queryOptions } from "@tanstack/react-query";
 import { api } from "./client";
+import { streamIsOpen } from "./live";
 import type * as T from "./types";
 
 /**
@@ -34,6 +35,10 @@ export const qk = {
   blocklist: ["blocklist"] as const,
   rss: ["rss"] as const,
   seadex: ["seadex"] as const,
+  ownership: ["ownership"] as const,
+  metadata: ["metadata"] as const,
+  anidb: ["anidb"] as const,
+  backups: ["backups"] as const,
 };
 
 export const setupStatusQuery = queryOptions({
@@ -87,6 +92,48 @@ export const animeDetailQuery = (id: number) =>
     queryFn: ({ signal }) => api.get<T.AnimeDetail>("/anime/{id}", { params: { id }, signal }),
   });
 
+export const animeRelatedQuery = (id: number) =>
+  queryOptions({
+    queryKey: [...qk.anime, "related", id] as const,
+    queryFn: ({ signal }) => api.get<T.AnimeRelated>("/anime/{id}/related", { params: { id }, signal }),
+  });
+
+export const ownershipConflictsQuery = (relation: "same" | "franchise" | undefined, limit: number, offset: number) =>
+  queryOptions({
+    queryKey: [...qk.ownership, "conflicts", relation ?? null, limit, offset] as const,
+    queryFn: ({ signal }) => api.get<T.OwnershipConflictPage>("/ownership/conflicts", { query: { relation, limit, offset }, signal }),
+    placeholderData: keepPreviousData,
+  });
+
+export const metadataStatusQuery = queryOptions({
+  queryKey: [...qk.metadata, "status"] as const,
+  queryFn: ({ signal }) => api.get<T.MetadataStatus>("/metadata/status", { signal }),
+});
+
+export const anidbSettingsQuery = queryOptions({
+  queryKey: [...qk.anidb, "settings"] as const,
+  queryFn: ({ signal }) => api.get<T.AniDBSettings>("/settings/anidb", { signal }),
+});
+
+/** Reading the status sends nothing to AniDB; the limiter clocks move, so it is read again every half minute while shown. */
+export const anidbStatusQuery = queryOptions({
+  queryKey: [...qk.anidb, "status"] as const,
+  queryFn: ({ signal }) => api.get<T.AniDBStatus>("/anidb/status", { signal }),
+  refetchInterval: 30_000,
+});
+
+export const backupsQuery = queryOptions({
+  queryKey: [...qk.backups, "list"] as const,
+  queryFn: ({ signal }) => api.get<T.BackupList>("/backups", { signal }),
+});
+
+export const presentationShowsQuery = (id: number) =>
+  queryOptions({
+    queryKey: [...qk.presentations, "shows", id] as const,
+    queryFn: ({ signal }) => api.get<T.ItemList<T.PresentationShow>>("/presentations/{id}/shows", { params: { id }, signal }),
+    retry: false,
+  });
+
 export const assetQuery = (id: number) =>
   queryOptions({
     queryKey: [...qk.assets, "detail", id] as const,
@@ -107,10 +154,38 @@ export const identificationListQuery = (p: IdentificationListParams) =>
     placeholderData: keepPreviousData,
   });
 
-/** The whole review queue. The API caps a page at 500 items. */
-export const REVIEW_PAGE = 500;
-export const reviewQueueQuery = (reason: string | undefined) =>
-  identificationListQuery({ status: "review", reason, limit: REVIEW_PAGE, offset: 0 });
+export interface ReviewQueueParams {
+  reason?: string | undefined;
+  /** With `root_id`: only the files of one release folder. */
+  release_folder?: string | undefined;
+  root_id?: number | undefined;
+}
+
+/**
+ * The review queue, a page at a time by cursor: a page starts after the last
+ * item of the one before, in the list's own order, so nothing is skipped when
+ * earlier items leave the queue and there is no upper bound.
+ */
+export const REVIEW_PAGE = 100;
+export const reviewQueueQuery = (p: ReviewQueueParams) =>
+  infiniteQueryOptions({
+    queryKey: [...qk.identifications, "queue", { reason: p.reason ?? null, release_folder: p.release_folder ?? null, root_id: p.root_id ?? null }] as const,
+    queryFn: ({ pageParam, signal }) =>
+      api.get<T.IdentificationPage>("/identifications", {
+        query: { status: "review", reason: p.reason, release_folder: p.release_folder, root_id: p.release_folder ? p.root_id : undefined, limit: REVIEW_PAGE, cursor: pageParam },
+        signal,
+      }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+  });
+
+/** Decisions a person made, newest first: the items an undo applies to. */
+export const decidedQuery = (status: "confirmed" | "rejected" | "ignored", limit: number, offset: number) =>
+  queryOptions({
+    queryKey: [...qk.identifications, "decided", status, limit, offset] as const,
+    queryFn: ({ signal }) => api.get<T.IdentificationPage>("/identifications", { query: { status, limit, offset }, signal }),
+    placeholderData: keepPreviousData,
+  });
 
 export const identificationQuery = (id: number) =>
   queryOptions({
@@ -194,14 +269,23 @@ export interface JobListParams {
 
 const ACTIVE: ReadonlySet<string> = new Set(["queued", "running"]);
 
+/**
+ * Job lists are kept current by `job.state` messages of the event stream
+ * (events.ts), not by polling. Only while the stream is not connected, and
+ * something shown is still queued or running, is the list read every few
+ * seconds, so a page behind a broken stream does not sit still.
+ */
+export const FALLBACK_POLL_MS = 5000;
+export function fallbackPoll(active: boolean): number | false {
+  return active && !streamIsOpen() ? FALLBACK_POLL_MS : false;
+}
+
 export const jobsQuery = (p: JobListParams) =>
   queryOptions({
     queryKey: [...qk.jobs, "list", p] as const,
     queryFn: ({ signal }) => api.get<T.Page<T.Job>>("/jobs", { query: { ...p }, signal }),
     placeholderData: keepPreviousData,
-    // The event log has no job-state events, so a list that shows a queued
-    // or running job is polled until it settles.
-    refetchInterval: (q) => (q.state.data?.items.some((j) => ACTIVE.has(j.state)) ? 1500 : false),
+    refetchInterval: (q) => fallbackPoll(q.state.data?.items.some((j) => ACTIVE.has(j.state)) ?? false),
   });
 
 export const jobQuery = (id: number | null) =>
@@ -209,7 +293,7 @@ export const jobQuery = (id: number | null) =>
     queryKey: [...qk.jobs, "detail", id] as const,
     queryFn: ({ signal }) => api.get<T.Job>("/jobs/{id}", { params: { id: id ?? 0 }, signal }),
     enabled: id !== null,
-    refetchInterval: (q) => (q.state.data && ACTIVE.has(q.state.data.state) ? 1000 : false),
+    refetchInterval: (q) => fallbackPoll(q.state.data !== undefined && ACTIVE.has(q.state.data.state)),
   });
 
 export const settingsQuery = queryOptions({
@@ -306,34 +390,5 @@ export const blocklistQuery = (limit: number, offset: number) =>
 export const rssQuery = queryOptions({
   queryKey: qk.rss,
   queryFn: ({ signal }) => api.get<T.RssStatus>("/rss", { signal }),
-  refetchInterval: (q) => (q.state.data?.last_job && ACTIVE.has(q.state.data.last_job.state) ? 1500 : false),
+  refetchInterval: (q) => fallbackPoll(q.state.data?.last_job !== null && q.state.data?.last_job !== undefined && ACTIVE.has(q.state.data.last_job.state)),
 });
-
-/**
- * Cache misses of the last day, counted from the event log: `not_cached` is
- * a state an acquisition passes through, so no list of acquisitions holds
- * it for long. `complete` is false when the page of events was full before
- * it reached a day back; the count is then a lower bound.
- */
-export const DAY_MS = 86_400_000;
-export const notCachedQuery = queryOptions({
-  queryKey: [...qk.acquisitions, "not-cached-day"] as const,
-  queryFn: async ({ signal }) => {
-    const page = await api.get<T.Page<T.EventRow>>("/events", { query: { kind: "acquisition.transition", limit: 500, order: "desc" }, signal });
-    return countNotCached(page.items, Date.now(), 500);
-  },
-});
-
-export function countNotCached(events: T.EventRow[], now: number, pageSize: number): { count: number; complete: boolean } {
-  const since = now - DAY_MS;
-  let count = 0;
-  let reachedBack = events.length < pageSize;
-  for (const e of events) {
-    if (new Date(e.ts).getTime() < since) {
-      reachedBack = true;
-      continue;
-    }
-    if (e.payload?.to === "not_cached") count++;
-  }
-  return { count, complete: reachedBack };
-}

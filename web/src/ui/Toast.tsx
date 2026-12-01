@@ -8,6 +8,13 @@ export interface ToastItem {
   tone: "ok" | "error" | "info";
   message: string;
   detail?: string | undefined;
+  /** One thing a person can do about the message, such as undo. Using it dismisses the notification. */
+  action?: ToastAction | undefined;
+}
+
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
 }
 
 let items: ToastItem[] = [];
@@ -27,19 +34,20 @@ function dismiss(id: number) {
   emit();
 }
 
-function push(tone: ToastItem["tone"], message: string, detail?: string): number {
+function push(tone: ToastItem["tone"], message: string, detail?: string, action?: ToastAction): number {
   const id = nextId++;
-  items = [...items.slice(-3), { id, tone, message, detail }];
+  items = [...items.slice(-3), { id, tone, message, detail, action }];
   timers.set(
     id,
-    setTimeout(() => dismiss(id), tone === "error" ? 9000 : 4500),
+    // A notification with something to press stays long enough to be pressed.
+    setTimeout(() => dismiss(id), tone === "error" ? 9000 : action ? 10_000 : 4500),
   );
   emit();
   return id;
 }
 
 export const toast = {
-  ok: (message: string, detail?: string) => push("ok", message, detail),
+  ok: (message: string, detail?: string, action?: ToastAction) => push("ok", message, detail, action),
   info: (message: string, detail?: string) => push("info", message, detail),
   error: (message: string, cause?: unknown) => push("error", message, cause === undefined ? undefined : describeError(cause)),
   dismiss,
@@ -84,6 +92,19 @@ export function Toaster() {
                 <p className="font-medium wrap-anywhere">{t.message}</p>
                 {t.detail ? <p className="mt-0.5 text-xs text-muted wrap-anywhere">{t.detail}</p> : null}
               </div>
+              {t.action ? (
+                <button
+                  type="button"
+                  className="shrink-0 rounded-md border border-line-strong bg-surface px-2 py-0.5 text-xs font-medium text-accent hover:bg-hover"
+                  onClick={() => {
+                    const act = t.action;
+                    dismiss(t.id);
+                    act?.onClick();
+                  }}
+                >
+                  {t.action.label}
+                </button>
+              ) : null}
               <button
                 type="button"
                 aria-label="Dismiss notification"

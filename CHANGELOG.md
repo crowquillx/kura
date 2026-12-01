@@ -1,11 +1,30 @@
 # Changelog
 
-All notable changes to Kura are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Kura has no releases yet; once it has, it will follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+All notable changes to Kura are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Kura follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
 ### Added
 
+- Web interface: Settings → Metadata (AniList and ani.zip switches, title language order, image options, refresh status, "Refresh now"), Settings → AniDB (configuration with a write-only password, test, and a status panel that puts a back-off or a ban above everything else) and Settings → Backups (list, create now, download, schedule and retention).
+- Web interface: ownership. A badge and an explanation on an anime a reference library already holds, a conflict list at `/ownership` linked from the dashboard, storage roots of kind `reference`, the `acquire.owned_elsewhere` policy, and in interactive search an explicit override that must be ticked before such a release is grabbed.
+- Web interface: undo of a review decision, from its notification and from a new "Decided" tab; a release-folder filter in the review queue; `folder_consensus` and AniDB file-record ("hash from index") evidence shown in words; the "unreferenced" flag on a file.
+- Web interface: a "Shows" view per franchise presentation with the stored shows and seasons, and renumber, rename and place actions, each behind a preview; delete a presentation, with unpublish only after the server said what it owns.
+- Web interface: "Refresh metadata", related anime and the franchise on the anime page; air dates, and per episode the preferred title, air date, length and summary where metadata has them; a form for manual-directory acquisitions; removal of the stored media-server key; editing and switching a mapping override.
+
+### Changed
+
+- Web interface: the event stream is read through one `message` listener, and job lists follow `job.state` messages instead of being polled. They are polled only while the stream is disconnected.
+- Web interface: the review queue is read by cursor, 100 files at a time, without the limit of 500.
+- Web interface: the dashboard's acquisition counts come from the server, and it warns when stored secrets are locked. The outcome of each candidate of an acquisition is the one the server recorded.
+- Web interface: metadata and backup settings moved from Settings → General to their own tabs.
+
+## [0.1.0] - 2026-12-01
+
+### Added
+
+- The binary reports the commit it was built from and its build date beside its version: `kura version` and `kura --version` (new), the start-up log line, and `commit` and `build_date` on `GET /api/v1/health`. A build that was not told them reports `unknown`. The `Dockerfile` takes the build arguments `COMMIT` and `DATE`; `make build` and `make image` pass them.
+- `GET /api/v1/events/stream?format=named` sends each event only under its kind, `?format=message` only as a plain `message`. Without the parameter the stream is unchanged: both forms.
 - **Reference libraries: Kura warns before it holds an anime another library already has.** A storage root of kind `reference` is a library another tool owns, such as a Shoko-driven symlink tree. Kura only lists it (it never reads a link in it, stats what one points at, or writes there) and reads the AniDB IDs in its file and folder names. An anime is "owned elsewhere" when it, or a member of its franchise, is in such a root. That is shown on every anime (`owned_elsewhere`), on the dashboard (`ownership_conflicts`), in `GET /api/v1/ownership?aid=N`, `GET /api/v1/ownership/conflicts`, `kura ownership list` and `kura report`, and as the events `ownership.conflict` and `ownership.resolved`. Define one with `kura import --reference-name NAME --reference-path PATH` or `POST /api/v1/storage/roots` with `kind: reference`.
 - Setting `acquire.owned_elsewhere`: `refuse` (default), `warn` or `allow`. Under `refuse`, monitors skip such an anime and say why, RSS never grabs it, and an interactive grab needs `override_owned_elsewhere: true`. An existing library is still imported as it is; the conflict is reported, nothing is refused.
 - **Fewer files in the review queue.** A file whose only library link names another episode than the file's own name is now identified by its own name when the rest of its release folder shows the name is right: at least 8 files of the folder identified under one reading of their numbers, and at least 95% of the linked ones agreeing with their links. Confidence 0.85, reason `folder_consensus`, and the link is listed as a wrong link. Settings `identify.folder_consensus_min_files` (0 switches it off) and `identify.folder_consensus_min_agreement`.
@@ -18,6 +37,7 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 
 ### Changed
 
+- `api/openapi.yaml` is checked for strict YAML by a test and, with a real YAML parser, by `scripts/check-openapi.py` in CI and `scripts/check.sh`.
 - `api/openapi.yaml` parses with a strict YAML parser, and the schemas `Anime`, `EpisodeAvailability`, `Identification`, `Acquisition`, `Candidate` and `Plan` list their required fields.
 - The event stream sends each event twice with the same ID (under its kind, and as `message`). A client that listens both ways sees each event twice.
 - Scheduled backups are on by default (`backup.schedule_hours` 24): a `backups` directory appears in the data directory.

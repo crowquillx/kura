@@ -207,6 +207,9 @@ func TestRequestHandling(t *testing.T) {
 	if health.Body["status"] != "ok" || health.Body["db"] != "ok" || health.Body["datasets"].(map[string]any)["loaded"] != true {
 		t.Fatalf("health: %s", health.Raw)
 	}
+	if health.Body["version"] != "test" || health.Body["commit"] != "abc1234" || health.Body["build_date"] != "2026-12-01T00:00:00Z" {
+		t.Errorf("health build fields: %s", health.Raw)
+	}
 	for name, want := range map[string]string{"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY"} {
 		if got := health.Header.Get(name); got != want {
 			t.Errorf("%s = %q, want %q", name, got, want)

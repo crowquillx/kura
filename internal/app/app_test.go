@@ -186,7 +186,6 @@ func TestSchedules(t *testing.T) {
 	if err != nil || len(plan) != 2 || plan[0].Kind != KindPrune || plan[0].Every != PruneInterval || plan[1].Kind != KindDatasetsUpdate || plan[1].Every != 24*time.Hour {
 		t.Fatalf("without datasets: %+v %v", plan, err)
 	}
-	plan = plan[1:]
 	importFixtures(t, a)
 	if err := a.Reload(ctx); err != nil {
 		t.Fatal(err)

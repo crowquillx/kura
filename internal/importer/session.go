@@ -656,10 +656,10 @@ func (s *session) syncFindings(ctx context.Context, q *db.Queries, assetID int64
 		}
 	}
 	type wanted struct {
-		f                identify.SourceFinding
-		claimed, actual  string
-		sourceID         int64
-		alreadyOpen, bad bool
+		f               identify.SourceFinding
+		claimed, actual string
+		sourceID        int64
+		alreadyOpen     bool
 	}
 	var ws []wanted
 	for _, f := range want {

@@ -1,3 +1,5 @@
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { allowLoopback, count, expect, signInByApi, test } from "./fixtures";
 import { ADMIN } from "./harness";
 import { FAKE_ITEMS, FAKE_KEY } from "./torznab-fake";
@@ -303,6 +305,163 @@ const FRIEREN = "[SubsPlease] Sousou no Frieren - 03 (1080p) [8C5B2A1F].mkv";
       await expect(page.getByTestId("welcome-indexer")).toContainText("optional");
       await expect(page.getByRole("list", { name: "Setup steps" }).getByRole("button", { name: /Step 6\s*, done/ })).toBeVisible();
       await expect(page.getByRole("list", { name: "Setup steps" }).getByRole("button", { name: /Step 8\s*, done/ })).toBeVisible();
+
+      expect(violations, "no Content-Security-Policy violation and no page error").toEqual([]);
+    });
+
+    /*
+     * The screens for what the back end gained on 2026-12-01. Nothing here
+     * leaves the machine: "Refresh now" and "Refresh metadata" are not
+     * pressed, because they would ask AniList and ani.zip, and AniDB stays
+     * unconfigured. No reference root exists in this seed, so the ownership
+     * list is driven in its empty state only.
+     */
+    test("metadata and AniDB settings, ownership conflicts, backups, undo, shows of a presentation", async ({ page, server, seedName, violations }) => {
+      test.skip(seedName !== "synthetic", "written against the synthetic seed: one show, two review items");
+      const { report, reviewCount, dir } = server.seeded;
+      await signInByApi(page, server.baseURL);
+
+      // Settings → Metadata: the status, both sources with their switches, the language order.
+      await page.goto("/settings/metadata");
+      await expect(page.getByTestId("metadata-status")).toBeVisible();
+      await expect(page.getByTestId("metadata-library")).toHaveText(String(report.anime));
+      await expect(page.getByTestId("metadata-with")).toHaveText("0");
+      await expect(page.getByRole("checkbox", { name: "Use AniList" })).toBeChecked();
+      await expect(page.getByRole("checkbox", { name: "Use ani.zip" })).toBeChecked();
+      await expect(page.getByText(/unofficial, undocumented community service with no published terms/)).toBeVisible();
+      const languages = page.getByRole("list", { name: "Title language order" }).locator("code");
+      await expect(languages).toHaveText(["en", "x-jat", "ja"]);
+      await page.getByRole("button", { name: "Move x-jat up" }).click();
+      await expect(languages).toHaveText(["x-jat", "en", "ja"]);
+      const titles = page.getByRole("form", { name: "Titles and franchises" });
+      await expect(titles.getByText("1 unsaved change")).toBeVisible();
+      await titles.getByRole("button", { name: "Save changes" }).click();
+      await expect(page.getByRole("status").filter({ hasText: "Settings saved" })).toBeVisible();
+      await page.reload();
+      await expect(languages).toHaveText(["x-jat", "en", "ja"]);
+      await titles.getByRole("button", { name: "Reset to default" }).click();
+      await titles.getByRole("button", { name: "Save changes" }).click();
+      await expect(languages).toHaveText(["en", "x-jat", "ja"]);
+      // General no longer repeats what has a screen of its own.
+      await page.goto("/settings/general");
+      await expect(page.locator("[data-setting='acquire.owned_elsewhere']")).toBeVisible();
+      await expect(page.locator("[data-setting^='metadata.']")).toHaveCount(0);
+
+      // Settings → AniDB: off, with the guidance and a write-only password.
+      await page.goto("/settings/anidb");
+      await expect(page.getByTestId("anidb-status")).toHaveAttribute("data-state", "disabled");
+      await expect(page.getByTestId("anidb-warning")).toHaveCount(0);
+      await expect(page.getByTestId("anidb-guidance").getByRole("link", { name: /docs\/anidb\.md/ })).toHaveAttribute("href", /docs\/anidb\.md$/);
+      await expect(page.getByTestId("anidb-password-state")).toHaveText("No password is stored.");
+      await expect(page.getByRole("checkbox", { name: "Use AniDB" })).not.toBeChecked();
+
+      // Ownership conflicts, from the dashboard card: nothing is owned elsewhere here.
+      await page.goto("/");
+      await expect(page.getByTestId("stat-ownership-conflicts")).toHaveText("0");
+      await page.getByTestId("ownership-card").getByRole("link", { name: "Open the list" }).click();
+      await expect(page).toHaveURL(/\/ownership$/);
+      await expect(page.getByText("No ownership conflicts")).toBeVisible();
+      await expect(page.getByTestId("ownership-total")).toHaveText("0 conflicts");
+      await expect(page.getByTestId("owned-policy")).toHaveValue("refuse");
+      // A reference root can be chosen, and the form says what one is.
+      await page.goto("/settings/storage");
+      await page.getByRole("button", { name: "Add storage root" }).click();
+      const addRoot = page.getByRole("dialog", { name: "Add storage root" });
+      await addRoot.getByLabel("Kind").selectOption("reference");
+      await expect(addRoot.getByText(/A library another tool owns/)).toBeVisible();
+      await expect(addRoot.getByLabel("Path as the media server sees it")).toHaveCount(0);
+      await page.keyboard.press("Escape");
+
+      // Backups: none, then one made now. The list follows the job through the event stream.
+      await page.goto("/settings/backups");
+      await expect(page.getByText("No backups yet")).toBeVisible();
+      await expect(page.getByTestId("backup-key-statement")).toContainText("never contains the secret key file");
+      await expect(page.getByTestId("secrets-locked")).toHaveCount(0);
+      await page.getByTestId("backup-create").click();
+      await expect(page.getByRole("status").filter({ hasText: "Backup queued" })).toBeVisible();
+      const backup = page.getByTestId("backup-row");
+      await expect(backup).toHaveCount(1, { timeout: 30_000 });
+      const href = await backup.getByRole("link", { name: /^Download kura-/ }).getAttribute("href");
+      expect(href).toMatch(/^\/api\/v1\/backups\/kura-.+\.tar$/);
+      const archive = await page.request.get(href ?? "");
+      expect(archive.status()).toBe(200);
+      expect(archive.headers()["content-type"]).toContain("application/x-tar");
+
+      // Undo. The first journey confirmed one file: it is listed as decided.
+      await page.goto("/review?view=decided");
+      await expect(page.getByTestId("decided-row")).toHaveCount(1);
+      // A second decision in the queue, taken back from its notification.
+      await page.goto("/review");
+      await expect(page.getByTestId("review-total")).toHaveText(String(reviewCount - 1));
+      await expect(page.getByTestId("review-detail").getByTestId("candidate").first()).toBeVisible();
+      await page.keyboard.press("1");
+      const confirmed = page.getByRole("status").filter({ hasText: /Confirmed as/ });
+      await expect(confirmed).toBeVisible();
+      await expect(page.getByTestId("review-total")).toHaveText(String(reviewCount - 2));
+      await confirmed.getByRole("button", { name: "Undo" }).click();
+      await expect(page.getByRole("status").filter({ hasText: "Decision undone" })).toBeVisible();
+      await expect(page.getByTestId("review-total")).toHaveText(String(reviewCount - 1));
+      // And the earlier one, from the list of decisions.
+      await page.goto("/review?view=decided");
+      await expect(page.getByTestId("decided-row")).toHaveCount(1);
+      await page.getByTestId("decided-row").getByRole("button", { name: /^Undo the decision on/ }).click();
+      await expect(page.getByRole("status").filter({ hasText: "Decision undone" })).toBeVisible();
+      await expect(page.getByText("Nothing is confirmed")).toBeVisible();
+      await page.getByRole("tab", { name: /Queue/ }).click();
+      await expect(page.getByTestId("review-total")).toHaveText(String(reviewCount));
+
+      // Shows of the franchise presentation: none are stored before the first publish.
+      await page.goto("/settings/presentations");
+      const presentation = page.getByTestId("presentation-anidb");
+      await expect(presentation.getByText("Franchise mode")).toBeVisible();
+      await presentation.getByRole("button", { name: "Shows" }).click();
+      await expect(page).toHaveURL(/\/settings\/presentations\?shows=\d+$/);
+      const shows = page.getByTestId("shows-view");
+      await expect(shows.getByText("No shows are stored yet")).toBeVisible();
+      await shows.getByRole("button", { name: "Preview plan" }).click();
+      const plan = page.getByRole("dialog", { name: /Publish plan: anidb/ });
+      await expect(plan.getByTestId("plan-new-layout")).toContainText("1 new show");
+      await plan.getByRole("button", { name: "Publish", exact: true }).click();
+      await expect(page.getByRole("status").filter({ hasText: "Publish queued" })).toBeVisible();
+      // The publish stores the layout; the view follows the job.
+      const stored = shows.getByTestId("stored-show");
+      await expect(stored).toHaveCount(1, { timeout: 30_000 });
+      await expect(stored.getByText("frozen")).toBeVisible();
+      await expect(stored.getByTestId("stored-season")).toHaveCount(1);
+      await expect(stored.getByRole("button", { name: "Renumber Naruto" })).toBeDisabled();
+      // An explicit rename, behind its preview.
+      await stored.getByRole("button", { name: "Rename Naruto", exact: true }).click();
+      const rename = page.getByRole("dialog", { name: "Rename Naruto" });
+      await expect(rename).toContainText("Nothing moves on disk now");
+      await rename.getByLabel("Show title").fill("Naruto Classic");
+      await rename.getByLabel("Year").fill("2002");
+      await rename.getByRole("button", { name: "Rename show" }).click();
+      await expect(page.getByRole("status").filter({ hasText: "Show renamed" })).toBeVisible();
+      // The title and, in this seed, the folder derived from it.
+      await expect(stored.getByText("Naruto Classic (2002)", { exact: true }).first()).toBeVisible();
+      await expect(shows.getByTestId("layout-changed")).toBeVisible();
+      await shows.getByTestId("layout-changed").getByRole("button", { name: "Preview plan" }).click();
+      await expect(page.getByRole("dialog", { name: /Publish plan: anidb/ }).getByTestId("plan-preview")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await shows.getByRole("button", { name: "Presentations" }).click();
+      await expect(page).toHaveURL(/\/settings\/presentations$/);
+
+      // Delete: a presentation that owns nothing goes at once; one that owns links is refused first.
+      const scratch = join(dir, "scratch-presentation");
+      mkdirSync(scratch);
+      const made = await page.request.post("/api/v1/presentations", { data: { name: "scratch", root_path: scratch, mode: "anidb" }, headers: { Origin: server.baseURL } });
+      expect(made.status()).toBe(201);
+      await page.reload();
+      await page.getByTestId("presentation-scratch").getByRole("button", { name: "Delete" }).click();
+      await page.getByRole("dialog", { name: "Delete scratch?" }).getByRole("button", { name: "Delete presentation" }).click();
+      await expect(page.getByTestId("presentation-scratch")).toHaveCount(0);
+      await presentation.getByRole("button", { name: "Delete" }).click();
+      const del = page.getByRole("dialog", { name: "Delete anidb?" });
+      await del.getByRole("button", { name: "Delete presentation" }).click();
+      await expect(del.getByTestId("in-use-counts")).toContainText("links");
+      await expect(del.getByRole("button", { name: "Unpublish and delete" })).toBeDisabled();
+      await del.getByRole("button", { name: "Cancel" }).click();
+      await expect(presentation).toBeVisible();
 
       expect(violations, "no Content-Security-Policy violation and no page error").toEqual([]);
     });

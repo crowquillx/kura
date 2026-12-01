@@ -5,7 +5,8 @@ import { api, ApiError } from "../api/client";
 import { monitorsQuery, profilesQuery, qk } from "../api/queries";
 import type { EpisodeRef, SearchCandidate, SearchResult } from "../api/types";
 import { useLibraryByAid } from "../features/library";
-import { SearchTable } from "../features/search/SearchTable";
+import { OwnedNote } from "../features/ownership";
+import { type GrabOptions, SearchTable } from "../features/search/SearchTable";
 import { epLabel, episodeText, num } from "../lib/format";
 import { IconChevronLeft, IconRefresh } from "../ui/icons";
 import { Badge, Button, Card, CardHeader, EmptyState, ErrorState, Loading, PageHeader, Select } from "../ui/primitives";
@@ -123,14 +124,22 @@ export function SearchPage() {
   });
 
   const grab = useMutation({
-    mutationFn: (c: SearchCandidate) => api.post<{ acquisition_id: number }>("/search/grab", { body: { search_id: q.data?.search_id ?? "", key: c.key } }),
-    onSuccess: (r, c) => {
+    mutationFn: ({ c, options }: { c: SearchCandidate; options: GrabOptions }) =>
+      api.post<{ acquisition_id: number }>("/search/grab", { body: { search_id: q.data?.search_id ?? "", key: c.key, ...(options.overrideOwnedElsewhere ? { override_owned_elsewhere: true } : {}) } }),
+    onSuccess: (r, { c }) => {
       setGrabbed((g) => ({ ...g, [c.key]: r.acquisition_id }));
       toast.ok("Grabbed", `Acquisition ${r.acquisition_id} · ${c.title}`);
       void client.invalidateQueries({ queryKey: qk.acquisitions });
       void client.invalidateQueries({ queryKey: qk.monitors });
     },
-    onError: (e) => toast.error(e instanceof ApiError && e.code === "search_expired" ? "This search has expired. Search again, then grab." : "The release was not grabbed", e),
+    onError: (e) => {
+      if (e instanceof ApiError && e.code === "owned_elsewhere") {
+        // The policy became `refuse` after this search was made: search again to be asked for the override.
+        toast.error("A reference library already holds this anime", new Error("The ownership policy refuses the grab without an explicit override. Search again, then confirm the override in the grab dialog."));
+        return;
+      }
+      toast.error(e instanceof ApiError && e.code === "search_expired" ? "This search has expired. Search again, then grab." : "The release was not grabbed", e);
+    },
   });
 
   const inLibrary = library.get(aid);
@@ -221,13 +230,21 @@ export function SearchPage() {
             {result.seadex.used ? <Badge tone={result.seadex.listed ? "ok" : "neutral"}>{result.seadex.listed ? "SeaDex lists this anime" : "SeaDex does not list this anime"}</Badge> : <Badge title="SeaDex is off, or the profile ignores it">SeaDex not asked</Badge>}
             <span className="text-xs text-faint">Grabbing stays possible for {Math.round(result.expires_in_seconds / 60)} minutes after the search.</span>
           </p>
+          {result.owned_elsewhere ? <OwnedNote owned={result.owned_elsewhere} policy={result.owned_elsewhere_policy} /> : null}
           <SearchReport result={result} />
           <Card>
             <CardHeader title="Releases" description="Coverage is in AniDB episode numbers. Click a score for its breakdown; click a column to sort." />
             {result.candidates.length === 0 ? (
               <EmptyState title="No release was found">{(result.failures ?? []).length > 0 ? "Some indexers failed; see above." : "The indexers answered with nothing for these queries. The query plan shows what was asked."}</EmptyState>
             ) : (
-              <SearchTable candidates={result.candidates} onGrab={(c) => grab.mutate(c)} grabbing={grab.isPending ? grab.variables?.key : undefined} grabbed={grabbed} />
+              <SearchTable
+                candidates={result.candidates}
+                onGrab={(c, options) => grab.mutate({ c, options })}
+                grabbing={grab.isPending ? grab.variables?.c.key : undefined}
+                grabbed={grabbed}
+                ownedPolicy={result.owned_elsewhere_policy}
+                owned={result.owned_elsewhere}
+              />
             )}
           </Card>
         </div>

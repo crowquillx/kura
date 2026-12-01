@@ -2168,7 +2168,8 @@ paths:
         (`event: scan.completed`) and once as a plain message
         (`event: message`), whose `data` carries the kind in its `kind`
         field. A client listens one way or the other: with `onmessage` it
-        needs no list of kinds.
+        needs no list of kinds. `format` selects one form and halves the
+        stream; it applies to `job.state` messages too.
 
         A change of a job's state (queued, running, succeeded, failed,
         cancelled, or a new attempt) is announced as `event: job.state`, and
@@ -2187,6 +2188,16 @@ paths:
           description: The same as the header, for clients that cannot set one.
           schema:
             type: integer
+        - name: format
+          in: query
+          description: |
+            Which form of each message is sent. `named` sends it under its
+            kind only, `message` as a plain message only, `both` (the
+            default) sends the two with the same `id`.
+          schema:
+            type: string
+            enum: [both, named, message]
+            default: both
       responses:
         "200":
           description: The stream.
@@ -3379,6 +3390,12 @@ components:
                 type: string
         version:
           type: string
+        commit:
+          type: string
+          description: Short hash of the commit the binary was built from; `unknown` when the build was not told it.
+        build_date:
+          type: string
+          description: Build time in UTC (RFC 3339); `unknown` when the build was not told it.
         anidb:
           type: object
           description: Whether the AniDB integration is in use and whether a back-off is in force. A back-off does not make the server unhealthy.

@@ -271,3 +271,24 @@ func TestSetupTokenFile(t *testing.T) {
 		t.Errorf("the file must be removed once a user exists: %v", err)
 	}
 }
+
+// TestVersion: `kura version` and `kura --version` print the three build
+// values and open nothing: the data directory does not exist afterwards.
+func TestVersion(t *testing.T) {
+	oldV, oldC, oldD := version, commit, date
+	version, commit, date = "1.2.3", "abc1234", "2026-12-01T00:00:00Z"
+	defer func() { version, commit, date = oldV, oldC, oldD }()
+	dataDir := filepath.Join(t.TempDir(), "absent")
+	for _, args := range [][]string{{"version"}, {"--version"}, {"--data-dir", dataDir, "version"}} {
+		var out, errOut bytes.Buffer
+		if code := run(context.Background(), append([]string{"--data-dir", dataDir}, args...), &out, &errOut); code != 0 {
+			t.Fatalf("%v: exit %d: %s", args, code, errOut.String())
+		}
+		if got, want := out.String(), "kura 1.2.3 (commit abc1234, built 2026-12-01T00:00:00Z)\n"; got != want {
+			t.Errorf("%v: %q, want %q", args, got, want)
+		}
+	}
+	if _, err := os.Stat(dataDir); !os.IsNotExist(err) {
+		t.Errorf("the data directory was created: %v", err)
+	}
+}

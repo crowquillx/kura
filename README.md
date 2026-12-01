@@ -15,10 +15,11 @@ The long-term goal is to replace Sonarr, Shoko and the glue between them for ani
 | Mapping dataset parsers and resolver (`internal/mapping`) | Acquisition: indexers, Decypharr, quality profiles |
 | Metadata-only filesystem layer (`internal/fsmeta`) | Any Silo plugin |
 | Symlink library publisher (`internal/publish`) | User management, API-key scopes, a TLS listener |
-| Import, identification, review and publishing from the command line (`cmd/kura`) | Published Docker image, releases, CI |
+| Import, identification, review and publishing from the command line (`cmd/kura`) | A published image or release: the workflows exist, no tag has been pushed |
 | `kura serve`: REST API with OpenAPI, SSE, metrics, sessions and API keys, a job worker and scheduler | |
 | Scan notifications to Silo after a publish (`internal/mediaserver`), tested against a fake only | |
-| A `Dockerfile` and a `compose.yaml` example | |
+| A `Dockerfile`, a reference Compose file and an Unraid template ([`deploy/`](deploy/README.md)) | |
+| CI (`.github/workflows/ci.yml`, the same steps locally with `scripts/check.sh`), and release and nightly workflows that build a multi-architecture image and binaries | |
 | A library laid out by franchise (one show per franchise, one season per AniDB anime), with names assigned once | |
 | Metadata and artwork without an account: AniList and ani.zip, both on by default and each with a switch ([outbound services](docs/deployment.md#outbound-services)) | |
 

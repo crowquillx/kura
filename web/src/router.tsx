@@ -124,13 +124,16 @@ const animeRoute = createRoute({
   component: lazyRouteComponent(() => import("./routes/AnimeDetail"), "AnimeDetailPage"),
 });
 
-export const REVIEW_VIEWS = ["queue", "findings", "rules"] as const;
+export const REVIEW_VIEWS = ["queue", "decided", "findings", "rules"] as const;
 export type ReviewView = (typeof REVIEW_VIEWS)[number];
 
 export interface ReviewSearch {
   view?: ReviewView;
   reason?: string;
   id?: number;
+  /** Queue only: one release folder, named with the storage root it is in. */
+  folder?: string;
+  root?: number;
 }
 
 const reviewRoute = createRoute({
@@ -144,6 +147,12 @@ const reviewRoute = createRoute({
     if (reason) out.reason = reason;
     const id = posInt(s.id);
     if (id) out.id = id;
+    const folder = str(s.folder);
+    const root = posInt(s.root);
+    if (folder && root) {
+      out.folder = folder;
+      out.root = root;
+    }
     return out;
   },
   component: lazyRouteComponent(() => import("./routes/Review"), "ReviewPage"),
@@ -185,7 +194,7 @@ const activityRoute = createRoute({
   component: lazyRouteComponent(() => import("./routes/Activity"), "ActivityPage"),
 });
 
-export const SETTINGS_SECTIONS = ["storage", "presentations", "datasets", "media-server", "indexers", "backends", "quality", "general", "api-keys", "account", "appearance"] as const;
+export const SETTINGS_SECTIONS = ["storage", "presentations", "datasets", "metadata", "anidb", "media-server", "indexers", "backends", "quality", "backups", "general", "api-keys", "account", "appearance"] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 const settingsIndexRoute = createRoute({
@@ -200,6 +209,8 @@ export interface SettingsSearch {
   /** Quality profiles only: the profile being edited, or "new". */
   profile?: number | "new";
   view?: "explain";
+  /** Presentations only: the presentation whose stored shows are open. */
+  shows?: number;
 }
 
 const settingsRoute = createRoute({
@@ -210,6 +221,8 @@ const settingsRoute = createRoute({
     const profile = s.profile === "new" ? "new" : posInt(s.profile);
     if (profile) out.profile = profile;
     if (profile && profile !== "new" && s.view === "explain") out.view = "explain";
+    const shows = posInt(s.shows);
+    if (shows) out.shows = shows;
     return out;
   },
   component: lazyRouteComponent(() => import("./routes/Settings"), "SettingsPage"),
@@ -267,6 +280,20 @@ const acquisitionRoute = createRoute({
   component: lazyRouteComponent(() => import("./routes/AcquisitionDetail"), "AcquisitionDetailPage"),
 });
 
+const ownershipRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/ownership",
+  validateSearch: (s: Record<string, unknown>): { relation?: "same" | "franchise"; page?: number } => {
+    const out: { relation?: "same" | "franchise"; page?: number } = {};
+    const relation = oneOf(s.relation, ["same", "franchise"] as const);
+    if (relation) out.relation = relation;
+    const page = posInt(s.page);
+    if (page && page > 1) out.page = page;
+    return out;
+  },
+  component: lazyRouteComponent(() => import("./routes/Ownership"), "OwnershipPage"),
+});
+
 const routeTree = rootRoute.addChildren([
   setupRoute,
   loginRoute,
@@ -280,6 +307,7 @@ const routeTree = rootRoute.addChildren([
     wantedRoute,
     searchRoute,
     acquisitionRoute,
+    ownershipRoute,
     settingsIndexRoute,
     settingsRoute,
     welcomeRoute,

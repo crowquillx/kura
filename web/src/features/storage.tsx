@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { api, ApiError } from "../api/client";
 import { qk, rootHealthQuery, storageRootsQuery } from "../api/queries";
-import type { Enqueued, RootTest, StorageRoot, StorageRootInput } from "../api/types";
+import type { Enqueued, RootKind, RootTest, StorageRoot, StorageRootInput } from "../api/types";
 import { num, relative } from "../lib/format";
 import { Dialog } from "../ui/Dialog";
 import { IconCheck, IconPlay, IconPlus, IconTrash, IconX } from "../ui/icons";
@@ -91,10 +91,19 @@ export function useRootScan() {
   });
 }
 
+/** What each kind of root is, in one sentence. */
+export const KIND_HELP: Record<RootKind, string> = {
+  library: "A tree of links Kura scans and imports.",
+  mount: "The remote mount that link targets point into.",
+  reference: "A library another tool owns: Kura lists its folders to learn which anime it already holds, and never reads its links or writes to it.",
+};
+
+const KIND_TONE = { library: "accent", mount: "info", reference: "neutral" } as const;
+
 export interface RootFormProps {
   /** Present when editing. The kind of an existing root cannot change. */
   root?: StorageRoot | undefined;
-  defaultKind?: "library" | "mount";
+  defaultKind?: RootKind;
   onSaved?: (root: StorageRoot) => void;
   onCancel?: () => void;
 }
@@ -102,7 +111,7 @@ export interface RootFormProps {
 export function RootForm({ root, defaultKind = "library", onSaved, onCancel }: RootFormProps) {
   const client = useQueryClient();
   const [name, setName] = useState(root?.name ?? "");
-  const [kind, setKind] = useState<"library" | "mount">(root?.kind ?? defaultKind);
+  const [kind, setKind] = useState<RootKind>(root?.kind ?? defaultKind);
   const [path, setPath] = useState(root?.path ?? "");
   const [mediaPath, setMediaPath] = useState(root && root.media_path !== root.path ? root.media_path : "");
   const [sentinel, setSentinel] = useState(root?.sentinel ?? "");
@@ -110,7 +119,7 @@ export function RootForm({ root, defaultKind = "library", onSaved, onCancel }: R
 
   const save = useMutation({
     mutationFn: () => {
-      const body: StorageRootInput = { name: name.trim(), path: path.trim(), media_path: mediaPath.trim() || path.trim() };
+      const body: StorageRootInput = { name: name.trim(), path: path.trim(), media_path: (kind === "reference" ? "" : mediaPath.trim()) || path.trim() };
       if (kind === "mount") {
         body.sentinel = sentinel.trim();
         body.allow_same_device = sameDevice;
@@ -141,13 +150,14 @@ export function RootForm({ root, defaultKind = "library", onSaved, onCancel }: R
         </Field>
         <Field
           label="Kind"
-          hint={kind === "library" ? "A tree of links Kura scans and imports." : "The remote mount that link targets point into."}
+          hint={KIND_HELP[kind]}
           error={fields.kind}
         >
           {(a) => (
-            <Select {...a} value={kind} disabled={!!root} onChange={(e) => setKind(e.target.value === "mount" ? "mount" : "library")}>
+            <Select {...a} value={kind} disabled={!!root} onChange={(e) => setKind(e.target.value === "mount" || e.target.value === "reference" ? e.target.value : "library")}>
               <option value="library">Library</option>
               <option value="mount">Mount</option>
+              <option value="reference">Reference</option>
             </Select>
           )}
         </Field>
@@ -155,9 +165,11 @@ export function RootForm({ root, defaultKind = "library", onSaved, onCancel }: R
       <Field label="Path as Kura sees it" hint="Absolute, and an existing directory on the server." error={fields.path}>
         {(a) => <Input {...a} value={path} onChange={(e) => setPath(e.target.value)} required placeholder="/mnt/remote/library" className="font-mono" />}
       </Field>
-      <Field label="Path as the media server sees it" hint="Leave empty when it is the same path." error={fields.media_path}>
-        {(a) => <Input {...a} value={mediaPath} onChange={(e) => setMediaPath(e.target.value)} placeholder={path || "/media/library"} className="font-mono" />}
-      </Field>
+      {kind !== "reference" ? (
+        <Field label="Path as the media server sees it" hint="Leave empty when it is the same path." error={fields.media_path}>
+          {(a) => <Input {...a} value={mediaPath} onChange={(e) => setMediaPath(e.target.value)} placeholder={path || "/media/library"} className="font-mono" />}
+        </Field>
+      ) : null}
       {kind === "mount" ? (
         <>
           <Field
@@ -204,6 +216,11 @@ function RootHealthLine({ id }: { id: number }) {
           {num(n)} {s.replace(/_/g, " ")}
         </span>
       ))}
+      {q.data.reference_entries !== undefined ? (
+        <span className="text-xs text-muted tnum" data-testid="reference-entries">
+          {q.data.reference_entries === 0 ? "nothing listed yet: scan it" : `${num(q.data.reference_entries)} anime entries listed`}
+        </span>
+      ) : null}
     </span>
   );
 }
@@ -240,7 +257,7 @@ export function RootManager() {
       </div>
       {roots.length === 0 ? (
         <EmptyState title="No storage roots">
-          Add the library root that holds your links, and the mount root that the links point into.
+          Add the library root that holds your links, and the mount root that the links point into. A reference root is optional: {KIND_HELP.reference}
         </EmptyState>
       ) : (
         <ul className="flex flex-col gap-3">
@@ -250,15 +267,22 @@ export function RootManager() {
                 <div className="min-w-0">
                   <p className="flex flex-wrap items-center gap-2">
                     <span className="font-semibold">{r.name}</span>
-                    <Badge tone={r.kind === "mount" ? "info" : "accent"}>{r.kind}</Badge>
+                    <Badge tone={KIND_TONE[r.kind]} title={KIND_HELP[r.kind]}>
+                      {r.kind}
+                    </Badge>
                     <RootHealthLine id={r.id} />
                   </p>
                   <p className="mt-1 font-mono text-xs text-muted wrap-anywhere">{r.path}</p>
                   <p className="mt-1 text-xs text-faint">
                     {r.media_path !== r.path ? <>Media server path <code>{r.media_path}</code> · </> : null}
                     {r.kind === "mount" ? <>Sentinel {r.sentinel ? <code>{r.sentinel}</code> : "not set"} · </> : null}
-                    {r.kind === "library" ? <>Last scan {relative(r.last_scan_at)}</> : <>{r.allow_same_device ? "plain directory" : "must be a mountpoint"}</>}
+                    {r.kind === "mount" ? <>{r.allow_same_device ? "plain directory" : "must be a mountpoint"}</> : <>Last scan {relative(r.last_scan_at)}</>}
                   </p>
+                  {r.kind === "reference" ? (
+                    <p className="mt-1 max-w-[70ch] text-xs text-muted" data-testid="reference-help">
+                      {KIND_HELP.reference}
+                    </p>
+                  ) : null}
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <Button
@@ -268,7 +292,7 @@ export function RootManager() {
                   >
                     Test
                   </Button>
-                  {r.kind === "library" ? (
+                  {r.kind !== "mount" ? (
                     <Button size="sm" icon={<IconPlay size={14} />} busy={scan.isPending && scan.variables === r.id} onClick={() => scan.mutate(r.id)}>
                       Scan
                     </Button>

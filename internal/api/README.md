@@ -189,7 +189,7 @@ All additive.
 | `PATCH /mapping/overrides/{id}` | Any field of an override, and `enabled`. Validated as a whole; the index is rebuilt and a re-identification queued. |
 | `DELETE /presentations/{id}` | `204` when it owns nothing. Otherwise `409 presentation_in_use` with counts, unless `unpublish` is true (body or query): then Kura's links, sidecars and directories under its root are removed through the publisher first. `409 unpublish_incomplete` when the publisher holds something back. |
 | `PUT /settings/media-server` | `clear_api_key: true` removes the stored key; only with `enabled: false` and no new key. |
-| `GET /events/stream` | Every event is sent twice with the same `id`: under its kind and as `event: message` with the kind in the data. Job-state changes arrive as `event: job.state` (and as a plain message with `kind: job.state`), without an `id`: they are not rows of the event log. |
+| `GET /events/stream` | Every event is sent twice with the same `id`: under its kind and as `event: message` with the kind in the data. `?format=named` sends only the first form, `?format=message` only the second; without it, or with `format=both`, both are sent. Anything else is `400`. Job-state changes arrive as `event: job.state` (and as a plain message with `kind: job.state`), without an `id`: they are not rows of the event log. |
 
 **Reopen.** `POST /identifications/{id}/reopen` is for the current identification of an asset when a person made it. The asset's episode links are removed and the decision stays in the history, superseded. What the review then shows is what the names say now. If the names give a review anyway, that review is the identifier's own (`manual: false`) and a later run may settle it. If the names would give an automatic claim, the asset is held for a person (`manual: true`, reason `reopened`, the claim among the candidates), so that the next run does not apply at once what was just taken back. A remembered match rule is not removed. `409 not_a_decision` for anything else.
 
@@ -202,7 +202,7 @@ All additive.
 `GET /events/stream` is Server-Sent Events over the `events` table. Each stream has its own cursor and reads the table itself; the in-process broadcaster (`hub`) only tells the streams that the table has grown, on a 500 ms poll and at once after a request that changed state. So an event written by any code path, in any transaction, also by the command line in another process, reaches the stream in ID order.
 
 - The SSE `id` is the row ID. `Last-Event-ID` (or `?last_event_id=`) resumes exactly after it. Without it the stream starts at the present.
-- Each event is written twice, under its kind and as `event: message`; a client uses one form. `onmessage` then sees every event, whatever its kind.
+- Each event is written twice, under its kind and as `event: message`; a client uses one form. `onmessage` then sees every event, whatever its kind. `?format=named` or `?format=message` asks for that form alone, also for `job.state`; the default, `both`, is the stream as it was before the parameter existed (2026-12-01). `TestEventStreamFormat` counts the forms per event ID.
 - `job.state` messages come from the hub watching the `jobs` table (the same 500 ms poll): a change of state or of the attempt count, never a heartbeat. They are not stored, carry no `id`, and at most 256 wait for one stream. After a reconnect a client reads `GET /jobs`.
 - A comment line is sent every 20 s.
 - A write that the client does not take within 15 s ends the stream: a slow client is dropped, reconnects, and resumes.

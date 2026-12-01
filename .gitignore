@@ -13,3 +13,5 @@ result
 /web/test-results/
 /web/playwright-report/
 /web/*.tsbuildinfo
+# The operator's copy of the Compose environment: paths, IDs, secrets.
+/deploy/compose/.env

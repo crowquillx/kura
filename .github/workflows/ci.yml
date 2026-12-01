@@ -83,6 +83,7 @@ jobs:
               - 'internal/store/queries/**'
               - '**/testdata/**'
               - 'api/**'
+              - 'scripts/check-openapi.py'
               - '.golangci.yml'
               - '.github/workflows/ci.yml'
             web:
@@ -144,6 +145,13 @@ jobs:
       # without their private files. About two minutes on a warm cache.
       - name: go test -race
         run: go test -race -timeout 15m ./...
+      # A real YAML parser on the API document; the Go tests hold only a
+      # line check of it. PyYAML comes with the runner image's python3; it
+      # is installed when an image no longer has it.
+      - name: api/openapi.yaml parses strictly
+        run: |
+          python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --user pyyaml
+          python3 scripts/check-openapi.py --require
 
   lint:
     name: golangci-lint

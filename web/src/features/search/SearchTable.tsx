@@ -1,10 +1,11 @@
 import { Link } from "@tanstack/react-router";
 import { Fragment, useMemo, useState } from "react";
-import type { CandidateFlag, SearchCandidate } from "../../api/types";
+import type { CandidateFlag, OwnedElsewhere, OwnedPolicy, SearchCandidate } from "../../api/types";
 import { age, bytes, cx, dateTime, episodeText, num, percent } from "../../lib/format";
 import { Dialog } from "../../ui/Dialog";
 import { IconChevronDown, IconChevronUp, IconDownload } from "../../ui/icons";
-import { Badge, Button, StateBadge, type Tone } from "../../ui/primitives";
+import { Badge, Button, Checkbox, StateBadge, type Tone } from "../../ui/primitives";
+import { ownedPath, ownedSentence, policyText } from "../ownership";
 import { attrText, DecisionView } from "../quality/decision";
 
 const FLAG: Partial<Record<CandidateFlag, { text: string; tone: Tone; title: string }>> = {
@@ -14,6 +15,7 @@ const FLAG: Partial<Record<CandidateFlag, { text: string; tone: Tone; title: str
   in_library: { text: "in library", tone: "neutral", title: "The library has this release, or it is on its way" },
   low_confidence: { text: "low confidence", tone: "warn", title: "Which episodes it holds is a guess below the confidence Kura grabs at by itself" },
   no_payload: { text: "no download", tone: "warn", title: "The indexer gave no magnet, hash or download address" },
+  owned_elsewhere: { text: "owned elsewhere", tone: "info", title: "A reference library already holds this anime, itself or through its franchise" },
   chosen: { text: "plan's choice", tone: "accent", title: "The release an automatic search would take" },
 };
 
@@ -48,9 +50,29 @@ export function grabBlocker(c: SearchCandidate): string | null {
   return null;
 }
 
-/** A grab needs a second look when the profile rejected the release or it is for another anime. */
-export function needsConfirmation(c: SearchCandidate): boolean {
-  return !c.decision.accepted || isOffTarget(c);
+/** A reference library already holds the anime this release is for, itself or through its franchise. */
+export function isOwnedElsewhere(c: SearchCandidate): boolean {
+  return c.owned_elsewhere === true || (c.flags ?? []).includes("owned_elsewhere");
+}
+
+/**
+ * Whether grabbing needs the explicit ownership override. The server refuses
+ * the grab without it while the policy is `refuse`; under `warn` the same
+ * question is asked, because the grab is recorded as a conflict. An unknown
+ * policy is treated as `refuse`.
+ */
+export function needsOwnedOverride(c: SearchCandidate, policy: OwnedPolicy | undefined): boolean {
+  return isOwnedElsewhere(c) && policy !== "allow";
+}
+
+/** A grab needs a second look when the profile rejected the release, it is for another anime, or the anime is owned elsewhere. */
+export function needsConfirmation(c: SearchCandidate, policy?: OwnedPolicy): boolean {
+  return !c.decision.accepted || isOffTarget(c) || needsOwnedOverride(c, policy);
+}
+
+export interface GrabOptions {
+  /** The person confirmed the grab of an anime a reference library holds: sent as `override_owned_elsewhere`. */
+  overrideOwnedElsewhere: boolean;
 }
 
 /** The indexer's date, or null: Go writes year 1 when it has none. */
@@ -114,7 +136,11 @@ function SortHeader({ k, label, sort, onSort, className }: { k: SortKey; label: 
 export interface SearchTableProps {
   candidates: SearchCandidate[];
   /** Called once a person asked for the release, after the confirmation where one is needed. */
-  onGrab: (c: SearchCandidate) => void;
+  onGrab: (c: SearchCandidate, options: GrabOptions) => void;
+  /** The setting `acquire.owned_elsewhere`, as the search answered it. */
+  ownedPolicy?: OwnedPolicy | undefined;
+  /** Where the searched anime already lives, for the confirmation's text. */
+  owned?: OwnedElsewhere | null | undefined;
   /** The key of the grab under way. */
   grabbing?: string | undefined;
   /** Candidate key → the acquisition a grab created. */
@@ -122,10 +148,11 @@ export interface SearchTableProps {
 }
 
 /** The candidates of an interactive search: sortable, each with its flags, coverage, verdict and score. */
-export function SearchTable({ candidates, onGrab, grabbing, grabbed = {} }: SearchTableProps) {
+export function SearchTable({ candidates, onGrab, grabbing, grabbed = {}, ownedPolicy, owned }: SearchTableProps) {
   const [sort, setSort] = useState<Sort>(null);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [confirming, setConfirming] = useState<SearchCandidate | null>(null);
+  const [override, setOverride] = useState(false);
   const rows = useMemo(() => sortCandidates(candidates, sort), [candidates, sort]);
 
   function onSort(key: SortKey) {
@@ -140,9 +167,12 @@ export function SearchTable({ candidates, onGrab, grabbing, grabbed = {} }: Sear
     });
   }
   function ask(c: SearchCandidate) {
-    if (needsConfirmation(c)) setConfirming(c);
-    else onGrab(c);
+    if (needsConfirmation(c, ownedPolicy)) {
+      setOverride(false);
+      setConfirming(c);
+    } else onGrab(c, { overrideOwnedElsewhere: false });
   }
+  const ownedAsk = confirming !== null && needsOwnedOverride(confirming, ownedPolicy);
 
   return (
     <>
@@ -276,8 +306,8 @@ export function SearchTable({ candidates, onGrab, grabbing, grabbed = {} }: Sear
       <Dialog
         open={confirming !== null}
         onClose={() => setConfirming(null)}
-        title={confirming && isOffTarget(confirming) ? "Grab a release for another anime?" : "Grab a rejected release?"}
-        description="The profile is advisory for a person. Kura grabs this release if you say so."
+        title={confirming && isOffTarget(confirming) ? "Grab a release for another anime?" : confirming && !confirming.decision.accepted ? "Grab a rejected release?" : "Grab an anime a reference library already holds?"}
+        description={ownedAsk && confirming?.decision.accepted && !isOffTarget(confirming) ? "Kura holds this back by itself. It grabs the release only if you confirm the override." : "The profile is advisory for a person. Kura grabs this release if you say so."}
         footer={
           <>
             <Button variant="ghost" onClick={() => setConfirming(null)}>
@@ -285,8 +315,9 @@ export function SearchTable({ candidates, onGrab, grabbing, grabbed = {} }: Sear
             </Button>
             <Button
               variant="danger"
+              disabled={ownedAsk && !override}
               onClick={() => {
-                if (confirming) onGrab(confirming);
+                if (confirming) onGrab(confirming, { overrideOwnedElsewhere: ownedAsk && override });
                 setConfirming(null);
               }}
             >
@@ -302,6 +333,18 @@ export function SearchTable({ candidates, onGrab, grabbing, grabbed = {} }: Sear
               <p role="alert" className="rounded-md border border-danger/30 bg-danger-soft p-3 text-sm">
                 <strong className="text-danger">Off target.</strong> This release resolves to AniDB {confirming.resolution.aid}, not to the anime you searched. Its files will be identified as that anime.
               </p>
+            ) : null}
+            {ownedAsk ? (
+              <div className="flex flex-col gap-2 rounded-md border border-info/30 bg-info-soft p-3 text-sm" data-testid="owned-override">
+                <p>
+                  <strong>Owned elsewhere.</strong> {owned ? ownedSentence(owned) : "A reference library already holds this anime, itself or through its franchise."}
+                </p>
+                {owned ? <p className="font-mono text-xs text-muted wrap-anywhere">{ownedPath(owned)}</p> : null}
+                <p className="text-xs text-muted">
+                  Policy: <strong className="text-fg">{ownedPolicy ?? "refuse"}</strong>. {policyText(ownedPolicy ?? "refuse")}
+                </p>
+                <Checkbox label="Grab it anyway: I want this anime in Kura's library as well" hint="This one grab only. The policy and the conflict list stay as they are." checked={override} onChange={(e) => setOverride(e.target.checked)} />
+              </div>
             ) : null}
             {(confirming.decision.rejections ?? []).length > 0 ? (
               <div>

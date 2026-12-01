@@ -119,14 +119,16 @@ make image-multiarch          # linux/amd64 and linux/arm64, nothing pushed
 
 Three stages. The interface is built on the build platform (it is static files). The Go stage also runs on the build platform and cross-compiles from `TARGETOS` and `TARGETARCH`, and the runtime stage has no `RUN` instruction, so a build for both architectures needs no emulation.
 
-The binary is built with `CGO_ENABLED=0 -trimpath -buildvcs=false -ldflags "-s -w -buildid= -X main.version=<VERSION>"`: static, stripped, with no local path, no checkout state and no build ID in it, so the same sources and the same compiler give the same binary. The base images are named by tag, not by digest; a rebuild after a base image moved gives a different image around the same binary.
+The binary is built with `CGO_ENABLED=0 -trimpath -buildvcs=false -ldflags "-s -w -buildid= -X main.version=<VERSION> -X main.commit=<COMMIT> -X main.date=<DATE>"`: static, stripped, with no local path, no checkout state and no build ID in it, so the same sources, the same compiler and the same three build arguments give the same binary. The base images are named by tag, not by digest; a rebuild after a base image moved gives a different image around the same binary.
 
 | Build argument | Meaning |
 |---|---|
 | `VERSION` | What `/api/v1/health` and the start-up log line report. Default `dev`. A release passes the tag without its `v` |
+| `COMMIT` | The short commit hash the binary reports. Default `unknown` (the build context has no `.git`) |
+| `DATE` | The build time the binary reports, UTC, RFC 3339. Default `unknown`. A release passes the time of the tagged commit |
 | `SOURCE_DATE_EPOCH` | BuildKit takes image timestamps from it. A release passes the time of the tagged commit |
 
-**Only the version is in the binary.** `cmd/kura` has one variable for the linker to set, `main.version`. The commit and the build date are image labels (`org.opencontainers.image.revision` and `.created`); the binary cannot report them. To change that, `cmd/kura/serve.go` needs `commit` and `date` variables beside `version`, reported with it, and the Dockerfile two more `-X` flags. `-X` on a name that does not exist is ignored without a message, so the flags are not passed until the variables exist.
+**The binary reports its version, commit and build date.** `cmd/kura/serve.go` has three variables for the linker to set: `main.version`, `main.commit` (the short commit hash) and `main.date` (UTC, RFC 3339). `kura version`, `kura --version`, the start-up log line and `/api/v1/health` (`version`, `commit`, `build_date`) report them; a build that was not told the last two reports `unknown`. `make build`, `make release-build` and `make image` pass `git rev-parse --short HEAD` and the current UTC time; the release and nightly workflows pass the commit time instead of the clock, so a rebuild of the same commit gives the same binary. The image labels `org.opencontainers.image.revision` and `.created` are still set by the release workflow.
 
 The stage `binary` holds only the executable. `docker buildx build --target binary --platform linux/amd64,linux/arm64 --output type=local,dest=out .` writes `out/linux_amd64/kura` and `out/linux_arm64/kura`; the release workflow takes its binaries this way, so a released binary is the one inside the released image.
 

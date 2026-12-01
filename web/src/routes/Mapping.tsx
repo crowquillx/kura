@@ -10,7 +10,7 @@ import type { MappingTab } from "../router";
 import { Dialog } from "../ui/Dialog";
 import { IconPlus, IconTrash } from "../ui/icons";
 import { Pagination } from "../ui/Pagination";
-import { Badge, Button, Card, EmptyState, ErrorState, Field, IconButton, Input, Loading, PageHeader, Select, StateBadge, Textarea } from "../ui/primitives";
+import { Badge, Button, Card, Checkbox, EmptyState, ErrorState, Field, IconButton, Input, Loading, PageHeader, Select, StateBadge, Textarea } from "../ui/primitives";
 import { Tabs } from "../ui/Tabs";
 import { toast } from "../ui/Toast";
 
@@ -388,16 +388,22 @@ interface SegmentDraft {
 
 const emptySegment: SegmentDraft = { external_id: "", ordering: "aired", season: "1", src_start: "1", src_end: "0", tgt_start: "1", tgt_end: "0" };
 
-function OverrideForm({ onDone }: { onDone: () => void }) {
+function draftOf(s: Segment): SegmentDraft {
+  return { external_id: s.external_id, ordering: s.ordering || "aired", season: String(s.season), src_start: String(s.src_start), src_end: String(s.src_end), tgt_start: String(s.tgt_start), tgt_end: String(s.tgt_end) };
+}
+
+/** Creates an override, or with `override` changes one: every field, and whether it is in force. */
+function OverrideForm({ override, onDone }: { override?: MappingOverride | undefined; onDone: () => void }) {
   const client = useQueryClient();
-  const [action, setAction] = useState<OverrideInput["action"]>("replace");
-  const [aid, setAid] = useState("");
-  const [kind, setKind] = useState("R");
-  const [provider, setProvider] = useState<OverrideInput["provider"]>("tvdb");
-  const [srcStart, setSrcStart] = useState("1");
-  const [srcEnd, setSrcEnd] = useState("0");
-  const [reason, setReason] = useState("");
-  const [segments, setSegments] = useState<SegmentDraft[]>([emptySegment]);
+  const [action, setAction] = useState<OverrideInput["action"]>(override?.action ?? "replace");
+  const [aid, setAid] = useState(override ? String(override.aid) : "");
+  const [kind, setKind] = useState(override ? override.kind : "R");
+  const [provider, setProvider] = useState<OverrideInput["provider"]>((override?.provider as OverrideInput["provider"] | undefined) ?? "tvdb");
+  const [srcStart, setSrcStart] = useState(override ? String(override.src_start) : "1");
+  const [srcEnd, setSrcEnd] = useState(override ? String(override.src_end) : "0");
+  const [reason, setReason] = useState(override?.reason ?? "");
+  const [enabled, setEnabled] = useState(override?.enabled ?? true);
+  const [segments, setSegments] = useState<SegmentDraft[]>(override?.segments && override.segments.length > 0 ? override.segments.map(draftOf) : [emptySegment]);
 
   const create = useMutation({
     mutationFn: () => {
@@ -414,10 +420,11 @@ function OverrideForm({ onDone }: { onDone: () => void }) {
           tgt_end: Number(s.tgt_end),
         }));
       }
+      if (override) return api.patch<MappingOverride>("/mapping/overrides/{id}", { params: { id: override.id }, body: { ...body, enabled } });
       return api.post<MappingOverride>("/mapping/overrides", { body });
     },
     onSuccess: () => {
-      toast.ok("Override created", "The index was rebuilt and a re-identification is queued.");
+      toast.ok(override ? "Override saved" : "Override created", "The index was rebuilt and a re-identification is queued.");
       void client.invalidateQueries({ queryKey: qk.mapping });
       void client.invalidateQueries({ queryKey: qk.jobs });
       onDone();
@@ -435,8 +442,11 @@ function OverrideForm({ onDone }: { onDone: () => void }) {
         create.mutate();
       }}
       className="flex flex-col gap-4"
-      aria-label="Create override"
+      aria-label={override ? "Edit override" : "Create override"}
     >
+      {override ? (
+        <Checkbox label="In force" hint="Switched off, the override is kept and the datasets apply for its range." checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+      ) : null}
       <div className="grid gap-3 sm:grid-cols-3">
         <Field label="Action" error={fields.action} hint={action === "replace" ? "Use these segments instead of the datasets'." : action === "add" ? "Add these segments to the datasets'." : "Drop what the datasets say for this range."}>
           {(a) => (
@@ -525,13 +535,13 @@ function OverrideForm({ onDone }: { onDone: () => void }) {
       <Field label="Reason" hint="Why the datasets are wrong here. Kept with the override." error={fields.reason}>
         {(a) => <Textarea {...a} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={2000} className="min-h-14" />}
       </Field>
-      {other ? <ErrorState error={other} title="The override was not created" /> : null}
+      {other ? <ErrorState error={other} title={override ? "The override was not saved" : "The override was not created"} /> : null}
       <div className="flex justify-end gap-2">
         <Button variant="ghost" onClick={onDone}>
           Cancel
         </Button>
         <Button type="submit" variant="primary" busy={create.isPending}>
-          Create override
+          {override ? "Save override" : "Create override"}
         </Button>
       </div>
     </form>
@@ -543,6 +553,16 @@ function Overrides() {
   const q = useQuery(overridesQuery);
   const [creating, setCreating] = useState(false);
   const [removing, setRemoving] = useState<MappingOverride | null>(null);
+  const [editing, setEditing] = useState<MappingOverride | null>(null);
+  const toggle = useMutation({
+    mutationFn: (o: MappingOverride) => api.patch<MappingOverride>("/mapping/overrides/{id}", { params: { id: o.id }, body: { enabled: !o.enabled } }),
+    onSuccess: (_r, o) => {
+      toast.ok(o.enabled ? "Override switched off" : "Override switched on", "The index was rebuilt and a re-identification is queued.");
+      void client.invalidateQueries({ queryKey: qk.mapping });
+      void client.invalidateQueries({ queryKey: qk.jobs });
+    },
+    onError: (e) => toast.error("The override was not changed", e),
+  });
   const remove = useMutation({
     mutationFn: (id: number) => api.delete("/mapping/overrides/{id}", { params: { id } }),
     onSuccess: () => {
@@ -617,7 +637,13 @@ function Overrides() {
                   </td>
                   <td data-label="Created">{dateTime(o.created_at)}</td>
                   <td data-label="">
-                    <div className="flex justify-end">
+                    <div className="flex flex-wrap justify-end gap-1.5">
+                      <Button size="sm" busy={toggle.isPending && toggle.variables?.id === o.id} onClick={() => toggle.mutate(o)} aria-label={`${o.enabled ? "Switch off" : "Switch on"} override ${o.id}`}>
+                        {o.enabled ? "Switch off" : "Switch on"}
+                      </Button>
+                      <Button size="sm" onClick={() => setEditing(o)} aria-label={`Edit override ${o.id}`}>
+                        Edit
+                      </Button>
                       <Button size="sm" variant="danger" onClick={() => setRemoving(o)}>
                         Delete
                       </Button>
@@ -631,6 +657,9 @@ function Overrides() {
       )}
       <Dialog open={creating} onClose={() => setCreating(false)} size="xl" title="Add mapping override" description="The index is rebuilt at once and every file is identified again.">
         <OverrideForm onDone={() => setCreating(false)} />
+      </Dialog>
+      <Dialog open={editing !== null} onClose={() => setEditing(null)} size="xl" title="Edit mapping override" description="The whole override is validated again, the index is rebuilt and every file is identified again.">
+        {editing ? <OverrideForm key={editing.id} override={editing} onDone={() => setEditing(null)} /> : null}
       </Dialog>
       <Dialog
         open={removing !== null}

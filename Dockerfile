@@ -10,6 +10,11 @@
 #
 # Build arguments:
 #   VERSION            reported by the server and the log (default "dev")
+#   COMMIT             short hash of the built commit (default "unknown"):
+#                      `git rev-parse --short HEAD`; the context has no .git
+#   DATE               build time in UTC, RFC 3339 (default "unknown"):
+#                      `date -u +%Y-%m-%dT%H:%M:%SZ`, or the commit time for
+#                      a reproducible binary
 #   SOURCE_DATE_EPOCH  BuildKit sets image timestamps from it when given
 #
 # The base tags are written out in the FROM lines, not held in ARGs, so that
@@ -42,16 +47,18 @@ COPY web/embed.go ./web/embed.go
 COPY --from=ui /src/web/dist ./web/dist
 ARG TARGETOS TARGETARCH
 ARG VERSION=dev
+ARG COMMIT=unknown
+ARG DATE=unknown
 # CGO is off: SQLite is modernc.org/sqlite, pure Go, so the binary is static.
 # Reproducible: -trimpath removes local paths, -buildvcs=false keeps the
 # state of the checkout out of the binary (the context has no .git anyway),
-# -buildid= empties the linker's build ID. Only main.version exists on the
-# Go side; the commit and the build date are image labels, set by the
-# release workflow.
+# -buildid= empties the linker's build ID. main.version, main.commit and
+# main.date are what the binary reports; with the same three arguments the
+# same sources give the same binary.
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} GOFLAGS=-mod=readonly \
     go build -trimpath -buildvcs=false \
-      -ldflags "-s -w -buildid= -X main.version=${VERSION}" \
+      -ldflags "-s -w -buildid= -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.date=${DATE}" \
       -o /out/kura ./cmd/kura
 # The final image has no shell to create the data directory with.
 RUN mkdir -p /out/data

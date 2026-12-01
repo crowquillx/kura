@@ -200,7 +200,7 @@ func Plan(aid int, titles TitleSource, wanted []domain.EpisodeRef, ix *mapping.I
 	if season > 0 {
 		batch = append(batch, Query{Text: fmt.Sprintf("%s S%02d", main, season), Type: "search", Why: "batch"})
 	}
-	ordered := append(append([]Query{}, episode...), batch...)
+	var ordered []Query
 	if len(wanted) > opt.BatchAbove {
 		ordered = append(append([]Query{}, batch...), episode...)
 	} else {

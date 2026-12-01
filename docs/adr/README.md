@@ -19,6 +19,9 @@ One record per significant decision: context, decision, consequences. A record i
 | [0013](0013-not-cached-and-the-uncached-backend.md) | A cache miss is a state; an "uncached" backend instance replaces the second download client | Accepted |
 | [0014](0014-anidb-politeness-in-code.md) | AniDB's rules are enforced in the client, persisted, and not overridable by callers | Accepted |
 | [0015](0015-franchise-presentation-and-frozen-names.md) | Franchise presentation as the default mode; show folders, season numbers and file-name titles assigned once | Accepted |
+| [0016](0016-owned-elsewhere-refuses-by-default.md) | An anime another library already holds is not acquired by default (`acquire.owned_elsewhere=refuse`) | Accepted |
+| [0017](0017-scheduled-backups-on-by-default.md) | Scheduled backups are on by default; the key file stays out of them | Accepted |
+| [0018](0018-folder-consensus-at-0.85.md) | A release-folder consensus identifies at a fixed confidence of 0.85 | Accepted |
 
 ## Writing a new record
 

@@ -1,12 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { api, ApiError, request } from "../api/client";
-import { presentationsQuery, qk } from "../api/queries";
-import type { Enqueued, Plan, Presentation, PresentationMode, PresentationShow } from "../api/types";
+import { presentationShowsQuery, presentationsQuery, qk } from "../api/queries";
+import type { Enqueued, ItemList, Plan, Presentation, PresentationMode, PresentationShow, PresentationShowSeason } from "../api/types";
 import { cx, humanize, num, percent } from "../lib/format";
 import { Dialog } from "../ui/Dialog";
-import { IconAlert, IconPlus } from "../ui/icons";
-import { Badge, Button, EmptyState, ErrorState, Field, Input, Loading, Select, StateBadge } from "../ui/primitives";
+import { IconAlert, IconChevronLeft, IconPlus, IconTrash } from "../ui/icons";
+import { Badge, Button, Card, Checkbox, EmptyState, ErrorState, Field, Input, Loading, Select, StateBadge } from "../ui/primitives";
 import { toast } from "../ui/Toast";
 
 /** The API refuses a plan that removes more than this share of the published links unless forced. */
@@ -544,12 +544,497 @@ export function PlanDialog({ presentation, onClose }: { presentation: Presentati
   );
 }
 
-export function PresentationManager() {
+/* ---------- Shows: the stored layout of a franchise presentation ---------- */
+
+/** What a renumber would store: seasons 1 to n in the order of first airing. */
+export function renumbered(show: PresentationShow): { season: PresentationShowSeason; to: number }[] {
+  return [...show.seasons]
+    .sort((a, b) => a.chronological_position - b.chronological_position || a.season - b.season)
+    .map((season, i) => ({ season, to: i + 1 }));
+}
+
+function showLabel(s: Pick<PresentationShow, "title" | "year">): string {
+  return s.year ? `${s.title} (${s.year})` : s.title;
+}
+
+const LAYOUT_NOTE = "This changes the stored layout only. Nothing moves on disk now: the links move at the next publish.";
+
+type ShowDialog =
+  | { kind: "renumber"; show: PresentationShow }
+  | { kind: "rename-metadata"; show: PresentationShow }
+  | { kind: "rename"; show: PresentationShow }
+  | { kind: "place"; show: PresentationShow; season: PresentationShowSeason };
+
+const LAYOUT_ERRORS: Record<string, string> = {
+  season_taken: "That show already has a season with this number.",
+  folder_taken: "Another show of this presentation already has that folder name.",
+  not_placed: "This anime has no season in the presentation yet: choose a show for it, or a show of its own.",
+  not_franchise: "This presentation is not in franchise mode and has no stored shows.",
+};
+
+function layoutProblem(e: unknown): string | undefined {
+  if (!(e instanceof ApiError)) return undefined;
+  return LAYOUT_ERRORS[e.code] ?? e.fields.layout;
+}
+
+function Change({ from, to }: { from: string; to: string }) {
+  return from === to ? (
+    <span className="text-faint">unchanged</span>
+  ) : (
+    <>
+      <span className="text-faint line-through">{from}</span> <span aria-hidden="true">→</span> <span className="font-medium">{to}</span>
+    </>
+  );
+}
+
+/** A preview of what an action stores, and the confirmation that stores it. */
+function ShowActionDialog({ presentation, shows, dialog, onClose, onDone }: { presentation: Presentation; shows: PresentationShow[]; dialog: ShowDialog; onClose: () => void; onDone: (show: PresentationShow, what: string) => void }) {
+  const { show } = dialog;
+  const [title, setTitle] = useState(dialog.kind === "place" ? dialog.season.title : show.title);
+  const [year, setYear] = useState(show.year ? String(show.year) : "");
+  const [target, setTarget] = useState<"season" | "show" | "own">("season");
+  const [targetShow, setTargetShow] = useState("");
+  const [season, setSeason] = useState(dialog.kind === "place" ? String(dialog.season.season) : "");
+  const others = shows.filter((s) => s.id !== show.id);
+
+  const run = useMutation({
+    mutationFn: () => {
+      const params = { id: presentation.id, show_id: show.id };
+      switch (dialog.kind) {
+        case "renumber":
+          return api.post<PresentationShow>("/presentations/{id}/shows/{show_id}/renumber", { params });
+        case "rename-metadata":
+          return api.post<PresentationShow>("/presentations/{id}/shows/{show_id}/rename", { params });
+        case "rename":
+          return api.post<PresentationShow>("/presentations/{id}/shows/{show_id}/rename", { params, body: { title: title.trim(), year: year.trim() === "" ? 0 : Number(year) } });
+        case "place": {
+          const body: { show_id?: number; own_show?: boolean; season?: number; title?: string } = {};
+          if (target === "show") body.show_id = Number(targetShow);
+          if (target === "own") body.own_show = true;
+          if (target !== "own" && season.trim() !== "" && (target === "show" || Number(season) !== dialog.season.season)) body.season = Number(season);
+          if (title.trim() !== dialog.season.title) body.title = title.trim();
+          return api.put<PresentationShow>("/presentations/{id}/seasons/{anime_id}", { params: { id: presentation.id, anime_id: dialog.season.anime_id }, body });
+        }
+      }
+    },
+    onSuccess: (s) => onDone(s, DONE[dialog.kind]),
+  });
+  const problem = layoutProblem(run.error);
+  const fields = run.error instanceof ApiError ? run.error.fields : {};
+  const other = run.error && !problem && Object.keys(fields).length === 0 ? run.error : null;
+
+  const heading: Record<ShowDialog["kind"], string> = {
+    renumber: `Renumber the seasons of ${show.title}?`,
+    "rename-metadata": `Take the names of ${show.title} from metadata?`,
+    rename: `Rename ${show.title}`,
+    place: `Place ${dialog.kind === "place" ? dialog.season.current_title || dialog.season.title : ""}`,
+  };
+  const placeUnchanged = dialog.kind === "place" && target === "season" && Number(season) === dialog.season.season && title.trim() === dialog.season.title;
+  const disabled =
+    (dialog.kind === "rename" && (title.trim() === "" || (year.trim() !== "" && !/^\d{4}$/.test(year.trim())))) ||
+    (dialog.kind === "place" && ((target === "show" && targetShow === "") || (target !== "own" && season.trim() !== "" && !/^[1-9]\d?$|^100$/.test(season.trim())) || placeUnchanged || title.trim() === ""));
+
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      size="md"
+      title={heading[dialog.kind]}
+      description={LAYOUT_NOTE}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose} disabled={run.isPending}>
+            Cancel
+          </Button>
+          <Button variant="primary" busy={run.isPending} disabled={disabled} onClick={() => run.mutate()}>
+            {CONFIRM[dialog.kind]}
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3 text-sm" data-testid="show-action-preview" data-action={dialog.kind}>
+        {dialog.kind === "renumber" ? (
+          <>
+            <p className="text-muted">The seasons are numbered 1 to {show.seasons.length} in the order they first aired.</p>
+            <ul className="rounded-md border border-line">
+              {renumbered(show).map(({ season: s, to }) => (
+                <li key={s.anime_id} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 border-b border-line px-3 py-1.5 last:border-b-0" data-changed={s.season !== to || undefined}>
+                  <span className="w-36 shrink-0 tnum">
+                    <Change from={`Season ${s.season}`} to={`Season ${to}`} />
+                  </span>
+                  <span className="min-w-0 wrap-anywhere">{s.title}</span>
+                  <span className="ml-auto text-xs text-faint tnum">{s.start_date || "no air date"}</span>
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : null}
+        {dialog.kind === "rename-metadata" ? (
+          <>
+            <p className="text-muted">The show's title, year and folder and the titles its file names carry are derived again from the metadata as it is now.</p>
+            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5">
+              <dt className="text-faint">Folder</dt>
+              <dd className="font-mono text-xs wrap-anywhere">
+                <Change from={show.folder_name} to={show.current_folder_name} />
+              </dd>
+              {show.seasons.map((s) => (
+                <div key={s.anime_id} className="contents">
+                  <dt className="text-faint tnum">Season {s.season}</dt>
+                  <dd className="wrap-anywhere">
+                    <Change from={s.title} to={s.current_title || s.title} />
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </>
+        ) : null}
+        {dialog.kind === "rename" ? (
+          <>
+            <Field label="Show title" hint={`Stored now: ${show.title}. The metadata gives the folder “${show.current_folder_name}”.`} error={fields.title}>
+              {(a) => <Input {...a} value={title} onChange={(e) => setTitle(e.target.value)} data-autofocus="" />}
+            </Field>
+            <Field label="Year" hint="Four digits, or empty for no year in the folder name." error={fields.year}>
+              {(a) => <Input {...a} value={year} onChange={(e) => setYear(e.target.value)} inputMode="numeric" className="max-w-32 tnum" />}
+            </Field>
+            <p className="text-xs text-muted">
+              The show folder is named again from <code>{year.trim() ? `${title.trim()} (${year.trim()})` : title.trim()}</code>; the season titles stay as they are.
+            </p>
+          </>
+        ) : null}
+        {dialog.kind === "place" ? (
+          <>
+            <p className="text-muted">
+              Now: season <span className="tnum">{dialog.season.season}</span> of <strong className="text-fg">{showLabel(show)}</strong>.
+            </p>
+            <fieldset className="flex flex-col gap-2">
+              <legend className="mb-1 text-xs font-medium text-muted">Where it belongs</legend>
+              {(
+                [
+                  ["season", "Keep it in this show"],
+                  ["show", "Move it into another show"],
+                  ["own", "Make it a show of its own"],
+                ] as const
+              ).map(([v, text]) => (
+                <label key={v} className="flex items-center gap-2">
+                  <input type="radio" name="place-target" className="size-4 accent-accent" checked={target === v} disabled={v === "show" && others.length === 0} onChange={() => setTarget(v)} />
+                  <span className={v === "show" && others.length === 0 ? "text-faint" : undefined}>
+                    {text}
+                    {v === "show" && others.length === 0 ? " (there is no other show)" : ""}
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+            {target === "show" ? (
+              <Field label="Show" error={fields.show_id}>
+                {(a) => (
+                  <Select {...a} value={targetShow} onChange={(e) => setTargetShow(e.target.value)}>
+                    <option value="">Choose a show</option>
+                    {others.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {showLabel(s)} · {s.seasons.length} {s.seasons.length === 1 ? "season" : "seasons"}
+                      </option>
+                    ))}
+                  </Select>
+                )}
+              </Field>
+            ) : null}
+            {target !== "own" ? (
+              <Field label="Season number" hint={target === "show" ? "Empty takes the next free season of that show." : "1 to 100. A number another season of the show holds is refused."} error={fields.season}>
+                {(a) => <Input {...a} value={season} onChange={(e) => setSeason(e.target.value)} inputMode="numeric" className="max-w-32 tnum" />}
+              </Field>
+            ) : (
+              <p className="text-xs text-muted">It becomes season 1 of a new show named from its own metadata. A show left without seasons is deleted.</p>
+            )}
+            <Field label="Title in file names" hint={dialog.season.current_title && dialog.season.current_title !== dialog.season.title ? `The metadata gives “${dialog.season.current_title}” now.` : "The stored title its published file names carry."} error={fields.title}>
+              {(a) => <Input {...a} value={title} onChange={(e) => setTitle(e.target.value)} />}
+            </Field>
+          </>
+        ) : null}
+        {problem ? (
+          <p role="alert" className="text-sm text-danger">
+            {problem}
+          </p>
+        ) : null}
+        {other ? <ErrorState error={other} title="The layout was not changed" /> : null}
+      </div>
+    </Dialog>
+  );
+}
+
+const CONFIRM: Record<ShowDialog["kind"], string> = { renumber: "Renumber", "rename-metadata": "Rename from metadata", rename: "Rename show", place: "Place anime" };
+const DONE: Record<ShowDialog["kind"], string> = { renumber: "Seasons renumbered", "rename-metadata": "Names taken from metadata", rename: "Show renamed", place: "Anime placed" };
+
+/**
+ * The stored shows and seasons of a franchise presentation. Names and
+ * numbers are frozen at first publish; the actions here change them on
+ * purpose, each after a preview, and only in the stored layout.
+ */
+export function ShowsView({ presentation, onBack }: { presentation: Presentation; onBack?: (() => void) | undefined }) {
+  const client = useQueryClient();
+  const q = useQuery(presentationShowsQuery(presentation.id));
+  const [dialog, setDialog] = useState<ShowDialog | null>(null);
+  const [changed, setChanged] = useState(false);
+  const [planning, setPlanning] = useState(false);
+  const notFranchise = q.error instanceof ApiError && q.error.code === "not_franchise";
+  const shows = q.data?.items ?? [];
+
+  function done(show: PresentationShow, what: string) {
+    toast.ok(what, showLabel(show));
+    setDialog(null);
+    setChanged(true);
+    // The answer is the show as stored now; the list is read again because a move changes two shows.
+    client.setQueryData<ItemList<PresentationShow>>(presentationShowsQuery(presentation.id).queryKey, (old) => (old ? { ...old, items: old.items.map((s) => (s.id === show.id ? show : s)) } : old));
+    void client.invalidateQueries({ queryKey: presentationShowsQuery(presentation.id).queryKey });
+  }
+
+  return (
+    <div className="flex flex-col gap-3" data-testid="shows-view">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
+          {onBack ? (
+            <Button variant="ghost" size="sm" icon={<IconChevronLeft />} onClick={onBack} className="-ml-2 mb-1">
+              Presentations
+            </Button>
+          ) : null}
+          <h2 className="text-lg font-semibold wrap-anywhere">
+            Shows of {presentation.name} {q.data ? <span className="ml-1 text-muted tnum">{num(q.data.total)}</span> : null}
+          </h2>
+          <p className="mt-0.5 max-w-[75ch] text-sm text-muted">
+            Show folders, season numbers and the titles in file names are stored when they are first published and then kept, so a media server never sees a show move by itself. Change them here on purpose.
+          </p>
+        </div>
+        <Button variant="primary" onClick={() => setPlanning(true)}>
+          Preview plan
+        </Button>
+      </div>
+
+      {changed ? (
+        <p role="status" className="flex flex-wrap items-center gap-3 rounded-md border border-accent/30 bg-accent-soft px-3 py-2 text-sm" data-testid="layout-changed">
+          <span className="min-w-0 flex-1 basis-60">The stored layout changed. Nothing moved on disk: preview the plan to see the links a publish would move.</span>
+          <Button size="sm" onClick={() => setPlanning(true)}>
+            Preview plan
+          </Button>
+        </p>
+      ) : null}
+
+      {q.isPending ? (
+        <Loading />
+      ) : notFranchise ? (
+        <Card>
+          <EmptyState title="This presentation has no stored shows">It is in AniDB mode: one show per AniDB anime, named from the anime itself. Only a franchise presentation stores shows and seasons.</EmptyState>
+        </Card>
+      ) : q.isError ? (
+        <ErrorState error={q.error} retry={() => void q.refetch()} />
+      ) : shows.length === 0 ? (
+        <Card>
+          <EmptyState title="No shows are stored yet">Shows and seasons are assigned at the first publish. Preview the plan to see what would be assigned.</EmptyState>
+        </Card>
+      ) : (
+        <ul className="flex flex-col gap-3">
+          {shows.map((show) => (
+            <li key={show.id} className="rounded-lg border border-line bg-surface" data-testid="stored-show" data-out-of-order={show.out_of_order || undefined} data-title-changed={show.title_changed || undefined}>
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line p-4">
+                <div className="min-w-0">
+                  <p className="flex flex-wrap items-center gap-2">
+                    <span className="font-semibold wrap-anywhere">{showLabel(show)}</span>
+                    {show.out_of_order ? (
+                      <Badge tone="warn" title="The season numbers do not follow the order of first airing">
+                        seasons out of order
+                      </Badge>
+                    ) : null}
+                    {show.title_changed ? (
+                      <Badge tone="info" title="The metadata gives another name now; the stored one is kept until you rename">
+                        name changed in metadata
+                      </Badge>
+                    ) : null}
+                  </p>
+                  <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-xs text-muted">
+                    <Badge title="Stored at first publish and kept">frozen</Badge>
+                    <span className="min-w-0 wrap-anywhere">{show.folder_name}</span>
+                  </p>
+                  {show.title_changed && show.current_folder_name !== show.folder_name ? (
+                    <p className="mt-1 text-xs text-faint wrap-anywhere">
+                      Metadata now gives <span className="font-mono text-muted">{show.current_folder_name}</span>
+                    </p>
+                  ) : null}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" variant={show.out_of_order ? "primary" : "secondary"} disabled={show.seasons.length < 2} onClick={() => setDialog({ kind: "renumber", show })} aria-label={`Renumber ${show.title}`}>
+                    Renumber
+                  </Button>
+                  <Button size="sm" variant={show.title_changed ? "primary" : "secondary"} onClick={() => setDialog({ kind: "rename-metadata", show })} aria-label={`Rename ${show.title} from metadata`}>
+                    Rename from metadata
+                  </Button>
+                  <Button size="sm" onClick={() => setDialog({ kind: "rename", show })} aria-label={`Rename ${show.title}`}>
+                    Rename…
+                  </Button>
+                </div>
+              </div>
+              <table className="rtable">
+                <thead>
+                  <tr>
+                    <th className="num">Season</th>
+                    <th>Title in file names</th>
+                    <th>Season title</th>
+                    <th>First aired</th>
+                    <th className="num">Airing order</th>
+                    <th>
+                      <span className="sr-only">Actions</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {show.seasons.map((s) => {
+                    const off = s.season !== s.chronological_position;
+                    return (
+                      <tr key={s.anime_id} data-testid="stored-season" data-out-of-order={off || undefined}>
+                        <td data-label="Season" className="num font-medium">
+                          {s.season}
+                        </td>
+                        <td data-label="Title in file names">
+                          <div className="min-w-0">
+                            <span className="wrap-anywhere">{s.title}</span>
+                            {s.manual ? <Badge tone="accent" className="ml-2" title="Placed by a person">manual</Badge> : null}
+                            {s.current_title && s.current_title !== s.title ? <span className="mt-0.5 block text-xs text-faint wrap-anywhere">metadata now: {s.current_title}</span> : null}
+                            <span className="mt-0.5 block text-xs text-faint tnum">{s.aid ? `AniDB ${s.aid}` : "provisional"}</span>
+                          </div>
+                        </td>
+                        <td data-label="Season title" className="text-muted">
+                          {s.season_title || "–"}
+                        </td>
+                        <td data-label="First aired" className="tnum">
+                          {s.start_date || <span className="text-faint">unknown</span>}
+                        </td>
+                        <td data-label="Airing order" className="num">
+                          <span className={off ? "font-medium text-warn" : "text-muted"} title={off ? `It aired ${s.chronological_position}. in this show and is stored as season ${s.season}` : undefined}>
+                            {s.chronological_position}
+                            {off ? " ≠ season" : ""}
+                          </span>
+                        </td>
+                        <td data-label="">
+                          <div className="flex justify-end">
+                            <Button size="sm" variant="ghost" onClick={() => setDialog({ kind: "place", show, season: s })} aria-label={`Place ${s.title}`}>
+                              Place…
+                            </Button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </li>
+          ))}
+        </ul>
+      )}
+      {dialog ? <ShowActionDialog key={`${dialog.kind}:${dialog.show.id}:${dialog.kind === "place" ? dialog.season.anime_id : 0}`} presentation={presentation} shows={shows} dialog={dialog} onClose={() => setDialog(null)} onDone={done} /> : null}
+      {planning ? <PlanDialog presentation={presentation} onClose={() => setPlanning(false)} /> : null}
+    </div>
+  );
+}
+
+/* ---------- Delete ---------- */
+
+interface InUse {
+  shows?: number;
+  seasons?: number;
+  links?: number;
+  [key: string]: unknown;
+}
+
+/**
+ * Deleting a presentation. One that owns nothing goes at once. One that
+ * owns published entries is refused by the server until `unpublish` is
+ * asked for, and that is asked for here only after the counts were shown.
+ */
+export function DeletePresentationDialog({ presentation, onClose }: { presentation: Presentation; onClose: () => void }) {
+  const client = useQueryClient();
+  const [unpublish, setUnpublish] = useState(false);
+  const [typed, setTyped] = useState("");
+  const remove = useMutation({
+    mutationFn: (withUnpublish: boolean) => api.delete("/presentations/{id}", { params: { id: presentation.id }, ...(withUnpublish ? { body: { unpublish: true } } : {}) }),
+    onSuccess: (_r, withUnpublish) => {
+      toast.ok("Presentation deleted", withUnpublish ? `${presentation.name} · what Kura published under its root was removed` : presentation.name);
+      void client.invalidateQueries({ queryKey: qk.presentations });
+      void client.invalidateQueries({ queryKey: qk.anime });
+      onClose();
+    },
+  });
+  const err = remove.error instanceof ApiError ? remove.error : null;
+  const inUse = err?.code === "presentation_in_use";
+  const incomplete = err?.code === "unpublish_incomplete";
+  const counts = inUse && err.details && typeof err.details === "object" ? Object.entries(err.details as InUse).filter(([, v]) => typeof v === "number" && v > 0) : [];
+  const ready = !inUse || (unpublish && typed === presentation.name);
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      size="md"
+      title={`Delete ${presentation.name}?`}
+      description="The presentation and its stored shows and seasons are deleted. The library, its files and its identifications are not touched."
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="danger" busy={remove.isPending} disabled={!ready} onClick={() => remove.mutate(inUse && unpublish)}>
+            {inUse ? "Unpublish and delete" : "Delete presentation"}
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3 text-sm" data-testid="delete-presentation">
+        <p className="font-mono text-xs wrap-anywhere">{presentation.root_path}</p>
+        {inUse ? (
+          <div role="alert" className="flex flex-col gap-3 rounded-md border border-warn/30 bg-warn-soft p-3">
+            <p>
+              <strong>This presentation still owns published entries.</strong> It cannot be deleted while it does.
+            </p>
+            {counts.length > 0 ? (
+              <ul className="flex flex-wrap gap-1.5" data-testid="in-use-counts">
+                {counts.map(([k, v]) => (
+                  <li key={k}>
+                    <Badge tone="warn">
+                      {num(v as number)} {k.replace(/_/g, " ")}
+                    </Badge>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            <Checkbox
+              label="Unpublish first"
+              hint="Removes the links, sidecar files and directories Kura created under this root, through the publisher. Nothing Kura did not create is touched. The media server is not told: rescan it yourself."
+              checked={unpublish}
+              onChange={(e) => setUnpublish(e.target.checked)}
+            />
+            {unpublish ? (
+              <Field label={`Type ${presentation.name} to confirm`}>
+                {(a) => <Input {...a} value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false} />}
+              </Field>
+            ) : null}
+          </div>
+        ) : null}
+        {incomplete ? (
+          <p role="alert" className="rounded-md border border-danger/30 bg-danger-soft p-3">
+            <strong className="text-danger">The unpublish stopped part-way.</strong> The publisher held an entry back (it drifted, or its target is on a mount that is not healthy), so the presentation was kept. Preview its plan to see what is held.
+          </p>
+        ) : null}
+        {err && !inUse && !incomplete ? <ErrorState error={err} title="The presentation was not deleted" /> : null}
+        {remove.error && !err ? <ErrorState error={remove.error} title="The presentation was not deleted" /> : null}
+      </div>
+    </Dialog>
+  );
+}
+
+export function PresentationManager({ showsOf, onShows }: { showsOf?: number | undefined; onShows?: ((id: number | undefined) => void) | undefined } = {}) {
   const q = useQuery(presentationsQuery);
   const [editing, setEditing] = useState<Presentation | "new" | null>(null);
   const [planning, setPlanning] = useState<Presentation | null>(null);
+  const [removing, setRemoving] = useState<Presentation | null>(null);
   if (q.isPending) return <Loading />;
   if (q.isError) return <ErrorState error={q.error} retry={() => void q.refetch()} />;
+  const open = showsOf === undefined ? undefined : q.data.items.find((p) => p.id === showsOf);
+  if (open) return <ShowsView presentation={open} onBack={() => onShows?.(undefined)} />;
   return (
     <div className="flex flex-col gap-3">
       <div className="flex justify-end">
@@ -574,9 +1059,17 @@ export function PresentationManager() {
                 </p>
                 <p className="mt-1 font-mono text-xs text-muted wrap-anywhere">{p.root_path}</p>
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
+                {p.mode === "franchise" && onShows ? (
+                  <Button size="sm" onClick={() => onShows(p.id)}>
+                    Shows
+                  </Button>
+                ) : null}
                 <Button size="sm" onClick={() => setEditing(p)}>
                   Edit
+                </Button>
+                <Button size="sm" variant="danger" icon={<IconTrash size={14} />} onClick={() => setRemoving(p)}>
+                  Delete
                 </Button>
                 <Button size="sm" variant="primary" onClick={() => setPlanning(p)}>
                   Preview plan
@@ -592,6 +1085,7 @@ export function PresentationManager() {
         ) : null}
       </Dialog>
       {planning ? <PlanDialog presentation={planning} onClose={() => setPlanning(null)} /> : null}
+      {removing ? <DeletePresentationDialog presentation={removing} onClose={() => setRemoving(null)} /> : null}
     </div>
   );
 }

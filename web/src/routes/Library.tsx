@@ -6,6 +6,7 @@ import { type Anime, displayTitle } from "../api/types";
 import { cx, num } from "../lib/format";
 import { readPref, writePref } from "../lib/prefs";
 import type { LibrarySearch, LibrarySort } from "../router";
+import { OwnedBadge } from "../features/ownership";
 import { Cover } from "../ui/Cover";
 import { IconGrid, IconRows, IconSearch } from "../ui/icons";
 import { Pagination } from "../ui/Pagination";
@@ -179,6 +180,7 @@ export function LibraryPage() {
                       provisional
                     </Badge>
                   ) : null}
+                  {a.owned_elsewhere ? <OwnedBadge owned={a.owned_elsewhere} className="absolute bottom-1.5 left-1.5 shadow-pop" /> : null}
                 </div>
                 <div className="min-w-0">
                   <p className="line-clamp-2 text-sm font-medium leading-snug group-hover:text-accent" title={displayTitle(a)}>
@@ -212,6 +214,7 @@ export function LibraryPage() {
                       {displayTitle(a)}
                     </Link>
                     {a.provisional ? <Badge className="ml-2">provisional</Badge> : null}
+                    {a.owned_elsewhere ? <OwnedBadge owned={a.owned_elsewhere} className="ml-2 align-middle" /> : null}
                   </td>
                   <td data-label="Type" className="text-muted">
                     {[a.type, a.year].filter(Boolean).join(" · ") || "–"}

@@ -69,6 +69,7 @@ Commands:
   anidb fetch --aid N [--force]      fetch and store the metadata of one anime, within the AniDB rules
   serve                              run the HTTP server, the job worker and the scheduler
   healthcheck                        exit 0 when a running server answers /api/v1/health
+  version                            print the version, the commit and the build date (also --version)
 
 Global flags:
 `
@@ -113,8 +114,14 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	logFormat := gf.String("log-format", "text", "log format: text or json")
 	gf.StringVar(&a.manifest, "manifest", "", "manifest mode: TSV of `link path<TAB>link target`, link paths relative to the library root")
 	gf.StringVar(&a.sizes, "sizes", "", "manifest mode: TSV of `size<TAB>target path`")
+	showVersion := gf.Bool("version", false, "print the version, the commit and the build date, and exit")
 	if err := gf.Parse(args); err != nil {
 		return 2
+	}
+	// The version needs no data directory and must not open the database.
+	if *showVersion || gf.Arg(0) == "version" {
+		fmt.Fprintln(out, versionLine())
+		return 0
 	}
 	switch *logFormat {
 	case "text":

@@ -59,8 +59,10 @@ type Config struct {
 	StreamWriteTimeout time.Duration
 	// UI is the built web interface. Nil means the embedded one.
 	UI fs.FS
-	// Version is reported by /health.
-	Version string
+	// Version, Commit and BuildDate are reported by /health: the build's
+	// version, the short hash of its commit and its build time in UTC.
+	// The last two are "unknown" in a build that was not told them.
+	Version, Commit, BuildDate string
 	// AllowedHosts are the Host header values the server answers to, beyond
 	// the loopback names and the host of BaseURL, which are always
 	// accepted. An entry is a host name or an IP address, without a port;

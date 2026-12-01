@@ -315,6 +315,39 @@ func (s *Server) handleEventStream(w http.ResponseWriter, r *http.Request) error
 		}
 		lastID = n
 	}
+	// format selects which of the two forms of a message is sent: "named"
+	// (event: <kind>), "message" (event: message), or both, the default,
+	// which is what the stream sent before the parameter existed.
+	named, plain := true, true
+	switch r.URL.Query().Get("format") {
+	case "", "both":
+	case "named":
+		plain = false
+	case "message":
+		named = false
+	default:
+		return errBadRequest("format must be named, message or both")
+	}
+	// frame writes one message in the selected forms. id is empty for a
+	// message that is not a row of the event log.
+	frame := func(id, kind string, data []byte) string {
+		var b strings.Builder
+		one := func(name string) {
+			if id != "" {
+				b.WriteString("id: " + id + "\n")
+			}
+			b.WriteString("event: " + name + "\ndata: ")
+			b.Write(data)
+			b.WriteString("\n\n")
+		}
+		if named {
+			one(kind)
+		}
+		if plain {
+			one("message")
+		}
+		return b.String()
+	}
 	rc := http.NewResponseController(w)
 	sub, head := s.hub.subscribe()
 	defer s.hub.unsubscribe(sub)
@@ -355,8 +388,8 @@ func (s *Server) handleEventStream(w http.ResponseWriter, r *http.Request) error
 		// listens for the kinds it knows, and as a plain "message" with the
 		// kind in the data, for a client that wants every event without a
 		// list of kinds. Both carry the same id; a client uses one of the
-		// two forms.
-		return write(fmt.Sprintf("id: %d\nevent: %s\ndata: %s\n\nid: %d\nevent: message\ndata: %s\n\n", e.ID, kind, b, e.ID, b))
+		// two forms, and can ask for that one alone with ?format=.
+		return write(frame(strconv.FormatInt(e.ID, 10), kind, b))
 	}
 	// A job-state change is not a row of the event log: it has no id, is
 	// not replayed after a reconnect, and never moves Last-Event-ID.
@@ -365,7 +398,7 @@ func (s *Server) handleEventStream(w http.ResponseWriter, r *http.Request) error
 		if err != nil {
 			return err
 		}
-		return write(fmt.Sprintf("event: job.state\ndata: %s\n\nevent: message\ndata: %s\n\n", b, b))
+		return write(frame("", "job.state", b))
 	}
 	if err := write("retry: 3000\n: connected\n\n"); err != nil {
 		return nil

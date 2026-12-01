@@ -3,6 +3,7 @@ import { type FormEvent, useState } from "react";
 import { api, ApiError } from "../api/client";
 import { mediaServerQuery, qk } from "../api/queries";
 import type { MediaServer, MediaServerInput, MediaServerTest } from "../api/types";
+import { Dialog } from "../ui/Dialog";
 import { IconCheck, IconPlus, IconTrash, IconX } from "../ui/icons";
 import { Badge, Button, Checkbox, ErrorState, Field, IconButton, Input, Loading } from "../ui/primitives";
 import { toast } from "../ui/Toast";
@@ -22,6 +23,7 @@ function MediaServerForm({ initial, onSaved }: { initial: MediaServer; onSaved?:
   const [libraryId, setLibraryId] = useState(initial.library_id);
   const [pathMap, setPathMap] = useState(initial.path_map ?? []);
   const [result, setResult] = useState<MediaServerTest | null>(null);
+  const [clearing, setClearing] = useState(false);
 
   const body = (): MediaServerInput => {
     const b: MediaServerInput = {
@@ -49,6 +51,20 @@ function MediaServerForm({ initial, onSaved }: { initial: MediaServer; onSaved?:
     mutationFn: () => api.post<MediaServerTest>("/settings/media-server/test", { body: body() }),
     onSuccess: setResult,
   });
+  // Removing the stored key is its own request: the server takes it only with the media server disabled and no new key.
+  const clear = useMutation({
+    mutationFn: () => api.put<MediaServer>("/settings/media-server", { body: { ...body(), enabled: false, api_key: "", clear_api_key: true } satisfies MediaServerInput }),
+    onSuccess: () => {
+      toast.ok("Media server key removed", "Notifications are off until a new key is saved.");
+      setApiKey("");
+      setClearing(false);
+      void client.invalidateQueries({ queryKey: qk.mediaServer });
+    },
+    onError: (e) => {
+      setClearing(false);
+      toast.error("The key was not removed", e);
+    },
+  });
   const failed = save.error ?? test.error;
   const fields = failed instanceof ApiError ? failed.fields : {};
   const other = failed && Object.keys(fields).length === 0 ? failed : null;
@@ -75,9 +91,37 @@ function MediaServerForm({ initial, onSaved }: { initial: MediaServer; onSaved?:
           hint={initial.api_key_set ? "A key is stored. Leave empty to keep it." : "No key is stored yet."}
           error={fields.api_key}
         >
-          {(a) => <Input {...a} type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} autoComplete="off" placeholder={initial.api_key_set ? "••••••••" : ""} />}
+          {(a) => (
+            <div className="flex items-center gap-2">
+              <Input {...a} type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} autoComplete="off" placeholder={initial.api_key_set ? "••••••••" : ""} />
+              {initial.api_key_set ? (
+                <Button onClick={() => setClearing(true)} data-testid="media-server-clear-key">
+                  Clear
+                </Button>
+              ) : null}
+            </div>
+          )}
         </Field>
       </div>
+      <Dialog
+        open={clearing}
+        onClose={() => setClearing(false)}
+        size="sm"
+        title="Remove the stored key?"
+        description="Kura forgets the media server's API key and switches the notifications off, because an enabled media server needs a key. The other fields are saved as they are shown."
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setClearing(false)}>
+              Keep the key
+            </Button>
+            <Button variant="danger" busy={clear.isPending} onClick={() => clear.mutate()}>
+              Remove key
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-muted">To use the media server again, enter a key and enable the notifications.</p>
+      </Dialog>
       <Field label="Library ID" hint="The media server's library, a positive number. Optional." error={fields.library_id}>
         {(a) => <Input {...a} value={libraryId} onChange={(e) => setLibraryId(e.target.value)} inputMode="numeric" className="max-w-40" />}
       </Field>

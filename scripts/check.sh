@@ -10,7 +10,8 @@
 # Groups, in order:
 #   meta    actionlint on the workflows, shellcheck on scripts/
 #   go      gofmt, go mod tidy -diff, go vet, go test -race, golangci-lint, sqlc diff and vet,
-#           govulncheck (govulncheck needs the network)
+#           govulncheck (govulncheck needs the network), a strict YAML parse of
+#           api/openapi.yaml (python3 with PyYAML; skipped with a notice without it)
 #   web     pnpm install, gen:api drift, typecheck, lint, unit tests, build
 #   e2e     Playwright on the synthetic seed, Chromium only
 #   docker  image build, then scripts/smoke.sh on it
@@ -92,6 +93,7 @@ run_go() {
   step "sqlc diff" tool sqlc sqlc diff
   step "sqlc vet" tool sqlc sqlc vet
   step "govulncheck" tool govulncheck,go govulncheck ./...
+  step "openapi.yaml strict parse" python3 scripts/check-openapi.py
 }
 
 run_web() {

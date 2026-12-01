@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useEventStream } from "../api/events";
-import { acquisitionsQuery, dashboardQuery, notCachedQuery } from "../api/queries";
+import { dashboardQuery } from "../api/queries";
 import type { Dashboard } from "../api/types";
+import { SecretsLockedNote } from "../features/backups";
 import { EventList, mergeEvents } from "../features/EventList";
 import { bytes, humanize, num, relative } from "../lib/format";
 import { IconChevronRight } from "../ui/icons";
@@ -55,28 +56,10 @@ function ReviewCard({ d }: { d: Dashboard }) {
   );
 }
 
-const IN_FLIGHT = ["pending", "searching", "submitted", "processing", "not_cached"] as const;
-
-/**
- * Acquisition counts. GET /dashboard has none, so they are derived: the
- * states from the `by_state` totals of GET /acquisitions, and the cache
- * misses of the last day from the event log.
- */
-export function AcquisitionsCard() {
-  const q = useQuery(acquisitionsQuery({ limit: 1, offset: 0 }));
-  const missed = useQuery(notCachedQuery);
-  if (q.isPending) return <Skeleton className="h-24" />;
-  if (q.isError)
-    return (
-      <Card className="p-4">
-        <ErrorState error={q.error} retry={() => void q.refetch()} title="The acquisition counts could not be loaded" />
-      </Card>
-    );
-  const by = q.data.by_state;
-  const total = Object.values(by).reduce((n, v) => n + v, 0);
-  const inFlight = IN_FLIGHT.reduce((n, s) => n + (by[s] ?? 0), 0);
-  const failed = by.failed ?? 0;
-  const replacing = by.replacement_pending ?? 0;
+/** Acquisition counts, as GET /dashboard reports them. */
+export function AcquisitionsCard({ d }: { d: Pick<Dashboard, "acquisitions" | "pending_upgrades"> }) {
+  const { in_flight: inFlight, failed, not_cached_24h: missed } = d.acquisitions;
+  const replacing = d.pending_upgrades;
   const link = "underline decoration-line-strong underline-offset-2 hover:text-fg";
   return (
     <Card data-testid="acquisitions-card">
@@ -89,7 +72,7 @@ export function AcquisitionsCard() {
         }
       />
       <div className="grid grid-cols-2 gap-x-4 gap-y-5 p-4 sm:grid-cols-4">
-        <Stat label="In flight" value={<span data-testid="stat-acq-in-flight">{num(inFlight)}</span>} hint={inFlight > 0 ? "pending, searching, submitted, processing or not cached" : `${num(total)} in all`} />
+        <Stat label="In flight" value={<span data-testid="stat-acq-in-flight">{num(inFlight)}</span>} hint={inFlight > 0 ? "pending, searching, submitted, processing or not cached" : "nothing is on its way"} />
         <Stat
           label="Failed"
           value={<span data-testid="stat-acq-failed">{num(failed)}</span>}
@@ -104,16 +87,7 @@ export function AcquisitionsCard() {
             )
           }
         />
-        <Stat
-          label="Not cached, last 24 h"
-          value={
-            <span data-testid="stat-acq-not-cached">
-              {missed.isPending ? "…" : missed.isError ? "–" : `${missed.data.complete ? "" : "≥ "}${num(missed.data.count)}`}
-            </span>
-          }
-          tone={missed.data && missed.data.count > 0 ? "warn" : undefined}
-          hint={missed.isError ? "the event log could not be read" : missed.data && !missed.data.complete ? "a lower bound: only the newest 500 transitions were read" : "cache misses, from the event log"}
-        />
+        <Stat label="Not cached, last 24 h" value={<span data-testid="stat-acq-not-cached">{num(missed)}</span>} tone={missed > 0 ? "warn" : undefined} hint="cache misses, from the acquisition history" />
         <Stat
           label="Upgrades under way"
           value={<span data-testid="stat-acq-upgrades">{num(replacing)}</span>}
@@ -129,13 +103,36 @@ export function AcquisitionsCard() {
         />
       </div>
       <p className="border-t border-line px-4 py-2.5 text-xs text-faint">
-        Counted here from the acquisition list and the event log: the dashboard endpoint does not report acquisitions. “Upgrades under way” counts releases in the state
-        “replacement pending”; upgrades that are wanted and not yet grabbed are on the{" "}
+        “Upgrades under way” counts releases being replaced; upgrades that are wanted and not yet found are on the{" "}
         <Link to="/wanted" className={link}>
           Wanted
         </Link>{" "}
         page.
       </p>
+    </Card>
+  );
+}
+
+/** Library anime that a reference library already holds. Links to the list. */
+export function OwnershipCard({ count }: { count: number }) {
+  return (
+    <Card className={count > 0 ? "border-info/40 bg-info-soft" : undefined} data-testid="ownership-card">
+      <div className="flex flex-wrap items-center justify-between gap-4 p-4">
+        <div className="min-w-0">
+          <p className="text-xs font-medium text-muted">Ownership conflicts</p>
+          <p className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <span className={`text-2xl font-semibold tracking-tight tnum ${count > 0 ? "text-info" : ""}`} data-testid="stat-ownership-conflicts">
+              {num(count)}
+            </span>
+            <span className="text-sm text-muted">
+              {count === 0 ? "Nothing in the library is also held by a reference library." : count === 1 ? "anime that a reference library already holds, itself or through its franchise" : "anime that a reference library already holds, themselves or through their franchise"}
+            </span>
+          </p>
+        </div>
+        <Link to="/ownership" className={buttonClass("secondary")}>
+          Open the list <IconChevronRight />
+        </Link>
+      </div>
     </Card>
   );
 }
@@ -235,6 +232,8 @@ export function DashboardPage() {
           </Card>
         ) : null}
 
+        {d.secrets === "locked" ? <SecretsLockedNote /> : null}
+
         <ReviewCard d={d} />
 
         <Card>
@@ -285,7 +284,8 @@ export function DashboardPage() {
 
         <div className="grid gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
           <div className="flex min-w-0 flex-col gap-4">
-            <AcquisitionsCard />
+            <AcquisitionsCard d={d} />
+            <OwnershipCard count={d.ownership_conflicts} />
             <Card data-testid="storage-health">
               <CardHeader
                 title="Storage roots"

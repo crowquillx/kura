@@ -1,4 +1,27 @@
+import type { InfiniteData } from "@tanstack/react-query";
 import type { Dashboard, EpisodeInput, IdentificationListItem, IdentificationPage } from "../../api/types";
+
+export type QueueData = InfiniteData<IdentificationPage>;
+
+/** Every loaded item of the queue, in the server's order. */
+export function queueItems(data: QueueData | undefined): IdentificationListItem[] {
+  return data?.pages.flatMap((p) => p.items) ?? [];
+}
+
+/** The loaded pages of the queue without one item, with the totals and reason counts of every page adjusted. */
+export function queueWithoutItem(data: QueueData, id: number): QueueData {
+  const gone = queueItems(data).find((it) => it.id === id);
+  if (!gone) return data;
+  return {
+    ...data,
+    pages: data.pages.map((page) => ({
+      ...page,
+      items: page.items.filter((it) => it.id !== id),
+      total: Math.max(0, page.total - 1),
+      review_reasons: page.review_reasons.map((r) => (r.reason === gone.reason ? { ...r, count: r.count - 1 } : r)).filter((r) => r.count > 0),
+    })),
+  };
+}
 
 export interface FolderGroup {
   folder: string;

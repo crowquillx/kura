@@ -38,6 +38,7 @@ export interface Health {
   status: "ok" | "unavailable";
   db: "ok" | "error";
   datasets: { loaded: boolean; sources: string[] | null };
+  anidb?: { state: AniDBState; banned: boolean; backoff_until: string | null };
   version: string;
 }
 
@@ -46,6 +47,16 @@ export interface EventRow {
   ts: string;
   kind: string;
   payload: Record<string, unknown> | null;
+}
+
+/** The payload of a `job.state` stream message. It is not a row of the event log. */
+export interface JobChange {
+  job_id: number;
+  kind: string;
+  state: JobState;
+  attempts: number;
+  updated_at: string;
+  has_error: boolean;
 }
 
 export interface EpisodeRef {
@@ -139,6 +150,12 @@ export interface Episode {
   number: number;
   label: string;
   title: string | null;
+  /** The title by `metadata.title_language_order`; absent or null until metadata was fetched. */
+  preferred_title?: string | null;
+  titles?: Record<string, string> | null;
+  air_date?: string | null;
+  length_minutes?: number | null;
+  summary?: string | null;
   available: boolean;
   assets: EpisodeAsset[];
   published: PublishedLink[];
@@ -149,6 +166,58 @@ export interface AnimeDetail extends Anime {
   titles: AnimeTitle[];
   links: AnimeLink[];
   episodes: Episode[];
+}
+
+/** Where an anime, or a member of its franchise, already lives in a reference library. */
+export type OwnedElsewhere = Req<S["OwnedElsewhere"]>;
+export type OwnedPolicy = S["OwnedPolicy"];
+export type OwnershipConflict = Req<S["OwnershipConflict"]>;
+
+export interface OwnershipConflictPage extends Page<OwnershipConflict> {
+  by_relation: Record<string, number>;
+  policy: OwnedPolicy;
+}
+
+export interface RelatedAnime {
+  aid: number;
+  type: string;
+  title: string;
+  direction: "outgoing" | "incoming";
+  in_franchise: boolean;
+  /** The library's row of the related anime; null when the library does not hold it. */
+  anime_id: number | null;
+}
+
+/** GET /anime/{id}/related. */
+export interface AnimeRelated {
+  aid: number;
+  franchise_id: number;
+  franchise_members: number[];
+  franchise_override: boolean;
+  franchise_relations: string[];
+  related: RelatedAnime[];
+}
+
+/** POST /anime/{id}/refresh-metadata. */
+export interface MetadataRefresh extends Enqueued {
+  aid: number;
+  sources?: string[];
+  anidb_job_id?: number;
+}
+
+/** GET /metadata/status. */
+export interface MetadataStatus {
+  anilist_enabled: boolean;
+  anizip_enabled: boolean;
+  images_enabled: boolean;
+  episode_thumbnails_enabled: boolean;
+  library_anime: number;
+  with_metadata: number;
+  due: number;
+  anilist_records: number;
+  anizip_replies: number;
+  /** Images per state: pending, ok, failed, refused. */
+  images: Record<string, number>;
 }
 
 /* ---------- parser ---------- */
@@ -246,6 +315,8 @@ export interface IdentificationListItem {
   manual: boolean;
   reason: string;
   summary: string;
+  /** The fixed wording of the tier, e.g. "Verified by AniDB file record (hash from index)". */
+  tier_label?: string;
   candidates: Candidate[];
   created_at: string;
   decided_at: string | null;
@@ -258,6 +329,8 @@ export interface ReasonCount {
 
 export interface IdentificationPage extends Page<IdentificationListItem> {
   review_reasons: ReasonCount[];
+  /** Pass as `cursor` for the page after this one; null or absent on the last page. */
+  next_cursor?: string | null;
 }
 
 /** GET /identifications/{id} and the answer of confirm, reject and ignore. */
@@ -272,6 +345,7 @@ export interface Identification {
   content_verified: false;
   reason: string;
   summary: string;
+  tier_label?: string;
   current: boolean;
   superseded_by: number | null;
   evidence: Evidence[];
@@ -287,6 +361,11 @@ export interface ConfirmResult extends Identification {
   /** Present when a rule was remembered; null when the re-identification could not be queued. */
   rerun_job_id?: number | null;
   provisional_anime_id?: number;
+}
+
+/** POST /identifications/{id}/reopen: the asset's new current identification. */
+export interface ReopenResult extends Identification {
+  reopened_identification_id: number;
 }
 
 export interface AssetSource {
@@ -312,6 +391,8 @@ export interface AssetDetail {
   mtime: string | null;
   resolution: number;
   release_version: number;
+  /** No library link points at the file any more and Kura did not acquire it. */
+  unreferenced?: boolean;
   release_folder: string;
   storage_root: string;
   storage_root_id: number;
@@ -520,7 +601,11 @@ export interface RootHealth extends RootHealthFields {
   checked_at: string;
   last_scan_at: string | null;
   assets_by_state: Record<string, number>;
+  /** A reference root only: how many anime entries its last scan recorded. */
+  reference_entries?: number;
 }
+
+export type RootKind = StorageRoot["kind"];
 
 export type Presentation = Req<S["Presentation"]>;
 
@@ -566,11 +651,13 @@ export interface PlanTitleChange {
 
 export interface PresentationShowSeason {
   anime_id: number;
+  /** 0 for a provisional anime. */
   aid: number | null;
   season: number;
   title: string;
   current_title: string;
   season_title: string;
+  /** Empty when the metadata gives no date. */
   start_date: string | null;
   manual: boolean;
   chronological_position: number;
@@ -682,6 +769,8 @@ export interface SettingEntry {
   default: unknown;
   type: string;
   description: string;
+  /** The allowed values of a setting of type `enum`. */
+  options?: string[] | null;
 }
 
 export interface Settings {
@@ -689,7 +778,7 @@ export interface Settings {
 }
 
 export type MediaServer = Req<S["MediaServer"]>;
-export type MediaServerInput = S["MediaServerInput"];
+export type MediaServerInput = S["MediaServerInput"] & { clear_api_key?: boolean };
 
 export interface MediaServerTest {
   ok: boolean;
@@ -734,7 +823,106 @@ export interface Dashboard {
   recent_events: EventRow[];
   io: { roots: RootIo[]; metadata_calls: number; content_opens: number; content_bytes_read: number };
   datasets: DatasetState;
+  /** Counted by the server; `not_cached_24h` comes from the acquisition history. */
+  acquisitions: { in_flight: number; failed: number; not_cached_24h: number };
+  /** Acquisitions in `replacement_pending`: upgrades under way, not upgrades wanted. */
+  pending_upgrades: number;
+  /** Library anime that a reference library already holds, itself or through its franchise. */
+  ownership_conflicts: number;
+  /** `locked`: the key file does not fit the database, so stored secrets cannot be read. */
+  secrets: "ok" | "locked";
 }
+
+/* ---------- AniDB ---------- */
+
+export type AniDBState = "disabled" | "not_configured" | "ok" | "backoff";
+
+/** GET /settings/anidb. The password is never returned. */
+export interface AniDBSettings {
+  enabled: boolean;
+  http_enabled: boolean;
+  udp_enabled: boolean;
+  http_client: string;
+  http_client_version: number;
+  udp_client: string;
+  udp_client_version: number;
+  username: string;
+  password_set: boolean;
+  http_daily_budget: number;
+  udp_daily_budget: number;
+  udp_local_port: number;
+  udp_keepalive: boolean;
+  metadata_backfill: boolean;
+  file_lookups: boolean;
+  http_configured: boolean;
+  udp_configured: boolean;
+  limits: { http_daily_budget_max: number; udp_daily_budget_max: number };
+}
+
+export type AniDBSettingsInput = Partial<Omit<AniDBSettings, "password_set" | "http_configured" | "udp_configured" | "limits">> & {
+  password?: string;
+  clear_password?: boolean;
+};
+
+export interface AniDBLimiter {
+  channel: "http" | "udp" | "images";
+  min_interval_seconds: number;
+  daily_budget: number;
+  used_today: number;
+  day: string;
+  last_request_at: string | null;
+  next_allowed_at: string | null;
+  backoff_until: string | null;
+  backoff_kind?: "banned" | "server" | "timeout" | "auth" | "client" | (string & {});
+  backoff_reason?: string;
+  banned: boolean;
+}
+
+export interface AniDBCount {
+  channel: string;
+  label: string;
+  n: number;
+}
+
+/** GET /anidb/status. Reading it sends nothing to AniDB. */
+export interface AniDBStatus {
+  enabled: boolean;
+  http_configured: boolean;
+  udp_configured: boolean;
+  images_enabled: boolean;
+  state: AniDBState;
+  banned: boolean;
+  http: AniDBLimiter;
+  udp: AniDBLimiter;
+  images: AniDBLimiter;
+  udp_session: boolean;
+  cache: { entries: number; bytes: number };
+  metadata: { anime: number; due: number };
+  file_lookups: Record<string, number>;
+  queue_length: number;
+  requests: AniDBCount[] | null;
+  cache_hits: AniDBCount[] | null;
+  backoffs: AniDBCount[] | null;
+}
+
+export interface AniDBTestStep {
+  outcome: "ok" | "skipped" | "failed";
+  detail: string;
+}
+
+export interface AniDBTestResult {
+  ok: boolean;
+  udp_ping: AniDBTestStep;
+  udp_auth: AniDBTestStep;
+  http: AniDBTestStep;
+  http_aid: number;
+  status: AniDBStatus;
+}
+
+/* ---------- backups ---------- */
+
+export type BackupList = Req<S["BackupList"]>;
+export type Backup = BackupList["items"][number];
 
 /* ---------- acquisition ---------- */
 
@@ -1067,6 +1255,7 @@ export type CandidateFlag =
   | "coverage_assumed"
   | "low_confidence"
   | "no_payload"
+  | "owned_elsewhere"
   | "chosen";
 
 export interface Resolution {
@@ -1112,6 +1301,8 @@ export interface SearchCandidate {
   decision: Decision;
   verdict: CandidateVerdict;
   chosen: boolean;
+  /** A reference library holds the anime this release is for, itself or through its franchise. */
+  owned_elsewhere?: boolean;
 }
 
 export interface PlanChoice {
@@ -1135,6 +1326,9 @@ export interface SearchResult {
   failures: IndexerFailure[] | null;
   seadex: { used: boolean; listed: boolean };
   expires_in_seconds: number;
+  /** Where the searched anime already lives, when a reference library holds it. */
+  owned_elsewhere?: OwnedElsewhere | null;
+  owned_elsewhere_policy?: OwnedPolicy;
 }
 
 export const ACQUISITION_STATES = [
@@ -1210,6 +1404,15 @@ export interface TriedCandidate {
   confidence: number;
   attrs: ReleaseAttrs | null;
   decision: Decision | null;
+  indexer_id?: string;
+  /** What became of the candidate, stored with the acquisition; null while it has not been reached. */
+  outcome?: CandidateOutcome | null;
+}
+
+export interface CandidateOutcome {
+  state: "not_cached" | "rejected" | "submitted" | "skipped" | (string & {});
+  reason: string;
+  at: string;
 }
 
 export interface AcquisitionAsset {

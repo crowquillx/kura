@@ -629,6 +629,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/anime/by-aid/{aid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One anime with its episodes, by its AniDB ID.
+         * @description The same answer as `GET /anime/{id}`, addressed by the AniDB ID that
+         *     monitors, searches and acquisitions carry. When the library holds no
+         *     anime with that ID the answer is 404, and `error.details` says what is
+         *     known anyway: `aid`, `in_library` (false), `known_to_datasets`,
+         *     `title`, `type`, `owned_elsewhere`.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    aid: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The anime. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Anime"];
+                    };
+                };
+                404: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/anime/{id}/episodes": {
         parameters: {
             query?: never;
@@ -1160,6 +1206,13 @@ export interface paths {
                             rel_path?: string;
                             state?: string;
                             size?: number;
+                            /**
+                             * @description No library link points at the asset any more and Kura did
+                             *     not acquire it: the external manager stopped using the
+                             *     file. A scan looks at such an asset directly, and the
+                             *     planner prefers a referenced asset over it.
+                             */
+                            unreferenced?: boolean;
                             release_folder?: string;
                             sources?: Record<string, never>[];
                             release?: Record<string, never>;
@@ -1240,6 +1293,106 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ownership": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Is an AniDB anime, or a member of its franchise, in a reference library?
+         * @description A reference library is a storage root of kind `reference`: a library
+         *     another tool owns, which Kura only lists. The franchise is the one a
+         *     franchise presentation would lay the anime out in. The anime need not
+         *     be in Kura's library. The franchise of an anime Kura has no metadata
+         *     for is known only where the stored record of another anime names it.
+         */
+        get: {
+            parameters: {
+                query: {
+                    aid: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The answer. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["OwnershipAnswer"];
+                    };
+                };
+                422: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ownership/conflicts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Library anime that a reference library already holds.
+         * @description A review-style list: Kura decides nothing here. A row appears when an
+         *     anime in Kura's library is, or shares a franchise with, an anime in a
+         *     reference library (event `ownership.conflict`) and goes away when that
+         *     stops being true (`ownership.resolved`). The list is refreshed after
+         *     every scan, re-identification, metadata refresh and import.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    relation?: "same" | "franchise";
+                    limit?: components["parameters"]["limit"];
+                    offset?: components["parameters"]["offset"];
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description One page of conflicts. `by_relation` counts every conflict, whatever the filter. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Page"] & {
+                            by_relation: {
+                                [key: string]: number;
+                            };
+                            policy: components["schemas"]["OwnedPolicy"];
+                            items?: components["schemas"]["OwnershipConflict"][];
+                        };
+                    };
+                };
+                422: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/identifications": {
         parameters: {
             query?: never;
@@ -1256,6 +1409,18 @@ export interface paths {
                     reason?: string;
                     tier?: "verified" | "matched" | "inferred" | "weak";
                     asset_id?: number;
+                    /** @description The storage root the file is on. */
+                    root_id?: number;
+                    /** @description The name of the directory that holds the file inside its mount, as `asset.release_folder` gives it. No slash. */
+                    release_folder?: string;
+                    /**
+                     * @description `next_cursor` of the page before. With it the page starts after
+                     *     the last item of that page in the list's own order, and `offset`
+                     *     is ignored. Unlike an offset it skips nothing when earlier items
+                     *     leave the list, which is what happens to a review queue while it
+                     *     is worked through; and it has no upper bound.
+                     */
+                    cursor?: string;
                     limit?: components["parameters"]["limit"];
                     offset?: components["parameters"]["offset"];
                 };
@@ -1272,7 +1437,10 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["Page"] & {
-                            review_reasons?: Record<string, never>[];
+                            items?: components["schemas"]["Identification"][];
+                            /** @description Pass it as `cursor` for the next page; null on the last page. */
+                            next_cursor: string | null;
+                            review_reasons: Record<string, never>[];
                         };
                     };
                 };
@@ -1656,6 +1824,61 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/identifications/{id}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo a decision by a person.
+         * @description For the current identification of an asset when a person made it
+         *     (`manual` true, status `confirmed`, `rejected` or `ignored`). The asset
+         *     goes back to `review` and its episode links are removed; the decision
+         *     stays in the history, superseded. What the review shows is what the
+         *     names say now. When they give a review anyway, that review is the
+         *     identifier's own (`manual` false). When they would give an automatic
+         *     claim, the asset is held for a person (`manual` true, reason
+         *     `reopened`, the claim among the candidates) so that the next run does
+         *     not apply at once what was just taken back. A remembered match rule is
+         *     not removed by this: delete it with `DELETE /match-rules/{id}`.
+         *     With `publish.auto` on, a publish is queued. Event `identification.reopened`.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: components["requestBodies"]["Note"];
+            responses: {
+                /** @description The asset's new current identification, with `reopened_identification_id`. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Identification"] & {
+                            reopened_identification_id?: number;
+                        };
+                    };
+                };
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/match-rules": {
         parameters: {
             query?: never;
@@ -1892,7 +2115,44 @@ export interface paths {
         };
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Change a mapping override, or switch it off and on.
+         * @description Any field of `POST /mapping/overrides` may be sent, and `enabled`. A
+         *     field left out keeps its value. The result is validated as a whole,
+         *     like a new override. When `aid`, `provider` or `kind` change and no
+         *     `segments` are sent, the stored segments follow. The index is rebuilt
+         *     and a re-identification is queued. Event `mapping_override.updated`.
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["OverrideInput"] & {
+                        enabled?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description The override as stored. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": Record<string, never>;
+                    };
+                };
+                404: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+            };
+        };
         trace?: never;
     };
     "/mapping/conflicts": {
@@ -2119,7 +2379,13 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Queue a scan of a library root. */
+        /**
+         * Queue a scan of a library root, or a listing of a reference root.
+         * @description A library root is imported (job `scan_root`). A reference root is only
+         *     listed for the AniDB IDs in its file and folder names (job
+         *     `scan_reference`): no link in it is read and nothing is written to it.
+         *     A mount answers 409.
+         */
         post: {
             parameters: {
                 query?: never;
@@ -2265,7 +2531,48 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete a presentation.
+         * @description A presentation that owns no published link, sidecar or directory is
+         *     deleted with its stored shows and seasons. One that owns any is
+         *     refused with 409 `presentation_in_use` (the counts are in
+         *     `error.details`) unless `unpublish` is true, in the body or as a query
+         *     parameter: then the links, sidecars and directories Kura created under
+         *     its root are removed first, through the publisher and its journal.
+         *     Nothing Kura did not create is touched. An entry the publisher holds
+         *     back (drift, a target on a mount that is not healthy) stops the
+         *     delete with 409 `unpublish_incomplete`. The media server is not told.
+         */
+        delete: {
+            parameters: {
+                query?: {
+                    unpublish?: boolean;
+                };
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        unpublish?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description Deleted. */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+            };
+        };
         options?: never;
         head?: never;
         /** Rename a presentation, or move its root while nothing is published under it. */
@@ -2980,12 +3287,33 @@ export interface paths {
          *     stream starts at the present. A comment line is sent every 20 seconds
          *     to keep the connection open. A client that does not read fast enough
          *     is disconnected and resumes by reconnecting.
+         *
+         *     Every event is sent twice with the same `id`: once under its kind
+         *     (`event: scan.completed`) and once as a plain message
+         *     (`event: message`), whose `data` carries the kind in its `kind`
+         *     field. A client listens one way or the other: with `onmessage` it
+         *     needs no list of kinds. `format` selects one form and halves the
+         *     stream; it applies to `job.state` messages too.
+         *
+         *     A change of a job's state (queued, running, succeeded, failed,
+         *     cancelled, or a new attempt) is announced as `event: job.state`, and
+         *     as a plain message with `kind: job.state`; the payload is
+         *     `{job_id, kind, state, attempts, updated_at, has_error}`. These
+         *     messages are not rows of the event log: they carry no `id`, are not
+         *     replayed after a reconnect and are not in `GET /events`. After a
+         *     reconnect, read `GET /jobs` once.
          */
         get: {
             parameters: {
                 query?: {
                     /** @description The same as the header, for clients that cannot set one. */
                     last_event_id?: number;
+                    /**
+                     * @description Which form of each message is sent. `named` sends it under its
+                     *     kind only, `message` as a plain message only, `both` (the
+                     *     default) sends the two with the same `id`.
+                     */
+                    format?: "both" | "named" | "message";
                 };
                 header?: {
                     "Last-Event-ID"?: number;
@@ -4509,6 +4837,8 @@ export interface paths {
         /**
          * Grab one candidate of an interactive search.
          * @description The profile is advisory for a person. A rejected candidate can be grabbed when it can be downloaded and resolves to episodes.
+         *
+         *     A candidate with `owned_elsewhere: true` is refused with 409 `owned_elsewhere` while the setting `acquire.owned_elsewhere` is `refuse`, unless `override_owned_elsewhere` is true. The override is recorded in the acquisition's history and as the event `acquisition.owned_elsewhere`.
          */
         post: {
             parameters: {
@@ -4926,6 +5256,108 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the backups in the data directory, with the schedule.
+         * @description A backup is a tar archive of the database (an online snapshot), the
+         *     raw dataset files and, optionally, the image cache, ending in a
+         *     manifest with a SHA-256 per file. Stored secrets are in it as
+         *     ciphertext; the key file is never in an archive made through the API
+         *     (`kura backup --with-key` on the command line is the only way).
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The archives, newest first. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["BackupList"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Queue a backup into the backups directory. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** @description Also archive the image cache. */
+                        with_images?: boolean;
+                    };
+                };
+            };
+            responses: {
+                202: components["responses"]["Enqueued"];
+                400: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backups/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download one backup archive. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The archive. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/x-tar": string;
+                    };
+                };
+                404: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/metrics": {
         parameters: {
             query?: never;
@@ -4983,7 +5415,7 @@ export interface components {
                  */
                 code: string;
                 message: string;
-                /** @description For validation_failed, `{"fields": {name: problem}}`. */
+                /** @description For validation_failed, `{"fields": {name: problem}}`. Other codes may carry an object of their own. */
                 details?: unknown;
             };
         };
@@ -5003,6 +5435,10 @@ export interface components {
                 sources?: string[];
             };
             version?: string;
+            /** @description Short hash of the commit the binary was built from; `unknown` when the build was not told it. */
+            commit?: string;
+            /** @description Build time in UTC (RFC 3339); `unknown` when the build was not told it. */
+            build_date?: string;
             /** @description Whether the AniDB integration is in use and whether a back-off is in force. A back-off does not make the server unhealthy. */
             anidb?: {
                 /** @enum {string} */
@@ -5042,19 +5478,31 @@ export interface components {
         /** @enum {string} */
         IdentificationStatus: "auto" | "review" | "confirmed" | "rejected" | "ignored";
         Identification: {
-            id?: number;
-            asset_id?: number;
-            status?: components["schemas"]["IdentificationStatus"];
+            created_at?: string;
+            decided_at?: string | null;
+            /** @description In list items and details. `release_folder` is the value the `release_folder` filter takes. */
+            asset?: {
+                id?: number;
+                storage_root_id?: number;
+                storage_root?: string;
+                rel_path?: string;
+                state?: string;
+                size?: number;
+                release_folder?: string;
+            };
+            id: number;
+            asset_id: number;
+            status: components["schemas"]["IdentificationStatus"];
             /** @enum {string} */
-            tier?: "verified" | "matched" | "inferred" | "weak";
+            tier: "verified" | "matched" | "inferred" | "weak";
             /** @description The fixed wording of the tier. For `verified` it is "Verified by AniDB file record (hash from index)". */
-            tier_label?: string;
-            confidence?: number;
-            manual?: boolean;
+            tier_label: string;
+            confidence: number;
+            manual: boolean;
             /** @constant */
-            content_verified?: false;
-            reason?: string;
-            summary?: string;
+            content_verified: false;
+            reason: string;
+            summary: string;
             current?: boolean;
             evidence?: {
                 kind?: string;
@@ -5066,7 +5514,7 @@ export interface components {
                 readings?: Record<string, never>[];
             }[];
             /** @description The distinct episode sets that the evidence reads the file as. */
-            candidates?: {
+            candidates: {
                 refs?: Record<string, never>[];
                 label?: string;
                 via?: string[];
@@ -5074,36 +5522,37 @@ export interface components {
             episodes?: Record<string, never>[];
         };
         Anime: {
-            id?: number;
-            aid?: number | null;
-            title?: string;
-            type?: string;
-            year?: number | null;
-            folder_name?: string | null;
-            provisional?: boolean;
-            episodes_have?: number;
+            created_at: string;
+            id: number;
+            aid: number | null;
+            title: string;
+            type: string;
+            year: number | null;
+            folder_name: string | null;
+            provisional: boolean;
+            episodes_have: number;
             /** @description Null when the datasets do not know the highest episode number. */
-            episodes_expected?: number | null;
-            episodes_missing?: number | null;
-            review_count?: number;
+            episodes_expected: number | null;
+            episodes_missing: number | null;
+            review_count: number;
             /** @description The number of regular episodes a person stated for a provisional anime; null otherwise. */
-            episode_count?: number | null;
+            episode_count: number | null;
             /** @description The title in the first language of `metadata.title_language_order` that a source has. Null until metadata was fetched. */
-            preferred_title?: string | null;
-            description?: string | null;
+            preferred_title: string | null;
+            description: string | null;
             /** @description Path of `GET /anime/{id}/poster` when the poster is in Kura's image cache; null otherwise. */
-            poster_url?: string | null;
+            poster_url: string | null;
             /** @description Which source supplied which field (`anidb`, `anilist`, `ani.zip`, `dataset`). */
-            metadata_sources?: {
+            metadata_sources: {
                 [key: string]: string;
             } | null;
             /** @description As AniDB writes it, a full date, a year and month, or a year. */
-            start_date?: string | null;
-            end_date?: string | null;
+            start_date: string | null;
+            end_date: string | null;
             /** @description AniDB's file name of the anime's picture. */
-            picture?: string | null;
+            picture: string | null;
             /** @description Provenance of AniDB's own metadata; null when AniDB supplied nothing. */
-            metadata?: {
+            metadata: {
                 /** @enum {string} */
                 source?: "anidb-http";
                 fetched_at?: string;
@@ -5111,7 +5560,9 @@ export interface components {
                 episode_count?: number;
             } | null;
             /** @description The derived franchise; the anime's own AniDB ID while no relation ties it to another. Null for a provisional anime. */
-            franchise_id?: number | null;
+            franchise_id: number | null;
+            /** @description Set when a reference library holds the anime or a member of its franchise; null otherwise. */
+            owned_elsewhere: components["schemas"]["OwnedElsewhere"] | null;
         };
         AnimeRelated: {
             aid?: number;
@@ -5298,9 +5749,9 @@ export interface components {
         };
         EpisodeAvailability: {
             episode_id?: number | null;
-            kind?: components["schemas"]["EpisodeKind"];
-            number?: number;
-            label?: string;
+            kind: components["schemas"]["EpisodeKind"];
+            number: number;
+            label: string;
             anidb_eid?: number | null;
             /** @description The English title when AniDB has one, else the preferred title. */
             title?: string | null;
@@ -5313,18 +5764,21 @@ export interface components {
             air_date?: string | null;
             length_minutes?: number | null;
             summary?: string | null;
-            available?: boolean;
-            assets?: Record<string, never>[];
+            available: boolean;
+            assets: Record<string, never>[];
             /** @description Published links whose target is one of the assets. */
-            published?: Record<string, never>[];
+            published: Record<string, never>[];
             /** @description IDs of usable assets that are not the published one. */
-            alternates?: number[];
+            alternates: number[];
         };
         StorageRoot: {
             id?: number;
             name?: string;
-            /** @enum {string} */
-            kind?: "library" | "mount";
+            /**
+             * @description `reference` is a library another tool owns. Kura lists it to learn which AniDB anime it holds and never reads its links or writes to it.
+             * @enum {string}
+             */
+            kind?: "library" | "mount" | "reference";
             path?: string;
             media_path?: string;
             sentinel?: string;
@@ -5336,7 +5790,7 @@ export interface components {
         StorageRootInput: {
             name?: string;
             /** @enum {string} */
-            kind?: "library" | "mount";
+            kind?: "library" | "mount" | "reference";
             /** @description The root as Kura sees it. */
             path?: string;
             /** @description The same directory as the media server sees it. Defaults to `path`. */
@@ -5419,22 +5873,26 @@ export interface components {
             current?: string;
         };
         Plan: {
+            presentation: components["schemas"]["Presentation"];
+            owned_links: number;
+            conflicts_total: number;
+            drifted_total: number;
             /** @constant */
-            dry_run?: true;
-            desired?: Record<string, never>;
-            op_counts?: {
+            dry_run: true;
+            desired: Record<string, never>;
+            op_counts: {
                 [key: string]: number;
             };
-            ops_total?: number;
-            ops_sample?: Record<string, never>[];
-            removals?: number;
-            remove_fraction?: number;
-            foreign_total?: number;
-            foreign_sample?: Record<string, never>[];
-            held_total?: number;
-            held_sample?: Record<string, never>[];
-            conflicts?: Record<string, never>[];
-            drifted?: Record<string, never>[];
+            ops_total: number;
+            ops_sample: Record<string, never>[];
+            removals: number;
+            remove_fraction: number;
+            foreign_total: number;
+            foreign_sample: Record<string, never>[];
+            held_total: number;
+            held_sample: Record<string, never>[];
+            conflicts: Record<string, never>[];
+            drifted: Record<string, never>[];
             alternates?: Record<string, never>[];
             unpublished_kinds?: {
                 [key: string]: number;
@@ -5505,6 +5963,8 @@ export interface components {
             path_map?: components["schemas"]["PathMapping"][];
         };
         MediaServerInput: {
+            /** @description Remove the stored key. Only together with `enabled` false and no new `api_key`; an enabled media server needs a key. */
+            clear_api_key?: boolean;
             enabled?: boolean;
             /** @enum {string} */
             kind?: "silo";
@@ -5580,6 +6040,89 @@ export interface components {
                 content_bytes_read?: 0;
             };
             datasets?: Record<string, never>;
+            acquisitions?: {
+                /** @description Acquisitions in a state that is on its way (pending, searching, submitted, processing, not_cached). */
+                in_flight: number;
+                failed: number;
+                /** @description Transitions to `not_cached` in the last 24 hours, counted from the acquisition history. */
+                not_cached_24h: number;
+            };
+            /** @description Acquisitions in `replacement_pending`, each waiting for a better release that is on its way. */
+            pending_upgrades?: number;
+            /**
+             * @description `locked`: the secret key file does not fit the database; stored secrets cannot be read until it is back or `kura secrets reset` is run.
+             * @enum {string}
+             */
+            secrets?: "ok" | "locked";
+            /** @description Library anime that a reference library already holds, itself or through its franchise. See `GET /ownership/conflicts`. */
+            ownership_conflicts?: number;
+        };
+        BackupList: {
+            items: {
+                name: string;
+                size: number;
+                modified_at: string;
+                download_url: string;
+            }[];
+            total: number;
+            /** @description The setting `backup.schedule_hours`; 0 means no scheduled backups. */
+            schedule_hours: number;
+            /** @description The setting `backup.keep`. */
+            keep: number;
+            /**
+             * @description `locked`: the key file does not fit the database, so stored secrets cannot be read.
+             * @enum {string}
+             */
+            secrets: "ok" | "locked";
+            /** @constant */
+            with_key: false;
+        };
+        /**
+         * @description The setting `acquire.owned_elsewhere`.
+         * @enum {string}
+         */
+        OwnedPolicy: "allow" | "warn" | "refuse";
+        /** @description Where an anime, or its franchise, already lives outside Kura's library. */
+        OwnedElsewhere: {
+            /** @description Name of the reference storage root. */
+            root: string;
+            root_id: number;
+            show_folder: string;
+            /** @description Empty when the ID was on the show folder or on a file directly in it. */
+            season_folder: string;
+            /** @description The AniDB anime found in the reference library. */
+            via_aid: number;
+            /**
+             * @description `same`: the anime itself is there. `franchise`: another member of its franchise is.
+             * @enum {string}
+             */
+            relation: "same" | "franchise";
+        };
+        OwnershipAnswer: {
+            aid: number;
+            owned: boolean;
+            owned_elsewhere: components["schemas"]["OwnedElsewhere"] | null;
+            policy: components["schemas"]["OwnedPolicy"];
+            franchise_id: number;
+            franchise_members: number[];
+            /** @description Every place the anime itself was seen in a reference root. */
+            entries: {
+                root: string;
+                root_id: number;
+                show_folder: string;
+                season_folder: string;
+            }[];
+            /** @description How many entries the reference roots hold in all; 0 means nothing was scanned yet. */
+            reference_entries: number;
+        };
+        OwnershipConflict: {
+            anime_id: number;
+            aid: number;
+            title: string;
+            owned_elsewhere: components["schemas"]["OwnedElsewhere"];
+            detected_at: string;
+            /** @description Files of the anime in Kura's library that are not retired. */
+            assets: number;
         };
         SeaDexConfig: {
             enabled?: boolean;
@@ -5662,6 +6205,8 @@ export interface components {
             idempotent_submit?: boolean;
             remove_content?: boolean;
             symlink_tree?: boolean;
+            /** @description The backend publishes which of its entries it found broken, and Kura reads that list (Decypharr's repair report; not validated against a running Decypharr). */
+            repair_health?: boolean;
         };
         Backend: {
             id: number;
@@ -5877,32 +6422,36 @@ export interface components {
             profile_id?: number;
         };
         Candidate: {
+            indexer_id: string;
+            leechers: number;
+            /** @description A reference library holds the anime this release resolves to, or its franchise. Grabbing it needs `override_owned_elsewhere` while `acquire.owned_elsewhere` is `refuse`. */
+            owned_elsewhere: boolean;
             key: string;
             title: string;
             /** @enum {string} */
-            protocol?: "torrent" | "usenet";
-            indexer?: string;
-            info_hash?: string;
-            info_url?: string;
-            size?: number;
-            files?: number;
-            seeders?: number;
-            published_at?: string;
-            attrs?: {
+            protocol: "torrent" | "usenet";
+            indexer: string;
+            info_hash: string;
+            info_url: string;
+            size: number;
+            files: number;
+            seeders: number;
+            published_at: string;
+            attrs: {
                 [key: string]: components["schemas"]["Attribute"];
             };
             coverage: components["schemas"]["EpisodeRef"][];
-            confidence?: number;
-            resolution?: Record<string, never>;
-            queries?: string[];
-            flags: ("seadex_best" | "seadex_alt" | "off_target" | "blocklisted" | "in_library" | "coverage_assumed" | "low_confidence" | "no_payload" | "chosen")[];
+            confidence: number;
+            resolution: Record<string, never>;
+            queries: string[];
+            flags: ("seadex_best" | "seadex_alt" | "off_target" | "blocklisted" | "in_library" | "coverage_assumed" | "low_confidence" | "no_payload" | "owned_elsewhere" | "chosen")[];
             decision: components["schemas"]["Decision"];
-            verdict?: {
+            verdict: {
                 /** @enum {string} */
                 action?: "grab" | "upgrade" | "skip";
                 reason?: string;
             };
-            chosen?: boolean;
+            chosen: boolean;
         };
         SearchResult: {
             search_id: string;
@@ -5918,10 +6467,15 @@ export interface components {
             failures?: Record<string, never>[];
             seadex?: Record<string, never>;
             expires_in_seconds?: number;
+            /** @description Set when a reference library holds the searched anime or a member of its franchise. */
+            owned_elsewhere?: components["schemas"]["OwnedElsewhere"] | null;
+            owned_elsewhere_policy?: components["schemas"]["OwnedPolicy"];
         };
         GrabInput: {
             search_id: string;
             key: string;
+            /** @description Grab although a reference library holds the anime or its franchise. Needed while `acquire.owned_elsewhere` is `refuse`; without it the answer is 409 `owned_elsewhere`. */
+            override_owned_elsewhere?: boolean;
         };
         AcquisitionCreated: {
             acquisition_id: number;
@@ -5937,31 +6491,32 @@ export interface components {
         /** @enum {string} */
         AcquisitionState: "pending" | "searching" | "submitted" | "processing" | "available" | "not_cached" | "failed" | "temporarily_unavailable" | "mount_unavailable" | "auth_failure" | "permanently_removed" | "replacement_pending" | "retired";
         Acquisition: {
+            missing_checks: number;
             id: number;
             aid: number;
             title: string;
-            anime_title?: string;
-            monitor_id?: number | null;
-            profile_id?: number | null;
-            backend_id?: number | null;
+            anime_title: string;
+            monitor_id: number | null;
+            profile_id: number | null;
+            backend_id: number | null;
             /** @enum {string} */
             ownership: "managed" | "external";
             state: components["schemas"]["AcquisitionState"];
-            resume_state?: string;
+            resume_state: string;
             /** @enum {string} */
-            import_step?: "" | "imported" | "published" | "notified" | "settled";
-            protocol?: string;
-            info_hash?: string;
-            job_id?: string;
-            score?: number;
+            import_step: "" | "imported" | "published" | "notified" | "settled";
+            protocol: string;
+            info_hash: string;
+            job_id: string;
+            score: number;
             /** @enum {string} */
-            action?: "grab" | "upgrade" | "manual";
-            content_path?: string;
-            candidate_index?: number;
-            candidates_total?: number;
-            last_error?: string;
-            in_flight?: boolean;
-            episodes?: Record<string, never>[];
+            action: "grab" | "upgrade" | "manual";
+            content_path: string;
+            candidate_index: number;
+            candidates_total: number;
+            last_error: string;
+            in_flight: boolean;
+            episodes: Record<string, never>[];
             /** @description Only on the detail route. One row per state transition. */
             history?: {
                 ts?: string;
@@ -5971,11 +6526,30 @@ export interface components {
                 detail?: Record<string, never>;
             }[];
             /** @description Only on the detail route, without download links. */
-            candidates?: Record<string, never>[];
+            candidates?: {
+                index: number;
+                current: boolean;
+                title: string;
+                indexer: string;
+                indexer_id: string;
+                protocol: string;
+                info_hash: string;
+                size: number;
+                score: number;
+                coverage: components["schemas"]["EpisodeRef"][];
+                decision: components["schemas"]["Decision"];
+                /** @description What became of the candidate, stored with the acquisition; null while the acquisition has not reached it. */
+                outcome: null | {
+                    /** @enum {string} */
+                    state: "not_cached" | "rejected" | "submitted" | "skipped";
+                    reason: string;
+                    at: string;
+                };
+            }[];
             /** @description Only on the detail route. */
             assets?: Record<string, never>[];
-            created_at?: string;
-            updated_at?: string;
+            created_at: string;
+            updated_at: string;
         };
         AcquisitionPage: {
             items: components["schemas"]["Acquisition"][];

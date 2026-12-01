@@ -4,9 +4,11 @@ import { useMemo, useState } from "react";
 import { api, ApiError } from "../api/client";
 import { animeDetailQuery, qk } from "../api/queries";
 import { type Anime, type AnimeLink, displayTitle, type Episode, type EpisodeAsset } from "../api/types";
+import { RefreshMetadataButton, RelatedPanel, sourceName } from "../features/metadata";
 import { MonitorControl } from "../features/monitor";
+import { OwnedBadge, OwnedNote } from "../features/ownership";
 import { WhyDrawer } from "../features/why";
-import { basename, bytes, cx, KIND_NAMES, KIND_ORDER, num } from "../lib/format";
+import { basename, bytes, cx, KIND_NAMES, KIND_ORDER, num, relative } from "../lib/format";
 import { Cover } from "../ui/Cover";
 import { IconChevronLeft, IconExternal, IconHelp, IconLink, IconSearch } from "../ui/icons";
 import { Dialog } from "../ui/Dialog";
@@ -94,17 +96,36 @@ function EpisodeRow({ ep, aid, onWhy }: { ep: Episode; aid: number | null; onWhy
         <IconSearch size={14} /> Search
       </Link>
     ) : null;
+  // The title in the preferred language when metadata has one; the other is kept beside it.
+  const title = ep.preferred_title || ep.title;
+  const facts = [ep.air_date ? `aired ${ep.air_date}` : "", ep.length_minutes ? `${ep.length_minutes} min` : ""].filter(Boolean);
   return (
     <li className="grid grid-cols-[2.75rem_minmax(0,1fr)] gap-x-3 px-4 py-2.5" data-testid="episode-row" data-available={ep.available}>
       <div className="pt-0.5">
         <span className={cx("text-sm font-semibold tnum", ep.available ? "text-fg" : "text-faint")}>{ep.label}</span>
       </div>
       <div className="flex min-w-0 flex-col gap-1.5">
-        {ep.title || search ? (
+        {title || search || facts.length > 0 ? (
           <div className="flex items-start justify-between gap-2">
-            <p className="min-w-0 text-sm">{ep.title}</p>
+            <div className="min-w-0">
+              <p className="text-sm" data-testid="episode-title">
+                {title}
+                {ep.title && title !== ep.title ? <span className="ml-2 text-xs text-faint">{ep.title}</span> : null}
+              </p>
+              {facts.length > 0 ? (
+                <p className="text-xs text-faint tnum" data-testid="episode-facts">
+                  {facts.join(" · ")}
+                </p>
+              ) : null}
+            </div>
             {ep.assets.length > 0 ? search : null}
           </div>
+        ) : null}
+        {ep.summary ? (
+          <details className="text-xs text-muted" data-testid="episode-summary">
+            <summary className="cursor-pointer text-faint hover:text-fg">Summary</summary>
+            <p className="mt-1 max-w-prose whitespace-pre-line wrap-anywhere">{ep.summary}</p>
+          </details>
         ) : null}
         {ep.assets.length === 0 ? (
           <div className="flex items-center justify-between gap-2">
@@ -227,6 +248,9 @@ export function AnimeDetailPage() {
   // The original title stays visible, first among the other titles, when the preferred one replaces it.
   const altTitles = [...new Set([a.title, ...a.titles.map((t) => t.value)])].filter((t) => t !== name);
   const anyPublished = a.episodes.some((e) => e.published.length > 0);
+  const bySource = new Map<string, string[]>();
+  for (const [field, source] of Object.entries(a.metadata_sources ?? {})) bySource.set(source, [...(bySource.get(source) ?? []), field.replace(/_/g, " ")]);
+  const sources = [...bySource.entries()].sort((x, y) => y[1].length - x[1].length);
 
   return (
     <>
@@ -253,6 +277,7 @@ export function AnimeDetailPage() {
             {a.type ? <Badge>{a.type}</Badge> : null}
             {a.year ? <Badge>{a.year}</Badge> : null}
             {a.provisional ? <Badge tone="warn">provisional</Badge> : null}
+            {a.owned_elsewhere ? <OwnedBadge owned={a.owned_elsewhere} /> : null}
             {a.review_count > 0 ? (
               <Link to="/review" className="rounded-sm">
                 <Badge tone="warn">{num(a.review_count)} to review</Badge>
@@ -264,9 +289,16 @@ export function AnimeDetailPage() {
               {a.description}
             </p>
           ) : null}
+          {a.start_date || a.end_date ? (
+            <p className="text-xs text-faint tnum" data-testid="anime-dates">
+              {a.start_date ? `Aired from ${a.start_date}` : "Start unknown"}
+              {a.end_date ? ` to ${a.end_date}` : a.start_date ? ", still airing or end unknown" : ""}
+            </p>
+          ) : null}
           <div className="max-w-sm">
             <Completeness a={a} />
           </div>
+          {a.owned_elsewhere ? <OwnedNote owned={a.owned_elsewhere} className="max-w-prose" /> : null}
           {a.provisional ? (
             <div className="flex flex-wrap items-center gap-3 rounded-md border border-warn/30 bg-warn-soft p-3 text-sm">
               <p className="min-w-0 flex-1 basis-60">
@@ -298,6 +330,39 @@ export function AnimeDetailPage() {
           ) : null}
         </div>
       </header>
+
+      <div className="mb-6 grid items-start gap-4 xl:grid-cols-2">
+        <Card data-testid="metadata-card">
+          <CardHeader
+            title="Metadata"
+            description="Titles, description, dates and artwork, from the sources that are switched on."
+            actions={<RefreshMetadataButton anime={a} size="sm" />}
+          />
+          <div className="flex flex-col gap-1.5 p-4 text-sm">
+            {sources.length > 0 ? (
+              <ul className="flex flex-wrap gap-1.5" aria-label="Where each field came from" data-testid="metadata-sources">
+                {sources.map(([source, fields]) => (
+                  <li key={source}>
+                    <Badge title={fields.join(", ")}>
+                      <span className="text-faint">{sourceName(source)}</span> {fields.length} {fields.length === 1 ? "field" : "fields"}
+                    </Badge>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-muted">{a.provisional ? "A provisional anime has no AniDB ID, so no source can be asked about it." : "No metadata is stored yet. The title comes from the datasets; a refresh asks the sources."}</p>
+            )}
+            {a.metadata ? <p className="text-xs text-faint">AniDB's own record was fetched {relative(a.metadata.fetched_at)}.</p> : null}
+            <p className="text-xs text-faint">{a.poster_url ? "The poster is in Kura's image cache." : "No poster is cached; the cover shown is generated."}</p>
+          </div>
+        </Card>
+        {a.aid !== null ? (
+          <Card data-testid="related-card">
+            <CardHeader title="Franchise and related anime" description="Relations decide which anime share a show in a franchise presentation." />
+            <RelatedPanel animeId={a.id} />
+          </Card>
+        ) : null}
+      </div>
 
       {a.aid !== null ? (
         <Card className="mb-6" data-testid="monitor-card">

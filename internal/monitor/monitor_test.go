@@ -27,7 +27,6 @@ func TestWanted(t *testing.T) {
 		r(2): {Identified: true, Published: true},
 		r(3): {Identified: true, Manual: true},
 	}
-	type w = Want
 	cases := []struct {
 		name string
 		in   Input

@@ -150,7 +150,7 @@ func (a *App) OpenSecret(use, stored string) string {
 	if stored == "" || !secretbox.IsSealed(stored) {
 		return stored
 	}
-	var err error = ErrSecretsLocked
+	err := ErrSecretsLocked
 	if a.secrets.box != nil {
 		var plain string
 		if plain, err = a.secrets.box.Unseal(use, stored); err == nil {

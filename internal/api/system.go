@@ -34,6 +34,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) error {
 	// AniDB being in back-off, a ban included, does not make Kura
 	// unhealthy: everything else works. It is reported, not signalled.
 	return writeJSON(w, code, M{"status": status, "db": dbState, "datasets": M{"loaded": ds.Loaded, "sources": sources}, "version": s.cfg.Version,
+		"commit": s.cfg.Commit, "build_date": s.cfg.BuildDate,
 		"anidb": s.app.AniDBHealth(ctx)})
 }
 

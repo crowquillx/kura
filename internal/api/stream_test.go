@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -92,5 +93,109 @@ func TestJobStateOnTheStream(t *testing.T) {
 	// Not in the event log.
 	if r := h.want(h.do("GET", "/events?kind=job.state", nil), 200); r.Body["total"] != float64(0) {
 		t.Errorf("job.state was written to the event log: %s", r.Raw)
+	}
+}
+
+// TestEventStreamFormat: ?format= selects which of the two forms of a
+// message the stream sends. The default is both, as before the parameter
+// existed.
+func TestEventStreamFormat(t *testing.T) {
+	h := newHarness(t, harnessOptions{})
+	h.setupAndLogin()
+	key := h.want(h.do("POST", "/auth/api-keys", M{"name": "stream"}), 201).Body["key"].(string)
+	h.runJob("/identifications/rerun", M{"all": true})
+	// The replay after ID 0 is the whole log: a fixed set to count in.
+	log := h.want(h.do("GET", "/events?limit=1", nil), 200)
+	total := int(log.Body["total"].(float64))
+	last := log.Body["items"].([]any)[0].(map[string]any)["id"].(float64)
+	if total < 2 {
+		t.Fatalf("the log holds %d events, the test needs some", total)
+	}
+
+	cases := []struct {
+		query        string
+		named, plain int // forms per event
+	}{
+		{"", 1, 1},
+		{"&format=both", 1, 1},
+		{"&format=named", 1, 0},
+		{"&format=message", 0, 1},
+	}
+	for _, c := range cases {
+		t.Run("format"+c.query, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			req, _ := http.NewRequestWithContext(ctx, "GET", h.ts.URL+Prefix+"/events/stream?last_event_id=0"+c.query, nil)
+			req.Header.Set(apiKeyHeader, key)
+			res, err := (&http.Client{}).Do(req)
+			h.must(err)
+			defer res.Body.Close()
+			if res.StatusCode != 200 {
+				t.Fatalf("status %d", res.StatusCode)
+			}
+			named, plain := map[string]int{}, map[string]int{}
+			var id, event string
+			var data map[string]any
+			sc := bufio.NewScanner(res.Body)
+			sc.Buffer(make([]byte, 64<<10), 4<<20)
+			wantLast := c.named + c.plain
+			lastID := fmt.Sprint(int64(last))
+			for sc.Scan() && named[lastID]+plain[lastID] < wantLast {
+				line := sc.Text()
+				switch {
+				case strings.HasPrefix(line, "id: "):
+					id = line[4:]
+				case strings.HasPrefix(line, "event: "):
+					event = line[7:]
+				case strings.HasPrefix(line, "data: "):
+					data = nil
+					_ = json.Unmarshal([]byte(line[6:]), &data)
+				case line == "" && event != "":
+					// job.state messages carry no id and are not counted;
+					// they follow the same selection.
+					if event == "message" {
+						if c.plain == 0 {
+							t.Errorf("a plain message on a named stream: %v", data)
+						}
+						if id != "" {
+							plain[id]++
+						}
+					} else {
+						if c.named == 0 {
+							t.Errorf("a named message (%s) on a plain stream", event)
+						}
+						if data["kind"] != event {
+							t.Errorf("event %q carries kind %v", event, data["kind"])
+						}
+						if id != "" {
+							named[id]++
+						}
+					}
+					if id != "" && fmt.Sprint(data["id"]) != id {
+						t.Errorf("SSE id %s, data id %v", id, data["id"])
+					}
+					id, event = "", ""
+				}
+			}
+			if named[lastID]+plain[lastID] < wantLast {
+				t.Fatalf("the stream ended before event %s: %v", lastID, sc.Err())
+			}
+			if len(named) != total*c.named || len(plain) != total*c.plain {
+				t.Errorf("%d events: %d named, %d plain", total, len(named), len(plain))
+			}
+			for id, n := range named {
+				if n != 1 {
+					t.Errorf("event %s was sent %d times under its kind", id, n)
+				}
+			}
+			for id, n := range plain {
+				if n != 1 {
+					t.Errorf("event %s was sent %d times as a message", id, n)
+				}
+			}
+		})
+	}
+	if r := h.do("GET", "/events/stream?format=xml", nil); r.Status != 400 {
+		t.Errorf("an unknown format: %d %s", r.Status, r.Raw)
 	}
 }

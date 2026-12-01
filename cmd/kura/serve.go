@@ -22,8 +22,20 @@ import (
 	"github.com/crowquillx/kura/internal/worker"
 )
 
-// version is set at build time with -ldflags "-X main.version=...".
-var version = "dev"
+// version, commit and date are set at build time with
+// -ldflags "-X main.version=... -X main.commit=... -X main.date=...".
+// commit is the short hash of the built commit and date the build time in
+// UTC (RFC 3339); a build that does not pass them reports "unknown".
+var (
+	version = "dev"
+	commit  = "unknown"
+	date    = "unknown"
+)
+
+// versionLine is what `kura version` and `kura --version` print.
+func versionLine() string {
+	return fmt.Sprintf("kura %s (commit %s, built %s)", version, commit, date)
+}
 
 const defaultListen = "127.0.0.1:8484"
 
@@ -175,7 +187,7 @@ func (a *env) cmdServe(args []string) error {
 		return err
 	}
 	hosts, anyIP := allowedHosts(*listen, hostFlag)
-	srv := api.New(api.Config{App: rt, Log: log, TrustedProxies: trusted, BaseURL: *baseURL, Version: version,
+	srv := api.New(api.Config{App: rt, Log: log, TrustedProxies: trusted, BaseURL: *baseURL, Version: version, Commit: commit, BuildDate: date,
 		AllowedHosts: hosts, AllowIPHosts: anyIP, SetupToken: setupToken,
 		OnSetup: func() {
 			// One-time: the token is useless once the administrator exists.
@@ -197,7 +209,7 @@ func (a *env) cmdServe(args []string) error {
 		log.Warn("no user exists yet: first-run setup from another machine needs this one-time setup token; setup from this machine (loopback) does not",
 			"setup_code", setupToken, "file", filepath.Join(a.dataDir, setupTokenFile))
 	}
-	log.Info("kura is listening", "addr", ln.Addr().String(), "version", version, "allowed_hosts", strings.Join(hosts, ","), "any_ip_host", anyIP)
+	log.Info("kura is listening", "addr", ln.Addr().String(), "version", version, "commit", commit, "build_date", date, "allowed_hosts", strings.Join(hosts, ","), "any_ip_host", anyIP)
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- hs.Serve(ln) }()
 

@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { SearchCandidate } from "../../api/types";
 import { SEARCH } from "../../test/fixtures";
-import { grabBlocker, needsConfirmation, publishedAt, SearchTable, sortCandidates } from "./SearchTable";
+import { grabBlocker, isOwnedElsewhere, needsConfirmation, needsOwnedOverride, publishedAt, SearchTable, sortCandidates } from "./SearchTable";
 
 const [CHOSEN, PLAIN, REJECTED, OFF_TARGET] = SEARCH.candidates as [SearchCandidate, SearchCandidate, SearchCandidate, SearchCandidate];
 
@@ -78,7 +78,7 @@ describe("SearchTable", () => {
     const onGrab = vi.fn();
     render(<SearchTable candidates={SEARCH.candidates} onGrab={onGrab} />);
     await user.click(screen.getByRole("button", { name: `Grab ${CHOSEN.title}` }));
-    expect(onGrab).toHaveBeenCalledExactlyOnceWith(CHOSEN);
+    expect(onGrab).toHaveBeenCalledExactlyOnceWith(CHOSEN, { overrideOwnedElsewhere: false });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
@@ -99,7 +99,7 @@ describe("SearchTable", () => {
 
     await user.click(screen.getByRole("button", { name: `Grab ${OFF_TARGET.title}` }));
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Grab anyway" }));
-    expect(onGrab).toHaveBeenCalledExactlyOnceWith(OFF_TARGET);
+    expect(onGrab).toHaveBeenCalledExactlyOnceWith(OFF_TARGET, { overrideOwnedElsewhere: false });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
@@ -113,6 +113,88 @@ describe("SearchTable", () => {
     expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
     await user.keyboard("{Escape}");
     expect(onGrab).not.toHaveBeenCalled();
+  });
+
+  describe("an anime a reference library already holds", () => {
+    const OWNED: SearchCandidate = { ...CHOSEN, key: "k-owned", owned_elsewhere: true, flags: ["owned_elsewhere", "chosen"] };
+    const where = { root: "main library", root_id: 4, show_folder: "Naruto (2002) [anidb-239]", season_folder: "Season 01", via_aid: 239, relation: "same" as const };
+
+    it("shows the flag and reads it from either field", () => {
+      render(<SearchTable candidates={[OWNED, PLAIN]} onGrab={() => undefined} ownedPolicy="refuse" owned={where} />);
+      expect(within(rowOf(OWNED)).getByText("owned elsewhere")).toBeInTheDocument();
+      expect(within(rowOf(PLAIN)).queryByText("owned elsewhere")).not.toBeInTheDocument();
+      expect(isOwnedElsewhere(OWNED)).toBe(true);
+      expect(isOwnedElsewhere({ ...PLAIN, flags: ["owned_elsewhere"] })).toBe(true);
+      expect(isOwnedElsewhere({ ...PLAIN, owned_elsewhere: true })).toBe(true);
+      expect(isOwnedElsewhere(PLAIN)).toBe(false);
+    });
+
+    it("needs the override under refuse and warn, and under an unknown policy, but not under allow", () => {
+      expect(needsOwnedOverride(OWNED, "refuse")).toBe(true);
+      expect(needsOwnedOverride(OWNED, "warn")).toBe(true);
+      expect(needsOwnedOverride(OWNED, undefined)).toBe(true);
+      expect(needsOwnedOverride(OWNED, "allow")).toBe(false);
+      expect(needsOwnedOverride(PLAIN, "refuse")).toBe(false);
+      expect(needsConfirmation(OWNED, "refuse")).toBe(true);
+      expect(needsConfirmation(OWNED, "allow")).toBe(false);
+    });
+
+    it("grabs only after the override is ticked, and says where the anime already lives", async () => {
+      const user = userEvent.setup();
+      const onGrab = vi.fn();
+      render(<SearchTable candidates={[OWNED]} onGrab={onGrab} ownedPolicy="refuse" owned={where} />);
+      await user.click(screen.getByRole("button", { name: `Grab ${OWNED.title}` }));
+      const dialog = screen.getByRole("dialog", { name: "Grab an anime a reference library already holds?" });
+      expect(onGrab).not.toHaveBeenCalled();
+      const note = within(dialog).getByTestId("owned-override");
+      expect(note).toHaveTextContent("The reference library “main library” already holds this anime.");
+      expect(note).toHaveTextContent("Naruto (2002) [anidb-239]/Season 01");
+      expect(note).toHaveTextContent("Policy: refuse");
+      const grab = within(dialog).getByRole("button", { name: "Grab anyway" });
+      expect(grab).toBeDisabled();
+      await user.click(within(dialog).getByRole("checkbox", { name: /Grab it anyway/ }));
+      expect(grab).toBeEnabled();
+      await user.click(grab);
+      expect(onGrab).toHaveBeenCalledExactlyOnceWith(OWNED, { overrideOwnedElsewhere: true });
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    it("forgets the tick between two dialogs, and cancelling grabs nothing", async () => {
+      const user = userEvent.setup();
+      const onGrab = vi.fn();
+      render(<SearchTable candidates={[OWNED]} onGrab={onGrab} ownedPolicy="warn" owned={{ ...where, relation: "franchise", via_aid: 1735 }} />);
+      await user.click(screen.getByRole("button", { name: `Grab ${OWNED.title}` }));
+      expect(screen.getByTestId("owned-override")).toHaveTextContent("another part of this franchise (AniDB 1735)");
+      await user.click(screen.getByRole("checkbox", { name: /Grab it anyway/ }));
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(onGrab).not.toHaveBeenCalled();
+      await user.click(screen.getByRole("button", { name: `Grab ${OWNED.title}` }));
+      expect(screen.getByRole("checkbox", { name: /Grab it anyway/ })).not.toBeChecked();
+      expect(screen.getByRole("button", { name: "Grab anyway" })).toBeDisabled();
+    });
+
+    it("asks nothing when the policy allows it, and sends no override", async () => {
+      const user = userEvent.setup();
+      const onGrab = vi.fn();
+      render(<SearchTable candidates={[OWNED]} onGrab={onGrab} ownedPolicy="allow" owned={where} />);
+      await user.click(screen.getByRole("button", { name: `Grab ${OWNED.title}` }));
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(onGrab).toHaveBeenCalledExactlyOnceWith(OWNED, { overrideOwnedElsewhere: false });
+    });
+
+    it("asks for the override together with a rejection, in one dialog", async () => {
+      const user = userEvent.setup();
+      const onGrab = vi.fn();
+      const both: SearchCandidate = { ...REJECTED, key: "k-both", owned_elsewhere: true };
+      render(<SearchTable candidates={[both]} onGrab={onGrab} ownedPolicy="refuse" owned={where} />);
+      await user.click(screen.getByRole("button", { name: `Grab ${both.title}` }));
+      const dialog = screen.getByRole("dialog", { name: "Grab a rejected release?" });
+      expect(within(dialog).getByText("group_rejected")).toBeInTheDocument();
+      expect(within(dialog).getByRole("button", { name: "Grab anyway" })).toBeDisabled();
+      await user.click(within(dialog).getByRole("checkbox", { name: /Grab it anyway/ }));
+      await user.click(within(dialog).getByRole("button", { name: "Grab anyway" }));
+      expect(onGrab).toHaveBeenCalledExactlyOnceWith(both, { overrideOwnedElsewhere: true });
+    });
   });
 
   it("does not offer a grab the server would refuse", () => {

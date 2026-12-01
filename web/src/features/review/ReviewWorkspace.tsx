@@ -1,16 +1,22 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../api/client";
-import { assetQuery, candidatesQuery, identificationQuery, qk, REVIEW_PAGE, reviewQueueQuery } from "../../api/queries";
-import type { Candidate, ConfirmBody, ConfirmResult, Dashboard, Evidence, IdentificationListItem, IdentificationPage } from "../../api/types";
+import { assetQuery, candidatesQuery, identificationQuery, qk, reviewQueueQuery } from "../../api/queries";
+import type { Candidate, ConfirmBody, ConfirmResult, Dashboard, Evidence, IdentificationListItem } from "../../api/types";
 import { basename, bytes, cx, episodeText, humanize, num } from "../../lib/format";
-import { IconChevronLeft, IconFolder, IconHelp } from "../../ui/icons";
+import { IconChevronLeft, IconFolder, IconHelp, IconX } from "../../ui/icons";
 import { Badge, Button, Card, Checkbox, EmptyState, ErrorState, Loading, Skeleton, StateBadge } from "../../ui/primitives";
 import { toast } from "../../ui/Toast";
 import { TokenLegend, TokenText } from "../../ui/TokenText";
-import { EvidenceTable, ParsedFacts, sameRefs, splitProvenance } from "../why";
+import { EvidenceTable, evidenceName, ParsedFacts, REASON_TEXT, sameRefs, splitProvenance, UnreferencedBadge } from "../why";
 import { BulkConfirmDialog, ManualAssignDialog, ShortcutsDialog } from "./dialogs";
-import { dashboardWithoutReview, flatten, groupByFolder, keyAction, keyIsTaken, neighbour, step, withoutItem } from "./logic";
+import { dashboardWithoutReview, flatten, groupByFolder, keyAction, keyIsTaken, neighbour, type QueueData, queueItems, queueWithoutItem, step } from "./logic";
+import { type Reopen, useReopen } from "./undo";
+
+export interface ReviewFolder {
+  name: string;
+  rootId: number;
+}
 
 export interface ReviewWorkspaceProps {
   reason: string | undefined;
@@ -18,6 +24,9 @@ export interface ReviewWorkspaceProps {
   selectedId: number | undefined;
   onSelect: (id: number | undefined) => void;
   onReason: (reason: string | undefined) => void;
+  /** Only the files of one release folder. */
+  folder?: ReviewFolder | undefined;
+  onFolder?: ((folder: ReviewFolder | undefined) => void) | undefined;
 }
 
 type Decision =
@@ -25,7 +34,7 @@ type Decision =
   | { kind: "reject" | "ignore"; item: IdentificationListItem };
 
 interface Snapshot {
-  lists: [readonly unknown[], IdentificationPage | undefined][];
+  lists: [readonly unknown[], QueueData | undefined][];
   dashboard: Dashboard | undefined;
   selected: number | undefined;
 }
@@ -36,7 +45,7 @@ const PAST = { confirm: "Confirmed", reject: "Rejected", ignore: "Ignored" } as 
  * Decisions are optimistic: the item leaves the queue and the next one is
  * selected before the server answers. A refusal puts everything back.
  */
-function useDecision(selectedId: number | undefined, visible: IdentificationListItem[], onSelect: (id: number | undefined) => void) {
+function useDecision(selectedId: number | undefined, visible: IdentificationListItem[], onSelect: (id: number | undefined) => void, undo: (r: Reopen) => void) {
   const client = useQueryClient();
   return useMutation<ConfirmResult, unknown, Decision, Snapshot>({
     mutationFn: (d) => {
@@ -45,13 +54,12 @@ function useDecision(selectedId: number | undefined, visible: IdentificationList
       return api.post<ConfirmResult>(d.kind === "reject" ? "/identifications/{id}/reject" : "/identifications/{id}/ignore", { params, body: {} });
     },
     onMutate: async (d) => {
-      const listKey = [...qk.identifications, "list"];
+      const listKey = [...qk.identifications, "queue"];
       await Promise.all([client.cancelQueries({ queryKey: listKey }), client.cancelQueries({ queryKey: qk.dashboard })]);
-      const lists = client.getQueriesData<IdentificationPage>({ queryKey: listKey });
+      const lists = client.getQueriesData<QueueData>({ queryKey: listKey });
       const dashboard = client.getQueryData<Dashboard>(qk.dashboard);
-      for (const [key, page] of lists) {
-        const params = key[2] as { status?: string } | undefined;
-        if (page && params?.status === "review") client.setQueryData(key, withoutItem(page, d.item.id));
+      for (const [key, data] of lists) {
+        if (data) client.setQueryData(key, queueWithoutItem(data, d.item.id));
       }
       if (dashboard) client.setQueryData(qk.dashboard, dashboardWithoutReview(dashboard, d.item.reason));
       // With an explicit selection, move it to the neighbour; without one the
@@ -75,7 +83,8 @@ function useDecision(selectedId: number | undefined, visible: IdentificationList
           : res.remembered
             ? " · rule stored"
             : "";
-      toast.ok(d.kind === "confirm" ? `Confirmed as ${d.label}` : PAST[d.kind], file + rule);
+      // The answer is the asset's new current identification: the one an undo reopens.
+      toast.ok(d.kind === "confirm" ? `Confirmed as ${d.label}` : PAST[d.kind], file + rule, typeof res.id === "number" ? { label: "Undo", onClick: () => undo({ id: res.id, file }) } : undefined);
     },
     onSettled: () => {
       for (const key of [qk.identifications, qk.dashboard, qk.anime, qk.assets, qk.findings, qk.rules, qk.jobs]) void client.invalidateQueries({ queryKey: key });
@@ -140,7 +149,7 @@ function CandidateCard({
               return (
                 <li key={e.id} className="text-xs">
                   <p className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-medium text-fg">{humanize(e.kind)}</span>
+                    <span className="font-medium text-fg">{evidenceName(e.kind)}</span>
                     {origin ? <Badge>{origin}</Badge> : null}
                     {confidence ? <StateBadge value={confidence} /> : null}
                     <span className="text-faint">via {via.replace(/\+/g, " + ").replace(/_/g, " ")}</span>
@@ -197,7 +206,14 @@ function Detail({
           {position} of {total} · {bytes(item.asset.size)} · {item.asset.storage_root}
         </span>
         {item.asset.state !== "available" ? <StateBadge value={item.asset.state} /> : null}
+        {asset.data?.unreferenced ? <UnreferencedBadge /> : null}
+        {item.tier_label ? (
+          <span className="text-xs text-muted" data-testid="review-tier-label">
+            {item.tier_label}
+          </span>
+        ) : null}
       </div>
+      {REASON_TEXT[item.reason] ? <p className="-mt-2 text-xs text-muted">{REASON_TEXT[item.reason]}</p> : null}
 
       <Card className="flex flex-col gap-4 p-4">
         <div>
@@ -316,16 +332,17 @@ function Detail({
   );
 }
 
-export function ReviewWorkspace({ reason, selectedId, onSelect, onReason }: ReviewWorkspaceProps) {
-  const queue = useQuery(reviewQueueQuery(reason));
-  const groups = useMemo(() => groupByFolder(queue.data?.items ?? []), [queue.data]);
+export function ReviewWorkspace({ reason, selectedId, onSelect, onReason, folder, onFolder }: ReviewWorkspaceProps) {
+  const queue = useInfiniteQuery(reviewQueueQuery({ reason, release_folder: folder?.name, root_id: folder?.rootId }));
+  const groups = useMemo(() => groupByFolder(queueItems(queue.data)), [queue.data]);
   const visible = useMemo(() => flatten(groups), [groups]);
   const current = visible.find((it) => it.id === selectedId) ?? visible[0];
 
   const [remember, setRemember] = useState(false);
   const [dialog, setDialog] = useState<"manual" | "bulk" | "help" | null>(null);
   const [dialogItem, setDialogItem] = useState<IdentificationListItem | null>(null);
-  const decision = useDecision(selectedId, visible, onSelect);
+  const reopen = useReopen();
+  const decision = useDecision(selectedId, visible, onSelect, (r) => reopen.mutate(r));
   const listRef = useRef<HTMLDivElement>(null);
 
   const decide = (d: Decision) => decision.mutate(d);
@@ -402,9 +419,17 @@ export function ReviewWorkspace({ reason, selectedId, onSelect, onReason }: Revi
     if (row && typeof row.scrollIntoView === "function") row.scrollIntoView({ block: "nearest" });
   }, [current]);
 
-  const reasons = queue.data?.review_reasons ?? [];
+  // The next page is read when the selection reaches the end of what is loaded.
+  const { hasNextPage, isFetchingNextPage, fetchNextPage } = queue;
+  const atEnd = current !== undefined && visible[visible.length - 1]?.id === current.id;
+  useEffect(() => {
+    if (atEnd && selectedId !== undefined && hasNextPage && !isFetchingNextPage) void fetchNextPage();
+  }, [atEnd, selectedId, hasNextPage, isFetchingNextPage, fetchNextPage]);
+
+  const first = queue.data?.pages[0];
+  const reasons = first?.review_reasons ?? [];
   const totalAll = reasons.reduce((n, r) => n + r.count, 0);
-  const total = queue.data?.total ?? 0;
+  const total = first?.total ?? 0;
 
   return (
     <div data-testid="review-workspace">
@@ -432,6 +457,17 @@ export function ReviewWorkspace({ reason, selectedId, onSelect, onReason }: Revi
         ))}
         {reason !== undefined && !reasons.some((r) => r.reason === reason) ? <FilterChip pressed onClick={() => onReason(undefined)} label={humanize(reason)} count={0} /> : null}
       </div>
+      {folder ? (
+        <p className="mb-4 flex flex-wrap items-center gap-2 rounded-md border border-accent/30 bg-accent-soft px-3 py-2 text-sm" data-testid="review-folder-filter">
+          <IconFolder size={14} className="shrink-0" />
+          <span className="min-w-0 flex-1 basis-60 wrap-anywhere">
+            Only the release folder <span className="font-mono text-xs">{folder.name}</span>
+          </span>
+          <Button size="sm" icon={<IconX size={14} />} onClick={() => onFolder?.(undefined)}>
+            Show every folder
+          </Button>
+        </p>
+      ) : null}
 
       {queue.isPending ? (
         <div className="grid gap-4 lg:grid-cols-[22rem_minmax(0,1fr)]" aria-busy="true">
@@ -442,8 +478,8 @@ export function ReviewWorkspace({ reason, selectedId, onSelect, onReason }: Revi
         <ErrorState error={queue.error} retry={() => void queue.refetch()} />
       ) : visible.length === 0 ? (
         <Card>
-          <EmptyState title={reason ? "Nothing waits for this reason" : "The queue is empty"}>
-            {reason ? "Choose another reason, or all." : "Every file is identified or decided. New files that need a person will appear here."}
+          <EmptyState title={folder ? "Nothing of this folder waits" : reason ? "Nothing waits for this reason" : "The queue is empty"}>
+            {folder ? "Show every folder to see the rest of the queue." : reason ? "Choose another reason, or all." : "Every file is identified or decided. New files that need a person will appear here."}
           </EmptyState>
         </Card>
       ) : (
@@ -459,6 +495,11 @@ export function ReviewWorkspace({ reason, selectedId, onSelect, onReason }: Revi
                     <IconFolder className="mt-px shrink-0" size={14} />
                     <span className="min-w-0 flex-1 wrap-anywhere">{g.folder || "No release folder"}</span>
                     <span className="tnum text-faint">{g.items.length}</span>
+                    {g.folder && onFolder && !folder ? (
+                      <button type="button" className="shrink-0 rounded-sm text-accent underline underline-offset-2 hover:text-accent-strong" onClick={() => onFolder({ name: g.folder, rootId: g.rootId })} aria-label={`Show only ${g.folder}`}>
+                        only this
+                      </button>
+                    ) : null}
                   </h2>
                   <ul>
                     {g.items.map((it) => {
@@ -490,7 +531,16 @@ export function ReviewWorkspace({ reason, selectedId, onSelect, onReason }: Revi
                   </ul>
                 </section>
               ))}
-              {total > REVIEW_PAGE ? <p className="px-1 text-xs text-faint">The first {REVIEW_PAGE} of {num(total)} are shown. More appear as these are decided.</p> : null}
+              {hasNextPage ? (
+                <div className="flex flex-wrap items-center gap-3 px-1" data-testid="review-more">
+                  <Button size="sm" busy={isFetchingNextPage} onClick={() => void fetchNextPage()}>
+                    Load more
+                  </Button>
+                  <span className="text-xs text-faint tnum">
+                    {num(visible.length)} of {num(total)} loaded
+                  </span>
+                </div>
+              ) : null}
             </nav>
           </div>
 

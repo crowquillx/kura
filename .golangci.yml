@@ -99,6 +99,11 @@ linters:
       # http.ServeFileFS over the embedded interface; fs.FS rejects "..".
       - path: internal/api/static\.go
         text: G703
+      # A backup archive from Kura's own backups directory: the name is
+      # checked by app.ValidBackupName (kura-<time>[-images].tar, no
+      # separator) before it is joined to the directory.
+      - path: internal/api/backup\.go
+        text: G703
       # The random suffix of a temporary link name avoids collisions; it is
       # not a secret.
       - path: internal/publish/apply\.go

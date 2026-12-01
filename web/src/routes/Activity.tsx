@@ -2,7 +2,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { getRouteApi } from "@tanstack/react-router";
 import { useState } from "react";
 import { api } from "../api/client";
-import { EVENT_KINDS, useEventStream } from "../api/events";
+import { useEventStream } from "../api/events";
 import { jobsQuery, qk } from "../api/queries";
 import type { AcquisitionState, EventRow, Job, JobState, Page } from "../api/types";
 import { ACQUISITION_STATES } from "../api/types";
@@ -11,7 +11,7 @@ import { EventList, mergeEvents } from "../features/EventList";
 import { dateTime, humanize, num, relative } from "../lib/format";
 import type { ActivityTab } from "../router";
 import { Pagination } from "../ui/Pagination";
-import { Button, Card, EmptyState, ErrorState, Loading, NotAvailable, PageHeader, Select, StateBadge } from "../ui/primitives";
+import { Button, Card, EmptyState, ErrorState, Input, Loading, PageHeader, Select, StateBadge } from "../ui/primitives";
 import { Tabs } from "../ui/Tabs";
 import { toast } from "../ui/Toast";
 import { ConnectionState } from "./AppShell";
@@ -123,7 +123,9 @@ function Jobs({ state }: { state: JobState | undefined }) {
         </Select>
         {q.data ? <span className="text-sm text-muted tnum">{num(q.data.total)} jobs</span> : null}
       </div>
-      <NotAvailable>The event stream carries no job-state events, so this list is polled while a job is queued or running.</NotAvailable>
+      <p className="flex flex-wrap items-center gap-2 text-xs text-faint">
+        <ConnectionState compact /> A job's state changes here as the event stream reports it.
+      </p>
       {q.isPending ? (
         <Loading />
       ) : q.isError ? (
@@ -177,18 +179,57 @@ function Events({ kind }: { kind: string | undefined }) {
   });
   const fetched = q.data?.pages.flatMap((p) => p.items) ?? [];
   const events = mergeEvents(stream.recent, fetched, Number.MAX_SAFE_INTEGER, kind);
-  const kinds = [...new Set<string>([...EVENT_KINDS, ...(kind ? [kind] : [])])].sort();
+  // The kinds offered are the ones seen so far, in the log pages read and on the stream; any other can be typed.
+  const [seen, setSeen] = useState<ReadonlySet<string>>(new Set());
+  const [typed, setTyped] = useState(kind ?? "");
+  const now = [...stream.recent, ...fetched].map((e) => e.kind);
+  if (now.some((k) => !seen.has(k))) setSeen(new Set([...seen, ...now]));
+  const kinds = [...seen].sort();
+  const choose = (k: string) => void navigate({ search: (prev) => ({ ...prev, kind: k.trim() || undefined }) });
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-3">
-        <Select aria-label="Event kind" className="w-auto" value={kind ?? ""} onChange={(e) => void navigate({ search: (prev) => ({ ...prev, kind: e.target.value || undefined }) })}>
-          <option value="">All kinds</option>
-          {kinds.map((k) => (
-            <option key={k} value={k}>
-              {k}
-            </option>
-          ))}
-        </Select>
+        <form
+          className="flex items-center gap-2"
+          role="search"
+          aria-label="Filter events"
+          onSubmit={(e) => {
+            e.preventDefault();
+            choose(typed);
+          }}
+        >
+          <Input
+            aria-label="Event kind"
+            list="event-kinds"
+            value={typed}
+            placeholder="All kinds"
+            className="w-64 font-mono"
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(e) => {
+              setTyped(e.target.value);
+              // Picking a listed kind, or clearing the field, applies at once; anything else waits for Enter.
+              if (e.target.value === "" || seen.has(e.target.value)) choose(e.target.value);
+            }}
+          />
+          <datalist id="event-kinds">
+            {kinds.map((k) => (
+              <option key={k} value={k} />
+            ))}
+          </datalist>
+          {kind ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setTyped("");
+                choose("");
+              }}
+            >
+              Clear
+            </Button>
+          ) : null}
+        </form>
         <ConnectionState />
         {q.data?.pages[0] ? <span className="text-sm text-muted tnum">{num(q.data.pages[0].total)} in the log</span> : null}
       </div>

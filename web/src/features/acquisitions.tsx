@@ -1,13 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
-import { api } from "../api/client";
+import { api, ApiError } from "../api/client";
 import { acquisitionsQuery, backendsQuery, blocklistQuery, qk, rssQuery } from "../api/queries";
 import type { Acquisition, AcquisitionDetail, AcquisitionState, BlocklistEntry, Enqueued, Transition, TriedCandidate } from "../api/types";
 import { ACQUISITION_STATES } from "../api/types";
 import { bytes, clock, cx, dateTime, episodeText, humanize, num, relative } from "../lib/format";
+import { Dialog } from "../ui/Dialog";
+import { IconPlus } from "../ui/icons";
 import { Pagination } from "../ui/Pagination";
-import { Badge, Button, Card, CardHeader, EmptyState, ErrorState, Loading, Select, StateBadge } from "../ui/primitives";
+import { Badge, Button, Card, CardHeader, EmptyState, ErrorState, Field, Input, Loading, Select, StateBadge } from "../ui/primitives";
 import { toast } from "../ui/Toast";
 
 export const STATE_HELP: Record<AcquisitionState, string> = {
@@ -96,50 +98,44 @@ export function Timeline({ history }: { history: Transition[] }) {
   );
 }
 
-export type CandidateOutcome = "not_cached" | "in_use" | "skipped" | "untried";
+export type CandidateStatus = "not_cached" | "rejected" | "submitted" | "skipped" | "current" | "untried";
+
+const KNOWN: readonly string[] = ["not_cached", "rejected", "submitted", "skipped"];
 
 /**
- * What happened to each candidate. The API lists the candidates and marks
- * the current one; the outcome of an earlier one is read from the history,
- * whose detail names the candidate by title.
+ * What became of a candidate, as the API stores it with the acquisition
+ * (`outcome`). A candidate without an outcome has not been reached yet,
+ * unless it is the current one.
  */
-export function candidateOutcomes(a: Pick<AcquisitionDetail, "candidates" | "history" | "candidate_index">): { outcome: CandidateOutcome; causes: string[] }[] {
-  return a.candidates.map((c) => {
-    const causes: string[] = [];
-    let missed = false;
-    for (const h of a.history) {
-      if (h.detail?.candidate !== c.title) continue;
-      if (h.to === "not_cached" || h.cause === "torrent_not_cached") missed = true;
-      else if (h.to === "searching" || h.to === "failed") causes.push(h.cause);
-    }
-    if (missed) return { outcome: "not_cached", causes: ["torrent_not_cached", ...causes] };
-    if (c.index === a.candidate_index) return { outcome: causes.length > 0 ? "skipped" : "in_use", causes };
-    if (c.index < a.candidate_index) return { outcome: "skipped", causes };
-    return { outcome: "untried", causes };
-  });
+export function candidateStatus(c: Pick<TriedCandidate, "outcome" | "current">): CandidateStatus {
+  const state = c.outcome?.state;
+  if (state && KNOWN.includes(state)) return state as CandidateStatus;
+  return c.current ? "current" : "untried";
 }
 
-const OUTCOME: Record<CandidateOutcome, { text: string; tone: "warn" | "accent" | "neutral" }> = {
+const STATUS: Record<CandidateStatus, { text: string; tone: "warn" | "accent" | "neutral" | "danger" | "ok" }> = {
   not_cached: { text: "not cached", tone: "warn" },
-  in_use: { text: "current", tone: "accent" },
+  rejected: { text: "rejected", tone: "danger" },
+  submitted: { text: "submitted", tone: "ok" },
   skipped: { text: "passed over", tone: "neutral" },
+  current: { text: "current", tone: "accent" },
   untried: { text: "not tried", tone: "neutral" },
 };
 
-/** The releases this acquisition could use, in the order they are tried. */
+/** The releases this acquisition could use, in the order they are tried, each with the outcome the server recorded. */
 export function CandidatesTried({ acquisition }: { acquisition: AcquisitionDetail }) {
-  const outcomes = candidateOutcomes(acquisition);
   if (acquisition.candidates.length === 0) return <p className="p-4 text-sm text-muted">No candidate release is recorded: Kura found this one in a manual directory.</p>;
   return (
     <ol className="divide-y divide-line" data-testid="candidates-tried">
-      {acquisition.candidates.map((c: TriedCandidate, i) => {
-        const o = outcomes[i] ?? { outcome: "untried" as const, causes: [] };
-        const d = OUTCOME[o.outcome];
+      {acquisition.candidates.map((c: TriedCandidate) => {
+        const status = candidateStatus(c);
+        const d = STATUS[status];
         return (
-          <li key={c.index} className="flex flex-col gap-1 px-4 py-2.5" data-outcome={o.outcome}>
+          <li key={c.index} className="flex flex-col gap-1 px-4 py-2.5" data-outcome={status} data-current={c.current || undefined}>
             <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <span className="text-xs text-faint tnum">{c.index + 1}</span>
               <Badge tone={d.tone}>{d.text}</Badge>
+              {c.current && status !== "current" ? <Badge tone="accent">current</Badge> : null}
               {c.seadex ? <Badge tone="ok">SeaDex {c.seadex}</Badge> : null}
               {c.decision && !c.decision.accepted ? <Badge tone="danger">rejected by the profile</Badge> : null}
               <span className="ml-auto text-xs text-muted tnum">
@@ -150,12 +146,98 @@ export function CandidatesTried({ acquisition }: { acquisition: AcquisitionDetai
             <p className="text-xs text-faint wrap-anywhere">
               {c.indexer || "unknown indexer"} · {c.protocol}
               {(c.coverage ?? []).length > 0 ? <> · episodes <span className="tnum">{episodeText(c.coverage ?? [])}</span></> : null}
-              {o.causes.length > 0 ? <> · {o.causes.map((x) => humanize(x).toLowerCase()).join(", ")}</> : null}
             </p>
+            {c.outcome ? (
+              <p className="text-xs text-muted wrap-anywhere" data-testid="candidate-outcome">
+                {c.outcome.reason ? humanize(c.outcome.reason) : d.text}
+                {c.outcome.at ? (
+                  <time dateTime={c.outcome.at} title={dateTime(c.outcome.at)} className="text-faint">
+                    {" "}
+                    · {relative(c.outcome.at)}
+                  </time>
+                ) : null}
+              </p>
+            ) : null}
           </li>
         );
       })}
     </ol>
+  );
+}
+
+/** Adopts a directory of a manual backend as an acquisition of one anime (POST /acquisitions). */
+export function ManualAcquisitionDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (id: number) => void }) {
+  const client = useQueryClient();
+  const backends = useQuery(backendsQuery);
+  const manual = (backends.data?.items ?? []).filter((b) => b.kind === "manual");
+  const [backendId, setBackendId] = useState("");
+  const [directory, setDirectory] = useState("");
+  const [aid, setAid] = useState("");
+  const chosen = manual.find((b) => String(b.id) === (backendId || String(manual[0]?.id ?? "")));
+  const create = useMutation({
+    mutationFn: () => api.post<{ acquisition_id: number }>("/acquisitions", { body: { backend_id: chosen?.id ?? 0, directory: directory.trim(), aid: Number(aid) } }),
+    onSuccess: (r) => {
+      toast.ok("Directory adopted", `Acquisition ${r.acquisition_id}`);
+      void client.invalidateQueries({ queryKey: qk.acquisitions });
+      onCreated(r.acquisition_id);
+    },
+  });
+  const fields = create.error instanceof ApiError ? create.error.fields : {};
+  const refused = create.error instanceof ApiError && create.error.code === "not_importable" ? create.error.message : undefined;
+  const other = create.error && !refused && Object.keys(fields).length === 0 ? create.error : null;
+  return (
+    <Dialog open onClose={onClose} title="Add from a manual directory" description="For files you put in place yourself. Kura imports the directory as one acquisition of one anime and identifies its files like any others; it downloads nothing.">
+      {backends.isPending ? (
+        <Loading />
+      ) : manual.length === 0 ? (
+        <EmptyState
+          title="No manual backend"
+          action={
+            <Link to="/settings/$section" params={{ section: "backends" }} className="text-accent underline underline-offset-2">
+              Add a backend of kind “manual”
+            </Link>
+          }
+        >
+          A manual backend names the folder Kura may import from. None is defined.
+        </EmptyState>
+      ) : (
+        <form
+          className="flex flex-col gap-3"
+          aria-label="Manual acquisition"
+          onSubmit={(e) => {
+            e.preventDefault();
+            create.mutate();
+          }}
+        >
+          <Field label="Manual backend" hint={chosen ? <>Its folder: <code>{chosen.download_dir}</code></> : undefined} error={fields.backend_id}>
+            {(a) => (
+              <Select {...a} value={backendId || String(manual[0]?.id ?? "")} onChange={(e) => setBackendId(e.target.value)}>
+                {manual.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+          <Field label="Directory" hint="A directory inside the backend's folder, relative to it. No “..”." error={fields.directory ?? refused}>
+            {(a) => <Input {...a} value={directory} onChange={(e) => setDirectory(e.target.value)} required placeholder="Show Name S01 [Group]" className="font-mono" data-autofocus="" />}
+          </Field>
+          <Field label="AniDB anime ID" hint="The anime every file in the directory belongs to." error={fields.aid}>
+            {(a) => <Input {...a} value={aid} onChange={(e) => setAid(e.target.value)} required inputMode="numeric" pattern="[1-9][0-9]*" className="max-w-40 tnum" />}
+          </Field>
+          {other ? <ErrorState error={other} title="The directory was not adopted" /> : null}
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" busy={create.isPending} disabled={directory.trim() === "" || !/^[1-9]\d*$/.test(aid)}>
+              Add acquisition
+            </Button>
+          </div>
+        </form>
+      )}
+    </Dialog>
   );
 }
 
@@ -164,6 +246,8 @@ const ACQ_PAGE = 50;
 /** Activity → Acquisitions: every release Kura is getting or has got. Kept current by the event stream. */
 export function AcquisitionList({ state, onState, status }: { state: AcquisitionState | undefined; onState: (s: AcquisitionState | undefined) => void; status?: ReactNode }) {
   const [offset, setOffset] = useState(0);
+  const [adding, setAdding] = useState(false);
+  const navigate = useNavigate();
   const q = useQuery(acquisitionsQuery({ state, limit: ACQ_PAGE, offset }));
   const backends = useQuery(backendsQuery);
   const backendName = (id: number | null) => (id === null ? "–" : (backends.data?.items.find((b) => b.id === id)?.name ?? `backend ${id}`));
@@ -190,7 +274,19 @@ export function AcquisitionList({ state, onState, status }: { state: Acquisition
         </Select>
         {status}
         {q.data ? <span className="text-sm text-muted tnum">{num(q.data.total)} acquisitions</span> : null}
+        <Button icon={<IconPlus />} className="ml-auto" onClick={() => setAdding(true)}>
+          Add from a manual directory
+        </Button>
       </div>
+      {adding ? (
+        <ManualAcquisitionDialog
+          onClose={() => setAdding(false)}
+          onCreated={(id) => {
+            setAdding(false);
+            void navigate({ to: "/acquisitions/$id", params: { id: String(id) } });
+          }}
+        />
+      ) : null}
       {q.isPending ? (
         <Loading />
       ) : q.isError ? (

@@ -44,6 +44,8 @@ jobs:
       prerelease: ${{ steps.v.outputs.prerelease }}
       epoch: ${{ steps.v.outputs.epoch }}
       sha: ${{ steps.v.outputs.sha }}
+      commit: ${{ steps.v.outputs.commit }}
+      date: ${{ steps.v.outputs.date }}
     steps:
       - name: Tag
         id: tag
@@ -75,6 +77,11 @@ jobs:
             # The commit time: image timestamps follow it, not the clock.
             echo "epoch=$(git log -1 --format=%ct)"
             echo "sha=$(git rev-parse HEAD)"
+            # What the binary reports beside its version. The date is the
+            # commit time in UTC, not the clock, so a rebuild of the tag
+            # gives the same binary.
+            echo "commit=$(git rev-parse --short HEAD)"
+            echo "date=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ)"
           } >> "$GITHUB_OUTPUT"
       - name: Release notes from CHANGELOG.md
         env:
@@ -144,7 +151,10 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           annotations: ${{ steps.meta.outputs.annotations }}
-          build-args: VERSION=${{ needs.prepare.outputs.version }}
+          build-args: |
+            VERSION=${{ needs.prepare.outputs.version }}
+            COMMIT=${{ needs.prepare.outputs.commit }}
+            DATE=${{ needs.prepare.outputs.date }}
           sbom: true
           provenance: mode=max
           cache-from: type=gha
@@ -181,7 +191,10 @@ jobs:
           target: binary
           platforms: linux/amd64,linux/arm64
           outputs: type=local,dest=out
-          build-args: VERSION=${{ needs.prepare.outputs.version }}
+          build-args: |
+            VERSION=${{ needs.prepare.outputs.version }}
+            COMMIT=${{ needs.prepare.outputs.commit }}
+            DATE=${{ needs.prepare.outputs.date }}
           # Local exports get no attestation files beside the binaries.
           provenance: false
           cache-from: type=gha

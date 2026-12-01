@@ -1,23 +1,27 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
-import { type FormEvent, useState } from "react";
+import { useState } from "react";
 import { api, ApiError } from "../api/client";
 import { apiKeysQuery, qk, settingsQuery } from "../api/queries";
-import type { ApiKey, ApiKeyCreated, SettingEntry, Settings } from "../api/types";
+import type { ApiKey, ApiKeyCreated } from "../api/types";
+import { AniDBScreen } from "../features/anidb";
 import { BackendManager } from "../features/backends";
+import { BackupsScreen } from "../features/backups";
 import { DatasetImports, DatasetStatus } from "../features/datasets";
 import { IndexerManager } from "../features/indexers";
 import { MediaServerSettings } from "../features/mediaServer";
+import { MetadataScreen } from "../features/metadata";
 import { PresentationManager } from "../features/presentations";
 import { QualityProfiles } from "../features/quality/profiles";
 import { SeaDexSettings } from "../features/seadex";
+import { SettingsForm } from "../features/settingsForm";
 import { RootManager } from "../features/storage";
-import { cx, dateTime, humanize, relative } from "../lib/format";
+import { cx, dateTime, relative } from "../lib/format";
 import { type ThemeChoice, useTheme } from "../lib/theme";
 import { SETTINGS_SECTIONS, type SettingsSection } from "../router";
 import { Dialog } from "../ui/Dialog";
-import { IconCheck, IconCopy, IconMonitor, IconMoon, IconPlus, IconSun, IconTrash } from "../ui/icons";
-import { Badge, Button, Card, CardHeader, Checkbox, EmptyState, ErrorState, Field, IconButton, Input, Loading, PageHeader } from "../ui/primitives";
+import { IconCheck, IconCopy, IconMonitor, IconMoon, IconSun, IconTrash } from "../ui/icons";
+import { Badge, Button, Card, CardHeader, EmptyState, ErrorState, Field, Input, Loading, PageHeader } from "../ui/primitives";
 import { Tabs } from "../ui/Tabs";
 import { toast } from "../ui/Toast";
 
@@ -27,10 +31,13 @@ const LABELS: Record<SettingsSection, string> = {
   storage: "Storage roots",
   presentations: "Presentations",
   datasets: "Datasets",
+  metadata: "Metadata",
+  anidb: "AniDB",
   "media-server": "Media server",
   indexers: "Indexers",
   backends: "Download backends",
   quality: "Quality profiles",
+  backups: "Backups",
   general: "General",
   "api-keys": "API keys",
   account: "Account",
@@ -39,163 +46,22 @@ const LABELS: Record<SettingsSection, string> = {
 
 /* ---------- General: typed settings ---------- */
 
-interface PathPair {
-  From: string;
-  To: string;
-}
-
-function asPairs(v: unknown): PathPair[] {
-  if (!Array.isArray(v)) return [];
-  return v.map((x) => {
-    const o = (x ?? {}) as Record<string, unknown>;
-    return { From: String(o.From ?? o.from ?? ""), To: String(o.To ?? o.to ?? "") };
-  });
-}
-
-function same(a: unknown, b: unknown): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
-}
-
-function SettingControl({ name, entry, value, onChange, error }: { name: string; entry: SettingEntry; value: unknown; onChange: (v: unknown) => void; error: string | undefined }) {
-  const title = humanize(name.split(".").slice(1).join(" ") || name);
-  const group = name.split(".")[0] ?? "";
-  const isDefault = same(value, entry.default);
-  const reset = isDefault ? null : (
-    <button type="button" className="text-xs text-accent underline underline-offset-2" onClick={() => onChange(entry.default)}>
-      Reset to default
-    </button>
-  );
-  if (entry.type === "bool") {
-    return (
-      <div className="flex flex-col gap-1" data-setting={name}>
-        <Checkbox label={<><span className="text-faint">{humanize(group)} · </span>{title}</>} hint={entry.description} checked={value === true} onChange={(e) => onChange(e.target.checked)} />
-        {error ? <p className="pl-6 text-xs text-danger">{error}</p> : null}
-        <div className="pl-6">{reset}</div>
-      </div>
-    );
-  }
-  if (entry.type === "path_map") {
-    const pairs = asPairs(value);
-    return (
-      <fieldset className="flex flex-col gap-2" data-setting={name}>
-        <legend className="text-xs font-medium text-muted">
-          <span className="text-faint">{humanize(group)} · </span>
-          {title}
-        </legend>
-        <p className="text-xs text-faint">{entry.description}</p>
-        {pairs.map((p, i) => (
-          <div key={i} className="flex items-center gap-2">
-            <Input aria-label={`${title} ${i + 1}: from`} value={p.From} placeholder="/data/media" className="font-mono" onChange={(e) => onChange(pairs.map((x, j) => (j === i ? { ...x, From: e.target.value } : x)))} />
-            <span aria-hidden="true" className="text-faint">→</span>
-            <Input aria-label={`${title} ${i + 1}: to`} value={p.To} placeholder="/mnt/remote" className="font-mono" onChange={(e) => onChange(pairs.map((x, j) => (j === i ? { ...x, To: e.target.value } : x)))} />
-            <IconButton label={`Remove ${title} ${i + 1}`} onClick={() => onChange(pairs.filter((_, j) => j !== i))}>
-              <IconTrash />
-            </IconButton>
-          </div>
-        ))}
-        {error ? <p className="text-xs text-danger">{error}</p> : null}
-        <div className="flex items-center gap-3">
-          <Button size="sm" icon={<IconPlus />} onClick={() => onChange([...pairs, { From: "", To: "" }])}>
-            Add translation
-          </Button>
-          {reset}
-        </div>
-      </fieldset>
-    );
-  }
-  if (entry.type === "url") {
-    return (
-      <div data-setting={name}>
-        <Field label={`${humanize(group)} · ${title}`} hint={<>{entry.description} An http or https address. Default <code>{String(entry.default)}</code>.</>} error={error}>
-          {(a) => <Input {...a} type="url" inputMode="url" value={typeof value === "string" ? value : ""} onChange={(e) => onChange(e.target.value.trim())} placeholder={typeof entry.default === "string" ? entry.default : "https://"} autoComplete="off" spellCheck={false} className="max-w-xl font-mono" />}
-        </Field>
-        <div className="mt-1">{reset}</div>
-      </div>
-    );
-  }
-  if (entry.type === "int" || entry.type === "number") {
-    return (
-      <div data-setting={name}>
-        <Field label={`${humanize(group)} · ${title}`} hint={<>{entry.description} Default {String(entry.default)}.</>} error={error}>
-          {(a) => (
-            <Input
-              {...a}
-              type="number"
-              step={entry.type === "int" ? 1 : "any"}
-              value={typeof value === "number" && !Number.isNaN(value) ? value : ""}
-              onChange={(e) => onChange(e.target.value === "" ? NaN : Number(e.target.value))}
-              className="max-w-40 tnum"
-            />
-          )}
-        </Field>
-        <div className="mt-1">{reset}</div>
-      </div>
-    );
-  }
-  return (
-    <div data-setting={name}>
-      <Field label={`${humanize(group)} · ${title}`} hint={entry.description} error={error}>
-        {(a) => <Input {...a} value={typeof value === "string" ? value : JSON.stringify(value)} onChange={(e) => onChange(e.target.value)} />}
-      </Field>
-      <div className="mt-1">{reset}</div>
-    </div>
-  );
-}
-
-function GeneralForm({ data }: { data: Settings }) {
-  const client = useQueryClient();
-  const [draft, setDraft] = useState<Record<string, unknown>>({});
-  const names = Object.keys(data.settings).sort();
-  const changed = Object.entries(draft).filter(([k, v]) => !same(v, data.settings[k]?.value));
-  const save = useMutation({
-    mutationFn: () => api.patch<Settings>("/settings", { body: Object.fromEntries(changed) }),
-    onSuccess: (next) => {
-      client.setQueryData(qk.settings, next);
-      setDraft({});
-      toast.ok("Settings saved");
-    },
-  });
-  const fields = save.error instanceof ApiError ? save.error.fields : {};
-  const other = save.error && Object.keys(fields).length === 0 ? save.error : null;
-  const invalid = changed.some(([, v]) => typeof v === "number" && Number.isNaN(v));
-  function submit(e: FormEvent) {
-    e.preventDefault();
-    save.mutate();
-  }
-  return (
-    <form onSubmit={submit} aria-label="General settings">
-      <Card>
-        <div className="flex flex-col divide-y divide-line">
-          {names.map((name) => {
-            const entry = data.settings[name];
-            if (!entry) return null;
-            return (
-              <div key={name} className="p-4">
-                <SettingControl name={name} entry={entry} value={name in draft ? draft[name] : entry.value} onChange={(v) => setDraft({ ...draft, [name]: v })} error={fields[name]} />
-              </div>
-            );
-          })}
-        </div>
-        <div className="flex flex-wrap items-center justify-end gap-3 border-t border-line p-4">
-          {other ? <p className="mr-auto text-sm text-danger">{other instanceof Error ? other.message : "The settings were not saved."}</p> : null}
-          <span className="text-xs text-faint tnum">{changed.length === 0 ? "No changes" : `${changed.length} unsaved change${changed.length === 1 ? "" : "s"}`}</span>
-          <Button variant="ghost" disabled={changed.length === 0} onClick={() => setDraft({})}>
-            Discard
-          </Button>
-          <Button type="submit" variant="primary" disabled={changed.length === 0 || invalid} busy={save.isPending}>
-            Save changes
-          </Button>
-        </div>
-      </Card>
-    </form>
-  );
-}
+/** Keys with a screen of their own; General leaves them out so that each has one place. */
+const ELSEWHERE = ["metadata.", "backup."];
 
 function General() {
   const q = useQuery(settingsQuery);
   if (q.isPending) return <Loading />;
   if (q.isError) return <ErrorState error={q.error} retry={() => void q.refetch()} />;
-  return <GeneralForm data={q.data} />;
+  const names = Object.keys(q.data.settings)
+    .filter((n) => !ELSEWHERE.some((p) => n.startsWith(p)))
+    .sort();
+  return (
+    <div className="flex flex-col gap-3">
+      <SettingsForm data={q.data} names={names} label="General settings" />
+      <p className="text-xs text-faint">Metadata and backup settings are on their own tabs.</p>
+    </div>
+  );
 }
 
 /* ---------- API keys ---------- */
@@ -471,7 +337,13 @@ export function SettingsPage() {
         {section === "storage" ? (
           <RootManager />
         ) : section === "presentations" ? (
-          <PresentationManager />
+          <PresentationManager showsOf={search.shows} onShows={(id) => void navigate({ to: "/settings/$section", params: { section: "presentations" }, search: id ? { shows: id } : {} })} />
+        ) : section === "metadata" ? (
+          <MetadataScreen />
+        ) : section === "anidb" ? (
+          <AniDBScreen />
+        ) : section === "backups" ? (
+          <BackupsScreen />
         ) : section === "datasets" ? (
           <div className="flex flex-col gap-4">
             <Card>
