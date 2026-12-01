@@ -1,0 +1,163 @@
+# Remote storage
+
+Kura's media lives on remote mounts: FUSE filesystems backed by debrid services or usenet. On such a mount, reading a file downloads it, and removing a file can delete it at the provider. This page states what Kura does and does not do there.
+
+**State.** The enforcement layer (`internal/fsmeta`) and the publisher's safety rules (`internal/publish`) exist and are tested. Lifecycle states, grace periods and reconciliation are partly in the schema and otherwise planned. Bounded and full analysis are not implemented.
+
+## Analysis modes
+
+| Mode | Default | What it allows | State |
+|---|---|---|---|
+| Metadata-only | Yes | Directory listing, `lstat`, `stat`, `readlink`, file-name parsing, backend API calls, manifests, external metadata queries, creating symlinks and local sidecars. | Implemented; the only mode |
+| Bounded analysis | No | Strictly limited inspection of selected files: a byte budget, a time budget, a concurrency limit, a retry limit, a per-backend policy and a cache lifetime. | Planned, explicit opt-in |
+| Full analysis | No | Conventional hashing and media inspection for local media or individually selected files. Never enabled implicitly for a remote mount. | Planned, explicit opt-in |
+
+Notes for when bounded analysis is built (specification section 8):
+
+- Limiting `ffprobe`'s probe size does not bound total I/O. The byte budget has to be enforced at the read boundary, or Kura has to say that it cannot enforce it.
+- Some containers keep metadata at the end of the file or need non-contiguous reads.
+- An analysis result is cached against the asset and never repeated on a scan.
+
+## What "zero content reads" covers
+
+In metadata-only mode Kura does not:
+
+- open a media file;
+- read any byte of one;
+- compute a hash of one;
+- run `ffprobe` or any other program against one;
+- generate thumbnails, or analyse intros or credits;
+- copy or download remote media.
+
+This holds for import, identification, publishing, reconciliation and mount probing.
+
+## What it does not cover
+
+| Activity | Who does it | Why Kura cannot prevent it |
+|---|---|---|
+| Network calls a backend makes to serve metadata | The backend | Decypharr serves `lookup`, `getattr` and `readdir` from its local store with no provider call (`research/acquisition-and-storage.md`, section 4). Other backends may differ. Kura's metadata calls can still cause backend activity it does not see. |
+| Reads a backend makes on its own behalf | The backend | On completion Decypharr reads the first and last 2 MB of up to five files to warm its cache unless `skip_pre_cache` is set. For usenet it reads the first 512 bytes of each media file and sends `STAT` for sampled segments. (same report, sections 1 and 3) |
+| Scan-time probing by the media server | Silo | For each new or changed file Silo reads the first and last 64 KiB and runs `ffprobe`. See [silo-integration.md](silo-integration.md#the-probing-gap). |
+| Playback | Silo and its clients | Playing a file reads it. That is the point. |
+| Sidecar files | Kura | Kura writes and replaces its own `.nfo` and image files on local disk. These are not media, and each such call site carries an explicit lint exemption with a reason. |
+
+Kura's claim is therefore precise: **Kura reads zero bytes of media content.** It is not a claim that no bytes move anywhere in the system.
+
+## Enforcement
+
+The guarantee is structural, not a convention.
+
+1. **The interface has no way to read.** `fsmeta.FS` has four methods: `ReadDir`, `Lstat`, `Stat`, `Readlink`. Code that holds only an `FS` cannot open a file.
+2. **The implementation calls nothing else.** `OSFS` calls `os.ReadDir`, `os.Lstat`, `os.Stat` and `os.Readlink`. With a root set, it refuses paths outside it.
+3. **A source lint.** `fsmeta.AssertNoContentReads(t, dirs...)` parses a package's non-test source and fails on `os.Open`, `os.ReadFile`, `io.ReadAll`, `exec.Command`, raw `syscall` opens and reads, and similar calls. Every package that touches the filesystem calls it from a test. A deliberate exception needs `//kura:allow-content-io <reason>` on the same line; a directive with no reason, or one that excuses nothing, fails.
+4. **Counters.** `fsmeta.Counting` counts calls, errors, not-found results, timeouts and latency per operation. `ContentOpens` and `ContentBytesRead` exist and are always 0, because no code path can increment them. They are there so that the guarantee is reported as a number. The `io_counters` table stores snapshots per storage root and job.
+5. **A test double that objects.** `MemFS` holds files with sizes and no content. Its `Open` is not part of `FS`; calling it records a violation and fails.
+
+Limits of the lint, from the `fsmeta` README: it is syntactic and per package, it does not follow calls into other packages, and it does not see `cgo`, `mmap`, raw `syscall.Syscall` or third-party file APIs.
+
+The metrics endpoint that will expose the counters does not exist yet. Until it does, the counters are visible through tests and the `io_counters` table.
+
+## Mount health
+
+`fsmeta.MountProbe.Check(ctx, root, sentinel)` returns one of five verdicts. Only `healthy` permits anything destructive. The zero value is not healthy.
+
+| Verdict | Meaning |
+|---|---|
+| `healthy` | The root is a mountpoint, lists entries, and the sentinel is present. |
+| `empty` | The root looks unmounted: same device ID as its parent, or it lists nothing, or the sentinel is missing or an empty directory. |
+| `missing` | The root does not exist. |
+| `timeout` | The mount did not answer in time. |
+| `error` | Any other failure. |
+
+For Decypharr the natural sentinels are `version.txt` at the mount root and a non-empty `__all__` directory (`research/acquisition-and-storage.md`, section 2).
+
+An unmounted FUSE path looks exactly like a mass deletion: every target is gone at once. So:
+
+- A missing target is never interpreted while its mount is not `healthy`.
+- A publish operation that involves a target on an unhealthy mount is held, and held again at apply time if the mount drops in between.
+- The publisher refuses any plan that removes more than a fifth of the owned links unless forced.
+- Scan requests are not sent to the media server for paths whose mount is unhealthy.
+
+### Hung mounts
+
+A system call on a hung FUSE mount cannot be interrupted from Go. `OSFS` runs each call in a goroutine and gives up after a timeout (default 10 s), returning `ErrTimeout`. The goroutine stays blocked until the kernel answers. `MaxInFlight` (default 16) caps such calls per `OSFS`. Use one `OSFS` per mount root so that one dead mount cannot starve another.
+
+`Stat` follows symlinks, so a `Stat` on a link into a hung mount blocks until the timeout. Use `Lstat` and `Readlink` to inspect a link without touching its target.
+
+### Grace periods
+
+Planned, except where noted.
+
+| Setting | Purpose |
+|---|---|
+| Missing-file confirmation | A target is treated as lost only after two consecutive failed observations with a `healthy` probe. |
+| Availability grace period | How long an asset may stay "temporarily unavailable" before Kura considers a replacement. Configurable per backend. |
+| Mount grace period | How long a mount may stay unhealthy before Kura raises it as a problem. A mount outage never starts a replacement by itself. |
+| Media-server grace | Silo keeps a missing file's item, metadata and progress for `scanner.file_removal_grace` (default 24 h). Kura's guidance is to raise it well above that. See [silo-integration.md](silo-integration.md). |
+
+The schema already separates the cases: `media_assets.state` is `available`, `missing`, `mount_unavailable` or `retired`, and `missing_since` is set exactly when the state is `missing`.
+
+## Lifecycle states
+
+Specification section 10 lists eleven states. They describe two different things, and Kura keeps them apart: a **request** (what is wanted) and a **media asset** (what exists). State is derived from recorded facts where possible, rather than stored in a field that can drift (`research/prior-art.md`, Riven).
+
+| State | Applies to | Meaning | Entered when | State |
+|---|---|---|---|---|
+| Pending | Request | Wanted, nothing started. | A monitored episode has no acceptable asset. | Phase 3 |
+| Searching | Request | A search is running or scheduled. | A search job exists. | Phase 3 |
+| Submitted | Acquisition | Sent to a backend; the backend accepted it. | `Submit` returned a job ID. | Phase 3 |
+| Processing | Acquisition | The backend is downloading or post-processing. | Backend status is not yet complete. | Phase 3 |
+| Available | Asset | The target exists with the expected size on a healthy mount. | `Lstat` succeeds and the size matches. | Schema: `available` |
+| Temporarily unavailable | Asset | The mount is healthy but this file is missing or its backend reports it broken; within the grace period. | A confirmed failed observation. | Schema: `missing`; grace logic planned |
+| Mount unavailable | Asset | Nothing can be said about the file because its mount is not healthy. | The mount probe is not `healthy`. | Schema: `mount_unavailable` |
+| Authentication failure | Backend | The backend rejects Kura's credentials. | A typed error from the adapter. | Phase 3 |
+| Permanently removed | Asset | The content is gone and the grace period has passed, or the backend reports it deleted. | Grace period expiry or an explicit backend answer. | Planned |
+| Replacement pending | Request | A replacement acquisition is in progress for an episode whose asset was lost or is being upgraded. | A replacement job exists. | Phase 3 and 4 |
+| Retired | Asset | Deliberately superseded by another asset; kept for history and revert. | An upgrade completes. | Schema: `retired` |
+
+Rules:
+
+- A missing individual file and an unavailable mount are different states with different consequences.
+- A mount disappearing never deletes a library entry, an episode or metadata.
+- The published link for a temporarily unavailable asset is left in place. A dangling link that fails fast is what lets Silo's walk protection keep the item (`research/silo.md`, section 3).
+- Transitions are jobs, so they are idempotent and crash-safe. Retries use exponential backoff and end in a visible state.
+
+## Ownership and deletion
+
+### What Kura owns
+
+| Thing | Owner | Kura may |
+|---|---|---|
+| Entries in the published library that are in Kura's manifest (`published_links`, `published_files`, `published_dirs`) | Kura | Create, retarget, move, remove. |
+| Anything else in the published library root | Someone else | Nothing. It is listed as foreign and never modified, even if it is identical to a link Kura wants. |
+| An existing library tree imported from another manager (`storage_roots.managed = 0`) | The other manager | Read with metadata calls. |
+| Everything under a mount root | The backend | Read with metadata calls. Nothing else, ever. |
+| Backend content that Kura acquired (Phase 3) | Kura, by reference count | Ask the backend's API to remove it, only when no Kura library item references it. |
+| Backend content that Kura did not acquire | Someone else | Nothing. |
+
+### Rules
+
+1. **Nothing under a mount root is opened, unlinked or removed.** On Decypharr's mount, `rmdir` on an entry folder or `unlink` of the last file deletes the torrent from the debrid account (`research/acquisition-and-storage.md`, section 4). The publisher refuses any mutation whose path lies under an allowed target prefix, and performs every change through an `os.Root` handle on the library root, so the kernel also refuses a path that resolves outside it.
+2. **Cleanup never follows a symlink.** Every parent of a path Kura changes must be a real directory. A symlinked parent is refused even if it points inside the root.
+3. **Removals come only from the desired state.** Kura removes a link because the database no longer wants it, never because its target looks absent.
+4. **Identity is re-checked before removal.** Immediately before an unlink, the link must still point at the recorded target. Otherwise the operation is reported as drifted and the entry stays.
+5. **Destructive reconciliation is refused when a mount probe is not `healthy`.**
+6. **Externally managed media is read-only** unless the user explicitly enables management of it. Destructive operations are off by default, configurable and recorded in the event log.
+7. **No backend counts references.** Decypharr keys its queue and library by info hash alone; deleting an entry removes it for every user of that hash (same report, section 5). Kura keeps its own reference counts and removes backend content only at zero. (Phase 3)
+8. **No fallback to downloading.** A missing target is an error to report, not a reason to copy data.
+9. **New before old.** A replacement link is in place before anything it replaces is removed. A show's last link is not removed until a replacement exists.
+
+### Rebuilding
+
+The published library can be rebuilt from the database: `publish.Plan` computes the difference between the desired state and the tree, and `Apply` makes it so. A lost library root is therefore recoverable, and a restored database reproduces the same paths because folder names are stored (`anime.folder_name`), not recomputed.
+
+## Observability
+
+| Metric (specification section 8) | Source | State |
+|---|---|---|
+| Bytes read from media files by the application | `Counting.ContentBytesRead`, always 0 | Counter exists; endpoint planned |
+| Number of file-open operations | `Counting.ContentOpens`, always 0 | Counter exists; endpoint planned |
+| Storage backend latency | `Counting` per-operation latency; `io_counters.latency_ns` | Counter exists |
+| Metadata calls, errors, timeouts | `Counting`; `io_counters` | Counter exists |
+| Probe attempts, analysis failures, cache hits | Not applicable until an analysis mode exists | Planned |
+| Provider API requests | Backend adapters | Phase 3 |

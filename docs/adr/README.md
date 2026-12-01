@@ -1,0 +1,20 @@
+# Architectural decision records
+
+One record per significant decision: context, decision, consequences. A record is not edited to change a decision; a new record supersedes it.
+
+| # | Decision | Status |
+|---|---|---|
+| [0001](0001-language-and-storage-stack.md) | Go, SQLite, embedded React interface, modular monolith | Accepted |
+| [0002](0002-anidb-coordinates-as-identity.md) | AniDB coordinates as canonical identity | Accepted |
+| [0003](0003-datasets-at-run-time-in-memory-index.md) | Datasets downloaded at run time, indexed in memory | Accepted |
+| [0004](0004-own-deterministic-parser.md) | Own deterministic release-name parser | Accepted |
+| [0005](0005-metadata-only-filesystem-interface.md) | Metadata-only filesystem interface | Accepted |
+| [0006](0006-kura-owned-symlink-library.md) | Kura-owned symlink library with stable link names | Accepted |
+| [0007](0007-identification-claims-and-tiers.md) | Identification as claims with provenance, in four tiers | Accepted |
+| [0008](0008-silo-plugin-boundary-metadata-only.md) | Silo plugin boundary: metadata only | Accepted |
+| [0009](0009-agpl-3.0-licence.md) | AGPL-3.0-only licence | Accepted |
+| [0010](0010-decypharr-integration-model.md) | Decypharr integration: one category, own reference counting | Accepted |
+
+## Writing a new record
+
+Copy the shape of an existing one. Number it in sequence. Keep it to a page. State what was decided, not what might be. Link the research section that supports it. A new dependency always needs a record that names its licence.

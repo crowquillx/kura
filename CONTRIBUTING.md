@@ -1,0 +1,42 @@
+# Contributing
+
+Kura is pre-alpha. Interfaces and the command line change without notice.
+
+## Before you start
+
+1. Read [AGENTS.md](AGENTS.md). Its invariants and its "never" list apply to every contribution.
+2. Read [docs/development-status.md](docs/development-status.md) to see what is in progress.
+3. For anything larger than a fix, open an issue first and describe the change.
+
+## Setup
+
+```sh
+nix develop      # Go, sqlc, golangci-lint, Node, pnpm, sqlite
+make build
+make test
+make vet
+```
+
+Without the dev shell, `make` wraps each command in `nix shell`.
+
+## Rules
+
+- **Licence.** Contributions are accepted under `AGPL-3.0-only`. Do not copy or port code from GPL projects (Sonarr, Seanime, habari, Riven, Scryer, seadexarr). Code under MIT, Apache-2.0 or MPL-2.0 may be reused with its notice, and needs an ADR if it adds a dependency.
+- **No content reads.** Media is reached only through `fsmeta.FS`. A package that touches the filesystem needs a test that calls `fsmeta.AssertNoContentReads`.
+- **No private data.** No secrets, hostnames, IP addresses or personal names anywhere in the repository.
+- **Fixtures.** Data shaped like AniDB records is synthetic, with made-up IDs. Release names are fine. Do not commit a mapping dataset. See [docs/testing.md](docs/testing.md).
+- **Tests.** New behaviour comes with tests. Parser changes come with corpus cases. Tests do not use the network.
+- **Dependencies.** Standard library first. A new dependency needs an ADR.
+- **Documents.** Update `docs/development-status.md` and `CHANGELOG.md` in the same commit as a behaviour change. A significant decision needs an ADR.
+
+## Commits and pull requests
+
+- One logical change per commit, with a scoped imperative subject: `mapping: keep stepped rows whole in Merge`.
+- The tree builds and `make test` passes at every commit.
+- Say in the description what you tested and how. If you could not test against a live service, say so.
+
+## Reporting problems
+
+For a wrong identification, include the file's library-relative path, the symlink target's path if there is one, and the evidence Kura showed. Remove hostnames, tokens and account names first.
+
+For a security problem, see [docs/security.md](docs/security.md).

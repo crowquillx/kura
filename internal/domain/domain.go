@@ -93,8 +93,8 @@ type AnimeLink struct {
 
 // Title is one name of an anime.
 type Title struct {
-	Lang  string `json:"lang"`  // "x-jat", "en", "ja", or "" when unknown
-	Type  string `json:"type"`  // "main", "official", "synonym", "short"
+	Lang  string `json:"lang"` // "x-jat", "en", "ja", or "" when unknown
+	Type  string `json:"type"` // "main", "official", "synonym", "short"
 	Value string `json:"value"`
 }
 

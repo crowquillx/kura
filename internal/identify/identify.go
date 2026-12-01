@@ -1,0 +1,817 @@
+// Package identify decides which AniDB episodes a file is, from names alone.
+//
+// Identify is a pure function of its Input, a mapping.Index and a
+// TitleIndex: no I/O, no clock, no randomness. Evidence producers each return
+// named evidence with provenance and the episode sets they could mean; one
+// deterministic rule, described in README.md, turns the evidence into a
+// decision and explains it in Result.Summary.
+package identify
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/crowquillx/kura/internal/domain"
+	"github.com/crowquillx/kura/internal/mapping"
+	"github.com/crowquillx/kura/internal/parse"
+)
+
+// Statuses an identification can have. Identify itself returns only auto,
+// review and ignored; the others are set by a person.
+const (
+	StatusAuto      = "auto"
+	StatusReview    = "review"
+	StatusConfirmed = "confirmed"
+	StatusRejected  = "rejected"
+	StatusIgnored   = "ignored"
+)
+
+// Evidence kinds.
+const (
+	KindIDTag            = "id_tag"
+	KindLibraryNumbering = "library_numbering"
+	KindLibraryAbsolute  = "library_absolute"
+	KindReleaseNumbering = "release_numbering"
+	KindTitleMatch       = "title_match"
+	KindReleaseTags      = "release_tags"
+	KindMatchRule        = "match_rule"
+	KindExternalFile     = "external_file"
+)
+
+// Verdicts of one piece of evidence relative to the decision.
+const (
+	VerdictSupports  = "supports"
+	VerdictConflicts = "conflicts"
+	VerdictNeutral   = "neutral"
+)
+
+// Review reasons. They are stable codes, used to group the review queue.
+const (
+	ReasonPositionalConflict = "positional_conflict" // two names point at different real episodes
+	ReasonAmbiguousAnime     = "ambiguous_anime"     // candidates in more than one anime, no tie-breaker
+	ReasonAmbiguousEpisode   = "ambiguous_episode"   // several readings inside one anime
+	ReasonNoAnime            = "no_anime_candidate"  // no ID tag, rule or title match
+	ReasonNoNumber           = "no_episode_number"   // an anime is known but no name carries a usable number
+	ReasonUnmapped           = "unmapped_numbering"  // numbers were found but resolve to no real episode
+	ReasonSpecialKind        = "special_kind"        // an NCOP/SP/OVA-style file would land on a regular TV episode
+	ReasonBelowThreshold     = "below_threshold"
+	ReasonRuleIgnore         = "rule_ignore"
+)
+
+// Confidence values of the decision rule.
+const (
+	ConfVerified     = 1.0
+	ConfAgreed       = 0.95 // two independent names agree
+	ConfSingle       = 0.70 // one name only
+	PenaltyConflict  = 0.15
+	PenaltyDefault   = 0.10
+	maxNumbers       = 100 // a longer range names a batch, not a file
+	originLibrary    = "library"
+	originRelease    = "release"
+	DefaultThreshold = 0.70
+)
+
+// Source is one library link (or the library file itself) that leads to the
+// asset. Parsed is parse.ParsePath of the library-relative Path.
+type Source struct {
+	Path   string
+	Parsed parse.Result
+}
+
+// Rule is a remembered user correction.
+type Rule struct {
+	ScopeKind  string // "release_folder" or "title_group"
+	ScopeValue string
+	Action     string // "assign_anime", "offset" or "ignore"
+	AID        int
+	Offset     int
+}
+
+// ExternalFile is one file of a release as an external index lists it.
+type ExternalFile struct {
+	Name  string
+	Size  int64
+	ED2K  string
+	CRC32 string
+}
+
+// ExternalMatch is an AniDB file record found for an exact size and ED2K
+// hash that an external index supplied. Kura did not read the bytes.
+type ExternalMatch struct {
+	Provider string
+	FID      int
+	ED2K     string
+	Size     int64
+	Refs     []domain.EpisodeRef
+}
+
+// ExternalIndex is the contract for sources of content hashes that Kura does
+// not compute itself. Nothing implements it yet. The caller performs the
+// lookups (they are I/O) and passes a hit as Input.External; Identify then
+// returns tier "verified".
+type ExternalIndex interface {
+	// FilesByInfoHash lists the files of a torrent with their hashes.
+	FilesByInfoHash(ctx context.Context, infoHash string) ([]ExternalFile, error)
+	// AniDBFile returns the AniDB file record for a size and ED2K hash, or
+	// nil when AniDB has none.
+	AniDBFile(ctx context.Context, ed2k string, size int64) (*ExternalMatch, error)
+}
+
+// Input is everything known about one asset without reading it.
+type Input struct {
+	Sources []Source
+	// Release is the parse of the content path (release folder and file
+	// name). HasRelease is false when the asset is a regular file in the
+	// library, whose only name is the library name.
+	Release       parse.Result
+	HasRelease    bool
+	ReleaseFolder string
+	Size          int64
+	Rules         []Rule
+	External      *ExternalMatch
+}
+
+// Options tunes the decision rule.
+type Options struct {
+	// AutoThreshold is the lowest confidence applied without review.
+	// Setting "identify.auto_threshold"; 0 means DefaultThreshold.
+	AutoThreshold float64
+}
+
+// Reading is one meaning a piece of positional evidence could have.
+type Reading struct {
+	Via  string              `json:"via"`
+	Refs []domain.EpisodeRef `json:"refs"`
+	// MappingConfidence is the dataset confidence of the segment used
+	// ("agreed", "single", "default", "conflict", "derived"), empty when no
+	// mapping was involved.
+	MappingConfidence string `json:"mapping_confidence,omitempty"`
+}
+
+// Evidence is one named observation.
+type Evidence struct {
+	Kind       string         `json:"kind"`
+	Provenance string         `json:"provenance"`
+	Verdict    string         `json:"verdict"`
+	Weight     float64        `json:"weight"`
+	Detail     map[string]any `json:"detail,omitempty"`
+	Readings   []Reading      `json:"readings,omitempty"`
+
+	positional bool
+	origin     string
+	written    string
+}
+
+// Candidate is one episode set some positional evidence supports.
+type Candidate struct {
+	Refs        []domain.EpisodeRef `json:"refs"`
+	SupportedBy []string            `json:"supported_by"`
+}
+
+// Result is the decision for one asset.
+type Result struct {
+	Status     string              `json:"status"`
+	Tier       domain.Tier         `json:"tier"`
+	Confidence float64             `json:"confidence"`
+	Reason     string              `json:"reason,omitempty"`
+	Summary    string              `json:"summary"`
+	Refs       []domain.EpisodeRef `json:"refs,omitempty"` // set only when Status is auto
+	Candidates []Candidate         `json:"candidates,omitempty"`
+	Evidence   []Evidence          `json:"evidence"`
+}
+
+// Hash identifies the decision and its evidence. Two runs that reach the same
+// result give the same hash.
+func (r Result) Hash() string {
+	b, _ := json.Marshal(r)
+	s := sha256.Sum256(b)
+	return hex.EncodeToString(s[:16])
+}
+
+type series struct{ provider, id string }
+
+type alt struct {
+	refs []domain.EpisodeRef
+	conf string
+}
+
+type identifier struct {
+	in     Input
+	ix     *mapping.Index
+	titles *TitleIndex
+	opt    Options
+
+	ev        []Evidence
+	pin       map[int]bool // anime fixed by an anidb tag or a rule
+	cand      []int        // candidate anime, sorted
+	series    []series
+	titleAIDs map[int]bool
+	offset    int
+}
+
+// Identify applies every evidence producer and the decision rule.
+func Identify(in Input, ix *mapping.Index, titles *TitleIndex, opt Options) Result {
+	if opt.AutoThreshold == 0 {
+		opt.AutoThreshold = DefaultThreshold
+	}
+	d := &identifier{in: in, ix: ix, titles: titles, opt: opt, pin: map[int]bool{}, titleAIDs: map[int]bool{}}
+	if res, done := d.rules(); done {
+		return res
+	}
+	d.idTags()
+	d.titleMatch()
+	d.library()
+	d.release()
+	d.releaseTags()
+	return d.decide()
+}
+
+// rules applies match rules. An "ignore" rule ends identification.
+func (d *identifier) rules() (Result, bool) {
+	rel := d.namedRelease()
+	tg := ScopeTitleGroup(rel.Title, rel.ReleaseGroup)
+	for _, r := range d.in.Rules {
+		hit := (r.ScopeKind == "release_folder" && d.in.ReleaseFolder != "" && r.ScopeValue == d.in.ReleaseFolder) ||
+			(r.ScopeKind == "title_group" && rel.Title != "" && r.ScopeValue == tg)
+		if !hit {
+			continue
+		}
+		e := Evidence{Kind: KindMatchRule, Provenance: r.ScopeKind + ":" + r.ScopeValue, Verdict: VerdictSupports, Weight: 1,
+			Detail: map[string]any{"action": r.Action}}
+		switch r.Action {
+		case "ignore":
+			d.ev = append(d.ev, e)
+			return Result{Status: StatusIgnored, Tier: domain.TierWeak, Reason: ReasonRuleIgnore,
+				Summary: fmt.Sprintf("ignored by a match rule on %s %q", r.ScopeKind, r.ScopeValue), Evidence: d.ev}, true
+		case "assign_anime":
+			e.Detail["aid"] = r.AID
+			d.pin[r.AID] = true
+		case "offset":
+			e.Detail["offset"] = r.Offset
+			d.offset += r.Offset
+		default:
+			continue
+		}
+		d.ev = append(d.ev, e)
+	}
+	return Result{}, false
+}
+
+// namedRelease returns the parse that stands for the release name: the
+// content path, or the library name for a file that has no other.
+func (d *identifier) namedRelease() parse.Result {
+	if d.in.HasRelease || len(d.in.Sources) == 0 {
+		return d.in.Release
+	}
+	return d.in.Sources[0].Parsed
+}
+
+// idTags turns tvdb/tmdb/imdb/anidb tags into candidate anime. An anidb tag
+// pins the anime.
+func (d *identifier) idTags() {
+	type tag struct{ provider, id, prov string }
+	var tags []tag
+	seen := map[[2]string]bool{}
+	add := func(ids map[string]string, prov string) {
+		for _, p := range []string{"anidb", "tvdb", "tmdb", "imdb"} {
+			if id := ids[p]; id != "" && !seen[[2]string{p, id}] {
+				seen[[2]string{p, id}] = true
+				tags = append(tags, tag{p, id, prov})
+			}
+		}
+	}
+	for _, s := range d.in.Sources {
+		add(s.Parsed.IDs, "link:"+s.Path)
+	}
+	if d.in.HasRelease {
+		add(d.in.Release.IDs, "release:"+d.in.Release.Raw)
+	}
+	candSet := map[int]bool{}
+	for _, t := range tags {
+		e := Evidence{Kind: KindIDTag, Provenance: t.prov, Verdict: VerdictNeutral, Weight: 0.5,
+			Detail: map[string]any{"provider": t.provider, "id": t.id}}
+		var aids []int
+		switch t.provider {
+		case "anidb":
+			if aid, err := strconv.Atoi(t.id); err == nil && aid > 0 {
+				aids = []int{aid}
+				d.pin[aid] = true
+				_, known := d.ix.Anime(aid)
+				e.Detail["known_to_datasets"] = known
+			}
+		case "tvdb":
+			aids = d.ix.AnimeByExternalKind("tvdb", mapping.ObjSeries, t.id)
+			if len(aids) == 0 {
+				aids = d.ix.AnimeByExternal("tvdb", t.id)
+			}
+			d.series = append(d.series, series{"tvdb", t.id})
+		default:
+			aids = d.ix.AnimeByExternal(t.provider, t.id)
+			if t.provider == "tmdb" {
+				d.series = append(d.series, series{"tmdb", t.id})
+			}
+		}
+		e.Detail["anime"] = aids
+		for _, a := range aids {
+			candSet[a] = true
+		}
+		d.ev = append(d.ev, e)
+	}
+	for a := range d.pin {
+		candSet[a] = true
+	}
+	if len(d.pin) > 0 { // a pin overrides every other source of candidates
+		for a := range candSet {
+			if !d.pin[a] {
+				delete(candSet, a)
+			}
+		}
+	}
+	d.cand = sortedKeys(candSet)
+	if len(d.pin) > 0 && len(d.series) == 0 {
+		d.seriesFromAnime(d.cand)
+	}
+}
+
+func (d *identifier) seriesFromAnime(aids []int) {
+	seen := map[series]bool{}
+	for _, s := range d.series {
+		seen[s] = true
+	}
+	for _, a := range aids {
+		for _, l := range d.ix.Links(a) {
+			s := series{l.Provider, l.ExternalID}
+			if l.Provider == "tvdb" && l.ObjKind == mapping.ObjSeries && !seen[s] {
+				seen[s] = true
+				d.series = append(d.series, s)
+			}
+		}
+	}
+}
+
+// titleMatch looks the release title up in the title index. It yields
+// candidate anime only, and supplies them when no tag did.
+func (d *identifier) titleMatch() {
+	rel := d.namedRelease()
+	if rel.Title == "" {
+		return
+	}
+	m := d.titles.Lookup(rel.Title)
+	e := Evidence{Kind: KindTitleMatch, Provenance: "name:" + rel.Raw, Verdict: VerdictNeutral, Weight: 0.25,
+		Detail: map[string]any{"title": rel.Title, "normalised": m.Normalised, "stage": m.Stage, "anime": m.AIDs}}
+	if m.Stage == "" {
+		e.Detail["stage"] = "none"
+	}
+	d.ev = append(d.ev, e)
+	for _, a := range m.AIDs {
+		d.titleAIDs[a] = true
+	}
+	if len(d.cand) == 0 && len(m.AIDs) > 0 {
+		d.cand = m.AIDs
+		d.seriesFromAnime(m.AIDs)
+	}
+}
+
+// expand lists the numbers a parsed episode list names. ok is false for a
+// fractional number or a range too long to be one file.
+func expand(eps []parse.Episode, offset int) (nums []int, written string, ok bool) {
+	var parts []string
+	for _, e := range eps {
+		if e.Fraction != "" || e.End < e.Start {
+			return nil, "", false
+		}
+		if e.IsRange() {
+			parts = append(parts, fmt.Sprintf("%02d-%02d", e.Start, e.End))
+		} else {
+			parts = append(parts, fmt.Sprintf("%02d", e.Start))
+		}
+		for n := e.Start; n <= e.End; n++ {
+			if len(nums) >= maxNumbers {
+				return nil, "", false
+			}
+			nums = append(nums, n+offset)
+		}
+	}
+	return nums, strings.Join(parts, ","), len(nums) > 0
+}
+
+// real reports whether an episode exists as far as the datasets know. known
+// is false when the anime has no episode counts.
+func (d *identifier) real(ref domain.EpisodeRef) (known, ok bool) {
+	a, found := d.ix.Anime(ref.AID)
+	if !found || a.Last == nil {
+		return false, ref.Number >= 1
+	}
+	return true, ref.Number >= 1 && ref.Number <= a.Last[ref.Kind]
+}
+
+// alts filters mapping matches down to real episodes.
+func (d *identifier) alts(ms []mapping.Match) []alt {
+	var out []alt
+	for _, m := range ms {
+		if m.State == mapping.StateAbsent || len(m.Refs) == 0 {
+			continue
+		}
+		good := true
+		for _, r := range m.Refs {
+			if _, ok := d.real(r); !ok {
+				good = false
+			}
+			if len(d.pin) > 0 && !d.pin[r.AID] {
+				good = false
+			}
+		}
+		if good {
+			out = append(out, alt{refs: m.Refs, conf: m.Confidence})
+		}
+	}
+	return out
+}
+
+// combine turns per-number alternatives into readings. When every number has
+// one alternative the reading is their union. Otherwise one reading is built
+// per (anime, kind) that offers an alternative for every number.
+func combine(via string, per [][]alt) []Reading {
+	if len(per) == 0 {
+		return nil
+	}
+	for i := range per {
+		per[i] = dedupeAlts(per[i])
+		if len(per[i]) == 0 {
+			return nil
+		}
+	}
+	type gk struct {
+		aid  int
+		kind domain.EpKind
+	}
+	single := true
+	for _, a := range per {
+		if len(a) != 1 {
+			single = false
+		}
+	}
+	build := func(pick func(i int) (alt, bool)) (Reading, bool) {
+		r := Reading{Via: via}
+		for i := range per {
+			a, ok := pick(i)
+			if !ok {
+				return r, false
+			}
+			r.Refs = append(r.Refs, a.refs...)
+			r.MappingConfidence = worseConf(r.MappingConfidence, a.conf)
+		}
+		r.Refs = normRefs(r.Refs)
+		return r, true
+	}
+	if single {
+		r, _ := build(func(i int) (alt, bool) { return per[i][0], true })
+		return []Reading{r}
+	}
+	var out []Reading
+	seen := map[gk]bool{}
+	for _, first := range per[0] {
+		k := gk{first.refs[0].AID, first.refs[0].Kind}
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		if r, ok := build(func(i int) (alt, bool) {
+			for _, a := range per[i] {
+				if a.refs[0].AID == k.aid && a.refs[0].Kind == k.kind {
+					return a, true
+				}
+			}
+			return alt{}, false
+		}); ok {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func dedupeAlts(in []alt) []alt {
+	var out []alt
+	idx := map[string]int{}
+	for _, a := range in {
+		k := refsKey(normRefs(append([]domain.EpisodeRef(nil), a.refs...)))
+		if i, ok := idx[k]; ok {
+			out[i].conf = betterConf(out[i].conf, a.conf)
+			continue
+		}
+		idx[k] = len(out)
+		out = append(out, a)
+	}
+	return out
+}
+
+func confRank(c string) int {
+	switch c {
+	case mapping.ConfConflict:
+		return 3
+	case mapping.ConfDefault:
+		return 2
+	case "":
+		return 0
+	}
+	return 1
+}
+
+func worseConf(a, b string) string {
+	if confRank(b) > confRank(a) {
+		return b
+	}
+	return a
+}
+
+// betterConf returns the better-rated of two confidences. The empty value
+// means "no mapping segment was involved" and is the best: such a reading
+// carries no dataset doubt.
+func betterConf(a, b string) string {
+	if confRank(b) < confRank(a) {
+		return b
+	}
+	return a
+}
+
+func penalty(conf string) float64 {
+	switch conf {
+	case mapping.ConfConflict:
+		return PenaltyConflict
+	case mapping.ConfDefault:
+		return PenaltyDefault
+	}
+	return 0
+}
+
+func (d *identifier) seasonal(via string, season int, nums []int) []Reading {
+	per := make([][]alt, len(nums))
+	for i, n := range nums {
+		for _, s := range d.series {
+			per[i] = append(per[i], d.alts(d.ix.FromProvider(s.provider, s.id, season, n))...)
+		}
+	}
+	return combine(via, per)
+}
+
+func (d *identifier) absolute(via string, nums []int) []Reading {
+	per := make([][]alt, len(nums))
+	for i, n := range nums {
+		for _, s := range d.series {
+			per[i] = append(per[i], d.alts(d.ix.FromAbsolute(s.provider, s.id, n))...)
+		}
+	}
+	return combine(via, per)
+}
+
+// relative reads the numbers as AniDB episodes of one kind of each candidate
+// anime. A reading is kept only when every number is a real episode; an anime
+// without episode counts qualifies only when it is pinned.
+func (d *identifier) relative(via string, kind domain.EpKind, nums []int, only func(domain.AnimeRecord) bool) []Reading {
+	var out []Reading
+	for _, aid := range d.cand {
+		rec, _ := d.ix.Anime(aid)
+		if only != nil && !only(rec) {
+			continue
+		}
+		r := Reading{Via: via}
+		good := true
+		for _, n := range nums {
+			ref := domain.EpisodeRef{AID: aid, Kind: kind, Number: n}
+			known, ok := d.real(ref)
+			if !ok || (!known && !d.pin[aid]) {
+				good = false
+				break
+			}
+			r.Refs = append(r.Refs, ref)
+		}
+		if good {
+			r.Refs = normRefs(r.Refs)
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// library produces library_numbering and library_absolute for every link.
+func (d *identifier) library() {
+	for _, s := range d.in.Sources {
+		p := s.Parsed
+		prov := "link:" + s.Path
+		if len(p.Episodes) > 0 && p.Episodes[0].Marker == parse.MarkerSxxEyy && p.HasSeason {
+			nums, written, ok := expand(p.Episodes, 0)
+			e := Evidence{Kind: KindLibraryNumbering, Provenance: prov, positional: true, origin: originLibrary,
+				written: fmt.Sprintf("S%02dE%s", p.Season, written), Detail: map[string]any{"season": p.Season, "episodes": written}}
+			if ok {
+				e.Readings = d.seasonal("provider_season_episode", p.Season, nums)
+			}
+			d.ev = append(d.ev, e)
+			if len(p.AltEpisodes) > 0 {
+				nums, written, ok := expand(p.AltEpisodes[:1], 0)
+				e := Evidence{Kind: KindLibraryAbsolute, Provenance: prov, positional: true, origin: originLibrary,
+					written: "absolute " + written, Detail: map[string]any{"absolute": written}}
+				if ok {
+					e.Readings = d.absolute("provider_absolute", nums)
+				}
+				d.ev = append(d.ev, e)
+			}
+		}
+	}
+}
+
+// kindOf maps the parser's EpisodeKind to the AniDB kind it steers towards.
+// alsoRegular is true for kinds that are regular episodes of an anime whose
+// own type is not TV (an OVA's episode 2, a movie's episode 1).
+func kindOf(k string) (kind domain.EpKind, alsoRegular, ok bool) {
+	switch k {
+	case "NCOP", "NCED", "OP", "ED":
+		return domain.KindCredit, false, true
+	case "SP", "Recap":
+		return domain.KindSpecial, false, true
+	case "OVA", "OAD", "ONA", "Movie":
+		return domain.KindSpecial, true, true
+	case "PV", "CM", "Trailer", "Preview":
+		return domain.KindTrailer, false, true
+	case "Menu", "Extra":
+		return domain.KindOther, false, true
+	}
+	return "", false, false
+}
+
+// release produces release_numbering from the content name.
+func (d *identifier) release() {
+	p := d.in.Release
+	origin := originRelease
+	if !d.in.HasRelease {
+		// A library file has one name. It is read as a release name only when
+		// it gave no library evidence, so it is never counted twice.
+		for _, e := range d.ev {
+			if e.positional {
+				return
+			}
+		}
+		if len(d.in.Sources) == 0 {
+			return
+		}
+		p, origin = d.in.Sources[0].Parsed, originLibrary
+	}
+	prov := "release:" + p.Raw
+	if kind, alsoRegular, ok := kindOf(p.EpisodeKind); ok {
+		n := p.KindIndex
+		if n == 0 && len(p.Episodes) > 0 && !p.Episodes[0].IsRange() {
+			n = p.Episodes[0].Start
+		}
+		if n == 0 {
+			n = 1
+		}
+		e := Evidence{Kind: KindReleaseNumbering, Provenance: prov, positional: true, origin: origin,
+			written: fmt.Sprintf("%s %d", p.EpisodeKind, n), Detail: map[string]any{"episode_kind": p.EpisodeKind, "index": n, "anidb_kind": string(kind)}}
+		e.Readings = d.relative("anidb_kind_"+string(kind), kind, []int{n}, nil)
+		if alsoRegular {
+			e.Readings = append(e.Readings, d.relative("anidb_regular_of_non_tv", domain.KindRegular, []int{n},
+				func(a domain.AnimeRecord) bool { return a.Type != "" && a.Type != "TV" })...)
+		}
+		d.ev = append(d.ev, e)
+		return
+	}
+	if len(p.Episodes) == 0 {
+		return
+	}
+	nums, written, ok := expand(p.Episodes, d.offset)
+	marker := p.Episodes[0].Marker
+	e := Evidence{Kind: KindReleaseNumbering, Provenance: prov, positional: true, origin: origin,
+		Detail: map[string]any{"episodes": written, "marker": marker}}
+	if d.offset != 0 {
+		e.Detail["offset"] = d.offset
+	}
+	if marker == parse.MarkerSxxEyy && p.HasSeason {
+		e.written = fmt.Sprintf("S%02dE%s", p.Season, written)
+		e.Detail["season"] = p.Season
+		if ok {
+			e.Readings = d.seasonal("provider_season_episode", p.Season, nums)
+		}
+	} else {
+		e.written = written
+		if ok {
+			e.Readings = d.relative("anidb_relative", domain.KindRegular, nums, nil)
+			e.Readings = append(e.Readings, d.absolute("provider_absolute", nums)...)
+			if p.HasSeason {
+				e.Detail["season"] = p.Season
+				e.Readings = append(e.Readings, d.seasonal("provider_season_episode", p.Season, nums)...)
+			}
+			e.Readings = mergeReadings(e.Readings)
+		}
+	}
+	if !ok {
+		e.Detail["unusable"] = "fractional number or a range too long to be one file"
+	}
+	d.ev = append(d.ev, e)
+}
+
+// mergeReadings joins readings that name the same episodes.
+func mergeReadings(in []Reading) []Reading {
+	var out []Reading
+	idx := map[string]int{}
+	for _, r := range in {
+		k := refsKey(r.Refs)
+		if i, ok := idx[k]; ok {
+			out[i].Via += "+" + r.Via
+			out[i].MappingConfidence = betterConf(out[i].MappingConfidence, r.MappingConfidence)
+			continue
+		}
+		idx[k] = len(out)
+		out = append(out, r)
+	}
+	return out
+}
+
+// releaseTags records CRC32, version and group. They describe the release;
+// they verify nothing, because Kura never computes a checksum.
+func (d *identifier) releaseTags() {
+	p := d.namedRelease()
+	detail := map[string]any{}
+	if p.CRC32 != "" {
+		detail["crc32_in_name"] = p.CRC32
+	}
+	if p.Version != 0 {
+		detail["version"] = p.Version
+	}
+	if p.ReleaseGroup != "" {
+		detail["group"] = p.ReleaseGroup
+	}
+	if len(detail) == 0 {
+		return
+	}
+	detail["note"] = "taken from the name; not checked against content"
+	d.ev = append(d.ev, Evidence{Kind: KindReleaseTags, Provenance: "name:" + p.Raw, Verdict: VerdictNeutral, Detail: detail})
+}
+
+func normRefs(refs []domain.EpisodeRef) []domain.EpisodeRef {
+	sort.Slice(refs, func(i, j int) bool {
+		a, b := refs[i], refs[j]
+		if a.AID != b.AID {
+			return a.AID < b.AID
+		}
+		if a.Kind != b.Kind {
+			return a.Kind < b.Kind
+		}
+		return a.Number < b.Number
+	})
+	out := refs[:0]
+	for i, r := range refs {
+		if i == 0 || r != refs[i-1] {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func refsKey(refs []domain.EpisodeRef) string {
+	var sb strings.Builder
+	for _, r := range refs {
+		fmt.Fprintf(&sb, "%d:%s:%d,", r.AID, r.Kind, r.Number)
+	}
+	return sb.String()
+}
+
+func aidsOf(refs []domain.EpisodeRef) []int {
+	m := map[int]bool{}
+	for _, r := range refs {
+		m[r.AID] = true
+	}
+	return sortedKeys(m)
+}
+
+func sortedKeys(m map[int]bool) []int {
+	out := make([]int, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Ints(out)
+	return out
+}
+
+// RefsLabel renders an episode set for people: "aid 239 ep 103",
+// "aid 144 ep 1-26", "aid 16176 ep 1 + aid 19433 ep S26".
+func RefsLabel(refs []domain.EpisodeRef) string {
+	var parts []string
+	for i := 0; i < len(refs); {
+		j := i
+		for j+1 < len(refs) && refs[j+1].AID == refs[i].AID && refs[j+1].Kind == refs[i].Kind && refs[j+1].Number == refs[j].Number+1 {
+			j++
+		}
+		s := fmt.Sprintf("aid %d ep %s", refs[i].AID, refs[i].Label())
+		if j > i {
+			s += "-" + refs[j].Label()
+		}
+		parts = append(parts, s)
+		i = j + 1
+	}
+	return strings.Join(parts, " + ")
+}

@@ -1,0 +1,322 @@
+// Package store is Kura's SQLite database: migrations, the sqlc-generated
+// queries (package db), the publisher's journal and owned manifest, the job
+// queue and the event log.
+//
+// The database runs in WAL mode with foreign keys on. All writes go through
+// one connection; reads use a separate pool.
+package store
+
+import (
+	"context"
+	"database/sql"
+	"embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	_ "modernc.org/sqlite"
+
+	"github.com/crowquillx/kura/internal/store/db"
+)
+
+//go:embed migrations/*.sql
+var migrationFS embed.FS
+
+// TimeLayout is the timestamp format used in every column: RFC 3339, UTC,
+// fixed millisecond width, so text comparison orders by time.
+const TimeLayout = "2006-01-02T15:04:05.000Z"
+
+// FormatTime renders t for storage.
+func FormatTime(t time.Time) string { return t.UTC().Format(TimeLayout) }
+
+// ParseTime reads a stored timestamp.
+func ParseTime(s string) (time.Time, error) { return time.Parse(time.RFC3339Nano, s) }
+
+// Store is an open database.
+type Store struct {
+	w, r *sql.DB
+	q    *db.Queries // prepared on the writer
+	rq   *db.Queries
+	path string
+	// Clock returns the current time; tests replace it.
+	Clock func() time.Time
+}
+
+func dsn(path string, readOnly bool) string {
+	v := url.Values{}
+	v.Add("_pragma", "busy_timeout(10000)")
+	v.Add("_pragma", "journal_mode(WAL)")
+	v.Add("_pragma", "foreign_keys(1)")
+	v.Add("_pragma", "synchronous(NORMAL)")
+	if readOnly {
+		v.Add("_pragma", "query_only(1)")
+	} else {
+		v.Add("_txlock", "immediate")
+	}
+	return "file:" + (&url.URL{Path: path}).EscapedPath() + "?" + v.Encode()
+}
+
+// Open opens (creating if needed) the database at path and applies pending
+// migrations.
+func Open(ctx context.Context, path string) (*Store, error) {
+	w, err := sql.Open("sqlite", dsn(path, false))
+	if err != nil {
+		return nil, err
+	}
+	w.SetMaxOpenConns(1)
+	s := &Store{w: w, path: path, Clock: time.Now}
+	if err := w.PingContext(ctx); err != nil {
+		w.Close()
+		return nil, fmt.Errorf("store: open %s: %w", path, err)
+	}
+	if _, err := s.Migrate(ctx); err != nil {
+		w.Close()
+		return nil, err
+	}
+	if s.q, err = db.Prepare(ctx, w); err != nil {
+		w.Close()
+		return nil, fmt.Errorf("store: prepare: %w", err)
+	}
+	r, err := sql.Open("sqlite", dsn(path, true))
+	if err != nil {
+		w.Close()
+		return nil, err
+	}
+	r.SetMaxOpenConns(4)
+	s.r, s.rq = r, db.New(r)
+	return s, nil
+}
+
+// Close closes both connection pools.
+func (s *Store) Close() error {
+	var errs []error
+	if s.q != nil {
+		errs = append(errs, s.q.Close())
+	}
+	if s.r != nil {
+		errs = append(errs, s.r.Close())
+	}
+	errs = append(errs, s.w.Close())
+	return errors.Join(errs...)
+}
+
+// Path returns the database file path.
+func (s *Store) Path() string { return s.path }
+
+// Now returns the store's clock as a stored timestamp.
+func (s *Store) Now() string { return FormatTime(s.Clock()) }
+
+// Q returns the queries bound to the single writer connection (autocommit).
+func (s *Store) Q() *db.Queries { return s.q }
+
+// R returns the queries bound to the read pool. A read may not see a write
+// that is still inside an open transaction.
+func (s *Store) R() *db.Queries { return s.rq }
+
+// Tx runs fn in one write transaction. It commits when fn returns nil and
+// rolls back otherwise.
+func (s *Store) Tx(ctx context.Context, fn func(q *db.Queries) error) error {
+	tx, err := s.w.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	if err := fn(s.q.WithTx(tx)); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
+// Migration is one applied or pending schema step.
+type Migration struct {
+	Version int
+	Name    string
+}
+
+func migrationFiles() ([]Migration, error) {
+	entries, err := migrationFS.ReadDir("migrations")
+	if err != nil {
+		return nil, err
+	}
+	var out []Migration
+	for _, e := range entries {
+		name := e.Name()
+		num, _, ok := strings.Cut(name, "_")
+		v, err := strconv.Atoi(num)
+		if !ok || err != nil || !strings.HasSuffix(name, ".sql") {
+			return nil, fmt.Errorf("store: migration %q is not named NNNN_name.sql", name)
+		}
+		out = append(out, Migration{Version: v, Name: name})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Version < out[j].Version })
+	for i, m := range out {
+		if m.Version != i+1 {
+			return nil, fmt.Errorf("store: migrations are not numbered 1..N without gaps (found %d at position %d)", m.Version, i+1)
+		}
+	}
+	return out, nil
+}
+
+// Migrate applies every migration that is not yet recorded in
+// schema_migrations, each in its own transaction, and returns the ones it
+// applied. Running it again applies nothing.
+func (s *Store) Migrate(ctx context.Context) ([]Migration, error) {
+	if _, err := s.w.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
+		version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)`); err != nil {
+		return nil, fmt.Errorf("store: schema_migrations: %w", err)
+	}
+	files, err := migrationFiles()
+	if err != nil {
+		return nil, err
+	}
+	var current int
+	if err := s.w.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&current); err != nil {
+		return nil, err
+	}
+	if current > len(files) {
+		return nil, fmt.Errorf("store: database is at schema version %d, this build knows only %d", current, len(files))
+	}
+	var applied []Migration
+	for _, m := range files[current:] {
+		body, err := migrationFS.ReadFile("migrations/" + m.Name) //kura:allow-content-io reads a migration embedded in the binary
+		if err != nil {
+			return applied, err
+		}
+		tx, err := s.w.BeginTx(ctx, nil)
+		if err != nil {
+			return applied, err
+		}
+		if _, err := tx.ExecContext(ctx, string(body)); err != nil {
+			_ = tx.Rollback()
+			return applied, fmt.Errorf("store: migration %s: %w", m.Name, err)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)`,
+			m.Version, m.Name, s.Now()); err != nil {
+			_ = tx.Rollback()
+			return applied, err
+		}
+		if err := tx.Commit(); err != nil {
+			return applied, err
+		}
+		applied = append(applied, m)
+	}
+	return applied, nil
+}
+
+// SchemaVersion returns the highest applied migration.
+func (s *Store) SchemaVersion(ctx context.Context) (int, error) {
+	var v int
+	err := s.w.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&v)
+	return v, err
+}
+
+// Emit appends one event inside the caller's transaction (or on the writer
+// when q is s.Q()).
+func (s *Store) Emit(ctx context.Context, q *db.Queries, kind string, payload any) error {
+	b, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	return q.InsertEvent(ctx, db.InsertEventParams{Ts: s.Now(), Kind: kind, Payload: string(b)})
+}
+
+// Setting reads a JSON setting into dst. found is false, and dst untouched,
+// when the key is not set.
+func (s *Store) Setting(ctx context.Context, key string, dst any) (found bool, err error) {
+	v, err := s.q.GetSetting(ctx, key)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, json.Unmarshal([]byte(v), dst)
+}
+
+// SetSetting stores a JSON setting.
+func (s *Store) SetSetting(ctx context.Context, key string, value any) error {
+	b, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	return s.q.UpsertSetting(ctx, db.UpsertSettingParams{Key: key, Value: string(b), UpdatedAt: s.Now()})
+}
+
+// NullString converts "" to NULL.
+func NullString(v string) sql.NullString { return sql.NullString{String: v, Valid: v != ""} }
+
+// NullInt converts 0 to NULL.
+func NullInt(v int64) sql.NullInt64 { return sql.NullInt64{Int64: v, Valid: v != 0} }
+
+// Bool converts a Go bool to the stored 0/1.
+func Bool(v bool) int64 {
+	if v {
+		return 1
+	}
+	return 0
+}
+
+// Vacuum checkpoints the WAL so the main file holds everything; used before
+// measuring the database size.
+func (s *Store) Checkpoint(ctx context.Context) error {
+	_, err := s.w.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+	return err
+}
+
+// Dump returns a deterministic text rendering of the named tables, for tests
+// and for proving that a run changed nothing.
+func (s *Store) Dump(ctx context.Context, tables ...string) (string, error) {
+	var sb strings.Builder
+	for _, t := range tables {
+		if strings.ContainsAny(t, "\"'; ") {
+			return "", fmt.Errorf("store: bad table name %q", t)
+		}
+		rows, err := s.w.QueryContext(ctx, `SELECT * FROM "`+t+`" ORDER BY 1, 2`)
+		if err != nil {
+			return "", err
+		}
+		cols, _ := rows.Columns()
+		fmt.Fprintf(&sb, "== %s (%s)\n", t, strings.Join(cols, ","))
+		vals := make([]any, len(cols))
+		ptrs := make([]any, len(cols))
+		for i := range vals {
+			ptrs[i] = &vals[i]
+		}
+		for rows.Next() {
+			if err := rows.Scan(ptrs...); err != nil {
+				rows.Close()
+				return "", err
+			}
+			for i, v := range vals {
+				if i > 0 {
+					sb.WriteByte('|')
+				}
+				if b, ok := v.([]byte); ok {
+					v = string(b)
+				}
+				fmt.Fprintf(&sb, "%v", v)
+			}
+			sb.WriteByte('\n')
+		}
+		if err := rows.Close(); err != nil {
+			return "", err
+		}
+	}
+	return sb.String(), nil
+}
+
+// StateTables are the tables that hold Kura's knowledge of the library. A
+// repeated run over an unchanged tree must leave every one of them, and
+// events, byte-for-byte the same. jobs, io_counters and
+// storage_roots.last_scan_at record the runs themselves and are not listed.
+var StateTables = []string{
+	"anime", "anime_titles", "anime_links", "episodes", "media_assets", "asset_sources",
+	"identifications", "identification_evidence", "asset_episodes", "match_rules",
+	"mapping_overrides", "dataset_imports", "presentations", "published_links",
+	"published_files", "published_dirs", "publish_journal", "settings", "events",
+}

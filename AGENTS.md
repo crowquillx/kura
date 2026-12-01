@@ -1,0 +1,118 @@
+# Guidance for coding agents
+
+Read this file first. Then read [docs/development-status.md](docs/development-status.md) for the current state and the next steps. Assume you have no other context.
+
+Kura is an anime-only acquisition and library manager for remotely mounted media. Go module `github.com/crowquillx/kura`. Licence `AGPL-3.0-only`. It is pre-alpha.
+
+## Architectural invariants
+
+These are decided. Each has an ADR in [docs/adr/](docs/adr/). Do not reopen one without a new ADR.
+
+1. **Stack.** Go; SQLite in WAL mode through `modernc.org/sqlite`; sqlc; React, TypeScript, Vite, TanStack and Tailwind, embedded in one binary. A modular monolith. (ADR 0001)
+2. **Identity.** The canonical episode identity is the AniDB coordinate `(aid, kind, number)`, `domain.EpisodeRef`. The AniDB eid is an attribute that may arrive later. Seasons exist only in presentations. Anime films are AniDB entries: there is no "movies" code path. (ADR 0002)
+3. **Datasets.** Mapping datasets are downloaded at run time, stored as raw files keyed by SHA-256, recorded in `dataset_imports`, and parsed into an in-memory index at start-up. SQL stores import metadata and user overrides only. Authority for AniDB↔TVDB episodes: Anime-Lists rank 1, Animap rank 2. Conflicts are surfaced. (ADR 0003)
+4. **Parser.** Kura has its own deterministic release-name parser. It reports numbers as written and never decides what a number means. (ADR 0004)
+5. **Zero content reads.** All media access goes through `fsmeta.FS`, which has `ReadDir`, `Lstat`, `Stat` and `Readlink` and nothing else. `fsmeta.AssertNoContentReads` lints the source. (ADR 0005)
+6. **Published library.** Kura owns a symlink tree on local disk. One show folder per AniDB anime; the folder name is assigned once and never changed automatically. One leaf symlink per episode, named with AniDB numbering and no release details. An upgrade retargets the same path atomically. No `{tvdb-N}`-style tags and no TVDB, TMDB or IMDb IDs in show NFOs. (ADR 0006)
+7. **Identification.** A match is a claim with evidence and a tier: `verified`, `matched`, `inferred`, `weak`. `verified` means an AniDB file record matched exact size and an ED2K supplied by an external index; it is labelled "hash from index" with `content_verified=false`. Ambiguity goes to the review queue. (ADR 0007)
+8. **Silo boundary.** Any Silo plugin is limited to metadata-type capabilities (`metadata_provider.v1`, `request_router.v1`, `watch_sync_provider.v1`). It never creates, moves or serves media files or symlinks. Kura itself calls `POST /api/v2/scan`. No `scan_source.v1` plugin. (ADR 0008)
+9. **Licence.** `AGPL-3.0-only`. No GPL code is imported or ported. Ideas only. (ADR 0009)
+10. **Acquisition.** Decypharr through its qBittorrent-compatible and SABnzbd-compatible APIs with one fixed Kura category. The add is the cache check. Kura reads Decypharr's symlinks with `readlink`, publishes its own, and keeps reference counts itself. (ADR 0010)
+
+## Never
+
+- Never open, read, hash or probe media content. Never call `ffprobe` on anything.
+- Never unlink, `rmdir` or rename anything under a mount root. On Decypharr's mount that deletes content at the provider.
+- Never run destructive reconciliation when a mount probe is not `healthy`.
+- Never pick automatically between two real episodes. Send the file to review.
+- Never present an external or filename-derived checksum as verified content.
+- Never store secrets, API tokens, hostnames, IP addresses or personal names in the repository, including in tests, fixtures, documents and commit messages.
+- Never vendor or commit a mapping dataset or real AniDB data. Fixtures shaped like AniDB data are synthetic.
+- Never import or port GPL code (Sonarr, Seanime, habari, Riven, Scryer, seadexarr).
+- Never add a `scan_source.v1` capability, or any file-handling capability, to a Silo plugin in this repository.
+- Never claim a Silo behaviour as validated unless it was tested against a running server.
+
+## Package map
+
+| Package | Role | State |
+|---|---|---|
+| `internal/domain` | Shared types. No dependencies, no behaviour beyond formatting and validation. | Exists |
+| `internal/parse` | Release-name and path parser. | Exists |
+| `internal/mapping` | Dataset parsers, merge, index, resolver. Pure: no database, no network. | Exists |
+| `internal/fsmeta` | Metadata-only filesystem, `PathMap`, `MountProbe`, `MemFS`, source lint. | Exists |
+| `internal/publish` | Plans and applies the symlink library. Journal and recovery. | Exists |
+| `internal/store` | SQLite, migrations, sqlc queries. | In progress |
+| `internal/datasets` | Dataset download, raw store, `dataset_imports`. | In progress |
+| `internal/identify` | Evidence to claims. | In progress |
+| `internal/importer` | Reads an existing library and records assets and claims. | In progress |
+| `internal/library` | Desired library state: naming, layout, owned manifest. | In progress |
+| `internal/api` | REST, SSE, OpenAPI. | Planned |
+| `cmd/kura` | Command-line entry point. | In progress |
+
+"In progress" was true on 2026-11-30. Check the tree.
+
+### Dependency direction
+
+An arrow points from a package to the packages that may import it. Nothing imports upward.
+
+```
+domain  <-  parse, mapping, fsmeta  <-  publish, identify  <-  importer, library  <-  api, cmd
+```
+
+- `domain` imports nothing from Kura.
+- `parse`, `mapping` and `fsmeta` import only `domain` and the standard library. They do not import each other.
+- `publish` and `identify` may import the layer below.
+- `store` and `datasets` are infrastructure for `importer` and `library`. `store` implements the journal interface that `publish` defines, so it imports `publish`; `datasets` imports `mapping` and `store`. Keep SQL types out of `parse`, `mapping`, `fsmeta`, `publish` and `identify`.
+- Only `cmd` and `api` wire packages together.
+
+## Coding conventions
+
+- **Standard library first.** No new dependency without an ADR that states why the standard library is not enough and what the licence is.
+- **Errors** are wrapped with context: `fmt.Errorf("read dataset %s: %w", name, err)`. Use sentinel errors and `errors.Is` for cases a caller must handle.
+- **Logging** uses `log/slog` with structured fields. Never log credentials, tokens or signed URLs.
+- **Context** is the first parameter of every function that does I/O. Honour cancellation and set timeouts.
+- **Tests** are table-driven. The parser has a golden corpus (`internal/parse/testdata/corpus.json`): add a case for what a rule reads and for the nearest thing it must not read.
+- **No network in tests.** Tests that need real datasets read files under `local/` and skip when they are absent.
+- **Filesystem access** to anything that may be media goes through `fsmeta.FS`. Every package that touches the filesystem has a test that calls `fsmeta.AssertNoContentReads`. A deliberate exception needs `//kura:allow-content-io <reason>` on the same line.
+- **Untrusted input.** File names, dataset rows, indexer responses and API replies are untrusted. Parsers return warnings instead of panicking, and have fuzz tests.
+- **Determinism.** No randomness and no wall-clock dependence in `parse`, `mapping` or `identify`.
+- **Comments** say what the code cannot: constraints, reasons, sources. Keep package READMEs current when a package's behaviour changes.
+
+## Running things
+
+Go is not assumed to be on `PATH`. Either enter the dev shell or let the Makefile wrap commands.
+
+```sh
+nix develop                                   # Go, sqlc, golangci-lint, Node, pnpm, sqlite
+make build                                    # bin/kura
+make test                                     # go test ./...
+make vet
+make generate                                 # sqlc generate
+
+# Without the dev shell:
+nix shell nixpkgs#go -c go test ./...
+nix shell nixpkgs#go -c go test ./internal/parse/...
+nix shell nixpkgs#go -c go test -run XXX -fuzz FuzzParse -fuzztime 30s ./internal/parse/
+nix shell nixpkgs#go -c go test -bench . ./internal/publish/
+```
+
+Optional local tests use private files under `local/` (ignored by Git). See [docs/testing.md](docs/testing.md).
+
+## Documentation rule
+
+`docs/development-status.md` is updated **in the same commit** as any behaviour change: move the item between "current" and "completed", record new test results, and add any weakness you found. A change that makes a document wrong must fix the document in the same commit.
+
+Other rules:
+
+- A significant decision gets an ADR in `docs/adr/`, numbered in sequence.
+- A claim that comes from research points to the file and section in `docs/research/` instead of repeating it.
+- Mark anything not verified as unverified. Mark anything not tested against a live service as not validated live.
+- `docs/research/*.md` are finished inputs. Do not edit them; record corrections in `docs/research.md`.
+
+## Commits
+
+- One logical change per commit. The tree builds and `make test` passes at every commit.
+- Subject line in the imperative, at most 72 characters, with a scope prefix: `parse: read Cour N as a part`, `docs: record Silo scan test`.
+- The body says why, and names the tests that support the change.
+- No secrets, hostnames, IP addresses or personal names in messages or content.
+- Add an entry under `Unreleased` in `CHANGELOG.md` for anything a user would notice.

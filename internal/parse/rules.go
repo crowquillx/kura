@@ -1232,6 +1232,7 @@ func (p *parser) ruleWeakKind() {
 		for j := range p.toks {
 			if j != i && p.free(j) {
 				only = false
+				break // one is enough; scanning on made the rule quadratic
 			}
 		}
 		if only {

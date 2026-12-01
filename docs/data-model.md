@@ -1,0 +1,180 @@
+# Data model
+
+This page maps every entity in specification section 5 to where it lives, explains the segment model that carries episode mappings, and describes provisional identities and overrides.
+
+**Source of truth for the schema** is `internal/store/migrations/`. Table and column names below were read from `0001_init.sql` on 2026-11-30, while that package was still being written. If this page and the migrations disagree, the migrations are right and this page needs fixing.
+
+## Core ideas
+
+- **AniDB coordinates are identity.** An episode is `(aid, kind, number)`: `domain.EpisodeRef`. `kind` is one of AniDB's six episode types: `R` regular, `S` special, `C` credit, `T` trailer, `P` parody, `O` other. Each type is numbered separately. The label is `7`, `S2`, `C1`.
+- **The AniDB eid is an attribute.** It may be unknown when an episode row is created and arrive later.
+- **Seasons exist only in presentations.** No table keys a file by season and episode number.
+- **Films are anime entries.** A film is an AniDB anime with one or more regular episodes. There is no second model.
+- **Five separate things**: episode identity, release, physical file, storage location, presentation. Changing one does not rewrite another.
+
+## Entity map
+
+"In memory, derived" means the data is rebuilt at start-up from raw dataset files and is not stored in SQL (ADR 0003).
+
+| Specification entity | Where it lives | Notes |
+|---|---|---|
+| Franchise | Not modelled yet | Planned. A franchise is a derived grouping over anime relationships plus manual overrides. It is a presentation concern; no file is keyed to a franchise. |
+| Anime entry | `anime` | Stable internal `id`. `anidb_aid` is unique and may be NULL only when `provisional = 1`. `folder_name` is assigned once, at first publish. |
+| Anime titles | `anime_titles` for library anime; in memory for all others | The index holds titles for every anime in the datasets, for matching. Rows are written only for anime the library contains. |
+| Episode | `episodes` | Stable internal `id`. Unique on `(anime_id, kind, number)`. `anidb_eid` is nullable and unique when set. |
+| External provider identifier | `anime_links` for library anime; in memory, derived, for all others | `provider`, `obj_kind`, `external_id`, and `source` (which dataset said so). The index answers lookups for anime not yet in the library. |
+| Episode mapping | In memory, derived | `domain.Segment` rows built by `mapping.Merge` from the active dataset files. SQL would duplicate about 17,000 anime of third-party data that changes weekly and that the application reads as a whole. |
+| Manual mapping override | `mapping_overrides` | Keyed by AniDB coordinates and provider. Applied last by `Merge`. See below. |
+| Anime relationship | Not modelled yet | Planned. Sources are AniDB and AniList relation data (`research/mappings-and-parsing.md`, section 3). No dataset Kura loads today carries relations. |
+| Release | `media_assets.release` (JSON) today | The parsed release attributes of a file. A separate `releases` table, keyed by info hash or NZB hash and shared by the files of one batch, is planned for Phase 3. |
+| Media asset | `media_assets` | One row per content file: `(storage_root_id, rel_path)`, `size`, `mtime`, `state`. `rel_path` is the path of the content itself, never of a link to it. |
+| Media-to-episode association | `asset_episodes` | `(asset_id, episode_id)` with `percent_start` and `percent_end`, and the identification that created it. Several rows for a multi-episode file; partial ranges for a part of an episode. |
+| Storage backend | `storage_roots` with `kind = 'mount'` | A mount root with its probe settings (`sentinel`, `allow_same_device`). Acquisition backends (API endpoints, credentials) are a separate, planned table. |
+| Storage location | `media_assets` (root and relative path), and `asset_sources` | `asset_sources` records every library link through which an asset was found: the link path, and the link target exactly as written. One asset can have several. |
+| Path namespace | `storage_roots.path` and `storage_roots.media_path` | The same root as Kura sees it and as the media server sees it. See [deployment.md](deployment.md#path-namespaces). |
+| Acquisition job | Not modelled yet | Phase 3. Acquisition work will run on `jobs`; ownership and reference counts need their own tables. |
+| Quality profile | Not modelled yet | Phase 4. |
+| Monitoring configuration | Not modelled yet | Phase 3. |
+| Library presentation | `presentations`, with `published_links`, `published_files`, `published_dirs` and `publish_journal` | A presentation is a root path, a mode and naming options. The `published_*` tables are the publisher's owned manifest. Only mode `anidb` exists. |
+| Metadata provenance | `dataset_imports`; `source` columns; in-memory `Segment.Source` and merge confidence | Every dataset file is recorded with its SHA-256, upstream reference, fetch time and row counts. Every effective mapping row names its source. |
+| Identification evidence | `identification_evidence` | One row per piece of evidence: `kind`, `provenance`, `verdict` (`supports`, `conflicts`, `neutral`), `weight`, `detail`, `candidates`. |
+| Identification result (claim) | `identifications` | `status`, `tier`, `confidence`, `manual`, `content_verified`, `current`, `superseded_by`. One current row per asset; history is kept. |
+| Manual override | `identifications` with `manual = 1`; `mapping_overrides`; `match_rules` | Three kinds: a decision about one file, a correction to a mapping, and a remembered rule. |
+| Synchronization event | `events` | Append-only. Media-server sync requests will be jobs; their outcomes are events. |
+| Background job | `jobs` | See [architecture.md](architecture.md#job-system). |
+| I/O observation | `io_counters` | Per storage root and job: metadata call counts, errors, timeouts, latency, and `content_opens` and `content_bytes_read`. |
+| Settings | `settings` | Key and JSON value. |
+
+Two constraints in the schema enforce design rules directly:
+
+- `identifications.content_verified` has `CHECK (content_verified = 0)`. Kura never reads content, so nothing in this schema version can claim it did.
+- `identifications` has `CHECK (status <> 'auto' OR tier <> 'weak')`. A weak claim is never applied automatically.
+
+## The segment model
+
+A mapping between AniDB and another provider is stored as **segments**, not as episode pairs. A `domain.Segment` is one linear run from AniDB episodes `SrcStart..SrcEnd` of one kind to a provider object.
+
+| Field | Meaning |
+|---|---|
+| `AID`, `Kind`, `SrcStart`, `SrcEnd` | The AniDB side. `SrcEnd = 0` is open ended. |
+| `Provider`, `ObjKind`, `ExternalID` | The target object: `tvdb` series, `tmdb` movie, `anilist` anime. `ExternalID` may differ from the anime's main link when a special is filed under another series. |
+| `Ordering` | `aired`, `absolute` or `entry`. |
+| `Season`, `HasSeason` | Meaningful only for `aired`. |
+| `TgtStart`, `TgtEnd` | The provider side. |
+| `SrcPerStep`, `TgtPerStep` | One step consumes this many AniDB episodes and this many provider episodes. `1:1` is usual. |
+| `State` | `mapped`, `absent` (the provider is known not to have these episodes) or `default` (the placement rests only on an inherited default). |
+| `ProviderEpisodeIDs` | The provider's own episode IDs for the target range, when a dataset supplies them. |
+| `Source`, `Note` | Provenance. |
+
+Design rules (`research/mappings-and-parsing.md`, section 6.1):
+
+1. AniDB is the coordinate system. Every segment starts at an AniDB anime, kind and number range.
+2. "Not present at this provider" is a stored fact (`absent`), distinct from "unknown" (no segment).
+3. Reverse lookup is a query over the same segments. It can return several AniDB episodes, which is correct for many-to-one and is shown, not collapsed.
+4. The episode kind belongs to the AniDB side only. An AniDB special can be a regular episode at the provider.
+
+### Worked examples
+
+These are produced by `internal/mapping` from the real files (see its README). Notation: `kind range → target`.
+
+**Naruto: absolute ordering.** AniDB 239, TVDB 78857, Anime-Lists `defaulttvdbseason="a"`.
+
+| Segment | State |
+|---|---|
+| `R 1-open → absolute 1-open` | default |
+| `R 1-35 → s1 1-35` | mapped |
+| `R 36-83 → s2 1-48` | mapped |
+| `R 84-131 → s3 1-48` | mapped |
+| `R 132-179 → s4 1-48` | mapped |
+| `R 180-220 → s5 1-41` | mapped |
+
+`R103` is absolute 103 and S03E20 at once. A release named `Naruto.103…` resolves by the AniDB number directly. A Sonarr path `Season 03/… S03E20` resolves through the `s3` segment. Both readings land on the same `EpisodeRef`, which is what lets Kura cross-check them.
+
+**Monogatari: one-to-many.** Nekomonogatari (Kuro), AniDB 9453, Anime-Lists text `;1-3+4+5+6;2-3;3-4;4-5;5-6;`.
+
+| Segment | Steps |
+|---|---|
+| `R 1 → s0 3-6` | `1:4` |
+| `R 2-5 → s0 3-6` | `1:1` |
+
+TVDB S00E04 is the second of four parts of `R1` and also all of `R3`. `FromProvider` returns both matches, with `PartIndex` and `PartCount` on the first. This is a dataset oddity that Kura reports as it is; a file named with that TVDB number is ambiguous and goes to review.
+
+The many-to-one shape is the same model with the steps reversed: Rurouni Kenshin Requiem, AniDB 422, `;1-1;2-1;3-1;` becomes `R 1-3 → s0 1-1` with steps `3:1`.
+
+**Split cour.** Fate/stay night UBW, AniDB 9977 and 10760, one TVDB season.
+
+| Segment | State |
+|---|---|
+| `9977 R 1 → s0 1` | mapped |
+| `9977 R 2-13 → s1 1-12` | mapped |
+| `10760 R 1-open → s1 13-open` | default, offset 12 |
+| `10760 S 1 → s0 2` | mapped |
+
+Two AniDB entries share TVDB season 1. In Kura they are two shows, each numbered from 1. An open-ended default runs past the end of its anime; the resolver uses `AnimeRecord.Last` (from Animap) to drop a match that lies on such a tail when another match does not.
+
+**Movie.** Mardock Scramble, AniDB 7439, Anime-Lists marker `movie` with three TMDB IDs.
+
+| Segment |
+|---|
+| `R 1 → tmdb movie 73529` |
+| `R 2 → tmdb movie 73530` |
+| `R 3 → tmdb movie 122662` |
+
+`ObjKind = "movie"` maps every source episode to one fixed target. The anime entry is an ordinary AniDB entry with three regular episodes. Reading several IDs by position is a convention the file does not state; see the README's known gaps.
+
+**Absent.** Anime-Lists text `;1-0;2-0;3-0;` under `anidbseason="0"` becomes `S 1-3 absent`. `ToProvider` returns one target with `State = "absent"` and no episodes. Without a segment at all, the answer is "unknown". The two are different: "absent" lets Kura say "TVDB does not have this special", and "unknown" does not.
+
+More cases (Koyomimonogatari, Owarimonogatari, Kizumonogatari, Attack on Titan Final Season, Link Click, the Rurouni Kenshin OVAs) are in `research/mappings-and-parsing.md`, section 6.6.
+
+### Authority and confidence
+
+`mapping.Merge` cuts segments at every boundary and compares what each source says per range.
+
+| Confidence | When |
+|---|---|
+| `verified` | The segment comes from a user override. |
+| `agreed` | Two or more sources give the same coordinates and at least one states them outright. |
+| `single` | One source, stated outright. |
+| `default` | Every source that speaks rests on an inherited default. |
+| `conflict` | Sources differ. The winner by rank is kept; each differing row is listed beside it. |
+| `derived` | Computed by `FromAbsolute`. Never stored. |
+
+For AniDB↔TVDB episodes, Anime-Lists is rank 1 and Animap rank 2. The full table is in the `internal/mapping` README. One exception to rank: a placement beats a bare absence.
+
+Note that this `verified` is a mapping confidence. It is not the identification tier of the same name.
+
+## Provisional identities
+
+A new simulcast episode, or an anime not yet in any dataset, has no AniDB coordinates Kura can confirm.
+
+- `anime.provisional = 1` with `anidb_aid` NULL represents an anime Kura cannot yet tie to AniDB. The schema allows a NULL `anidb_aid` only for provisional rows.
+- An episode row can exist with `anidb_eid` NULL. The coordinate `(aid, kind, number)` is the identity; the eid is filled in when a dataset or AniDB supplies it.
+- A provisional identity never blocks import or publishing. It blocks only irreversible actions, such as retiring a file as a duplicate. (`research/anidb-identification.md`, section 6)
+- When the authoritative identity arrives, the provisional row is given its `anidb_aid`. The internal `id`, the `folder_name` and every association keyed on the internal `id` are unchanged. If it turns out the anime already exists under another row, that is a merge and goes to review. (Merge handling is planned.)
+- Stronger evidence is requested on a schedule that ends. After the last attempt the identity is marked "no AniDB record" and is no longer re-queried. (Planned with the external-evidence work; see [identification.md](identification.md).)
+
+## How manual overrides survive refreshes
+
+There are three kinds of manual correction. None refers to a dataset row by its ID, so none can be orphaned by a refresh.
+
+**Mapping overrides** (`mapping_overrides`). A row is keyed by `anidb_aid`, optional `kind`, optional episode range and `provider`. Its `action` is:
+
+| Action | Effect |
+|---|---|
+| `replace` | Removes the effective segments in scope and inserts the override's segments. |
+| `add` | Inserts segments without removing any. |
+| `suppress` | Removes the effective segments in scope. |
+
+Datasets are immutable per import. `Merge` ranks the imported sources first and applies overrides last, every time the index is built. A dataset refresh therefore rebuilds the index and re-applies every enabled override. Inserted segments have confidence `verified`.
+
+Not implemented yet, from `research/mappings-and-parsing.md`, section 6.5: a `pin` action, a hash of the upstream rows an override shadows (to flag "upstream changed" or "now redundant"), and export in the AniBridge edits shape.
+
+**Identification decisions** (`identifications` with `manual = 1`). A user's confirmation or assignment for one asset. It is keyed by the asset, and the association rows are keyed by Kura's own `episodes.id`. Re-running identification after a dataset refresh does not replace a manual decision: user corrections take priority over automatic matching.
+
+**Match rules** (`match_rules`). A remembered correction that applies to future files: scope `release_folder` or `title_group`, action `assign_anime`, `offset` or `ignore`. The identifier applies rules before its own decision rule.
+
+## What changing a presentation does not touch
+
+A presentation is a projection. Adding or changing one writes to `presentations`, the `published_*` tables and the journal. It does not touch `episodes`, `media_assets`, `asset_episodes` or `identifications`, and needs no re-acquisition. Watch state lives in the media server, keyed on the published path, which is why published paths are stable (ADR 0006).
+
+Only the `anidb` mode exists. The other modes in specification section 6 (franchise grouping, TVDB aired, TVDB absolute, TMDB season, custom) are projections through the same segments and are planned.
