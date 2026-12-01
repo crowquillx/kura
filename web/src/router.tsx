@@ -194,7 +194,7 @@ const activityRoute = createRoute({
   component: lazyRouteComponent(() => import("./routes/Activity"), "ActivityPage"),
 });
 
-export const SETTINGS_SECTIONS = ["storage", "presentations", "datasets", "metadata", "anidb", "media-server", "indexers", "backends", "quality", "backups", "general", "api-keys", "account", "appearance"] as const;
+export const SETTINGS_SECTIONS = ["storage", "presentations", "datasets", "metadata", "anidb", "anilist", "media-server", "indexers", "backends", "quality", "notifications", "backups", "general", "api-keys", "account", "appearance"] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 const settingsIndexRoute = createRoute({
@@ -211,7 +211,12 @@ export interface SettingsSearch {
   view?: "explain";
   /** Presentations only: the presentation whose stored shows are open. */
   shows?: number;
+  /** AniList only: the outcome of the OAuth callback, which the server puts into the address it redirects to. */
+  anilist?: AniListOutcome;
 }
+
+export const ANILIST_OUTCOMES = ["connected", "denied", "bad_state", "refused", "not_configured", "failed"] as const;
+export type AniListOutcome = (typeof ANILIST_OUTCOMES)[number];
 
 const settingsRoute = createRoute({
   getParentRoute: () => appRoute,
@@ -223,6 +228,8 @@ const settingsRoute = createRoute({
     if (profile && profile !== "new" && s.view === "explain") out.view = "explain";
     const shows = posInt(s.shows);
     if (shows) out.shows = shows;
+    const anilist = oneOf(s.anilist, ANILIST_OUTCOMES);
+    if (anilist) out.anilist = anilist;
     return out;
   },
   component: lazyRouteComponent(() => import("./routes/Settings"), "SettingsPage"),

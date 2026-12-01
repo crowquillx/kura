@@ -1,5 +1,9 @@
+import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { eventKindsQuery } from "../api/queries";
 import type { EventRow } from "../api/types";
-import { clock, humanize } from "../lib/format";
+import { clock, humanize, num } from "../lib/format";
+import { Button, Input, Select } from "../ui/primitives";
 
 function payloadText(p: EventRow["payload"]): string {
   if (!p) return "";
@@ -39,4 +43,53 @@ export function mergeEvents(live: EventRow[], fetched: EventRow[], limit: number
     out.push(e);
   }
   return out.sort((a, b) => b.id - a.id).slice(0, limit);
+}
+
+/**
+ * The filter of the event log. The kinds come from `GET /events/kinds`: every
+ * kind this server writes, with its sentence and the number of rows the log
+ * holds, and any other kind the log holds (not known to this build). A kind
+ * that is not listed can still be typed.
+ */
+export function EventKindFilter({ kind, onChoose }: { kind: string | undefined; onChoose: (kind: string) => void }) {
+  const q = useQuery(eventKindsQuery);
+  const [typed, setTyped] = useState("");
+  const kinds = q.data?.items ?? [];
+  const current = kinds.find((k) => k.kind === kind);
+  return (
+    <div className="flex min-w-0 flex-col gap-1" data-testid="event-kind-filter">
+      <form
+        className="flex flex-wrap items-center gap-2"
+        role="search"
+        aria-label="Filter events"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (typed.trim() !== "") onChoose(typed);
+        }}
+      >
+        <Select aria-label="Event kind" className="w-72 max-w-full font-mono" value={kind ?? ""} onChange={(e) => onChoose(e.target.value)}>
+          <option value="">All kinds</option>
+          {/* A kind from the address that the server does not list stays selectable. */}
+          {kind && !current ? <option value={kind}>{kind}</option> : null}
+          {kinds.map((k) => (
+            <option key={k.kind} value={k.kind} title={k.known ? k.description : "Not a kind this build writes; the log holds rows of it."} data-known={k.known}>
+              {k.kind} ({num(k.count)}){k.known ? "" : " · unknown kind"}
+            </option>
+          ))}
+        </Select>
+        <Input aria-label="Another kind" value={typed} placeholder="Another kind, then Enter" className="w-56 font-mono" autoComplete="off" spellCheck={false} onChange={(e) => setTyped(e.target.value)} />
+        {kind ? (
+          <Button size="sm" variant="ghost" onClick={() => onChoose("")}>
+            Clear
+          </Button>
+        ) : null}
+      </form>
+      {q.isError ? <p className="text-xs text-faint">The list of kinds could not be loaded; a kind can still be typed.</p> : null}
+      {kind ? (
+        <p className="max-w-[80ch] text-xs text-muted" data-testid="event-kind-description">
+          {current ? (current.known ? current.description : "This build does not write this kind; the rows come from another version.") : q.isSuccess ? "The server lists no such kind." : ""}
+        </p>
+      ) : null}
+    </div>
+  );
 }

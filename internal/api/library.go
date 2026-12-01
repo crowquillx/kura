@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"path"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/crowquillx/kura/internal/domain"
 	"github.com/crowquillx/kura/internal/fsmeta"
 	"github.com/crowquillx/kura/internal/importer"
+	"github.com/crowquillx/kura/internal/library"
 	"github.com/crowquillx/kura/internal/parse"
 	"github.com/crowquillx/kura/internal/store"
 	"github.com/crowquillx/kura/internal/store/db"
@@ -58,18 +60,36 @@ func (a animeAgg) dto() M {
 // animeAggs loads every anime with its episode and review counts. The
 // library holds at most a few thousand anime, so this is computed in memory
 // and filtered, sorted and paged by the caller.
-func (s *Server) animeAggs(ctx context.Context) ([]animeAgg, error) {
+func (s *Server) animeAggs(ctx context.Context) ([]animeAgg, error) { return s.animeAggsOf(ctx, 0) }
+
+// animeAggsOf is animeAggs for one anime row when only is not 0: the same
+// figures, read through the episodes of that anime alone instead of every
+// episode of the library.
+func (s *Server) animeAggsOf(ctx context.Context, only int64) ([]animeAgg, error) {
 	rd := s.app.Store.ReadDB()
-	rows, err := s.app.Store.R().ListAnime(ctx)
-	if err != nil {
-		return nil, err
+	var rows []db.Anime
+	scope, args := "", []any{}
+	if only != 0 {
+		row, err := s.app.Store.R().GetAnime(ctx, only)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		rows, scope, args = []db.Anime{row}, " AND e.anime_id = ?", []any{only}
+	} else {
+		var err error
+		if rows, err = s.app.Store.R().ListAnime(ctx); err != nil {
+			return nil, err
+		}
 	}
 	have := map[int64]int{}
 	hr, err := rd.QueryContext(ctx, `SELECT e.anime_id, COUNT(DISTINCT e.number)
 		FROM asset_episodes ae JOIN episodes e ON e.id = ae.episode_id
 		JOIN identifications i ON i.id = ae.identification_id JOIN media_assets a ON a.id = ae.asset_id
-		WHERE e.kind = 'R' AND i.current = 1 AND i.status IN ('auto', 'confirmed') AND a.state <> 'retired'
-		GROUP BY e.anime_id`)
+		WHERE e.kind = 'R' AND i.current = 1 AND i.status IN ('auto', 'confirmed') AND a.state <> 'retired'`+scope+`
+		GROUP BY e.anime_id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -231,16 +251,14 @@ func likeEscape(s string) string {
 }
 
 func (s *Server) animeByID(ctx context.Context, id int64) (animeAgg, error) {
-	all, err := s.animeAggs(ctx)
+	one, err := s.animeAggsOf(ctx, id)
 	if err != nil {
 		return animeAgg{}, err
 	}
-	for _, a := range all {
-		if a.row.ID == id {
-			return a, nil
-		}
+	if len(one) != 1 {
+		return animeAgg{}, errNotFound("anime")
 	}
-	return animeAgg{}, errNotFound("anime")
+	return one[0], nil
 }
 
 // episodeList builds the per-episode availability of an anime: every
@@ -266,8 +284,13 @@ func (s *Server) episodeList(ctx context.Context, a animeAgg) ([]M, error) {
 		// Link keys start with the anime's identity: its AniDB ID, or its
 		// row ID while it is provisional.
 		prefix := domain.EpisodeKeyPrefix(int(a.row.AnidbAid.Int64), a.row.ID)
-		pr, err := rd.QueryContext(ctx, `SELECT presentation_id, rel_path, target FROM published_links WHERE substr(key, 1, length(?1)) = ?1 ORDER BY presentation_id, rel_path`,
-			prefix)
+		// A range over the key, which the index (presentation_id, key)
+		// serves once per presentation; substr(key, …) = prefix read every
+		// published link of the library. The prefix ends in ':', so the
+		// keys that start with it lie below the same text ending in ';'.
+		pr, err := rd.QueryContext(ctx, `SELECT l.presentation_id, l.rel_path, l.target FROM presentations p JOIN published_links l
+			ON l.presentation_id = p.id AND l.key >= ?1 AND l.key < ?2 ORDER BY l.presentation_id, l.rel_path`,
+			prefix, prefix[:len(prefix)-1]+";")
 		if err != nil {
 			return nil, err
 		}
@@ -365,6 +388,10 @@ func (s *Server) episodeList(ctx context.Context, a animeAgg) ([]M, error) {
 				"available": false, "assets": []M{}, "published": []M{}, "alternates": []int64{}})
 		}
 	}
+	stills := map[library.EpisodeKey]bool{}
+	if a.row.AnidbAid.Valid {
+		stills = s.app.StillsOf(ctx, int(a.row.AnidbAid.Int64))
+	}
 	for _, ep := range out {
 		n, _ := ep["number"].(int64)
 		if v, ok := ep["number"].(int); ok {
@@ -372,6 +399,14 @@ func (s *Server) episodeList(ctx context.Context, a animeAgg) ([]M, error) {
 		}
 		m, ok := epMeta[[2]any{ep["kind"], n}]
 		addEpisodeMeta(ep, m, ok, titleOrder)
+		// The still is served from the image cache; null until Kura has
+		// downloaded it.
+		ep["still_url"] = nil
+		if id, isRow := ep["episode_id"].(int64); isRow {
+			if kind, _ := ep["kind"].(string); stills[library.EpisodeKey{Kind: domain.EpKind(kind), Number: int(n)}] {
+				ep["still_url"] = Prefix + "/episodes/" + strconv.FormatInt(id, 10) + "/still"
+			}
+		}
 	}
 	rank := map[string]int{"R": 0, "S": 1, "C": 2, "T": 3, "P": 4, "O": 5}
 	num := func(m M) int64 {

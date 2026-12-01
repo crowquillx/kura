@@ -385,7 +385,7 @@ func (q *Queries) GetAsset(ctx context.Context, id int64) (MediaAsset, error) {
 }
 
 const getCurrentIdentification = `-- name: GetCurrentIdentification :one
-SELECT id, asset_id, status, tier, confidence, manual, content_verified, reason, summary, result_hash, "current", created_at, decided_at, superseded_by FROM identifications WHERE asset_id = ? AND current = 1
+SELECT id, asset_id, status, tier, confidence, manual, content_verified, reason, summary, result_hash, "current", created_at, decided_at, superseded_by, origins FROM identifications WHERE asset_id = ? AND current = 1
 `
 
 func (q *Queries) GetCurrentIdentification(ctx context.Context, assetID int64) (Identification, error) {
@@ -406,6 +406,7 @@ func (q *Queries) GetCurrentIdentification(ctx context.Context, assetID int64) (
 		&i.CreatedAt,
 		&i.DecidedAt,
 		&i.SupersededBy,
+		&i.Origins,
 	)
 	return i, err
 }
@@ -422,7 +423,7 @@ func (q *Queries) GetEventsPruneMark(ctx context.Context) (int64, error) {
 }
 
 const getIdentification = `-- name: GetIdentification :one
-SELECT id, asset_id, status, tier, confidence, manual, content_verified, reason, summary, result_hash, "current", created_at, decided_at, superseded_by FROM identifications WHERE id = ?
+SELECT id, asset_id, status, tier, confidence, manual, content_verified, reason, summary, result_hash, "current", created_at, decided_at, superseded_by, origins FROM identifications WHERE id = ?
 `
 
 func (q *Queries) GetIdentification(ctx context.Context, id int64) (Identification, error) {
@@ -443,6 +444,7 @@ func (q *Queries) GetIdentification(ctx context.Context, id int64) (Identificati
 		&i.CreatedAt,
 		&i.DecidedAt,
 		&i.SupersededBy,
+		&i.Origins,
 	)
 	return i, err
 }
@@ -859,8 +861,8 @@ func (q *Queries) InsertIOCounters(ctx context.Context, arg InsertIOCountersPara
 }
 
 const insertIdentification = `-- name: InsertIdentification :one
-INSERT INTO identifications (asset_id, status, tier, confidence, manual, reason, summary, result_hash, created_at, decided_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO identifications (asset_id, status, tier, confidence, manual, reason, summary, result_hash, created_at, decided_at, origins)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING id
 `
 
@@ -875,6 +877,7 @@ type InsertIdentificationParams struct {
 	ResultHash string
 	CreatedAt  string
 	DecidedAt  sql.NullString
+	Origins    string
 }
 
 func (q *Queries) InsertIdentification(ctx context.Context, arg InsertIdentificationParams) (int64, error) {
@@ -889,6 +892,7 @@ func (q *Queries) InsertIdentification(ctx context.Context, arg InsertIdentifica
 		arg.ResultHash,
 		arg.CreatedAt,
 		arg.DecidedAt,
+		arg.Origins,
 	)
 	var id int64
 	err := row.Scan(&id)

@@ -410,6 +410,48 @@ const FRIEREN = "[SubsPlease] Sousou no Frieren - 03 (1080p) [8C5B2A1F].mkv";
       await page.getByRole("tab", { name: /Queue/ }).click();
       await expect(page.getByTestId("review-total")).toHaveText(String(reviewCount));
 
+      // Settings → AniList: nothing is connected, Connect is not on offer yet, and outbound is off with the server's reason.
+      await page.goto("/settings/anilist");
+      const anilist = page.getByTestId("anilist-settings");
+      await expect(anilist.getByTestId("anilist-connection")).toHaveAttribute("data-connected", "false");
+      await expect(anilist.getByTestId("anilist-not-connected")).toContainText("No AniList account is connected.");
+      await expect(anilist.getByTestId("anilist-connect")).toBeDisabled();
+      await expect(anilist.getByTestId("anilist-list").first()).toBeVisible();
+      await expect(anilist.getByRole("button", { name: "Dry run" })).toBeDisabled();
+      await expect(anilist.getByRole("checkbox", { name: "Write watch progress and status back to AniList" })).toBeDisabled();
+      await expect(anilist.getByTestId("anilist-outbound-reason")).toHaveText(/\S.{20,}/);
+      await expect(anilist.getByTestId("anilist-auto-sequels")).toContainText("Nothing here is monitored automatically.");
+      // The outcome of an OAuth callback is shown once and leaves the address.
+      await page.goto("/settings/anilist?anilist=denied");
+      await expect(page.getByTestId("anilist-outcome")).toHaveAttribute("data-outcome", "denied");
+      await expect(page).toHaveURL(/\/settings\/anilist$/);
+      await page.goto("/settings/general");
+      await expect(page.locator("[data-setting^='anilist.']")).toHaveCount(0);
+
+      // Settings → Notifications: a Discord webhook to an address nothing listens on. Host only, a failed test, gone again.
+      await page.goto("/settings/notifications");
+      await expect(page.getByText("No webhooks")).toBeVisible();
+      await expect(page.getByTestId("webhook-facts")).toContainText("arrive as one message with a count");
+      await page.getByRole("button", { name: "Add webhook" }).click();
+      const hookForm = page.getByRole("form", { name: "Add webhook" });
+      await hookForm.getByLabel("Name").fill("unreachable");
+      await hookForm.getByLabel("Format").selectOption("discord");
+      await expect(hookForm.getByTestId("webhook-secret-fields")).toHaveCount(0);
+      await hookForm.getByLabel("URL").fill("http://127.0.0.1:9/hook-path-token");
+      await hookForm.getByRole("button", { name: "Add webhook" }).click();
+      const hookRow = page.getByTestId("webhook-unreachable");
+      await expect(hookRow.getByTestId("webhook-host")).toHaveText(/^127\.0\.0\.1/);
+      await expect(page.getByTestId("webhook-manager")).not.toContainText("hook-path-token");
+      await expect(page.getByTestId("webhook-secret-once")).toHaveCount(0);
+      await hookRow.getByRole("button", { name: "Test unreachable" }).click();
+      await expect(hookRow.getByTestId("webhook-test")).toHaveAttribute("data-ok", "false", { timeout: 30_000 });
+      await hookRow.getByRole("button", { name: "Deliveries of unreachable" }).click();
+      await expect(page.getByRole("dialog", { name: "Deliveries of unreachable" }).getByTestId("webhook-deliveries")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await hookRow.getByRole("button", { name: "Delete unreachable" }).click();
+      await page.getByRole("dialog", { name: "Delete unreachable?" }).getByRole("button", { name: "Delete webhook" }).click();
+      await expect(page.getByText("No webhooks")).toBeVisible();
+
       // Shows of the franchise presentation: none are stored before the first publish.
       await page.goto("/settings/presentations");
       const presentation = page.getByTestId("presentation-anidb");
@@ -433,8 +475,12 @@ const FRIEREN = "[SubsPlease] Sousou no Frieren - 03 (1080p) [8C5B2A1F].mkv";
       await stored.getByRole("button", { name: "Rename Naruto", exact: true }).click();
       const rename = page.getByRole("dialog", { name: "Rename Naruto" });
       await expect(rename).toContainText("Nothing moves on disk now");
+      // The preview is the server's dry run: it is there when the dialog opens, and again for what was typed.
+      await expect(rename.getByTestId("layout-preview")).toBeVisible();
       await rename.getByLabel("Show title").fill("Naruto Classic");
       await rename.getByLabel("Year").fill("2002");
+      await expect(rename.getByTestId("layout-preview-show")).toContainText("Naruto Classic (2002)");
+      await expect(rename.getByTestId("layout-preview")).toContainText("What the next publish would do");
       await rename.getByRole("button", { name: "Rename show" }).click();
       await expect(page.getByRole("status").filter({ hasText: "Show renamed" })).toBeVisible();
       // The title and, in this seed, the folder derived from it.
@@ -445,6 +491,14 @@ const FRIEREN = "[SubsPlease] Sousou no Frieren - 03 (1080p) [8C5B2A1F].mkv";
       await page.keyboard.press("Escape");
       await shows.getByRole("button", { name: "Presentations" }).click();
       await expect(page).toHaveURL(/\/settings\/presentations$/);
+
+      // Convert: the dialog plans the conversion on the server first; cancelling changes nothing.
+      await presentation.getByRole("button", { name: "Convert to AniDB…" }).click();
+      const convert = page.getByRole("dialog", { name: "Convert anidb to AniDB mode" });
+      await expect(convert.getByTestId("conversion-plan")).toContainText("A dry run: nothing was changed.");
+      await expect(convert.getByRole("button", { name: "Convert", exact: true })).toBeEnabled();
+      await convert.getByRole("button", { name: "Cancel" }).click();
+      await expect(presentation.getByText("Franchise mode")).toBeVisible();
 
       // Delete: a presentation that owns nothing goes at once; one that owns links is refused first.
       const scratch = join(dir, "scratch-presentation");

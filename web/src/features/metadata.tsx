@@ -1,12 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useState } from "react";
-import { api, ApiError } from "../api/client";
+import { type FormEvent, useState } from "react";
+import { api, ApiError, buildUrl } from "../api/client";
 import { animeRelatedQuery, metadataStatusQuery, qk, settingsQuery } from "../api/queries";
-import type { Anime, MetadataRefresh, MetadataStatus, Page } from "../api/types";
+import type { Anime, AnimeRelated, Franchise, MetadataRefresh, MetadataRefreshAll, MetadataStatus } from "../api/types";
 import { humanize, num } from "../lib/format";
 import { IconRefresh } from "../ui/icons";
-import { Badge, Button, Card, CardHeader, ErrorState, Loading, Progress, Skeleton, Stat } from "../ui/primitives";
+import { Badge, Button, Card, CardHeader, ErrorState, Field, Input, Loading, Skeleton, Stat } from "../ui/primitives";
 import { toast } from "../ui/Toast";
 import { SettingsForm, type SettingText } from "./settingsForm";
 
@@ -42,8 +42,109 @@ export function RefreshMetadataButton({ anime, size = "md" }: { anime: Pick<Anim
   );
 }
 
+/** The poster of a related library anime, from Kura's image cache. It hides itself when the server has none (404). */
+function RelatedPoster({ animeId }: { animeId: number }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return null;
+  return <img src={buildUrl("/anime/{id}/poster", { params: { id: animeId } })} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} className="aspect-[2/3] w-8 shrink-0 rounded-sm bg-raised object-cover" data-testid="related-poster" />;
+}
+
+/**
+ * The manual franchise override of one anime: put it into the franchise of
+ * another anime, make it a franchise of its own, or remove the override.
+ */
+export function FranchiseOverride({ animeId, aid, related }: { animeId: number; aid: number; related: AnimeRelated }) {
+  const client = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [target, setTarget] = useState("");
+  const done = (text: string, detail?: string) => {
+    toast.ok(text, detail);
+    setTarget("");
+    setOpen(false);
+    // The franchise decides ownership conflicts and plans too; the anime family covers this panel.
+    void client.invalidateQueries({ queryKey: qk.anime });
+    void client.invalidateQueries({ queryKey: qk.ownership });
+  };
+  const put = useMutation({
+    mutationFn: (franchiseId: number) => api.put<Franchise>("/anime/{id}/franchise", { params: { id: animeId }, body: { franchise_id: franchiseId } }),
+    onSuccess: (f) => {
+      client.setQueryData<AnimeRelated>(animeRelatedQuery(animeId).queryKey, (old) => (old ? { ...old, ...f } : old));
+      done("Franchise set by hand", `Franchise AniDB ${f.franchise_id}`);
+    },
+  });
+  const remove = useMutation({
+    mutationFn: () => api.delete("/anime/{id}/franchise", { params: { id: animeId } }),
+    onSuccess: () => done("Franchise override removed", "The franchise follows the relations again."),
+    onError: (e) => toast.error("The override was not removed", e),
+  });
+  const fields = put.error instanceof ApiError ? put.error.fields : {};
+  const other = put.error && Object.keys(fields).length === 0 ? put.error : null;
+  const valid = /^[1-9]\d{0,8}$/.test(target.trim());
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    if (valid) put.mutate(Number(target.trim()));
+  }
+  return (
+    <div className="flex flex-col gap-2 border-t border-line px-4 py-3 text-sm" data-testid="franchise-override" data-overridden={related.franchise_override || undefined}>
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="min-w-0 flex-1 basis-60 text-muted" data-testid="franchise-override-state">
+          {related.franchise_override ? (
+            <>
+              A person put this anime into franchise <span className="text-fg tnum">AniDB {related.franchise_id}</span>.
+            </>
+          ) : (
+            <>
+              Franchise <span className="text-fg tnum">AniDB {related.franchise_id}</span> is derived from the relations; no override is set.
+            </>
+          )}
+        </p>
+        {related.franchise_override ? (
+          <Button size="sm" busy={remove.isPending} onClick={() => remove.mutate()}>
+            Remove override
+          </Button>
+        ) : null}
+        {!open ? (
+          <Button size="sm" onClick={() => setOpen(true)}>
+            Set franchise…
+          </Button>
+        ) : null}
+      </div>
+      {open ? (
+        <form onSubmit={submit} className="flex flex-col gap-2" aria-label="Set the franchise by hand">
+          <div className="flex flex-wrap items-end gap-2">
+            <Field label="Franchise to join" hint="The AniDB ID of an anime in that franchise." error={fields.franchise_id} className="w-56">
+              {(a) => <Input {...a} value={target} onChange={(e) => setTarget(e.target.value)} inputMode="numeric" autoComplete="off" className="tnum" />}
+            </Field>
+            <Button type="submit" variant="primary" size="sm" busy={put.isPending && put.variables !== aid} disabled={!valid}>
+              Join franchise
+            </Button>
+            <Button size="sm" busy={put.isPending && put.variables === aid} onClick={() => put.mutate(aid)} title={`Sets the franchise to this anime's own AniDB ID, ${aid}`}>
+              Own franchise
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setOpen(false);
+                put.reset();
+              }}
+            >
+              Cancel
+            </Button>
+          </div>
+          {other ? <ErrorState error={other} title="The franchise was not set" /> : null}
+        </form>
+      ) : null}
+      <p className="text-xs text-faint">
+        An override changes the franchise this anime is derived into, which matters only until it is placed in a show: it decides the show of a first placement and never moves a season that is already stored or published. Move a placed anime in
+        Settings → Presentations → Shows.
+      </p>
+    </div>
+  );
+}
+
 /** The relations of an anime and the franchise they put it in. Empty until metadata was fetched. */
-export function RelatedPanel({ animeId }: { animeId: number }) {
+export function RelatedPanel({ animeId, aid }: { animeId: number; /** The anime's AniDB ID; with it the franchise override is offered. */ aid?: number | null | undefined }) {
   const q = useQuery(animeRelatedQuery(animeId));
   if (q.isPending) return <Skeleton className="m-4 h-16" />;
   if (q.isError) {
@@ -59,7 +160,7 @@ export function RelatedPanel({ animeId }: { animeId: number }) {
     <div data-testid="related-panel">
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-line px-4 py-2.5 text-sm">
         <span className="text-faint">Franchise</span>
-        <span className="tnum">AniDB {d.franchise_id}</span>
+        <span className="tnum" data-testid="franchise-id">AniDB {d.franchise_id}</span>
         <span className="text-muted tnum">
           · {num(members)} {members === 1 ? "member" : "members"}
         </span>
@@ -71,6 +172,7 @@ export function RelatedPanel({ animeId }: { animeId: number }) {
         <ul className="divide-y divide-line">
           {d.related.map((r) => (
             <li key={`${r.direction}:${r.type}:${r.aid}`} className="flex flex-wrap items-center gap-x-2 gap-y-1 px-4 py-2 text-sm" data-testid="related-anime">
+              {r.anime_id !== null ? <RelatedPoster animeId={r.anime_id} /> : null}
               <Badge title={r.direction === "incoming" ? "The other anime names this one" : "This anime names the other"}>{humanize(r.type).toLowerCase()}</Badge>
               {r.anime_id !== null ? (
                 <Link to="/anime/$id" params={{ id: String(r.anime_id) }} className="min-w-0 font-medium text-accent underline decoration-accent/40 underline-offset-2 wrap-anywhere hover:decoration-accent">
@@ -91,6 +193,7 @@ export function RelatedPanel({ animeId }: { animeId: number }) {
       <p className="border-t border-line px-4 py-2.5 text-xs text-faint">
         Relation types that tie two anime into one franchise: {d.franchise_relations.map((t) => humanize(t).toLowerCase()).join(", ") || "none"}.
       </p>
+      {aid ? <FranchiseOverride animeId={animeId} aid={aid} related={d} /> : null}
     </div>
   );
 }
@@ -102,53 +205,55 @@ const IMAGE_STATES: [state: string, label: string, tone?: "warn" | "danger"][] =
   ["refused", "Images refused", "warn"],
 ];
 
-const REFRESH_MAX = 500;
-
 /**
- * "Refresh now": the API has no route for the whole library, so this queues
- * one refresh per library anime, one request after another.
+ * "Refresh now": one call queues the refresh of the whole library. The
+ * answer says how many anime, in how many jobs, and which sources are asked.
  */
 function useRefreshAll() {
   const client = useQueryClient();
-  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
-  const run = useMutation({
-    mutationFn: async () => {
-      const page = await api.get<Page<Anime>>("/anime", { query: { limit: REFRESH_MAX, offset: 0, sort: "title" } });
-      const targets = page.items.filter((a) => !a.provisional);
-      let queued = 0;
-      let already = 0;
-      let refused = 0;
-      setProgress({ done: 0, total: targets.length });
-      for (const [i, a] of targets.entries()) {
-        try {
-          const r = await api.post<MetadataRefresh>("/anime/{id}/refresh-metadata", { params: { id: a.id }, body: {} });
-          if (r.created) queued++;
-          else already++;
-        } catch (e) {
-          // No source to ask is the same answer for every anime: stop at once.
-          if (e instanceof ApiError && e.code === "anidb_not_configured") throw e;
-          refused++;
-        }
-        setProgress({ done: i + 1, total: targets.length });
-      }
-      return { queued, already, refused, total: targets.length, more: page.total > page.items.length };
-    },
-    onSuccess: (r) => {
-      toast.ok(
-        r.total === 0 ? "No anime to refresh" : `${num(r.queued)} ${r.queued === 1 ? "refresh" : "refreshes"} queued`,
-        [r.already > 0 ? `${num(r.already)} already queued` : "", r.refused > 0 ? `${num(r.refused)} refused` : "", r.more ? `only the first ${REFRESH_MAX} anime were asked for` : ""].filter(Boolean).join(" · ") || undefined,
-      );
+  return useMutation({
+    mutationFn: () => api.post<MetadataRefreshAll>("/metadata/refresh", { body: {} }),
+    onSuccess: () => {
       void client.invalidateQueries({ queryKey: qk.jobs });
       void client.invalidateQueries({ queryKey: qk.metadata });
     },
-    onError: (e) => toast.error(refreshRefusal(e), e),
-    onSettled: () => setProgress(null),
   });
-  return { run, progress };
+}
+
+/** What a library-wide refresh queued, from the server's answer and nothing else. */
+export function RefreshQueued({ result }: { result: MetadataRefreshAll }) {
+  const jobs = result.job_ids.length;
+  const already = jobs - result.created;
+  return (
+    <div role="status" className="flex flex-col gap-1 border-b border-line bg-accent-soft px-4 py-3 text-sm" data-testid="metadata-refresh-queued">
+      <p className="font-medium">
+        {result.anime === 0 && jobs === 0 ? (
+          "No anime to refresh: nothing was queued."
+        ) : (
+          <>
+            <span className="tnum">{num(result.anime)}</span> anime in <span className="tnum">{num(jobs)}</span> {jobs === 1 ? "job" : "jobs"} queued
+            {already > 0 ? (
+              <>
+                {" "}
+                (<span className="tnum">{num(already)}</span> already queued before)
+              </>
+            ) : null}
+            .
+          </>
+        )}
+      </p>
+      <p className="text-xs text-muted">
+        {result.sources.length > 0 ? `Sources asked: ${result.sources.map(sourceName).join(", ")}.` : "The answer names no source."}
+        {result.anidb_job_id !== undefined ? ` The AniDB backfill is job ${result.anidb_job_id}, under its own limiter.` : ""}
+        {jobs > 0 ? ` Jobs ${result.job_ids.slice(0, 8).join(", ")}${jobs > 8 ? ` and ${num(jobs - 8)} more` : ""}; follow them under Activity → Jobs.` : ""}
+      </p>
+    </div>
+  );
 }
 
 export function MetadataStatusCard({ status }: { status: MetadataStatus }) {
-  const { run, progress } = useRefreshAll();
+  const run = useRefreshAll();
+  const refused = run.error instanceof ApiError && run.error.code === "anidb_not_configured";
   const none = !status.anilist_enabled && !status.anizip_enabled;
   return (
     <Card data-testid="metadata-status">
@@ -161,13 +266,17 @@ export function MetadataStatusCard({ status }: { status: MetadataStatus }) {
           </Button>
         }
       />
-      {progress ? (
-        <div className="flex flex-col gap-1.5 border-b border-line px-4 py-3" role="status">
-          <p className="text-xs text-muted tnum">
-            Queueing refreshes: {num(progress.done)} of {num(progress.total)}
+      {run.data ? <RefreshQueued result={run.data} /> : null}
+      {run.isError ? (
+        refused ? (
+          <p role="alert" className="border-b border-line bg-warn-soft px-4 py-3 text-sm" data-testid="metadata-refresh-refused">
+            {refreshRefusal(run.error)} Nothing was queued.
           </p>
-          <Progress value={progress.done} max={progress.total} label="Refreshes queued" />
-        </div>
+        ) : (
+          <div className="border-b border-line p-4">
+            <ErrorState error={run.error} title="The refresh was not queued" />
+          </div>
+        )
       ) : null}
       <div className="grid grid-cols-2 gap-x-4 gap-y-5 p-4 sm:grid-cols-3 xl:grid-cols-5">
         <Stat label="Library anime" value={<span data-testid="metadata-library">{num(status.library_anime)}</span>} />
@@ -184,7 +293,7 @@ export function MetadataStatusCard({ status }: { status: MetadataStatus }) {
       </div>
       <p className="border-t border-line px-4 py-2.5 text-xs text-faint">
         {none ? "Both sources are switched off: nothing is asked, and what is stored stays in use. " : ""}
-        “Refresh now” queues one job per library anime (at most {REFRESH_MAX}). A job asks a source again only when its stored answer has reached its refresh age, so most end without a request.
+        “Refresh now” queues the whole library in one request; the server splits it into jobs. A job asks a source again only when its stored answer has reached its refresh age, so most end without a request.
         {status.images_enabled ? "" : " Image downloads are off."}
         {status.images_enabled && !status.episode_thumbnails_enabled ? " Episode stills are off." : ""}
       </p>

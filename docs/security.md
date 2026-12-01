@@ -131,6 +131,8 @@ Since 2026-11-30 the acquisition engine holds more secrets. What exists:
 | A backend's token, key or password (`backends.secret`) | Encrypted, in the database | Never. The API returns `secret_set`. |
 | A release's download URL (`acquisitions.candidates`) | Encrypted, per candidate. A Prowlarr download link carries the Prowlarr API key | Never by Kura's API, log or events. It is sent to the backend that fetches it, which is what the link is for. The Go field is tagged `json:"-"`; the acquisition detail lists candidates without it. |
 | A magnet link | Encrypted, with the candidate | Not returned either; the info hash is. |
+| A webhook's URL and signing secret (`webhooks.url`, `webhooks.secret`) | Encrypted, in the database | The URL is where messages go; it is returned by nothing (the API shows its host). The secret is returned once, when Kura generated it. |
+| The AniList client secret and account token (setting `anilist`) | Encrypted, in the `settings` table | To AniList only: the secret in the token exchange, the token as a bearer header. The API returns `client_secret_set` and `connected`. |
 
 | The AniDB account password (setting `anidb`, field `password`) | Encrypted, in the `settings` table | Never by Kura's API, log or events: the API returns `password_set`. **It is sent to AniDB over UDP in clear** (see "AniDB credentials"). |
 
@@ -185,6 +187,30 @@ Added on 2026-11-30. On by default; see [deployment.md](deployment.md#outbound-s
 - **The cache** is `<data dir>/images`, files named by the SHA-256 of the URL: nothing from a reply reaches a file name. `GET /api/v1/anime/{id}/poster` serves a cached file to an authenticated session only, with its sniffed type and `X-Content-Type-Options: nosniff`.
 - **A copy, not a link.** Images are written into the published tree as regular files by the publisher, inside the library root, like every other sidecar.
 - Not done: the image hosts' certificates are checked by Go's default verification only; there is no pinning. A compromised allow-listed host could serve a large number of valid images; the queue is bounded by the library's episodes.
+
+### Outbound webhooks
+
+Added on 2026-12-01; tested against an `httptest` receiver only ([notifications.md](notifications.md)).
+
+- **The URL is a secret, and so is the signing secret.** A Discord webhook URL is a bearer credential, and a generic receiver's URL may carry a token. Both are sealed with the key file (uses `webhook.url` and `webhook.secret`), are write-only in the API, and appear in no event, log line or error: errors come from `netguard.Sanitize`, and the list shows the host alone. `kura secrets reset` removes both and switches the webhook off.
+- **Every `generic` message is signed**: `X-Kura-Signature: sha256=` and the HMAC-SHA256 of the raw body under a secret of at least 16 characters. A secret is generated (32 random bytes) when none is given and shown once. Kura refuses to send an unsigned generic message. The signature covers the body, not the headers; replay protection is the receiver's, with the event ID (`Idempotency-Key`) as the key.
+- **A message is built from named fields.** Nothing of an event's payload is passed through. A value that looks like an absolute path, a URL or a magnet link is dropped even from a named field, and paths must be relative to the library root. Tests put a key, a magnet, a download URL and a mount path into an event and check that none reaches either format.
+- **The address rule is the one of every outbound client** (`internal/netguard`): `http` and `https`, no credentials in the URL, the rule applied to the address dialled, no proxy, no redirect followed, 15 s timeout, 64 KiB response cap. An administrator may point a webhook at a private address while `network.allow_private` is on; this is a request-forgery primitive only for someone who is already the administrator. The response body is read and discarded: nothing of it is stored or shown beyond the status code.
+- **Discord**: mentions are switched off in every message (`allowed_mentions.parse` empty), so a title cannot ping anyone.
+- Not done: no per-webhook rate limit beyond the coalescing window; no mutual TLS; the signature has no timestamp.
+
+### AniList account
+
+Added on 2026-12-01; **never run against AniList** ([anilist.md](anilist.md)).
+
+- **OAuth authorization-code grant.** `POST /settings/anilist/connect` issues a random 256-bit `state`, stores its SHA-256 with an expiry of ten minutes, and returns the address at AniList. `GET /anilist/oauth/callback` accepts a callback only when the state hashes to the stored one (constant-time comparison), has not expired, and has not been used; the stored state is cleared before anything is sent. A callback with a wrong state reaches no AniList endpoint.
+- **The callback also needs the session.** It is a `GET` that changes state, which the CSRF rule for state-changing methods does not cover; the state is what covers it. A top-level navigation from AniList carries the `SameSite=Lax` session cookie, so the route is an authenticated one like any other.
+- **The code never reaches the page.** The callback answers `303` to `/settings/anilist?anilist=<outcome>` with `Referrer-Policy: no-referrer` and `Cache-Control: no-store`; the request log holds the route, not the query.
+- **The client secret and the token are sealed** (uses `anilist.client_secret`, `anilist.token`) and never returned. The token endpoint's error text is not shown, only its error word, because the text may echo what was sent. `kura secrets reset` removes both and with them the connection.
+- **The redirect URI is built from `--base-url`**, never from the request's `Host` header.
+- **What the token is used for**: reading the account's name and its anime lists. Kura sends no mutation: the outbound switch cannot be switched on.
+- **A list cannot delete.** The worst a hostile or mistaken list can do is create monitors under the rules an administrator set (bounded by the list), and switch off monitors those rules created. See [ADR 0020](adr/0020-anilist-lists-never-delete.md).
+- Not done: no PKCE (AniList's grant takes a client secret); the token is valid for a year and Kura cannot revoke it at AniList, only forget it.
 
 ### Outbound requests and SSRF (Phases 2 and 3)
 

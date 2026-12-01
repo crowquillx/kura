@@ -69,6 +69,10 @@ func TestPerformanceSynthetic(t *testing.T) {
 		}
 	}
 	dbPath := filepath.Join(t.TempDir(), "kura.db")
+	if keep := os.Getenv("KURA_PERF_DB"); keep != "" {
+		// For looking at the result with the sqlite3 shell afterwards.
+		dbPath = keep
+	}
 	st, err := store.Open(ctx, dbPath)
 	if err != nil {
 		t.Fatal(err)

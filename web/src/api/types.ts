@@ -49,6 +49,16 @@ export interface EventRow {
   payload: Record<string, unknown> | null;
 }
 
+/** GET /events/kinds: a kind of event, with how many rows of it the log holds. */
+export interface EventKind {
+  kind: string;
+  /** Empty for a kind this build does not know. */
+  description: string;
+  known: boolean;
+  count: number;
+  last_event_id: number;
+}
+
 /** The payload of a `job.state` stream message. It is not a row of the event log. */
 export interface JobChange {
   job_id: number;
@@ -156,6 +166,8 @@ export interface Episode {
   air_date?: string | null;
   length_minutes?: number | null;
   summary?: string | null;
+  /** The still, from Kura's image cache; null (or absent) until it was downloaded. */
+  still_url?: string | null;
   available: boolean;
   assets: EpisodeAsset[];
   published: PublishedLink[];
@@ -196,6 +208,24 @@ export interface AnimeRelated {
   franchise_override: boolean;
   franchise_relations: string[];
   related: RelatedAnime[];
+}
+
+/** PUT /anime/{id}/franchise. */
+export interface Franchise {
+  aid: number;
+  franchise_id: number;
+  franchise_members: number[];
+  franchise_override: boolean;
+}
+
+/** POST /metadata/refresh: what a refresh of the whole library queued. */
+export interface MetadataRefreshAll {
+  anime: number;
+  job_ids: number[];
+  /** Jobs that were not already queued. */
+  created: number;
+  sources: string[];
+  anidb_job_id?: number;
 }
 
 /** POST /anime/{id}/refresh-metadata. */
@@ -675,6 +705,58 @@ export interface PresentationShow {
   seasons: PresentationShowSeason[];
 }
 
+export interface LayoutMove {
+  kind: string;
+  from: string;
+  to: string;
+}
+
+/** What a layout action answers with `dry_run`: nothing was stored or moved. */
+export interface LayoutPreview {
+  dry_run: true;
+  /** The show as stored now; null when the action creates it. */
+  before: PresentationShow | null;
+  /** The show as the action would store it; its `id` is -1 when it would be created. */
+  show: PresentationShow;
+  /** Folders of shows the action leaves without seasons. */
+  removed_shows: string[];
+  plan: {
+    /** False when the publish plan could not be computed; `reason` says why. */
+    available: boolean;
+    reason?: string;
+    op_counts: Record<string, number>;
+    ops_total: number;
+    removals: number;
+    /** At most 50; `moves_total` counts all. */
+    moves: LayoutMove[];
+    moves_total: number;
+  };
+}
+
+/** POST /presentations/{id}/convert, with or without `dry_run`. */
+export interface Conversion {
+  presentation: Presentation;
+  dry_run: boolean;
+  from_mode: PresentationMode;
+  to_mode: PresentationMode;
+  desired: { shows: number; links: number; sidecars: number };
+  op_counts: Record<string, number> | null;
+  ops_total: number;
+  removals: number;
+  remove_fraction: number;
+  owned_links: number;
+  conflicts_total: number;
+  drifted_total: number;
+  held_total: number;
+  foreign_total: number;
+  /** What the publish did, by operation; empty for a dry run. */
+  result: Record<string, number> | null;
+  new_shows: PlanNewShow[];
+  new_seasons: PlanNewSeason[];
+  out_of_order_seasons: PlanOutOfOrderSeason[];
+  title_changes: PlanTitleChange[];
+}
+
 export interface PlanOp {
   kind: string;
   rel_path: string;
@@ -912,11 +994,113 @@ export interface AniDBTestStep {
 
 export interface AniDBTestResult {
   ok: boolean;
+  /** True when the test ran with values from the request; nothing was stored. */
+  draft?: boolean;
   udp_ping: AniDBTestStep;
   udp_auth: AniDBTestStep;
   http: AniDBTestStep;
   http_aid: number;
   status: AniDBStatus;
+}
+
+/* ---------- AniList account ---------- */
+
+export type AniListRule = S["AniListRule"];
+export type AniListAction = AniListRule["action"];
+export type AniListList = S["AniListList"];
+export type AniListOutbound = S["AniListOutbound"];
+export type AniListChange = S["AniListChange"];
+
+/** GET /settings/anilist, as the handler writes it: the dates are empty strings until there is a connection. */
+export type AniListSettings = Omit<S["AniListSettings"], "last_sync" | "user_id" | "connected_at" | "token_expires_at" | "token_refused"> & {
+  user_id: number;
+  connected_at: string;
+  token_expires_at: string;
+  token_refused: boolean;
+  last_sync: { at: string; ok: boolean; error?: string; entries: number; unmapped: number; created: number; stopped: number; resumed: number } | null;
+};
+
+export interface AniListInput {
+  client_id?: string;
+  /** Write-only; empty keeps the stored one. */
+  client_secret?: string;
+  clear_client_secret?: boolean;
+  inbound_enabled?: boolean;
+  outbound_enabled?: boolean;
+  /** Replaces every rule; a list without one is ignored. */
+  rules?: Record<string, AniListRule>;
+}
+
+export type AniListSkip = Omit<S["AniListSyncReport"]["skipped"][number], "owned_elsewhere"> & { owned_elsewhere?: OwnedElsewhere | null };
+export type AniListSyncReport = Omit<S["AniListSyncReport"], "skipped"> & { skipped: AniListSkip[] };
+
+/** GET /anilist/entries: one entry of the account's lists, as last synced. */
+export interface AniListEntry {
+  anilist_id: number;
+  list: string;
+  status: string;
+  progress: number;
+  title: string;
+  format: string;
+  air_status: string;
+  episodes: number;
+  start_date: string;
+  aids: number[] | null;
+  mapped_by: string;
+  synced_at: string;
+}
+
+/** GET /anilist/suggestions: a sequel or prequel of a monitored anime that Kura neither holds nor monitors. */
+export interface AniListSuggestion {
+  anilist_id: number;
+  title: string;
+  format: string;
+  air_status: string;
+  start_date: string;
+  episodes: number;
+  relation: "SEQUEL" | "PREQUEL" | (string & {});
+  /** False when the relation runs through another entry. */
+  direct: boolean;
+  from_aid: number;
+  from_title: string;
+  /** The quality profile and mode of the monitor the suggestion was reached from. */
+  from_profile_id?: number;
+  from_mode?: string;
+  aids: number[] | null;
+  /** Its AniList record was not fetched yet. */
+  pending: boolean;
+  owned_elsewhere: OwnedElsewhere | null;
+  monitorable: boolean;
+}
+
+export interface AniListSuggestions extends ItemList<AniListSuggestion> {
+  auto_monitor_sequels: boolean;
+}
+
+/* ---------- webhooks ---------- */
+
+/** An outbound webhook. The URL is never returned, only its host; `secret` only in the answer that generated it. */
+export type Webhook = S["Webhook"];
+export type WebhookInput = S["WebhookInput"];
+export type WebhookFormat = Webhook["format"];
+export type WebhookDelivery = Omit<S["WebhookDelivery"], "data"> & { data: Record<string, unknown> | null };
+export type WebhookDeliveryStatus = WebhookDelivery["status"];
+
+/** GET /webhooks/kinds: what a webhook can filter on, and the facts of delivery. */
+export interface WebhookKinds {
+  items: { kind: string; title: string; description: string }[];
+  payload_version: string;
+  formats: string[];
+  window_seconds: number;
+  max_attempts: number;
+  signature_header: string;
+}
+
+/** POST /webhooks/{id}/test. A receiver that refused is a completed test with `ok` false. */
+export interface WebhookTest {
+  ok: boolean;
+  http_status: number;
+  error?: string;
 }
 
 /* ---------- backups ---------- */

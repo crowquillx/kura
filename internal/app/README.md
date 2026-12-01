@@ -172,3 +172,17 @@ Limits: the session is per process; a lookup whose files were all decided by a p
 `PublishMetadata` works in both modes: in mode `franchise` the folders it may write into are the shows the given anime are placed in. It applies `write_file` operations only, and a still, like an episode's `.nfo`, only beside a link that is already published.
 
 Not done: the per-minute AniList limit is per process; stills are held in memory for a plan; nothing proposes joining two published shows when relations arrive late.
+
+## Webhooks (added 2026-12-01)
+
+`webhooks.go`. The job `webhooks` runs every 15 s while a webhook is on or a message is waiting. `DispatchWebhooks` reads the events after the cursor (`settings` row `webhooks.cursor`) in batches of 2,000, asks `notify.FromEvent` what each stands for, and writes a `webhook_deliveries` row per message and webhook, or merges the event into the unsent message of the same kind and subject whose 30-second window is still open; cursor and rows in one transaction. `DeliverWebhooks` sends at most 50 due messages a run and records each outcome; `notify.Backoff` schedules the next attempt. A webhook's `since_event_id` is the head of the log when it was created or switched on, and the cursor jumps to the head when the first webhook is switched on, so the past is not walked. `SaveWebhook` seals the URL and the secret; `TestWebhook` sends at once and logs nothing. The prune job deletes settled deliveries with the events.
+
+`publish.go` writes `library.entry_changed` and `library.entry_removed` per anime after a publish that changed links (one summary event beyond 50 anime); the importer writes `anime.added`. `eventkinds.go` is the list of every kind, checked against the source by `TestEventKindsAreRegistered`.
+
+## AniList account (added 2026-12-01)
+
+`anilist.go`. The account is the `settings` row `anilist` (client secret and token sealed). `StartAniListConnect` and `CompleteAniListConnect` are the two halves of the OAuth flow; the state is stored as a hash and cleared before the exchange. `SyncAniList` reads the lists, `planAniListSync` works out the report (the same for a dry run and a real run), `applyAniListSync` applies it in one transaction. `RefreshAniListRelated` walks `SEQUEL` and `PREQUEL` from the monitored anime through the client's cache and, with `anilist.auto_monitor_sequels`, creates monitors for direct sequels. The job `anilist_sync` runs both; a failed list sync does not stop the related step. `watchProgress` is the empty source of the outbound half.
+
+## Image routes and previews (added 2026-12-01)
+
+`images.go`: `imageIndex` maps anime to poster URL and episode to still URL, from the merged metadata, cached for 15 s and dropped by a refresh and by an image download, so a page of stills does not merge the library once per image. `layout.go`: each layout action is worked out as a `layoutEdit` (the layout before and after, and the writes); `applyLayoutEdit` stores it, `previewLayoutEdit` plans a publish against the layout after it (`PublishOptions.Layout`, dry run only) and stores nothing.

@@ -4,7 +4,7 @@ import { useState } from "react";
 import { api, ApiError } from "../api/client";
 import { monitorsQuery, profilesQuery, qk } from "../api/queries";
 import type { EpisodeRef, SearchCandidate, SearchResult } from "../api/types";
-import { useLibraryByAid } from "../features/library";
+import { useAnimeByAid } from "../features/library";
 import { OwnedNote } from "../features/ownership";
 import { type GrabOptions, SearchTable } from "../features/search/SearchTable";
 import { epLabel, episodeText, num } from "../lib/format";
@@ -104,7 +104,7 @@ export function SearchPage() {
   const client = useQueryClient();
   const aid = Number(raw);
   const valid = Number.isInteger(aid) && aid > 0;
-  const library = useLibraryByAid();
+  const inLibrary = useAnimeByAid(valid ? aid : null);
   const monitors = useQuery(monitorsQuery);
   const profiles = useQuery(profilesQuery);
   const [grabbed, setGrabbed] = useState<Record<string, number>>({});
@@ -142,7 +142,6 @@ export function SearchPage() {
     },
   });
 
-  const inLibrary = library.get(aid);
   const title = inLibrary?.title ?? monitors.data?.items.find((m) => m.aid === aid)?.title ?? `AniDB ${aid}`;
   const monitor = monitors.data?.items.find((m) => m.aid === aid);
   const back = inLibrary ? (

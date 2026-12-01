@@ -5,10 +5,12 @@ import { api, ApiError } from "../api/client";
 import { apiKeysQuery, qk, settingsQuery } from "../api/queries";
 import type { ApiKey, ApiKeyCreated } from "../api/types";
 import { AniDBScreen } from "../features/anidb";
+import { AniListScreen } from "../features/anilist";
 import { BackendManager } from "../features/backends";
 import { BackupsScreen } from "../features/backups";
 import { DatasetImports, DatasetStatus } from "../features/datasets";
 import { IndexerManager } from "../features/indexers";
+import { WebhookManager } from "../features/webhooks";
 import { MediaServerSettings } from "../features/mediaServer";
 import { MetadataScreen } from "../features/metadata";
 import { PresentationManager } from "../features/presentations";
@@ -33,10 +35,12 @@ const LABELS: Record<SettingsSection, string> = {
   datasets: "Datasets",
   metadata: "Metadata",
   anidb: "AniDB",
+  anilist: "AniList",
   "media-server": "Media server",
   indexers: "Indexers",
   backends: "Download backends",
   quality: "Quality profiles",
+  notifications: "Notifications",
   backups: "Backups",
   general: "General",
   "api-keys": "API keys",
@@ -47,7 +51,7 @@ const LABELS: Record<SettingsSection, string> = {
 /* ---------- General: typed settings ---------- */
 
 /** Keys with a screen of their own; General leaves them out so that each has one place. */
-const ELSEWHERE = ["metadata.", "backup."];
+const ELSEWHERE = ["metadata.", "backup.", "anilist."];
 
 function General() {
   const q = useQuery(settingsQuery);
@@ -59,7 +63,7 @@ function General() {
   return (
     <div className="flex flex-col gap-3">
       <SettingsForm data={q.data} names={names} label="General settings" />
-      <p className="text-xs text-faint">Metadata and backup settings are on their own tabs.</p>
+      <p className="text-xs text-faint">Metadata, AniList and backup settings are on their own tabs.</p>
     </div>
   );
 }
@@ -342,6 +346,8 @@ export function SettingsPage() {
           <MetadataScreen />
         ) : section === "anidb" ? (
           <AniDBScreen />
+        ) : section === "anilist" ? (
+          <AniListScreen outcome={search.anilist} onOutcomeSeen={() => void navigate({ to: "/settings/$section", params: { section: "anilist" }, search: {}, replace: true })} />
         ) : section === "backups" ? (
           <BackupsScreen />
         ) : section === "datasets" ? (
@@ -368,6 +374,8 @@ export function SettingsPage() {
           <IndexerManager />
         ) : section === "backends" ? (
           <BackendManager />
+        ) : section === "notifications" ? (
+          <WebhookManager />
         ) : section === "quality" ? (
           <div className="flex flex-col gap-4">
             <QualityProfiles

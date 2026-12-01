@@ -913,6 +913,124 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/episodes/{id}/still": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The still of an episode, from Kura's image cache.
+         * @description Serves the cached file; it never fetches anything. `404` until the
+         *     image was downloaded (`metadata.episode_thumbnails`). The episode
+         *     list carries `still_url` only for an episode whose still is cached.
+         *     The content type is the one of the stored file.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The image. */
+                200: {
+                    headers: {
+                        ETag?: string;
+                        /** @description `private, max-age=86400`. */
+                        "Cache-Control"?: string;
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "image/jpeg": unknown;
+                        "image/png": unknown;
+                        "image/webp": unknown;
+                        "image/gif": unknown;
+                    };
+                };
+                /** @description The copy named by `If-None-Match` is current. */
+                304: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/metadata/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Queue a metadata refresh of the whole library.
+         * @description Splits the library anime into `metadata_refresh` jobs of 40. Each
+         *     job keeps the time budget of a refresh and hands what it did not
+         *     reach to a follow-up job; every request still passes the AniList
+         *     and ani.zip rate limits and caches. With the AniDB HTTP API
+         *     configured, the AniDB backfill job is queued too, under its own
+         *     limiter and its 24-hour rule per anime. `force` lowers the re-fetch
+         *     age to twelve hours for AniList and ani.zip, and no further.
+         *     `409 anidb_not_configured` when no source may be asked.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        force?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description What was queued. */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            anime: number;
+                            job_ids: number[];
+                            /** @description Jobs that were not already queued. */
+                            created: number;
+                            sources: string[];
+                            anidb_job_id?: number;
+                        };
+                    };
+                };
+                409: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/metadata/status": {
         parameters: {
             query?: never;
@@ -2836,7 +2954,8 @@ export interface paths {
          * @description The explicit action behind `out_of_order_seasons`: nothing renumbers
          *     a published season by itself. It changes the stored layout only; the
          *     next publish moves the links, and the Season 00 numbers of the
-         *     members that changed season with them.
+         *     members that changed season with them. With `dry_run` nothing is
+         *     stored and the answer is a `LayoutPreview`.
          */
         post: {
             parameters: {
@@ -2848,15 +2967,22 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** @description Store nothing; answer with a `LayoutPreview`. */
+                        dry_run?: boolean;
+                    };
+                };
+            };
             responses: {
-                /** @description The show. */
+                /** @description The show, or with `dry_run` the preview. */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["PresentationShow"];
+                        "application/json": components["schemas"]["PresentationShow"] | components["schemas"]["LayoutPreview"];
                     };
                 };
                 404: components["responses"]["Error"];
@@ -2906,17 +3032,19 @@ export interface paths {
                         season_titles?: {
                             [key: string]: string;
                         };
+                        /** @description Store nothing; answer with a `LayoutPreview`. */
+                        dry_run?: boolean;
                     };
                 };
             };
             responses: {
-                /** @description The show. */
+                /** @description The show, or with `dry_run` the preview. */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["PresentationShow"];
+                        "application/json": components["schemas"]["PresentationShow"] | components["schemas"]["LayoutPreview"];
                     };
                 };
                 404: components["responses"]["Error"];
@@ -2924,6 +3052,125 @@ export interface paths {
                 422: components["responses"]["Error"];
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/presentations/{id}/shows/{show_id}/place": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Place one anime in this show.
+         * @description The placement of `PUT /presentations/{id}/seasons/{anime_id}`,
+         *     addressed by the show the anime goes to. Without `season` an anime
+         *     that comes from another show gets the next free number. With
+         *     `dry_run` nothing is stored and the answer is a `LayoutPreview`.
+         *     `409 season_taken` when the season belongs to another anime.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                    show_id: components["parameters"]["show_id"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        anime_id: number;
+                        season?: number;
+                        title?: string;
+                        /** @description Store nothing; answer with a `LayoutPreview`. */
+                        dry_run?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description The show, or with `dry_run` the preview. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PresentationShow"] | components["schemas"]["LayoutPreview"];
+                    };
+                };
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/presentations/{id}/shows/{show_id}/seasons/{season}/poster": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The poster of one season of a stored show, from the image cache.
+         * @description The poster of the anime placed at that season; for season 0, the
+         *     poster of the show's first season, as the published sidecars have
+         *     it. It never fetches anything.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                    show_id: components["parameters"]["show_id"];
+                    season: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The image. */
+                200: {
+                    headers: {
+                        ETag?: string;
+                        /** @description `private, max-age=86400`. */
+                        "Cache-Control"?: string;
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "image/jpeg": unknown;
+                        "image/png": unknown;
+                        "image/webp": unknown;
+                        "image/gif": unknown;
+                    };
+                };
+                /** @description The copy named by `If-None-Match` is current. */
+                304: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3259,6 +3506,56 @@ export interface paths {
                     content: {
                         "application/json": components["schemas"]["Page"] & {
                             items?: components["schemas"]["Event"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/events/kinds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every kind of event Kura writes.
+         * @description The kinds this build writes, each with a sentence and the number of
+         *     rows the log holds now, followed by any kind found in the log that
+         *     this build does not know (`known` false).
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The kinds, sorted. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            total: number;
+                            items: {
+                                kind: string;
+                                description: string;
+                                known: boolean;
+                                count: number;
+                                last_event_id: number;
+                            }[];
                         };
                     };
                 };
@@ -3642,6 +3939,14 @@ export interface paths {
          *     back-off like any other request. A second test within a day is
          *     answered from the cache for the HTTP part. A step whose channel is
          *     off or unconfigured is `skipped`.
+         *
+         *     With a body, the test runs with the stored configuration overlaid
+         *     by the fields given, and stores nothing (`draft` true in the
+         *     answer): a client name or a password can be tried before it is
+         *     saved. An empty `password` stands for the stored one. The draft
+         *     goes through the same limiters, budgets and reply cache; the stored
+         *     UDP session is logged out first because both use one local port.
+         *     `422` when the draft is not valid.
          */
         post: {
             parameters: {
@@ -3650,7 +3955,11 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["AniDBSettingsInput"];
+                };
+            };
             responses: {
                 /** @description The outcome. `ok` false is a completed test that failed, not an API error. */
                 200: {
@@ -3661,8 +3970,422 @@ export interface paths {
                         "application/json": components["schemas"]["AniDBTestResult"];
                     };
                 };
+                422: components["responses"]["Error"];
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings/anilist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The AniList account integration.
+         * @description The configuration without its secrets, the connected account, the
+         *     rule of every list, the lists as last read and the last sync.
+         *     `redirect_uri` is the address to register at AniList; it is null
+         *     when the server was started without `--base-url`.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The settings. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AniListSettings"];
+                    };
+                };
+            };
+        };
+        /**
+         * Change the AniList settings.
+         * @description A field that is absent keeps what is stored; an empty
+         *     `client_secret` keeps the stored one. `rules` replaces every rule.
+         *     `outbound_enabled` true is refused with `409 outbound_unavailable`,
+         *     because Kura has no watch data to send.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        client_id?: string;
+                        client_secret?: string;
+                        clear_client_secret?: boolean;
+                        inbound_enabled?: boolean;
+                        outbound_enabled?: boolean;
+                        /** @description By list key: a status in upper case, or `custom:<name>`. */
+                        rules?: {
+                            [key: string]: components["schemas"]["AniListRule"];
+                        };
+                    };
+                };
+            };
+            responses: {
+                /** @description The settings. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AniListSettings"];
+                    };
+                };
+                409: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings/anilist/connect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start connecting an AniList account.
+         * @description Starts the OAuth authorization-code flow: stores the hash of a
+         *     fresh random `state`, good for ten minutes and one use, and answers
+         *     with the address at AniList to send the browser to. `409
+         *     base_url_required` without `--base-url`, `409
+         *     anilist_not_configured` without a client ID and secret.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Where to send the browser. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            authorize_url: string;
+                            redirect_uri: string;
+                            /** Format: date-time */
+                            expires_at: string;
+                        };
+                    };
+                };
+                409: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings/anilist/disconnect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Disconnect the AniList account.
+         * @description Removes the token and the account. The rules, the stored entries
+         *     and every monitor stay.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The settings. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AniListSettings"];
+                    };
+                };
+                409: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/anilist/oauth/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Where AniList sends the browser back to.
+         * @description Completes the authorization. The browser must carry the session,
+         *     and `state` must be the unused, unexpired one
+         *     `POST /settings/anilist/connect` issued. The answer is always a
+         *     redirect to `/settings/anilist?anilist=<outcome>`, with outcome
+         *     `connected`, `denied`, `bad_state`, `refused`, `not_configured` or
+         *     `failed`; the page never receives the code.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    code?: string;
+                    state?: string;
+                    error?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description To the settings page. */
+                303: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/anilist/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sync the AniList lists, or say what a sync would change.
+         * @description With `dry_run` the lists are read from AniList once and the answer
+         *     is the full report of what a sync would do; nothing is written.
+         *     Without it the `anilist_sync` job is queued. A sync never deletes
+         *     anything: an entry that left AniList at most switches off a
+         *     monitor a rule created, and only when nothing was grabbed for the
+         *     anime since.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        dry_run?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description The dry-run report. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AniListSyncReport"];
+                    };
+                };
+                /** @description The queued job. */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            job_id: number;
+                            created: boolean;
+                        };
+                    };
+                };
+                409: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/anilist/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The list entries as last read. */
+        get: {
+            parameters: {
+                query?: {
+                    limit?: components["parameters"]["limit"];
+                    offset?: components["parameters"]["offset"];
+                    /** @description `false` for the entries no AniDB ID is known for. */
+                    mapped?: boolean;
+                    list?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description A page of entries. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            total: number;
+                            limit: number;
+                            offset: number;
+                            items: {
+                                anilist_id: number;
+                                list: string;
+                                status: string;
+                                progress: number;
+                                title: string;
+                                format: string;
+                                air_status: string;
+                                episodes: number;
+                                start_date: string;
+                                aids: number[];
+                                /** @description `anilist`, `mal`, `metadata` or empty. */
+                                mapped_by: string;
+                                /** Format: date-time */
+                                synced_at: string;
+                            }[];
+                        };
+                    };
+                };
+                422: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/anilist/suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Sequels and prequels of monitored anime that Kura does not have.
+         * @description Read from stored AniList records; the request sends nothing. A
+         *     record Kura has not fetched yet is `pending`. Nothing is monitored
+         *     from this list unless `anilist.auto_monitor_sequels` is on, and
+         *     then only a direct sequel; add a monitor with `POST /monitors`.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The suggestions. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            total: number;
+                            auto_monitor_sequels: boolean;
+                            items: {
+                                anilist_id: number;
+                                title: string;
+                                format: string;
+                                /** @description FINISHED, RELEASING, NOT_YET_RELEASED, CANCELLED, HIATUS, or empty while pending. */
+                                air_status: string;
+                                start_date: string;
+                                episodes: number;
+                                /** @enum {string} */
+                                relation: "SEQUEL" | "PREQUEL";
+                                direct: boolean;
+                                from_aid: number;
+                                from_title: string;
+                                /** @description The quality profile of the monitor it was reached from. */
+                                from_profile_id?: number;
+                                /** @description The mode of that monitor. */
+                                from_mode?: string;
+                                aids: number[];
+                                pending: boolean;
+                                owned_elsewhere: Record<string, never> | null;
+                                monitorable: boolean;
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5256,6 +5979,321 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/webhooks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The outbound webhooks. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The webhooks. Neither a URL nor a secret is ever returned. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            total: number;
+                            items: components["schemas"]["Webhook"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Create a webhook.
+         * @description The URL and the secret are stored encrypted and are write-only. A
+         *     `generic` webhook signs every message, so it must have a secret of
+         *     16 to 256 characters; when none is given one is generated and
+         *     returned once, in this answer, as `secret`. A `discord` webhook is
+         *     authenticated by its URL and has no secret. A new webhook receives
+         *     what happens from now on, never the history.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["WebhookInput"];
+                };
+            };
+            responses: {
+                /** @description The webhook. */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Webhook"];
+                    };
+                };
+                409: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/webhooks/kinds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The kinds of message a webhook can filter on. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The kinds, with the constants of delivery. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            total: number;
+                            payload_version: string;
+                            formats: string[];
+                            /** @description The coalescing window. */
+                            window_seconds: number;
+                            max_attempts: number;
+                            signature_header: string;
+                            items: {
+                                kind: string;
+                                title: string;
+                                description: string;
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/webhooks/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One webhook. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The webhook. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Webhook"];
+                    };
+                };
+                404: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        /** Delete a webhook and its delivery log. */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Deleted. */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["Error"];
+            };
+        };
+        options?: never;
+        head?: never;
+        /**
+         * Change a webhook.
+         * @description A field that is absent keeps what is stored; so does an empty `url`
+         *     or `secret`. `generate_secret` replaces the secret by a random one
+         *     and returns it once. Switching a webhook on again starts it at the
+         *     present: what happened while it was off is not sent.
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["WebhookInput"];
+                };
+            };
+            responses: {
+                /** @description The webhook. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Webhook"];
+                    };
+                };
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+            };
+        };
+        trace?: never;
+    };
+    "/webhooks/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send one test message now.
+         * @description A message of kind `test`, signed or rendered like any other. It is
+         *     not written to the delivery log and is not retried.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The outcome. `ok` false is a completed test that failed, not an API error. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            ok: boolean;
+                            /** @description 0 when no response arrived. */
+                            http_status: number;
+                            /** @description Never holds the URL. */
+                            error?: string;
+                        };
+                    };
+                };
+                404: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/webhooks/{id}/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The delivery log of a webhook, newest first. */
+        get: {
+            parameters: {
+                query?: {
+                    limit?: components["parameters"]["limit"];
+                    offset?: components["parameters"]["offset"];
+                    status?: "pending" | "delivered" | "failed";
+                };
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description A page of deliveries. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            total: number;
+                            limit: number;
+                            offset: number;
+                            items: components["schemas"]["WebhookDelivery"][];
+                        };
+                    };
+                };
+                404: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backups": {
         parameters: {
             query?: never;
@@ -5689,6 +6727,35 @@ export interface components {
             outcome?: "ok" | "skipped" | "failed";
             detail?: string;
         };
+        /**
+         * @description What a layout action would store and what the publish after it
+         *     would do. Nothing was changed.
+         */
+        LayoutPreview: {
+            dry_run: boolean;
+            /** @description The show as stored now; null when the action creates it. */
+            before: components["schemas"]["PresentationShow"] | null;
+            show: components["schemas"]["PresentationShow"];
+            /** @description Folders of shows the action leaves without seasons. */
+            removed_shows: string[];
+            plan: {
+                /** @description False when the plan could not be computed; see reason. */
+                available: boolean;
+                reason?: string;
+                op_counts: {
+                    [key: string]: number;
+                };
+                ops_total: number;
+                removals: number;
+                moves_total: number;
+                /** @description At most 50. */
+                moves: {
+                    kind: string;
+                    from: string;
+                    to: string;
+                }[];
+            };
+        };
         AniDBTestResult: {
             ok?: boolean;
             udp_ping?: components["schemas"]["AniDBTestStep"];
@@ -5696,6 +6763,8 @@ export interface components {
             http?: components["schemas"]["AniDBTestStep"];
             http_aid?: number;
             status?: components["schemas"]["AniDBStatus"];
+            /** @description True when the test ran with a configuration from the request. */
+            draft?: boolean;
         };
         EpisodeRef: {
             aid: number;
@@ -6132,6 +7201,165 @@ export interface components {
         };
         SeaDexTestInput: {
             anilist_id?: number;
+        };
+        Webhook: {
+            id: number;
+            name: string;
+            /** @enum {string} */
+            format: "generic" | "discord";
+            enabled: boolean;
+            /** @description The kinds of message it receives; empty means every kind. */
+            kinds: string[];
+            /** @description The host of the URL, and nothing else of it. */
+            url_host: string;
+            /** @description False after a secrets reset, until the URL is entered again. */
+            url_set: boolean;
+            secret_set: boolean;
+            /** @description Only in the answer to the request that generated the secret. */
+            secret?: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        WebhookInput: {
+            name?: string;
+            /** @description http or https, no credentials, no fragment. Required on create. */
+            url?: string;
+            secret?: string;
+            generate_secret?: boolean;
+            /**
+             * @default generic
+             * @enum {string}
+             */
+            format: "generic" | "discord";
+            /** @default true */
+            enabled: boolean;
+            kinds?: string[];
+        };
+        WebhookDelivery: {
+            id: number;
+            webhook_id: number;
+            /** @description The first event of the message; its idempotency key. */
+            event_id: number;
+            last_event_id: number;
+            kind: string;
+            /** @description How many events the message stands for. */
+            count: number;
+            /** @enum {string} */
+            status: "pending" | "delivered" | "failed";
+            attempts: number;
+            http_status: number;
+            last_error: string;
+            /** Format: date-time */
+            event_at: string;
+            /** Format: date-time */
+            next_attempt_at: string | null;
+            /** Format: date-time */
+            delivered_at: string | null;
+            /** Format: date-time */
+            updated_at: string;
+            /** @description The data object of the message as sent. */
+            data: Record<string, never>;
+        };
+        AniListRule: {
+            /** @enum {string} */
+            action: "monitor" | "add_unmonitored" | "ignore";
+            /** @description Required for `monitor`; optional for `add_unmonitored` (the first profile otherwise). */
+            profile_id?: number;
+            /** @description For `monitor`, one of all, future, missing, existing_upgrades, specials. */
+            mode?: string;
+        };
+        AniListList: {
+            key: string;
+            name: string;
+            custom: boolean;
+            entries: number;
+            rule: components["schemas"]["AniListRule"];
+        };
+        AniListOutbound: {
+            enabled: boolean;
+            available: boolean;
+            sent: number;
+            reason: string;
+        };
+        AniListSettings: {
+            /** @description False in a build that was given no AniList address. */
+            available: boolean;
+            client_id: string;
+            client_secret_set: boolean;
+            connected: boolean;
+            user: string;
+            user_id?: number;
+            connected_at?: string;
+            token_expires_at?: string;
+            /** @description AniList refused the token; connect again. */
+            token_refused?: boolean;
+            inbound_enabled: boolean;
+            outbound: components["schemas"]["AniListOutbound"];
+            rules: {
+                [key: string]: components["schemas"]["AniListRule"];
+            };
+            lists: components["schemas"]["AniListList"][];
+            statuses: string[];
+            last_sync: {
+                /** Format: date-time */
+                at?: string;
+                ok?: boolean;
+                error?: string;
+                entries?: number;
+                unmapped?: number;
+                created?: number;
+                stopped?: number;
+                resumed?: number;
+            } | null;
+            sync_interval_hours: number;
+            auto_monitor_sequels: boolean;
+            rule_monitors: number;
+            redirect_uri: string | null;
+        };
+        AniListChange: {
+            aid: number;
+            anilist_id: number;
+            title: string;
+            list: string;
+            action: string;
+            monitor_id?: number;
+            profile_id?: number;
+            mode?: string;
+            reason?: string;
+        };
+        AniListSyncReport: {
+            dry_run: boolean;
+            /** Format: date-time */
+            at: string;
+            user: string;
+            lists: components["schemas"]["AniListList"][];
+            entries: number;
+            /** @description Monitors to create. */
+            create: components["schemas"]["AniListChange"][];
+            /** @description Rule-made monitors to switch off; nothing was grabbed since. */
+            stop: components["schemas"]["AniListChange"][];
+            resume: components["schemas"]["AniListChange"][];
+            /** @description Rule-made monitors whose entry left and which stay. */
+            kept: components["schemas"]["AniListChange"][];
+            skipped: {
+                aid: number;
+                anilist_id: number;
+                title: string;
+                list: string;
+                /** @enum {string} */
+                reason: "owned_elsewhere" | "already_monitored" | "no_quality_profile";
+                owned_elsewhere?: Record<string, never>;
+            }[];
+            unmapped: {
+                anilist_id: number;
+                title: string;
+                format: string;
+                list: string;
+            }[];
+            stops_withheld: boolean;
+            outbound: components["schemas"]["AniListOutbound"];
         };
         TestResult: {
             ok: boolean;

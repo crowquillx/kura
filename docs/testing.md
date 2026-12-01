@@ -91,7 +91,7 @@ Until the first two are fixed, the `golangci-lint` and `Web` jobs fail.
 | Failure injection | Mount loss, provider outage, slow backend, auth failure, duplicate submit | Partly: mount loss and latency in `MemFS`; the rest planned |
 | Frontend unit and component | API client, token highlighter, review keyboard flow, plan preview, theme; quality profile editor (reordering, server validation), explain panel, search table (flags, off-target confirmation), acquisition timeline and state badges | Yes: Vitest and Testing Library in `web/src`, 79 tests |
 | Browser end-to-end | The interface against a real server under its CSP | Yes: Playwright in `web/e2e`, headless Chromium only |
-| Performance | 1,000 anime, 25,000 episodes, 50,000 assets | Partly: publishing only |
+| Performance | 1,000 anime, 25,000 episodes, 50,000 assets | Yes, on a synthetic library: import, plan, database size, and the API routes (`internal/importer` `TestPerformanceSynthetic`, `internal/api` `TestRoutePerformance`; see "Store size and route timings"). Skipped under `-short` and `-race` |
 | Live Silo | The test plan in [silo-integration.md](silo-integration.md#test-plan-against-a-real-silo) | Not run |
 
 ## AniDB is never contacted by a test
@@ -110,7 +110,14 @@ AniDB bans clients that ask too fast or ask twice, and a test suite does both. S
 - The clients' rules are proved on a fake clock: 33 AniList requests take more than a fake minute, five ani.zip requests take exactly four fake seconds, nothing is asked twice within twelve hours.
 - The fakes were written from AniList's published schema and from ani.zip replies seen by hand. Both clients were run against the live services once, by hand, on 2026-11-30, for the six anime of the reference library; the fakes agree with what that run returned. A change to either client is checked the same way: against the fake, and by hand with `kura metadata refresh --aid N` in a scratch data directory.
 
+- **The AniList account** (since 2026-12-01): `testfakes.AniList` also serves the token endpoint (`/oauth/token`) and the queries that need a token (`Viewer`, `MediaListCollection` in chunks, `SaveMediaListEntry`). `app.Options.Metadata` names the two OAuth addresses beside the endpoint, and its zero value leaves them empty, so no test can start a real authorization. **This part was never run against AniList**; the fake is the only thing the account code has met.
+
+## Webhook receivers are `httptest` servers
+
+`app.Options.TuneWebhooks` hands the sender the client of an `httptest` server; `internal/app/webhooks_test.go` has a receiver that records every request and answers what the test tells it to. The tests move the store's clock by hand, so a 30-second window and an hour of back-off take no time. Nothing is sent to Discord or to any other service by a test, and nothing was by hand either. The Playwright journey creates a Discord-format webhook to `127.0.0.1:9`, where nothing listens.
+
 ## The content-read lint
+
 
 Kura's central promise is that it never reads media content. Three mechanisms test it.
 
@@ -137,6 +144,8 @@ A directive with no reason, or one that excuses nothing, fails the test. Reviewe
 **3. `fsmeta.Counting`.** Wraps any `FS` and counts calls per operation. `ContentOpens` and `ContentBytesRead` are always 0. An import test asserts both, so the guarantee is a number in a test result.
 
 Limits: the lint is syntactic and per package. It does not follow calls into other packages, and does not see `cgo`, `mmap`, raw `syscall.Syscall` or third-party file APIs. A new dependency that does file I/O needs a manual review; that is one reason dependencies need an ADR.
+
+Seen on 2026-12-01: the lint matches a method selector by name, so a struct field called `Create` on a value that has nothing to do with a file was reported ("method .Create is forbidden here"). The field is named `ToCreate` (`app.AniListSyncReport`); a deliberate exception would have needed the annotation on every line that reads it.
 
 ## Web interface tests
 
@@ -215,6 +224,74 @@ Recorded on 2026-11-30. Re-run before relying on them.
 | Franchise layout, metadata clients, merge, sidecars, layout actions, conversion (run 2026-11-30) | Pass, on fakes. See development-status.md, "Franchise presentation and metadata added on 2026-11-30" |
 | Kura tree against Silo's own parser and NFO provider (run 2026-11-30) | Pass. Not a test against a running Silo |
 | Reference library in mode `franchise` with the live AniList and ani.zip, by hand (run once, 2026-11-30) | 3 shows, 1,108 links, 1,144 sidecars, 0 failed; second publish plans nothing |
+
+## Store size and route timings
+
+Measured on 2026-12-01 on the development machine, on the synthetic library both tests build: 1,000 anime, 25,000 episodes, 50,000 files (two releases of every episode), a `MemFS` for the media and SQLite on the machine's temporary directory. Run them without `-race` and without `-short`:
+
+```sh
+nix shell nixpkgs#go -c go test ./internal/importer/ -run TestPerformanceSynthetic -v
+nix shell nixpkgs#go -c go test ./internal/api/ -run TestRoutePerformance -v
+KURA_PERF_DB=/tmp/perf.db nix shell nixpkgs#go -c go test ./internal/importer/ -run TestPerformanceSynthetic   # keeps the database for the sqlite3 shell
+```
+
+One machine, one run each, a synthetic library whose names are all alike: read the figures as orders of magnitude and as a before and after, not as a promise for a real library.
+
+**Import and database size** (`TestPerformanceSynthetic`), before and after the store pass of 2026-12-01 ([ADR 0021](adr/0021-compact-stored-parses-evidence-and-capped-events.md)):
+
+| | Before | After |
+|---|---|---|
+| Import and identification of 50,000 files | 21.0 s (2,380 files/s) | 18.7 s (2,680 files/s) |
+| Second import, nothing changed | 2.03 s | 0.68 s |
+| Load and plan, 25,000 links and 25,000 alternates | 257 ms | 238 ms |
+| Database after a checkpoint | **269.3 MB (5.4 KB a file)** | **154.0 MB (3.1 KB a file)** |
+| Allocations during the import | 55.3 million, 4,177 MB | 54.6 million, 3,925 MB |
+| Content opens | 0 | 0 |
+
+By table, in MB (`dbstat`):
+
+| Table or index | Before | After | What changed |
+|---|---|---|---|
+| `identification_evidence` | 77.4 | 47.0 | The link path and the release name once per identification, not once per row |
+| `media_assets` | 65.3 | 19.6 | The release-name parse without its empty fields and without the name the row holds |
+| `asset_sources` | 65.3 | 39.2 | The same for the parse of each library link |
+| `events` and its index | 25.4 | 0.2 | 500 events of a per-file kind per run, then one count |
+| `identifications` | 13.1 | 24.5 | Gains the origins list the evidence refers to |
+| Every other table and index | 22.8 | 23.5 | The index on current identifications carries reason and tier |
+
+**Routes** (`TestRoutePerformance`): median of five requests each, through the real handlers and the authentication, after a scan and a publish of the whole library and with 25 monitors. Scan through the API: 20.0 s. Publish of 25,000 links: 5.4 s.
+
+| Route | Before | After | Note |
+|---|---|---|---|
+| `POST /presentations/{id}/plan` | 343 ms (nothing published yet) | 489 ms (against the published tree) | The plan of the whole library; not comparable across the two columns |
+| `GET /identifications?status=auto&limit=100&offset=40000` | 188 ms | 182 ms | Offset paging sorts 50,000 rows; the review queue itself uses a cursor |
+| `GET /identifications?status=auto&limit=100` | 64 ms | 93 ms | See below |
+| `GET /dashboard` | 94 ms | 83 ms | The identification counts read an index alone |
+| `GET /anime?limit=500` | 62 ms | 61 ms | Totals for every anime are computed per request |
+| `GET /anime?limit=50` | 54 ms | 55 ms | The same |
+| `GET /monitors/{id}/wanted` | 195 ms (published tree) | 14 ms | `published_links (target)` |
+| `GET /metadata/status` | 82 ms | 29 ms | "Which anime does the library hold" stops at the first file of each |
+| `GET /anime/{id}` | 55 ms | 10 ms | Totals for the one anime |
+| `GET /anime/{id}/episodes?limit=500` | 57 ms | 9 ms | The same, and a range over the link keys instead of `substr` over every link |
+| `GET /anime/by-aid/{aid}` | 56 ms | 8 ms | The same |
+| `GET /identifications?status=review`, `/assets?state=missing`, `/events`, `/events/kinds`, `/monitors`, `/jobs`, `/acquisitions`, `/source-findings` | at most 1 ms | at most 2 ms | |
+
+The five heaviest after the pass: the plan, the two list requests over `auto` identifications, the dashboard and `GET /anime?limit=500`. The test fails when a read takes more than 2 s or the plan more than 20 s; it guards against a route that stops scaling, not against small changes.
+
+`GET /identifications?status=auto&limit=100` was measured at 64 ms before the tree was published and at 92 to 103 ms after, with and without the new indexes. In the `sqlite3` shell its query takes 23 to 25 ms with the old index and with the new one, so the index is not the cause; the cause was not found. A page cache of 16 MiB a connection was tried and changed nothing that could be measured, and was not kept.
+
+What `EXPLAIN QUERY PLAN` showed, and what was done (migration `0015`, and three queries):
+
+| Query | Before | Change |
+|---|---|---|
+| Dashboard: current identifications by status and tier | Index on `(status)`, then every row for `tier`, then a sort | Index `(status, reason, tier) WHERE current = 1`: answered from the index |
+| Review: current reviews by reason | The same index, every row for `reason` | The same new index, in order |
+| Wanted, search, retire: `published_links WHERE target = ?` | Scan of every published link, once per file | Index `published_links (target)` |
+| Anime page: `published_links WHERE substr(key, …) = prefix` | Scan of every published link | A range over `key` per presentation, on the existing index `(presentation_id, key)` |
+| Library anime (`ListLibraryAIDs`) | Scan of `asset_episodes` with four lookups a row | `EXISTS` per anime, which stops at the first file |
+| Anime detail, by-aid, episodes | Totals of every anime, then one picked | Totals of the one anime |
+| Review queue page, assets by state, events by kind, wanted assets of an anime | Already on an index | None |
+| Anime totals for the list and the dashboard (`asset_episodes` joined to episodes, identifications and assets) | 125,000 lookups, about 31 ms | None: a covering index on `asset_episodes` was tried and gained nothing |
 
 ## What still has to be proved
 

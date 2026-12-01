@@ -127,6 +127,8 @@ func (a *App) Handlers() map[string]worker.Handler {
 		KindPrune:          a.runPrune,
 		KindScanReference:  a.runReferenceScan,
 		KindBackup:         a.runBackup,
+		KindWebhooks:       a.runWebhooks,
+		KindAniListSync:    a.runAniListSync,
 	}
 	for k, h := range a.acquireHandlers() {
 		out[k] = h
@@ -522,6 +524,8 @@ type PruneJobResult struct {
 	// HeldByStream is true when a connected event stream's resume point
 	// kept events that were otherwise old enough to delete.
 	HeldByStream bool `json:"held_by_event_stream"`
+	// WebhookDeliveries is the number of delivery-log rows deleted.
+	WebhookDeliveries int64 `json:"webhook_deliveries"`
 }
 
 // runPrune applies retention: finished jobs older than retention.jobs_days
@@ -569,6 +573,10 @@ func (a *App) runPrune(ctx context.Context, _ worker.Job) (any, error) {
 			return nil, fmt.Errorf("prune events: %w", err)
 		}
 		res.Events, res.EventsBefore = deleted, mark
+		// The delivery log goes with the events it was made from.
+		if res.WebhookDeliveries, err = a.Store.Q().PruneWebhookDeliveries(ctx, store.FormatTime(now.Add(-age))); err != nil {
+			return nil, fmt.Errorf("prune webhook deliveries: %w", err)
+		}
 		if floor > 0 {
 			if last, err := a.Store.Q().LastEventIDBefore(ctx, store.FormatTime(now.Add(-age))); err == nil && last >= floor {
 				res.HeldByStream = true
@@ -595,6 +603,8 @@ func (a *App) Schedules(ctx context.Context) ([]worker.Schedule, error) {
 		out = append(out, worker.Schedule{Kind: KindDatasetsUpdate, DedupeKey: KindDatasetsUpdate, Payload: datasetsPayload{}, Every: time.Duration(h) * time.Hour})
 	}
 	out = append(out, a.backupSchedules(ctx)...)
+	out = append(out, a.webhookSchedules(ctx)...)
+	out = append(out, a.aniListSchedules(ctx)...)
 	out = append(out, a.anidbSchedules(ctx)...)
 	out = append(out, a.metadataSchedules(ctx)...)
 	if more, err := a.acquireSchedules(ctx); err != nil {

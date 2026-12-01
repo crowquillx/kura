@@ -175,44 +175,194 @@ func (st *layoutState) folderTaken(folder string, except int64) bool {
 // publish moves the links. It is the explicit action behind
 // out_of_order_seasons: nothing renumbers a published season by itself.
 func (a *App) RenumberShow(ctx context.Context, pres db.Presentation, showID int64) (ShowView, error) {
-	st, err := a.loadLayout(ctx, pres)
+	ed, err := a.renumberEdit(ctx, pres, showID)
 	if err != nil {
 		return ShowView{}, err
 	}
+	return a.applyLayoutEdit(ctx, pres, ed)
+}
+
+func (a *App) renumberEdit(ctx context.Context, pres db.Presentation, showID int64) (*layoutEdit, error) {
+	st, err := a.loadLayout(ctx, pres)
+	if err != nil {
+		return nil, err
+	}
 	sh, ok := st.show(showID)
 	if !ok {
-		return ShowView{}, ErrNoSuchShow
+		return nil, ErrNoSuchShow
 	}
 	anime, rows := st.members(showID)
 	numbers := library.Renumber(anime)
 	// A row whose anime no longer exists keeps a number after the others.
 	next := len(numbers)
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Season < rows[j].Season })
+	now := a.Store.Now()
 	for i := range rows {
 		n, ok := numbers[rows[i].AnimeID]
 		if !ok {
 			next++
 			n = next
 		}
-		rows[i].Season = int64(n)
+		rows[i].Season, rows[i].UpdatedAt = int64(n), now
 	}
-	err = a.Store.Tx(ctx, func(q *db.Queries) error {
-		if err := q.DeletePresentationSeasonsOfShow(ctx, showID); err != nil {
-			return err
+	after := st.clone()
+	after.seasons = after.seasons[:0]
+	for _, s := range st.seasons {
+		if s.ShowID != showID {
+			after.seasons = append(after.seasons, s)
 		}
-		now := a.Store.Now()
+	}
+	after.seasons = append(after.seasons, rows...)
+	return &layoutEdit{before: st, after: after, showID: showID, apply: func(q *db.Queries) (int64, error) {
+		if err := q.DeletePresentationSeasonsOfShow(ctx, showID); err != nil {
+			return 0, err
+		}
 		for _, r := range rows {
-			r.UpdatedAt = now
 			if err := q.InsertPresentationSeason(ctx, db.InsertPresentationSeasonParams(r)); err != nil {
-				return err
+				return 0, err
 			}
 		}
-		return a.Store.Emit(ctx, q, "presentation.show_renumbered", map[string]any{"presentation": pres.Name, "show_id": showID, "show": sh.FolderName})
+		return showID, a.Store.Emit(ctx, q, "presentation.show_renumbered", map[string]any{"presentation": pres.Name, "show_id": showID, "show": sh.FolderName})
+	}}, nil
+}
+
+// previewShowID stands for a show a previewed placement would create.
+const previewShowID = int64(-1)
+
+// layoutEdit is one layout action, worked out and not yet stored: the
+// layout before and after it, the show it concerns, and the writes that
+// store it. A preview reads after; an apply runs apply in a transaction.
+type layoutEdit struct {
+	before, after *layoutState
+	showID        int64
+	apply         func(q *db.Queries) (int64, error)
+}
+
+func (st *layoutState) clone() *layoutState {
+	return &layoutState{shows: append([]db.PresentationShow(nil), st.shows...), seasons: append([]db.PresentationSeason(nil), st.seasons...), anime: st.anime}
+}
+
+func (st *layoutState) layout() library.Layout {
+	var l library.Layout
+	for _, s := range st.shows {
+		l.Shows = append(l.Shows, library.StoredShow{ID: s.ID, Folder: s.FolderName, Title: s.Title, Year: int(s.Year)})
+	}
+	for _, s := range st.seasons {
+		l.Seasons = append(l.Seasons, library.StoredSeason{AnimeID: s.AnimeID, ShowID: s.ShowID, Season: int(s.Season), Title: s.Title})
+	}
+	return l
+}
+
+func (a *App) applyLayoutEdit(ctx context.Context, pres db.Presentation, ed *layoutEdit) (ShowView, error) {
+	var showID int64
+	err := a.Store.Tx(ctx, func(q *db.Queries) (err error) {
+		showID, err = ed.apply(q)
+		return err
 	})
 	if err != nil {
 		return ShowView{}, err
 	}
 	return a.showView(ctx, pres, showID)
+}
+
+// LayoutMove is one link or file a previewed layout action would move.
+type LayoutMove struct {
+	Kind string `json:"kind"`
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+// LayoutPreview is what a layout action would store and what the publish
+// after it would do. Nothing was changed, in the database or on disk.
+type LayoutPreview struct {
+	DryRun bool `json:"dry_run"`
+	// Before is the show as stored now; nil when the action creates it.
+	Before *ShowView `json:"before"`
+	// Show is the show as the action would store it. A show the action
+	// would create has the ID -1.
+	Show ShowView `json:"show"`
+	// RemovedShows are the folders of shows the action leaves empty.
+	RemovedShows []string `json:"removed_shows"`
+	// Plan summarises the publish that would follow.
+	Plan LayoutPlanSummary `json:"plan"`
+}
+
+// LayoutPlanSummary counts the operations of the publish a layout action
+// leads to, and lists the first moves.
+type LayoutPlanSummary struct {
+	// Available is false when the plan could not be computed (no storage
+	// root yet, a mount that cannot be read); Reason says why.
+	Available bool           `json:"available"`
+	Reason    string         `json:"reason,omitempty"`
+	OpCounts  map[string]int `json:"op_counts"`
+	OpsTotal  int            `json:"ops_total"`
+	Removals  int            `json:"removals"`
+	Moves     []LayoutMove   `json:"moves"`
+	// MovesTotal counts every move; Moves holds at most 50.
+	MovesTotal int `json:"moves_total"`
+}
+
+func (a *App) previewLayoutEdit(ctx context.Context, pres db.Presentation, ed *layoutEdit) (LayoutPreview, error) {
+	out := LayoutPreview{DryRun: true, RemovedShows: []string{}, Plan: LayoutPlanSummary{OpCounts: map[string]int{}, Moves: []LayoutMove{}}}
+	if sh, ok := ed.before.show(ed.showID); ok {
+		v := ed.before.view(sh)
+		out.Before = &v
+	}
+	sh, ok := ed.after.show(ed.showID)
+	if !ok {
+		return out, ErrNoSuchShow
+	}
+	out.Show = ed.after.view(sh)
+	for _, old := range ed.before.shows {
+		if _, ok := ed.after.show(old.ID); !ok {
+			out.RemovedShows = append(out.RemovedShows, old.FolderName)
+		}
+	}
+	layout := ed.after.layout()
+	plan, err := a.Publish(ctx, pres, PublishOptions{DryRun: true, Layout: &layout})
+	if err != nil {
+		out.Plan.Reason = err.Error()
+		return out, nil
+	}
+	out.Plan.Available = true
+	out.Plan.OpCounts, out.Plan.OpsTotal, out.Plan.Removals = plan.OpCounts, len(plan.Plan.Ops), plan.Plan.Removals()
+	for _, op := range plan.Plan.Ops {
+		if op.OldRelPath == "" || op.OldRelPath == op.RelPath {
+			continue
+		}
+		out.Plan.MovesTotal++
+		if len(out.Plan.Moves) < 50 {
+			out.Plan.Moves = append(out.Plan.Moves, LayoutMove{Kind: string(op.Kind), From: op.OldRelPath, To: op.RelPath})
+		}
+	}
+	return out, nil
+}
+
+// PreviewRenumberShow, PreviewRenameShow and PreviewPlaceSeason work out
+// what the action of the same name would store and what the next publish
+// would then do. They write nothing and emit no event.
+func (a *App) PreviewRenumberShow(ctx context.Context, pres db.Presentation, showID int64) (LayoutPreview, error) {
+	ed, err := a.renumberEdit(ctx, pres, showID)
+	if err != nil {
+		return LayoutPreview{}, err
+	}
+	return a.previewLayoutEdit(ctx, pres, ed)
+}
+
+func (a *App) PreviewRenameShow(ctx context.Context, pres db.Presentation, showID int64, in RenameInput) (LayoutPreview, error) {
+	ed, err := a.renameEdit(ctx, pres, showID, in)
+	if err != nil {
+		return LayoutPreview{}, err
+	}
+	return a.previewLayoutEdit(ctx, pres, ed)
+}
+
+func (a *App) PreviewPlaceSeason(ctx context.Context, pres db.Presentation, animeID int64, in PlaceInput) (LayoutPreview, error) {
+	ed, err := a.placeEdit(ctx, pres, animeID, in)
+	if err != nil {
+		return LayoutPreview{}, err
+	}
+	return a.previewLayoutEdit(ctx, pres, ed)
 }
 
 func (a *App) showView(ctx context.Context, pres db.Presentation, showID int64) (ShowView, error) {
@@ -241,13 +391,21 @@ type RenameInput struct {
 // RenameShow changes the stored names of one show. It changes the stored
 // layout only; the next publish moves the links to the new names.
 func (a *App) RenameShow(ctx context.Context, pres db.Presentation, showID int64, in RenameInput) (ShowView, error) {
-	st, err := a.loadLayout(ctx, pres)
+	ed, err := a.renameEdit(ctx, pres, showID, in)
 	if err != nil {
 		return ShowView{}, err
 	}
+	return a.applyLayoutEdit(ctx, pres, ed)
+}
+
+func (a *App) renameEdit(ctx context.Context, pres db.Presentation, showID int64, in RenameInput) (*layoutEdit, error) {
+	st, err := a.loadLayout(ctx, pres)
+	if err != nil {
+		return nil, err
+	}
 	sh, ok := st.show(showID)
 	if !ok {
-		return ShowView{}, ErrNoSuchShow
+		return nil, ErrNoSuchShow
 	}
 	anime, rows := st.members(showID)
 	derive := in.Title == nil && in.Year == nil && len(in.SeasonTitles) == 0
@@ -257,17 +415,17 @@ func (a *App) RenameShow(ctx context.Context, pres db.Presentation, showID int64
 	}
 	if in.Title != nil {
 		if title = strings.TrimSpace(*in.Title); title == "" || len(title) > 200 {
-			return ShowView{}, fmt.Errorf("%w: the title must have 1 to 200 characters", ErrInvalidLayout)
+			return nil, fmt.Errorf("%w: the title must have 1 to 200 characters", ErrInvalidLayout)
 		}
 	}
 	if in.Year != nil {
 		if year = *in.Year; year != 0 && (year < 1900 || year > 2200) {
-			return ShowView{}, fmt.Errorf("%w: the year must be 0 or between 1900 and 2200", ErrInvalidLayout)
+			return nil, fmt.Errorf("%w: the year must be 0 or between 1900 and 2200", ErrInvalidLayout)
 		}
 	}
 	folder := library.RootSegment(title, year)
 	if st.folderTaken(folder, showID) {
-		return ShowView{}, ErrFolderTaken
+		return nil, ErrFolderTaken
 	}
 	titles := map[int64]string{}
 	for _, r := range rows {
@@ -283,29 +441,36 @@ func (a *App) RenameShow(ctx context.Context, pres db.Presentation, showID int64
 			found = found || r.AnimeID == id
 		}
 		if !found {
-			return ShowView{}, ErrNoSuchSeason
+			return nil, ErrNoSuchSeason
 		}
 		if strings.TrimSpace(t) == "" || len(t) > 200 {
-			return ShowView{}, fmt.Errorf("%w: a season title must have 1 to 200 characters", ErrInvalidLayout)
+			return nil, fmt.Errorf("%w: a season title must have 1 to 200 characters", ErrInvalidLayout)
 		}
 		titles[id] = library.FileTitle(t)
 	}
-	err = a.Store.Tx(ctx, func(q *db.Queries) error {
-		now := a.Store.Now()
+	now := a.Store.Now()
+	after := st.clone()
+	for i := range after.shows {
+		if after.shows[i].ID == showID {
+			after.shows[i].FolderName, after.shows[i].Title, after.shows[i].Year, after.shows[i].UpdatedAt = folder, title, int64(year), now
+		}
+	}
+	for i := range after.seasons {
+		if t, ok := titles[after.seasons[i].AnimeID]; ok && after.seasons[i].ShowID == showID {
+			after.seasons[i].Title, after.seasons[i].UpdatedAt = t, now
+		}
+	}
+	return &layoutEdit{before: st, after: after, showID: showID, apply: func(q *db.Queries) (int64, error) {
 		if err := q.UpdatePresentationShow(ctx, db.UpdatePresentationShowParams{FolderName: folder, Title: title, Year: int64(year), UpdatedAt: now, ID: showID}); err != nil {
-			return err
+			return 0, err
 		}
 		for id, t := range titles {
 			if err := q.SetPresentationSeasonTitle(ctx, db.SetPresentationSeasonTitleParams{Title: t, UpdatedAt: now, PresentationID: pres.ID, AnimeID: id}); err != nil {
-				return err
+				return 0, err
 			}
 		}
-		return a.Store.Emit(ctx, q, "presentation.show_renamed", map[string]any{"presentation": pres.Name, "show_id": showID, "from": sh.FolderName, "to": folder})
-	})
-	if err != nil {
-		return ShowView{}, err
-	}
-	return a.showView(ctx, pres, showID)
+		return showID, a.Store.Emit(ctx, q, "presentation.show_renamed", map[string]any{"presentation": pres.Name, "show_id": showID, "from": sh.FolderName, "to": folder})
+	}}, nil
 }
 
 // PlaceInput is a manual placement of one anime: into another show, into a
@@ -326,16 +491,24 @@ type PlaceInput struct {
 // only; the next publish moves the links. A show left without seasons is
 // deleted.
 func (a *App) PlaceSeason(ctx context.Context, pres db.Presentation, animeID int64, in PlaceInput) (ShowView, error) {
-	st, err := a.loadLayout(ctx, pres)
+	ed, err := a.placeEdit(ctx, pres, animeID, in)
 	if err != nil {
 		return ShowView{}, err
 	}
+	return a.applyLayoutEdit(ctx, pres, ed)
+}
+
+func (a *App) placeEdit(ctx context.Context, pres db.Presentation, animeID int64, in PlaceInput) (*layoutEdit, error) {
+	st, err := a.loadLayout(ctx, pres)
+	if err != nil {
+		return nil, err
+	}
 	an := st.anime[animeID]
 	if an == nil {
-		return ShowView{}, ErrNothingToPlace
+		return nil, ErrNothingToPlace
 	}
 	if in.ShowID != nil && in.OwnShow {
-		return ShowView{}, fmt.Errorf("%w: show_id and own_show exclude each other", ErrInvalidLayout)
+		return nil, fmt.Errorf("%w: show_id and own_show exclude each other", ErrInvalidLayout)
 	}
 	var cur *db.PresentationSeason
 	for i := range st.seasons {
@@ -344,7 +517,7 @@ func (a *App) PlaceSeason(ctx context.Context, pres db.Presentation, animeID int
 		}
 	}
 	if cur == nil && in.ShowID == nil && !in.OwnShow {
-		return ShowView{}, ErrNoSuchSeason
+		return nil, ErrNoSuchSeason
 	}
 	now := a.Store.Now()
 	row := db.PresentationSeason{PresentationID: pres.ID, AnimeID: animeID, Title: library.FileTitle(library.MemberTitle(an)), CreatedAt: now}
@@ -354,7 +527,7 @@ func (a *App) PlaceSeason(ctx context.Context, pres db.Presentation, animeID int
 	row.Manual, row.UpdatedAt = 1, now
 	if in.Title != nil {
 		if strings.TrimSpace(*in.Title) == "" || len(*in.Title) > 200 {
-			return ShowView{}, fmt.Errorf("%w: the title must have 1 to 200 characters", ErrInvalidLayout)
+			return nil, fmt.Errorf("%w: the title must have 1 to 200 characters", ErrInvalidLayout)
 		}
 		row.Title = library.FileTitle(*in.Title)
 	}
@@ -367,14 +540,14 @@ func (a *App) PlaceSeason(ctx context.Context, pres db.Presentation, animeID int
 		if st.folderTaken(folder, 0) {
 			folder = fmt.Sprintf("%s [anidb-%d]", folder, an.AID)
 			if st.folderTaken(folder, 0) {
-				return ShowView{}, ErrFolderTaken
+				return nil, ErrFolderTaken
 			}
 		}
 		newShow = &db.InsertPresentationShowParams{PresentationID: pres.ID, FolderName: folder, Title: title, Year: int64(year), CreatedAt: now, UpdatedAt: now}
 		row.Season, moved = 1, true
 	case in.ShowID != nil && (cur == nil || *in.ShowID != cur.ShowID):
 		if _, ok := st.show(*in.ShowID); !ok {
-			return ShowView{}, ErrNoSuchShow
+			return nil, ErrNoSuchShow
 		}
 		row.ShowID, moved = *in.ShowID, true
 		row.Season = 0
@@ -387,42 +560,62 @@ func (a *App) PlaceSeason(ctx context.Context, pres db.Presentation, animeID int
 	}
 	if in.Season != nil {
 		if *in.Season < 1 || *in.Season > 100 {
-			return ShowView{}, fmt.Errorf("%w: the season must be between 1 and 100", ErrInvalidLayout)
+			return nil, fmt.Errorf("%w: the season must be between 1 and 100", ErrInvalidLayout)
 		}
 		row.Season = int64(*in.Season)
 	}
 	if newShow == nil {
 		for _, s := range st.seasons {
 			if s.ShowID == row.ShowID && s.Season == row.Season && s.AnimeID != animeID {
-				return ShowView{}, ErrSeasonTaken
+				return nil, ErrSeasonTaken
 			}
 		}
 	}
-	err = a.Store.Tx(ctx, func(q *db.Queries) error {
+	// The state after the edit, for a preview: a new show has the
+	// provisional ID previewShowID until it is stored.
+	after := st.clone()
+	target := row
+	if newShow != nil {
+		target.ShowID = previewShowID
+		after.shows = append(after.shows, db.PresentationShow{ID: previewShowID, PresentationID: pres.ID, FolderName: newShow.FolderName, Title: newShow.Title, Year: newShow.Year, CreatedAt: now, UpdatedAt: now})
+	}
+	kept := after.seasons[:0]
+	for _, s := range after.seasons {
+		if s.AnimeID != animeID {
+			kept = append(kept, s)
+		}
+	}
+	after.seasons = append(kept, target)
+	if moved {
+		shows := after.shows[:0]
+		for _, sh := range after.shows {
+			if _, rows := after.members(sh.ID); len(rows) > 0 {
+				shows = append(shows, sh)
+			}
+		}
+		after.shows = shows
+	}
+	return &layoutEdit{before: st, after: after, showID: target.ShowID, apply: func(q *db.Queries) (int64, error) {
 		if newShow != nil {
 			id, err := q.InsertPresentationShow(ctx, *newShow)
 			if err != nil {
-				return err
+				return 0, err
 			}
 			row.ShowID = id
 		}
 		if err := q.DeletePresentationSeason(ctx, db.DeletePresentationSeasonParams{PresentationID: pres.ID, AnimeID: animeID}); err != nil {
-			return err
+			return 0, err
 		}
 		if err := q.InsertPresentationSeason(ctx, db.InsertPresentationSeasonParams(row)); err != nil {
-			return err
+			return 0, err
 		}
 		if moved {
 			if err := q.DeleteEmptyPresentationShows(ctx, pres.ID); err != nil {
-				return err
+				return 0, err
 			}
 		}
-		return a.Store.Emit(ctx, q, "presentation.season_placed", map[string]any{"presentation": pres.Name, "anime_id": animeID, "show_id": row.ShowID, "season": row.Season})
-	})
-	if err != nil {
-		return ShowView{}, err
-	}
-	return a.showView(ctx, pres, row.ShowID)
+		return row.ShowID, a.Store.Emit(ctx, q, "presentation.season_placed", map[string]any{"presentation": pres.Name, "anime_id": animeID, "show_id": row.ShowID, "season": row.Season})
+	}}, nil
 }
 
 // ConvertPresentation changes the mode of a presentation and publishes it

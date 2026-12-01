@@ -197,6 +197,16 @@ All additive.
 
 **`api/openapi.yaml`** parses with a strict YAML parser since 2026-12-01 (the `Error.details` description is quoted; checked by hand with PyYAML, not by a test, because Kura has no YAML parser).
 
+## Routes added on 2026-12-01, second session
+
+**Gaps the web interface reported.** `GET /episodes/{id}/still` and `GET /presentations/{id}/shows/{show_id}/seasons/{season}/poster` serve images from the image cache: authenticated, never fetching, `404` until the file is there, content type from the stored file, `ETag` with `304`, `Cache-Control: private, max-age=86400`. An episode of `GET /anime/{id}/episodes` carries `still_url` (null unless the still is cached). `POST /metadata/refresh` queues the library in `metadata_refresh` jobs of 40 anime, each within the refresh budget, each handing what it did not reach to a follow-up job. `POST …/shows/{show_id}/renumber` and `…/rename`, the new `POST …/shows/{show_id}/place` and `PUT …/seasons/{anime_id}` take `dry_run: true` and then answer with a `LayoutPreview`: the show before and after, the shows left empty, and the counts and first moves of the publish that would follow, computed by the planner against the layout as it would be stored. A preview stores nothing and writes no event. `GET /events/kinds` lists every kind this build writes (a test compares the list with the source) with its count in the log. `POST /settings/anidb/test` takes an optional body and then tests that draft without storing it.
+
+**Webhooks.** `GET`/`POST /webhooks`, `GET /webhooks/kinds`, `GET`/`PATCH`/`DELETE /webhooks/{id}`, `POST /webhooks/{id}/test`, `GET /webhooks/{id}/deliveries`. The URL and the secret are write-only; a generated secret is returned once. See `docs/notifications.md`.
+
+**AniList account.** `GET`/`PUT /settings/anilist`, `POST /settings/anilist/connect`, `POST /settings/anilist/disconnect`, `GET /anilist/oauth/callback` (authenticated; answers with a redirect to the settings page and never with JSON on success or refusal of the state), `POST /anilist/sync` (`dry_run` answers with the report, otherwise the job is queued), `GET /anilist/entries`, `GET /anilist/suggestions`. The redirect URI comes from `Config.BaseURL`; without it `connect` answers `409 base_url_required`. See `docs/anilist.md`.
+
+**Unchanged in meaning:** nothing was renamed or removed. `provenance` in an identification's evidence is expanded from the compact stored form, so it reads as before.
+
 ## Events
 
 `GET /events/stream` is Server-Sent Events over the `events` table. Each stream has its own cursor and reads the table itself; the in-process broadcaster (`hub`) only tells the streams that the table has grown, on a 500 ms poll and at once after a request that changed state. So an event written by any code path, in any transaction, also by the command line in another process, reaches the stream in ID order.
@@ -218,7 +228,9 @@ All additive.
 
 ## Not done, or weak
 
-- A web interface exists under `web/` (see `docs/development-status.md`, "Web interface"); it does not yet use the routes and fields added on 2026-12-01.
+- A web interface exists under `web/` (see `docs/development-status.md`, "Web interface") and uses the routes of both sessions of 2026-12-01.
+- `GET /webhooks` says nothing about a webhook's last delivery; the interface would need one more request per row. The `convert` answer has counts and no sample of moves. `GET /anime/{id}/related` rows carry no `poster_url`.
+- `GET /identifications?status=auto&limit=100` takes about 90 ms on 50,000 files and offset paging far into it about 180 ms (`docs/testing.md`, "Store size and route timings").
 - One role (`admin`), one user created by setup. No user management, no API-key scopes. A password change does not revoke API keys.
 - The login rate limiter trusts `X-Forwarded-For` only from the configured proxies; behind a proxy that is not configured, every client shares the proxy's address and its limit.
 - The Host allow-list accepts every IP address literal when the server listens on a wildcard address. That is safe against rebinding and means a name must be configured before a browser can use it.

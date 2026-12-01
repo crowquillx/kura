@@ -46,8 +46,9 @@ func attrsOfAsset(releaseJSON, hintsJSON string) (release.Attrs, string) {
 			return a, h.SeaDex
 		}
 	}
-	var p parse.Result
-	_ = json.Unmarshal([]byte(releaseJSON), &p)
+	// The stored parse is compact (parse.Result.Compact); a row without
+	// one reads as the zero result.
+	p, _ := parse.Expand(releaseJSON, "")
 	return release.FromParse(p), h.SeaDex
 }
 

@@ -1,14 +1,18 @@
 package api
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/crowquillx/kura/internal/app"
 	"github.com/crowquillx/kura/internal/library"
 	"github.com/crowquillx/kura/internal/publish"
+	"github.com/crowquillx/kura/internal/store/db"
 )
 
 // layoutError maps the errors of the layout actions to API errors.
@@ -57,8 +61,18 @@ func (s *Server) handleRenumberShow(w http.ResponseWriter, r *http.Request) erro
 	if err != nil {
 		return err
 	}
-	if err := decodeOptional(r, &struct{}{}); err != nil {
+	var in struct {
+		DryRun bool `json:"dry_run"`
+	}
+	if err := decodeOptional(r, &in); err != nil {
 		return err
+	}
+	if in.DryRun {
+		prev, err := s.app.PreviewRenumberShow(r.Context(), p, show)
+		if err != nil {
+			return layoutError(err)
+		}
+		return writeJSON(w, http.StatusOK, prev)
 	}
 	out, err := s.app.RenumberShow(r.Context(), p, show)
 	if err != nil {
@@ -82,6 +96,7 @@ func (s *Server) handleRenameShow(w http.ResponseWriter, r *http.Request) error 
 		Title        *string           `json:"title"`
 		Year         *int              `json:"year"`
 		SeasonTitles map[string]string `json:"season_titles"`
+		DryRun       bool              `json:"dry_run"`
 	}
 	if err := decodeOptional(r, &in); err != nil {
 		return err
@@ -96,6 +111,13 @@ func (s *Server) handleRenameShow(w http.ResponseWriter, r *http.Request) error 
 			req.SeasonTitles = map[int64]string{}
 		}
 		req.SeasonTitles[id] = v
+	}
+	if in.DryRun {
+		prev, err := s.app.PreviewRenameShow(r.Context(), p, show, req)
+		if err != nil {
+			return layoutError(err)
+		}
+		return writeJSON(w, http.StatusOK, prev)
 	}
 	out, err := s.app.RenameShow(r.Context(), p, show, req)
 	if err != nil {
@@ -115,15 +137,56 @@ func (s *Server) handlePlaceSeason(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
-	var in app.PlaceInput
+	var in struct {
+		app.PlaceInput
+		DryRun bool `json:"dry_run"`
+	}
 	if err := decode(r, &in); err != nil {
 		return err
+	}
+	return s.placeSeason(w, r, p, anime, in.PlaceInput, in.DryRun)
+}
+
+func (s *Server) placeSeason(w http.ResponseWriter, r *http.Request, p db.Presentation, anime int64, in app.PlaceInput, dryRun bool) error {
+	if dryRun {
+		prev, err := s.app.PreviewPlaceSeason(r.Context(), p, anime, in)
+		if err != nil {
+			return layoutError(err)
+		}
+		return writeJSON(w, http.StatusOK, prev)
 	}
 	out, err := s.app.PlaceSeason(r.Context(), p, anime, in)
 	if err != nil {
 		return layoutError(err)
 	}
 	return writeJSON(w, http.StatusOK, out)
+}
+
+// handlePlaceInShow places an anime in the show the path names: the same
+// action as handlePlaceSeason, addressed by the show, so that the three
+// layout actions of a show sit side by side and each takes dry_run.
+func (s *Server) handlePlaceInShow(w http.ResponseWriter, r *http.Request) error {
+	p, err := s.presentationByID(r)
+	if err != nil {
+		return err
+	}
+	show, err := pathID(r, "show_id")
+	if err != nil {
+		return err
+	}
+	var in struct {
+		AnimeID int64   `json:"anime_id"`
+		Season  *int    `json:"season"`
+		Title   *string `json:"title"`
+		DryRun  bool    `json:"dry_run"`
+	}
+	if err := decode(r, &in); err != nil {
+		return err
+	}
+	if in.AnimeID <= 0 {
+		return errField("anime_id", "the row ID of the anime to place")
+	}
+	return s.placeSeason(w, r, p, in.AnimeID, app.PlaceInput{ShowID: &show, Season: in.Season, Title: in.Title}, in.DryRun)
 }
 
 // handleConvert changes the mode of a presentation and publishes it in the
@@ -183,6 +246,37 @@ func orEmpty[T any](v []T) []T {
 	return v
 }
 
+var imageTypes = map[string]string{"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp", "gif": "image/gif"}
+
+// serveImage writes an image from Kura's image cache. The content type is
+// the one of the stored file (the cache names a file by the format found
+// in its bytes), never one a remote server claimed. The answer may be kept
+// by the browser that asked and by nothing shared, and is revalidated by
+// an entity tag over the bytes.
+func serveImage(w http.ResponseWriter, r *http.Request, data []byte, ext, what string) error {
+	ct := imageTypes[ext]
+	if ct == "" {
+		return errNotFound(what)
+	}
+	sum := sha256.Sum256(data)
+	etag := `"` + hex.EncodeToString(sum[:12]) + `"`
+	h := w.Header()
+	h.Set("ETag", etag)
+	h.Set("Cache-Control", "private, max-age=86400")
+	h.Set("X-Content-Type-Options", "nosniff")
+	for _, m := range strings.Split(r.Header.Get("If-None-Match"), ",") {
+		if strings.TrimPrefix(strings.TrimSpace(m), "W/") == etag {
+			w.WriteHeader(http.StatusNotModified)
+			return nil
+		}
+	}
+	h.Set("Content-Type", ct)
+	h.Set("Content-Length", strconv.Itoa(len(data)))
+	w.WriteHeader(http.StatusOK)
+	_, err := w.Write(data)
+	return err
+}
+
 // handleAnimePoster serves the anime's poster from Kura's image cache. It
 // never fetches anything: 404 until the image was downloaded.
 func (s *Server) handleAnimePoster(w http.ResponseWriter, r *http.Request) error {
@@ -194,17 +288,7 @@ func (s *Server) handleAnimePoster(w http.ResponseWriter, r *http.Request) error
 	if !ok {
 		return errNotFound("poster")
 	}
-	ct := map[string]string{"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp", "gif": "image/gif"}[ext]
-	if ct == "" {
-		return errNotFound("poster")
-	}
-	w.Header().Set("Content-Type", ct)
-	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
-	w.Header().Set("Cache-Control", "private, max-age=86400")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.WriteHeader(http.StatusOK)
-	_, err = w.Write(data)
-	return err
+	return serveImage(w, r, data, ext, "poster")
 }
 
 // handleMetadataStatus reports what AniList and ani.zip have supplied.

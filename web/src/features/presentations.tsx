@@ -1,9 +1,10 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import { api, ApiError, request } from "../api/client";
+import { api, ApiError, buildUrl, describeError, request } from "../api/client";
 import { presentationShowsQuery, presentationsQuery, qk } from "../api/queries";
-import type { Enqueued, ItemList, Plan, Presentation, PresentationMode, PresentationShow, PresentationShowSeason } from "../api/types";
+import type { Conversion, Enqueued, ItemList, LayoutPreview, Plan, Presentation, PresentationMode, PresentationShow, PresentationShowSeason } from "../api/types";
 import { cx, humanize, num, percent } from "../lib/format";
+import { useDebounced } from "../lib/useDebounced";
 import { Dialog } from "../ui/Dialog";
 import { IconAlert, IconChevronLeft, IconPlus, IconTrash } from "../ui/icons";
 import { Badge, Button, Card, Checkbox, EmptyState, ErrorState, Field, Input, Loading, Select, StateBadge } from "../ui/primitives";
@@ -63,7 +64,7 @@ export function PresentationForm({ presentation, onSaved, onCancel }: { presenta
       </Field>
       {presentation ? (
         <p className="text-xs text-faint">
-          Mode: {modeLabel(presentation.mode)}. {MODES.find((m) => m.value === presentation.mode)?.explanation} The mode is chosen when a presentation is created.
+          Mode: {modeLabel(presentation.mode)}. {MODES.find((m) => m.value === presentation.mode)?.explanation} The mode is chosen when a presentation is created; “Convert” in the list changes it and moves the published links.
         </p>
       ) : (
         <Field
@@ -546,13 +547,6 @@ export function PlanDialog({ presentation, onClose }: { presentation: Presentati
 
 /* ---------- Shows: the stored layout of a franchise presentation ---------- */
 
-/** What a renumber would store: seasons 1 to n in the order of first airing. */
-export function renumbered(show: PresentationShow): { season: PresentationShowSeason; to: number }[] {
-  return [...show.seasons]
-    .sort((a, b) => a.chronological_position - b.chronological_position || a.season - b.season)
-    .map((season, i) => ({ season, to: i + 1 }));
-}
-
 function showLabel(s: Pick<PresentationShow, "title" | "year">): string {
   return s.year ? `${s.title} (${s.year})` : s.title;
 }
@@ -572,14 +566,22 @@ const LAYOUT_ERRORS: Record<string, string> = {
   not_franchise: "This presentation is not in franchise mode and has no stored shows.",
 };
 
+/** A refusal of a layout action: the known codes in the interface's words, any other in the server's. */
 function layoutProblem(e: unknown): string | undefined {
   if (!(e instanceof ApiError)) return undefined;
-  return LAYOUT_ERRORS[e.code] ?? e.fields.layout;
+  const known = LAYOUT_ERRORS[e.code];
+  if (known) return known;
+  if (e.fields.layout) return e.fields.layout;
+  // Any other refusal of the request itself (409, 422) is the server's to word.
+  if (e.status === 409 || e.status === 422) return describeError(e);
+  return undefined;
 }
 
 function Change({ from, to }: { from: string; to: string }) {
   return from === to ? (
-    <span className="text-faint">unchanged</span>
+    <span>
+      {to} <span className="text-faint">(unchanged)</span>
+    </span>
   ) : (
     <>
       <span className="text-faint line-through">{from}</span> <span aria-hidden="true">→</span> <span className="font-medium">{to}</span>
@@ -587,7 +589,126 @@ function Change({ from, to }: { from: string; to: string }) {
   );
 }
 
-/** A preview of what an action stores, and the confirmation that stores it. */
+const MOVES_SHOWN = 8;
+
+/**
+ * What a layout action would store, and what the publish after it would do,
+ * exactly as the server's dry run answered it. Nothing here is computed in
+ * the browser beyond pairing the seasons of `before` and `show` by anime.
+ */
+export function LayoutPreviewView({ preview }: { preview: LayoutPreview }) {
+  const { before, show, plan } = preview;
+  const was = new Map((before?.seasons ?? []).map((s) => [s.anime_id, s]));
+  const stays = new Set(show.seasons.map((s) => s.anime_id));
+  const leaving = (before?.seasons ?? []).filter((s) => !stays.has(s.anime_id));
+  const counts = Object.entries(plan.op_counts ?? {}).sort((a, b) => b[1] - a[1]);
+  const moves = plan.moves ?? [];
+  return (
+    <div className="flex flex-col gap-3" data-testid="layout-preview" data-plan-available={plan.available}>
+      <section aria-label="Stored layout after the change" className="flex flex-col gap-2">
+        <h3 className="text-sm font-semibold">What would be stored</h3>
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5" data-testid="layout-preview-show">
+          <dt className="text-faint">Show</dt>
+          <dd className="wrap-anywhere">{before ? <Change from={showLabel(before)} to={showLabel(show)} /> : <><span className="font-medium">{showLabel(show)}</span> <Badge tone="info">new show</Badge></>}</dd>
+          <dt className="text-faint">Folder</dt>
+          <dd className="font-mono text-xs wrap-anywhere">{before ? <Change from={before.folder_name} to={show.folder_name} /> : <span className="font-medium">{show.folder_name}</span>}</dd>
+        </dl>
+        <ul className="rounded-md border border-line" data-testid="layout-preview-seasons">
+          {show.seasons.map((s) => {
+            const old = was.get(s.anime_id);
+            const changed = !old || old.season !== s.season || old.title !== s.title;
+            return (
+              <li key={s.anime_id} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 border-b border-line px-3 py-1.5 last:border-b-0" data-changed={changed || undefined}>
+                <span className="w-40 shrink-0 tnum">{old ? <Change from={`Season ${old.season}`} to={`Season ${s.season}`} /> : <span className="font-medium">Season {s.season}</span>}</span>
+                <span className="min-w-0 wrap-anywhere">{old ? <Change from={old.title} to={s.title} /> : s.title}</span>
+                {!old && before ? <Badge tone="info">joins this show</Badge> : null}
+                <span className="ml-auto text-xs text-faint tnum">{s.start_date || "no air date"}</span>
+              </li>
+            );
+          })}
+          {leaving.map((s) => (
+            <li key={s.anime_id} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 border-b border-line px-3 py-1.5 last:border-b-0" data-changed>
+              <span className="w-40 shrink-0 text-faint line-through tnum">Season {s.season}</span>
+              <span className="min-w-0 wrap-anywhere">{s.title}</span>
+              <Badge tone="warn">leaves this show</Badge>
+            </li>
+          ))}
+        </ul>
+        {preview.removed_shows.length > 0 ? (
+          <p className="text-xs text-warn wrap-anywhere" data-testid="layout-preview-removed">
+            Left without seasons and deleted: <span className="font-mono">{preview.removed_shows.join(", ")}</span>
+          </p>
+        ) : null}
+      </section>
+
+      <section aria-label="The publish after it" className="flex flex-col gap-2">
+        <h3 className="flex items-baseline gap-2 text-sm font-semibold">
+          What the next publish would do {plan.available ? <span className="text-xs font-normal text-faint tnum">{num(plan.ops_total)} operations</span> : null}
+        </h3>
+        {!plan.available ? (
+          <p className="rounded-md border border-warn/30 bg-warn-soft px-3 py-2 text-xs wrap-anywhere" data-testid="layout-preview-unavailable">
+            The publish plan is not available{plan.reason ? `: ${plan.reason}` : "."}
+          </p>
+        ) : plan.ops_total === 0 ? (
+          <p className="text-xs text-muted">Nothing: the published tree would already match.</p>
+        ) : (
+          <>
+            <ul className="flex flex-wrap gap-1.5" data-testid="layout-preview-ops">
+              {counts.map(([kind, n]) => (
+                <li key={kind}>
+                  <Badge tone={OP_TONE[kind] ?? "neutral"}>
+                    {num(n)} {kind.replace(/_/g, " ")}
+                  </Badge>
+                </li>
+              ))}
+              <li>
+                <Badge tone={plan.removals > 0 ? "warn" : "neutral"}>{num(plan.removals)} removals</Badge>
+              </li>
+            </ul>
+            {moves.length > 0 ? (
+              <>
+                <p className="text-xs text-faint tnum">
+                  Moves: {plan.moves_total > Math.min(moves.length, MOVES_SHOWN) ? `the first ${num(Math.min(moves.length, MOVES_SHOWN))} of ${num(plan.moves_total)}` : num(plan.moves_total)}
+                </p>
+                <ul className="max-h-48 overflow-y-auto rounded-md border border-line text-xs" data-testid="layout-preview-moves">
+                  {moves.slice(0, MOVES_SHOWN).map((m, i) => (
+                    <li key={i} className="flex items-start gap-2 border-b border-line px-2.5 py-1.5 last:border-b-0">
+                      <Badge tone={OP_TONE[m.kind] ?? "neutral"} className="mt-px">
+                        {m.kind.replace(/_/g, " ")}
+                      </Badge>
+                      <span className="min-w-0 font-mono wrap-anywhere">
+                        <span className="text-faint">{m.from} → </span>
+                        {m.to}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : null}
+          </>
+        )}
+      </section>
+    </div>
+  );
+}
+
+/** How long typing must pause before the server is asked for a preview again. */
+export const PREVIEW_DEBOUNCE_MS = 300;
+
+interface LayoutCall {
+  method: "post" | "put";
+  path: "/presentations/{id}/shows/{show_id}/renumber" | "/presentations/{id}/shows/{show_id}/rename" | "/presentations/{id}/shows/{show_id}/place" | "/presentations/{id}/seasons/{anime_id}";
+  params: Record<string, number>;
+  /** Undefined sends no body: the action with its defaults. */
+  body: Record<string, unknown> | undefined;
+}
+
+/**
+ * One layout action behind the server's own preview. The dialog asks for a
+ * dry run when it opens and whenever its inputs change (typed inputs after a
+ * pause), shows the answer, and confirms by sending the same body without
+ * `dry_run`. A refusal of the dry run is shown and disables the confirmation.
+ */
 function ShowActionDialog({ presentation, shows, dialog, onClose, onDone }: { presentation: Presentation; shows: PresentationShow[]; dialog: ShowDialog; onClose: () => void; onDone: (show: PresentationShow, what: string) => void }) {
   const { show } = dialog;
   const [title, setTitle] = useState(dialog.kind === "place" ? dialog.season.title : show.title);
@@ -597,31 +718,62 @@ function ShowActionDialog({ presentation, shows, dialog, onClose, onDone }: { pr
   const [season, setSeason] = useState(dialog.kind === "place" ? String(dialog.season.season) : "");
   const others = shows.filter((s) => s.id !== show.id);
 
-  const run = useMutation({
-    mutationFn: () => {
-      const params = { id: presentation.id, show_id: show.id };
-      switch (dialog.kind) {
-        case "renumber":
-          return api.post<PresentationShow>("/presentations/{id}/shows/{show_id}/renumber", { params });
-        case "rename-metadata":
-          return api.post<PresentationShow>("/presentations/{id}/shows/{show_id}/rename", { params });
-        case "rename":
-          return api.post<PresentationShow>("/presentations/{id}/shows/{show_id}/rename", { params, body: { title: title.trim(), year: year.trim() === "" ? 0 : Number(year) } });
-        case "place": {
-          const body: { show_id?: number; own_show?: boolean; season?: number; title?: string } = {};
-          if (target === "show") body.show_id = Number(targetShow);
-          if (target === "own") body.own_show = true;
-          if (target !== "own" && season.trim() !== "" && (target === "show" || Number(season) !== dialog.season.season)) body.season = Number(season);
-          if (title.trim() !== dialog.season.title) body.title = title.trim();
-          return api.put<PresentationShow>("/presentations/{id}/seasons/{anime_id}", { params: { id: presentation.id, anime_id: dialog.season.anime_id }, body });
-        }
+  /** The request the inputs describe, or null while they do not make one. The server validates the rest. */
+  function call(): LayoutCall | null {
+    const params = { id: presentation.id, show_id: show.id };
+    switch (dialog.kind) {
+      case "renumber":
+        return { method: "post", path: "/presentations/{id}/shows/{show_id}/renumber", params, body: undefined };
+      case "rename-metadata":
+        return { method: "post", path: "/presentations/{id}/shows/{show_id}/rename", params, body: undefined };
+      case "rename":
+        if (title.trim() === "" || (year.trim() !== "" && !/^\d{1,4}$/.test(year.trim()))) return null;
+        return { method: "post", path: "/presentations/{id}/shows/{show_id}/rename", params, body: { title: title.trim(), year: year.trim() === "" ? 0 : Number(year) } };
+      case "place": {
+        if (title.trim() === "" || (target === "show" && targetShow === "")) return null;
+        if (target !== "own" && season.trim() !== "" && !/^\d{1,3}$/.test(season.trim())) return null;
+        const body: Record<string, unknown> = {};
+        if (title.trim() !== dialog.season.title) body.title = title.trim();
+        if (target === "own") return { method: "put", path: "/presentations/{id}/seasons/{anime_id}", params: { id: presentation.id, anime_id: dialog.season.anime_id }, body: { own_show: true, ...body } };
+        if (season.trim() !== "" && (target === "show" || Number(season) !== dialog.season.season)) body.season = Number(season);
+        return { method: "post", path: "/presentations/{id}/shows/{show_id}/place", params: { id: presentation.id, show_id: target === "show" ? Number(targetShow) : show.id }, body: { anime_id: dialog.season.anime_id, ...body } };
       }
+    }
+  }
+  const current = call();
+  const currentKey = current ? JSON.stringify(current) : null;
+  // Typed inputs settle before the server is asked; the first request goes at once.
+  const settledKey = useDebounced(currentKey, PREVIEW_DEBOUNCE_MS);
+  const settled = settledKey === currentKey ? current : null;
+
+  const preview = useQuery({
+    // Outside the "presentations" family on purpose: an event must not ask for the preview again under the confirm button.
+    queryKey: ["layout-preview", settledKey] as const,
+    queryFn: ({ signal }) => {
+      if (!settled) throw new Error("no request");
+      return request<LayoutPreview>(settled.method, settled.path, { params: settled.params, body: { ...settled.body, dry_run: true }, signal });
+    },
+    enabled: settled !== null,
+    retry: false,
+    staleTime: 0,
+    gcTime: 0,
+    // The last answer stays visible, dimmed, while the next one is on its way.
+    placeholderData: keepPreviousData,
+  });
+
+  const run = useMutation({
+    // The variable is the request as previewed; a refusal is shown only while the inputs still describe it.
+    mutationFn: (_key: string) => {
+      if (!current) throw new Error("no request");
+      return request<PresentationShow>(current.method, current.path, { params: current.params, ...(current.body ? { body: current.body } : {}) });
     },
     onSuccess: (s) => onDone(s, DONE[dialog.kind]),
   });
-  const problem = layoutProblem(run.error);
-  const fields = run.error instanceof ApiError ? run.error.fields : {};
-  const other = run.error && !problem && Object.keys(fields).length === 0 ? run.error : null;
+  const runError = run.error && run.variables === currentKey ? run.error : null;
+  const failure = runError ?? (settled ? preview.error : null);
+  const problem = layoutProblem(failure);
+  const fields = failure instanceof ApiError ? failure.fields : {};
+  const other = failure && !problem && Object.keys(fields).length === 0 ? failure : null;
 
   const heading: Record<ShowDialog["kind"], string> = {
     renumber: `Renumber the seasons of ${show.title}?`,
@@ -630,15 +782,15 @@ function ShowActionDialog({ presentation, shows, dialog, onClose, onDone }: { pr
     place: `Place ${dialog.kind === "place" ? dialog.season.current_title || dialog.season.title : ""}`,
   };
   const placeUnchanged = dialog.kind === "place" && target === "season" && Number(season) === dialog.season.season && title.trim() === dialog.season.title;
-  const disabled =
-    (dialog.kind === "rename" && (title.trim() === "" || (year.trim() !== "" && !/^\d{4}$/.test(year.trim())))) ||
-    (dialog.kind === "place" && ((target === "show" && targetShow === "") || (target !== "own" && season.trim() !== "" && !/^[1-9]\d?$|^100$/.test(season.trim())) || placeUnchanged || title.trim() === ""));
+  // Confirming needs the server's preview of exactly what would be sent.
+  const previewed = settled !== null && preview.isSuccess && !preview.isFetching && !preview.isPlaceholderData;
+  const waiting = current !== null && (settled === null || preview.isFetching);
 
   return (
     <Dialog
       open
       onClose={onClose}
-      size="md"
+      size="lg"
       title={heading[dialog.kind]}
       description={LAYOUT_NOTE}
       footer={
@@ -646,59 +798,23 @@ function ShowActionDialog({ presentation, shows, dialog, onClose, onDone }: { pr
           <Button variant="ghost" onClick={onClose} disabled={run.isPending}>
             Cancel
           </Button>
-          <Button variant="primary" busy={run.isPending} disabled={disabled} onClick={() => run.mutate()}>
+          <Button variant="primary" busy={run.isPending} disabled={!previewed || placeUnchanged || currentKey === null} onClick={() => currentKey !== null && run.mutate(currentKey)}>
             {CONFIRM[dialog.kind]}
           </Button>
         </>
       }
     >
       <div className="flex flex-col gap-3 text-sm" data-testid="show-action-preview" data-action={dialog.kind}>
-        {dialog.kind === "renumber" ? (
-          <>
-            <p className="text-muted">The seasons are numbered 1 to {show.seasons.length} in the order they first aired.</p>
-            <ul className="rounded-md border border-line">
-              {renumbered(show).map(({ season: s, to }) => (
-                <li key={s.anime_id} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 border-b border-line px-3 py-1.5 last:border-b-0" data-changed={s.season !== to || undefined}>
-                  <span className="w-36 shrink-0 tnum">
-                    <Change from={`Season ${s.season}`} to={`Season ${to}`} />
-                  </span>
-                  <span className="min-w-0 wrap-anywhere">{s.title}</span>
-                  <span className="ml-auto text-xs text-faint tnum">{s.start_date || "no air date"}</span>
-                </li>
-              ))}
-            </ul>
-          </>
-        ) : null}
-        {dialog.kind === "rename-metadata" ? (
-          <>
-            <p className="text-muted">The show's title, year and folder and the titles its file names carry are derived again from the metadata as it is now.</p>
-            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5">
-              <dt className="text-faint">Folder</dt>
-              <dd className="font-mono text-xs wrap-anywhere">
-                <Change from={show.folder_name} to={show.current_folder_name} />
-              </dd>
-              {show.seasons.map((s) => (
-                <div key={s.anime_id} className="contents">
-                  <dt className="text-faint tnum">Season {s.season}</dt>
-                  <dd className="wrap-anywhere">
-                    <Change from={s.title} to={s.current_title || s.title} />
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          </>
-        ) : null}
+        {dialog.kind === "renumber" ? <p className="text-muted">The seasons are numbered again in the order they first aired.</p> : null}
+        {dialog.kind === "rename-metadata" ? <p className="text-muted">The show's title, year and folder and the titles its file names carry are derived again from the metadata as it is now.</p> : null}
         {dialog.kind === "rename" ? (
           <>
             <Field label="Show title" hint={`Stored now: ${show.title}. The metadata gives the folder “${show.current_folder_name}”.`} error={fields.title}>
               {(a) => <Input {...a} value={title} onChange={(e) => setTitle(e.target.value)} data-autofocus="" />}
             </Field>
-            <Field label="Year" hint="Four digits, or empty for no year in the folder name." error={fields.year}>
+            <Field label="Year" hint="Four digits, or empty for no year in the folder name. The season titles stay as they are." error={fields.year}>
               {(a) => <Input {...a} value={year} onChange={(e) => setYear(e.target.value)} inputMode="numeric" className="max-w-32 tnum" />}
             </Field>
-            <p className="text-xs text-muted">
-              The show folder is named again from <code>{year.trim() ? `${title.trim()} (${year.trim()})` : title.trim()}</code>; the season titles stay as they are.
-            </p>
           </>
         ) : null}
         {dialog.kind === "place" ? (
@@ -743,22 +859,46 @@ function ShowActionDialog({ presentation, shows, dialog, onClose, onDone }: { pr
                 {(a) => <Input {...a} value={season} onChange={(e) => setSeason(e.target.value)} inputMode="numeric" className="max-w-32 tnum" />}
               </Field>
             ) : (
-              <p className="text-xs text-muted">It becomes season 1 of a new show named from its own metadata. A show left without seasons is deleted.</p>
+              <p className="text-xs text-muted">It becomes a show of its own, named from its own metadata. A show left without seasons is deleted.</p>
             )}
             <Field label="Title in file names" hint={dialog.season.current_title && dialog.season.current_title !== dialog.season.title ? `The metadata gives “${dialog.season.current_title}” now.` : "The stored title its published file names carry."} error={fields.title}>
               {(a) => <Input {...a} value={title} onChange={(e) => setTitle(e.target.value)} />}
             </Field>
           </>
         ) : null}
+
         {problem ? (
-          <p role="alert" className="text-sm text-danger">
+          <p role="alert" className="text-sm text-danger wrap-anywhere">
             {problem}
           </p>
         ) : null}
-        {other ? <ErrorState error={other} title="The layout was not changed" /> : null}
+        {other ? <ErrorState error={other} title={runError ? "The layout was not changed" : "The preview could not be made"} {...(runError ? {} : { retry: () => void preview.refetch() })} /> : null}
+
+        {current === null ? (
+          <p className="text-xs text-faint" data-testid="layout-preview-incomplete">
+            Fill in the fields to see what the server would store.
+          </p>
+        ) : waiting && !preview.data ? (
+          <Loading label="Asking the server for a preview" />
+        ) : preview.data && !preview.isError ? (
+          <div className={cx(waiting && "opacity-60")} aria-busy={waiting || undefined}>
+            <LayoutPreviewView preview={preview.data} />
+          </div>
+        ) : null}
       </div>
     </Dialog>
   );
+}
+
+/**
+ * The poster of one season of a stored show, from Kura's image cache. The
+ * server answers 404 when it has none; the image then hides itself.
+ */
+export function SeasonPoster({ presentationId, showId, season }: { presentationId: number; showId: number; season: number }) {
+  const src = buildUrl("/presentations/{id}/shows/{show_id}/seasons/{season}/poster", { params: { id: presentationId, show_id: showId, season } });
+  const [failed, setFailed] = useState<string | null>(null);
+  if (failed === src) return null;
+  return <img src={src} alt="" loading="lazy" decoding="async" onError={() => setFailed(src)} className="aspect-[2/3] w-9 shrink-0 rounded-sm bg-raised object-cover" data-testid="season-poster" />;
 }
 
 const CONFIRM: Record<ShowDialog["kind"], string> = { renumber: "Renumber", "rename-metadata": "Rename from metadata", rename: "Rename show", place: "Place anime" };
@@ -892,11 +1032,14 @@ export function ShowsView({ presentation, onBack }: { presentation: Presentation
                           {s.season}
                         </td>
                         <td data-label="Title in file names">
-                          <div className="min-w-0">
+                          <div className="flex min-w-0 items-start gap-2.5">
+                            <SeasonPoster presentationId={presentation.id} showId={show.id} season={s.season} />
+                            <div className="min-w-0">
                             <span className="wrap-anywhere">{s.title}</span>
                             {s.manual ? <Badge tone="accent" className="ml-2" title="Placed by a person">manual</Badge> : null}
                             {s.current_title && s.current_title !== s.title ? <span className="mt-0.5 block text-xs text-faint wrap-anywhere">metadata now: {s.current_title}</span> : null}
                             <span className="mt-0.5 block text-xs text-faint tnum">{s.aid ? `AniDB ${s.aid}` : "provisional"}</span>
+                            </div>
                           </div>
                         </td>
                         <td data-label="Season title" className="text-muted">
@@ -930,6 +1073,215 @@ export function ShowsView({ presentation, onBack }: { presentation: Presentation
       {dialog ? <ShowActionDialog key={`${dialog.kind}:${dialog.show.id}:${dialog.kind === "place" ? dialog.season.anime_id : 0}`} presentation={presentation} shows={shows} dialog={dialog} onClose={() => setDialog(null)} onDone={done} /> : null}
       {planning ? <PlanDialog presentation={presentation} onClose={() => setPlanning(false)} /> : null}
     </div>
+  );
+}
+
+/* ---------- Convert ---------- */
+
+const CONVERT_ERRORS: Record<string, string> = {
+  no_targets: "Nothing can be planned: no storage root gives the links a target yet.",
+  too_many_removals: "The conversion would remove more of the published links than the removal gate allows.",
+  convert_failed: "The conversion did not go through.",
+};
+
+function otherMode(mode: string): PresentationMode {
+  return mode === "franchise" ? "anidb" : "franchise";
+}
+
+/** The plan of a conversion, as the server's dry run answered it. */
+export function ConversionPlan({ plan }: { plan: Conversion }) {
+  const counts = Object.entries(plan.op_counts ?? {}).sort((a, b) => b[1] - a[1]);
+  const SHOWN = 12;
+  return (
+    <div className="flex flex-col gap-4" data-testid="conversion-plan">
+      <p className="text-sm text-muted">
+        A dry run: nothing was changed. In {modeLabel(plan.to_mode)} mode the published tree would hold <strong className="text-fg tnum">{num(plan.desired.links)}</strong> links in{" "}
+        <strong className="text-fg tnum">{num(plan.desired.shows)}</strong> shows.
+      </p>
+      <section aria-label="Operation counts" className="flex flex-col gap-2">
+        <h3 className="flex items-baseline gap-2 text-sm font-semibold">
+          Operations <span className="text-xs font-normal text-faint tnum">{num(plan.ops_total)}</span>
+        </h3>
+        {counts.length === 0 ? (
+          <p className="text-sm text-muted">No operation on disk: only the mode would change.</p>
+        ) : (
+          <ul className="grid grid-cols-2 gap-2 sm:grid-cols-4" data-testid="conversion-op-counts">
+            {counts.map(([kind, n]) => (
+              <li key={kind} className="rounded-md border border-line bg-raised px-3 py-2">
+                <p className="text-xs text-faint">{humanize(kind)}</p>
+                <p className="text-lg font-semibold tnum" data-op={kind}>
+                  {num(n)}
+                </p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <Count label={`Removals (${percent(plan.remove_fraction)} of ${num(plan.owned_links)} links)`} value={plan.removals} tone={plan.remove_fraction > REMOVE_GATE ? "danger" : "warn"} />
+        <Count label="Held operations" value={plan.held_total} tone="warn" />
+        <Count label="Conflicts" value={plan.conflicts_total} tone="danger" />
+        <Count label="Drifted entries" value={plan.drifted_total} tone="warn" />
+        <Count label="Foreign files" value={plan.foreign_total} tone="warn" />
+        <Count label="New shows" value={plan.new_shows.length} />
+        <Count label="New seasons" value={plan.new_seasons.length} />
+        <Count label="Seasons out of airing order" value={plan.out_of_order_seasons.length} tone="warn" />
+      </div>
+      {plan.new_shows.length > 0 ? (
+        <Section title="New shows" total={plan.new_shows.length} shown={Math.min(SHOWN, plan.new_shows.length)}>
+          <ul className="max-h-48 overflow-y-auto rounded-md border border-line text-xs" data-testid="conversion-new-shows">
+            {plan.new_shows.slice(0, SHOWN).map((s) => (
+              <li key={s.ref} className="border-b border-line px-2.5 py-1.5 font-mono wrap-anywhere last:border-b-0">
+                {s.folder_name}
+              </li>
+            ))}
+          </ul>
+        </Section>
+      ) : null}
+      {plan.new_seasons.length > 0 ? (
+        <Section title="New seasons" total={plan.new_seasons.length} shown={Math.min(SHOWN, plan.new_seasons.length)}>
+          <ul className="max-h-48 overflow-y-auto rounded-md border border-line text-xs" data-testid="conversion-new-seasons">
+            {plan.new_seasons.slice(0, SHOWN).map((s) => (
+              <li key={s.anime_id} className="flex flex-wrap items-baseline gap-x-3 border-b border-line px-2.5 py-1.5 last:border-b-0">
+                <span className="tnum">Season {s.season}</span>
+                <span className="min-w-0 wrap-anywhere">{s.title}</span>
+                <span className="ml-auto text-faint tnum">{s.aid ? `AniDB ${s.aid}` : "provisional"}</span>
+              </li>
+            ))}
+          </ul>
+        </Section>
+      ) : null}
+      {plan.title_changes.length > 0 ? (
+        <p className="text-xs text-muted">
+          <span className="tnum">{num(plan.title_changes.length)}</span> stored names differ from what the metadata gives now; they are kept.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * Converting a presentation to the other mode. The dialog first asks for a
+ * dry run and shows its plan; only then is the conversion offered. Force is
+ * offered only after the server refused the conversion over its removal
+ * gate, and then needs the typed phrase.
+ */
+export function ConvertDialog({ presentation, onClose }: { presentation: Presentation; onClose: () => void }) {
+  const client = useQueryClient();
+  const to = otherMode(presentation.mode);
+  const plan = useQuery({
+    // Outside the "presentations" family on purpose: the conversion itself invalidates that family.
+    queryKey: ["convert-plan", presentation.id, to],
+    queryFn: () => api.post<Conversion>("/presentations/{id}/convert", { params: { id: presentation.id }, body: { mode: to, dry_run: true } }),
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  });
+  const [typed, setTyped] = useState("");
+  const phrase = forcePhrase(presentation.name);
+  const convert = useMutation({
+    mutationFn: (force: boolean) => api.post<Conversion>("/presentations/{id}/convert", { params: { id: presentation.id }, body: force ? { mode: to, force: true, confirm: typed } : { mode: to } }),
+    onSuccess: (r) => {
+      toast.ok(`Converted to ${modeLabel(r.to_mode)} mode`, presentation.name);
+      void client.invalidateQueries({ queryKey: qk.presentations });
+      void client.invalidateQueries({ queryKey: qk.anime });
+      void client.invalidateQueries({ queryKey: qk.jobs });
+    },
+  });
+  const err = convert.error instanceof ApiError ? convert.error : null;
+  // Force is the answer to one refusal only, and stays on offer once the server gave it.
+  const [gated, setGated] = useState(false);
+  if (err?.code === "too_many_removals" && !gated) setGated(true);
+  const planErr = plan.error instanceof ApiError ? plan.error : null;
+  const done = convert.data;
+  const result = Object.entries(done?.result ?? {});
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      size="lg"
+      title={`Convert ${presentation.name} to ${modeLabel(to)} mode`}
+      description={`${modeLabel(presentation.mode)} → ${modeLabel(to)}. ${MODES.find((m) => m.value === to)?.explanation ?? ""} The conversion publishes in the new mode at once: every link keeps its target and moves to its new path.`}
+      footer={
+        done ? (
+          <Button variant="primary" onClick={onClose}>
+            Done
+          </Button>
+        ) : (
+          <>
+            {gated ? (
+              <div className="mr-auto flex min-w-0 flex-1 flex-col gap-1">
+                <label htmlFor="convert-force-confirm" className="text-xs text-muted">
+                  To lift the removal gate, type <code className="text-fg">{phrase}</code>
+                </label>
+                <Input id="convert-force-confirm" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false} aria-invalid={err?.fields.confirm ? true : undefined} />
+              </div>
+            ) : null}
+            <Button variant="ghost" onClick={onClose} disabled={convert.isPending}>
+              Cancel
+            </Button>
+            <Button onClick={() => void plan.refetch()} busy={plan.isFetching} disabled={convert.isPending}>
+              Plan again
+            </Button>
+            {gated ? (
+              <Button variant="danger" busy={convert.isPending} disabled={!plan.data || plan.isFetching || typed !== phrase} onClick={() => convert.mutate(true)}>
+                Force convert
+              </Button>
+            ) : (
+              <Button variant="primary" busy={convert.isPending} disabled={!plan.data || plan.isFetching} onClick={() => convert.mutate(false)}>
+                Convert
+              </Button>
+            )}
+          </>
+        )
+      }
+    >
+      <div className="flex flex-col gap-4" data-testid="convert-dialog">
+        {done ? (
+          <div role="status" className="flex flex-col gap-2 text-sm" data-testid="conversion-done">
+            <p className="font-medium">
+              {presentation.name} is in {modeLabel(done.to_mode)} mode now. <span className="tnum">{num(done.ops_total)}</span> operations were planned.
+            </p>
+            {result.length > 0 ? (
+              <ul className="flex flex-wrap gap-1.5">
+                {result.map(([k, n]) => (
+                  <li key={k}>
+                    <Badge tone={n > 0 && /fail|drift/i.test(k) ? "danger" : "neutral"}>
+                      {num(n)} {humanize(k).toLowerCase()}
+                    </Badge>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            <p className="text-xs text-muted">The media server was told about the directories that changed, when one is configured.</p>
+          </div>
+        ) : plan.isPending ? (
+          <Loading label="Planning the conversion" />
+        ) : plan.isError ? (
+          planErr && CONVERT_ERRORS[planErr.code] ? (
+            <div role="alert" className="flex flex-col gap-1 rounded-md border border-warn/30 bg-warn-soft p-3 text-sm" data-testid="conversion-refused" data-code={planErr.code}>
+              <p className="font-medium">{CONVERT_ERRORS[planErr.code]}</p>
+              <p className="text-xs text-muted wrap-anywhere">{planErr.message}</p>
+            </div>
+          ) : (
+            <ErrorState error={plan.error} retry={() => void plan.refetch()} title="The conversion could not be planned" />
+          )
+        ) : (
+          <ConversionPlan plan={plan.data} />
+        )}
+        {!done && convert.error ? (
+          err && CONVERT_ERRORS[err.code] ? (
+            <div role="alert" className="flex flex-col gap-1 rounded-md border border-danger/30 bg-danger-soft p-3 text-sm" data-testid="conversion-refused" data-code={err.code}>
+              <p className="font-medium text-danger">{CONVERT_ERRORS[err.code]}</p>
+              <p className="text-xs text-muted wrap-anywhere">{err.message}</p>
+              {err.code === "too_many_removals" ? <p className="text-xs text-muted">Nothing was changed. Check the plan above; forcing lifts the gate for this conversion only.</p> : null}
+            </div>
+          ) : (
+            <ErrorState error={convert.error} title="The presentation was not converted" />
+          )
+        ) : null}
+      </div>
+    </Dialog>
   );
 }
 
@@ -1031,6 +1383,7 @@ export function PresentationManager({ showsOf, onShows }: { showsOf?: number | u
   const [editing, setEditing] = useState<Presentation | "new" | null>(null);
   const [planning, setPlanning] = useState<Presentation | null>(null);
   const [removing, setRemoving] = useState<Presentation | null>(null);
+  const [converting, setConverting] = useState<Presentation | null>(null);
   if (q.isPending) return <Loading />;
   if (q.isError) return <ErrorState error={q.error} retry={() => void q.refetch()} />;
   const open = showsOf === undefined ? undefined : q.data.items.find((p) => p.id === showsOf);
@@ -1068,6 +1421,9 @@ export function PresentationManager({ showsOf, onShows }: { showsOf?: number | u
                 <Button size="sm" onClick={() => setEditing(p)}>
                   Edit
                 </Button>
+                <Button size="sm" onClick={() => setConverting(p)} title={`Plans the conversion first; nothing changes until you confirm. ${MODES.find((m) => m.value === otherMode(p.mode))?.explanation ?? ""}`}>
+                  Convert to {modeLabel(otherMode(p.mode))}…
+                </Button>
                 <Button size="sm" variant="danger" icon={<IconTrash size={14} />} onClick={() => setRemoving(p)}>
                   Delete
                 </Button>
@@ -1086,6 +1442,7 @@ export function PresentationManager({ showsOf, onShows }: { showsOf?: number | u
       </Dialog>
       {planning ? <PlanDialog presentation={planning} onClose={() => setPlanning(null)} /> : null}
       {removing ? <DeletePresentationDialog presentation={removing} onClose={() => setRemoving(null)} /> : null}
+      {converting ? <ConvertDialog presentation={converting} onClose={() => setConverting(null)} /> : null}
     </div>
   );
 }

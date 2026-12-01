@@ -99,7 +99,12 @@ func init() {
 // the addresses of their fakes or nothing.
 type MetadataServices struct {
 	AniListEndpoint string
-	AniZipURL       string
+	// AniListAuthorizeURL and AniListTokenURL are AniList's OAuth
+	// endpoints, for the account integration. Empty, no account can be
+	// connected.
+	AniListAuthorizeURL string
+	AniListTokenURL     string
+	AniZipURL           string
 	// ImageHosts is the allow-list of image hosts; nil means
 	// artwork.DefaultHosts.
 	ImageHosts []string
@@ -110,7 +115,8 @@ type MetadataServices struct {
 
 // DefaultMetadataServices are the real services.
 func DefaultMetadataServices() MetadataServices {
-	return MetadataServices{AniListEndpoint: anilist.DefaultEndpoint, AniZipURL: anizip.DefaultBaseURL}
+	return MetadataServices{AniListEndpoint: anilist.DefaultEndpoint, AniListAuthorizeURL: anilist.DefaultAuthorizeURL, AniListTokenURL: anilist.DefaultTokenURL,
+		AniZipURL: anizip.DefaultBaseURL}
 }
 
 type metaClients struct {
@@ -522,16 +528,11 @@ func (a *App) addImages(ctx context.Context, in *library.Inputs) {
 
 // PosterOf returns the cached poster of an anime.
 func (a *App) PosterOf(ctx context.Context, aid int) (data []byte, ext string, ok bool) {
-	meta, err := a.MergedMeta(ctx)
-	if err != nil || meta[aid] == nil || meta[aid].PosterURL == "" {
+	idx, err := a.imageIndex(ctx)
+	if err != nil {
 		return nil, "", false
 	}
-	row, err := a.Store.Q().GetMetadataImage(ctx, meta[aid].PosterURL)
-	if err != nil || row.State != "ok" {
-		return nil, "", false
-	}
-	data, ok = a.metaClients(ctx).images.Load(row.Url, row.Ext)
-	return data, row.Ext, ok
+	return a.cachedImage(ctx, idx.posters[aid])
 }
 
 // SourceRefresh is the outcome of refreshing one anime.
@@ -557,6 +558,7 @@ type SourceRefresh struct {
 // refresh succeeds with what the others gave, and an anime no source can be
 // asked about is tried again in six hours.
 func (a *App) RefreshMetadata(ctx context.Context, aid int, force bool) (SourceRefresh, error) {
+	defer a.imgIdx.Store(nil)
 	res := SourceRefresh{AID: aid, AniListIDs: []int{}, AniZip: "disabled", AniList: "disabled"}
 	if aid <= 0 {
 		return res, fmt.Errorf("invalid AniDB ID %d", aid)
@@ -752,6 +754,7 @@ type ImageDownloads struct {
 // maxThumbs stills (negative means no limit). A failure never blocks
 // anything: the image is tried again on a later run, three times in all.
 func (a *App) DownloadImages(ctx context.Context, limit, maxThumbs int, beat func(context.Context) error) (ImageDownloads, error) {
+	defer a.imgIdx.Store(nil)
 	res := ImageDownloads{AIDs: []int{}}
 	if !a.SettingBool(ctx, SettingMetadataImages) {
 		return res, nil
@@ -880,6 +883,9 @@ type metadataPayload struct {
 	// Reidentify are assets to identify again when the run ends: the files
 	// of a tie between anime whose candidates this run fetched titles for.
 	Reidentify []int64 `json:"reidentify,omitempty"`
+	// Continue queues a follow-up job for the anime of AIDs the time
+	// budget did not reach: a library-wide refresh sets it.
+	Continue bool `json:"continue,omitempty"`
 }
 
 // MetadataJobResult is the stored result of a metadata_refresh job.
@@ -952,6 +958,12 @@ func (a *App) runMetadataRefresh(ctx context.Context, j worker.Job) (res any, er
 		if a.Store.Clock().After(deadline) {
 			out.Stopped = "time budget used"
 			out.Remaining += len(aids) - i
+			if p.Continue && len(p.AIDs) > 0 {
+				rest := metadataPayload{AIDs: aids[i:], Force: p.Force, Continue: true}
+				if _, _, err := a.enqueue(ctx, KindMetadataRefresh, fmt.Sprintf("%s:rest:%d", KindMetadataRefresh, aids[i]), rest, store.EnqueueOptions{MaxAttempts: 1}); err != nil {
+					return nil, err
+				}
+			}
 			break
 		}
 		r, err := a.RefreshMetadata(ctx, aid, p.Force)

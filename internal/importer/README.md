@@ -61,3 +61,11 @@ Each find is a row of `reference_entries`: `(root, aid, show folder, season fold
 Jobs: `scan_reference` with the dedupe key `scan_reference:<root id>`, scheduled by `internal/app` at the scan interval. It needs no dataset. `Engine.Enqueue` and `Engine.Run` refuse a reference root: it is never imported.
 
 Weak: a root that is really emptied keeps its entries until the root is deleted; IDs deeper than a file inside a season folder are not seen; there is no `io_counters` row for a reference scan (the calls are in the live counters of the root).
+
+## What is stored compactly (since 2026-12-01)
+
+- **Parses.** `media_assets.release` and `asset_sources.parsed` hold `parse.Result.Compact`: no empty field, and no `raw` when it equals the release name or the link path the row already holds. `parse.Expand` reads both the compact form and the full rendering of older rows. A parse is rendered only when a row is written, so a scan that changes nothing renders none. `asset_sources.parsed` is read by nothing (the API parses a link name again when it shows one); it records what the parser read at scan time.
+- **Evidence.** The link paths and the release name an identification's evidence refers to are stored once, in `identifications.origins`; an evidence row's `provenance` is then `<scheme>:` followed by 0x1F and the index. `ExpandProvenance` gives the text back, and passes a provenance stored in full through. A provenance shorter than 16 characters after its scheme is stored as it is.
+- **Events.** A scan and a re-identification write at most `import.events_per_run` (500) events of each per-file kind (`asset.discovered`; `identification.decided` for a decision Kura made itself) and end with one `scan.events_capped` event holding the number withheld per kind. A person's decision and a file sent to review are always written. `0` writes every event. An import of acquired files and a single decision are not capped.
+
+Measured on the synthetic library of 50,000 files: 269 MB before, 154 MB after (`docs/testing.md`, "Store size and route timings").

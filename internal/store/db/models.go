@@ -131,11 +131,35 @@ type AnidbTitle struct {
 	Value string
 }
 
+type AnilistEntry struct {
+	MediaID     int64
+	List        string
+	Status      string
+	Progress    int64
+	Title       string
+	Format      string
+	MediaStatus string
+	Episodes    int64
+	StartDate   string
+	Aids        string
+	MappedBy    string
+	SyncedAt    string
+}
+
 type AnilistMedium struct {
 	ID        int64
 	FetchedAt string
 	NotFound  int64
 	Body      string
+}
+
+type AnilistRuleMonitor struct {
+	MonitorID int64
+	AnidbAid  int64
+	MediaID   int64
+	List      string
+	CreatedAt string
+	StoppedAt sql.NullString
 }
 
 type Anime struct {
@@ -319,6 +343,7 @@ type Identification struct {
 	CreatedAt       string
 	DecidedAt       sql.NullString
 	SupersededBy    sql.NullInt64
+	Origins         string
 }
 
 type IdentificationEvidence struct {
@@ -597,4 +622,39 @@ type User struct {
 	Role         string
 	CreatedAt    string
 	UpdatedAt    string
+}
+
+type Webhook struct {
+	ID           int64
+	Name         string
+	Url          string
+	UrlHost      string
+	Secret       string
+	Format       string
+	Enabled      int64
+	Kinds        string
+	SinceEventID int64
+	CreatedAt    string
+	UpdatedAt    string
+}
+
+type WebhookDelivery struct {
+	ID            int64
+	WebhookID     int64
+	EventID       int64
+	LastEventID   int64
+	Kind          string
+	Subject       string
+	Count         int64
+	EventTs       string
+	Data          string
+	Status        string
+	Attempts      int64
+	HttpStatus    int64
+	LastError     string
+	WindowEndsAt  string
+	NextAttemptAt string
+	CreatedAt     string
+	UpdatedAt     string
+	DeliveredAt   sql.NullString
 }

@@ -80,7 +80,7 @@ func (s *Server) identificationDetail(ctx context.Context, i db.Identification) 
 	out := identDTO(i)
 	evItems := []M{}
 	for _, ev := range evidence {
-		evItems = append(evItems, M{"id": ev.ID, "kind": ev.Kind, "provenance": ev.Provenance, "verdict": ev.Verdict, "weight": ev.Weight,
+		evItems = append(evItems, M{"id": ev.ID, "kind": ev.Kind, "provenance": importer.ExpandProvenance(ev.Provenance, i.Origins), "verdict": ev.Verdict, "weight": ev.Weight,
 			"detail": rawJSON(ev.Detail), "readings": rawJSON(ev.Candidates)})
 	}
 	out["evidence"] = evItems

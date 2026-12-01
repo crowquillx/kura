@@ -39,6 +39,8 @@ export const qk = {
   metadata: ["metadata"] as const,
   anidb: ["anidb"] as const,
   backups: ["backups"] as const,
+  webhooks: ["webhooks"] as const,
+  anilist: ["anilist"] as const,
 };
 
 export const setupStatusQuery = queryOptions({
@@ -90,6 +92,20 @@ export const animeDetailQuery = (id: number) =>
   queryOptions({
     queryKey: [...qk.anime, "detail", id] as const,
     queryFn: ({ signal }) => api.get<T.AnimeDetail>("/anime/{id}", { params: { id }, signal }),
+  });
+
+/**
+ * A library anime by its AniDB ID. 404 means the library does not hold it,
+ * which is an answer and is not asked again: `retry` is off and the error
+ * stays cached like data. Use `useAnimeByAid` for the common reading.
+ */
+export const animeByAidQuery = (aid: number) =>
+  queryOptions({
+    queryKey: [...qk.anime, "by-aid", aid] as const,
+    queryFn: ({ signal }) => api.get<T.AnimeDetail>("/anime/by-aid/{aid}", { params: { aid }, signal }),
+    enabled: Number.isInteger(aid) && aid > 0,
+    retry: false,
+    staleTime: 60_000,
   });
 
 export const animeRelatedQuery = (id: number) =>
@@ -296,6 +312,13 @@ export const jobQuery = (id: number | null) =>
     refetchInterval: (q) => fallbackPoll(q.state.data !== undefined && ACTIVE.has(q.state.data.state)),
   });
 
+/** Every kind of event the server writes, and any other the log holds, with counts. */
+export const eventKindsQuery = queryOptions({
+  queryKey: [...qk.events, "kinds"] as const,
+  queryFn: ({ signal }) => api.get<T.ItemList<T.EventKind>>("/events/kinds", { signal }),
+  staleTime: 30_000,
+});
+
 export const settingsQuery = queryOptions({
   queryKey: qk.settings,
   queryFn: ({ signal }) => api.get<T.Settings>("/settings", { signal }),
@@ -391,4 +414,47 @@ export const rssQuery = queryOptions({
   queryKey: qk.rss,
   queryFn: ({ signal }) => api.get<T.RssStatus>("/rss", { signal }),
   refetchInterval: (q) => fallbackPoll(q.state.data?.last_job !== null && q.state.data?.last_job !== undefined && ACTIVE.has(q.state.data.last_job.state)),
+});
+
+/* ---------- webhooks ---------- */
+
+export const webhooksQuery = queryOptions({
+  queryKey: [...qk.webhooks, "list"] as const,
+  queryFn: ({ signal }) => api.get<T.ItemList<T.Webhook>>("/webhooks", { signal }),
+});
+
+export const webhookKindsQuery = queryOptions({
+  queryKey: [...qk.webhooks, "kinds"] as const,
+  queryFn: ({ signal }) => api.get<T.WebhookKinds>("/webhooks/kinds", { signal }),
+  staleTime: Infinity,
+});
+
+export const WEBHOOK_DELIVERIES_POLL_MS = 10_000;
+
+/** The messages of one webhook, newest first. Read again every ten seconds while one of those shown is still pending. */
+export const webhookDeliveriesQuery = (id: number, status: T.WebhookDeliveryStatus | undefined, limit: number, offset: number) =>
+  queryOptions({
+    queryKey: [...qk.webhooks, "deliveries", id, status ?? null, limit, offset] as const,
+    queryFn: ({ signal }) => api.get<T.Page<T.WebhookDelivery>>("/webhooks/{id}/deliveries", { params: { id }, query: { status, limit, offset }, signal }),
+    placeholderData: keepPreviousData,
+    refetchInterval: (q) => (q.state.data?.items.some((d) => d.status === "pending") ? WEBHOOK_DELIVERIES_POLL_MS : false),
+  });
+
+/* ---------- AniList account ---------- */
+
+export const anilistSettingsQuery = queryOptions({
+  queryKey: [...qk.anilist, "settings"] as const,
+  queryFn: ({ signal }) => api.get<T.AniListSettings>("/settings/anilist", { signal }),
+});
+
+export const anilistUnmappedQuery = (limit: number, offset: number) =>
+  queryOptions({
+    queryKey: [...qk.anilist, "entries", "unmapped", limit, offset] as const,
+    queryFn: ({ signal }) => api.get<T.Page<T.AniListEntry>>("/anilist/entries", { query: { mapped: false, limit, offset }, signal }),
+    placeholderData: keepPreviousData,
+  });
+
+export const anilistSuggestionsQuery = queryOptions({
+  queryKey: [...qk.anilist, "suggestions"] as const,
+  queryFn: ({ signal }) => api.get<T.AniListSuggestions>("/anilist/suggestions", { signal }),
 });

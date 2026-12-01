@@ -31,7 +31,9 @@ The wiki's host is from the research. The page addresses are the usual ones for 
 
 ## Entering it in Kura
 
-The web interface has no AniDB screen yet. Use the API (or wait for the screen):
+In the web interface: **Settings → AniDB**. The screen has the configuration (client names and versions, user name, a write-only password with a remove control, the channel switches, the daily budgets, the UDP port, keep-alive and the two schedules), the limiter status of each channel with a back-off or a ban shown above everything else, and a test. Since 2026-12-01 "Test" sends the values in the form when they differ from the stored ones, **without saving them** (`draft: true` in the answer), so a client name or a password can be tried first; an empty password field stands for the stored password. A draft goes through the same limiters, budgets and reply cache as everything else, and the stored UDP session is logged out for it, because both use one local port.
+
+The same through the API:
 
 ```sh
 curl -X PUT "$KURA/api/v1/settings/anidb" -H "X-Api-Key: $KEY" -H 'Content-Type: application/json' -d '{

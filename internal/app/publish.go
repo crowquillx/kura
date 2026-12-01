@@ -29,6 +29,9 @@ type PublishOptions struct {
 	Force bool
 	// StepHook is passed to publish.Apply, for fault injection.
 	StepHook func(publish.Step) error
+	// Layout, with DryRun, plans against this layout instead of the stored
+	// one: the preview of a layout action. It is ignored without DryRun.
+	Layout *library.Layout
 }
 
 // PublishOutcome is everything one Publish learned.
@@ -159,6 +162,9 @@ func (a *App) Publish(ctx context.Context, pres db.Presentation, opts PublishOpt
 	if err != nil {
 		return out, err
 	}
+	if opts.DryRun && opts.Layout != nil && pres.Mode == library.ModeFranchise {
+		in.Layout = *opts.Layout
+	}
 	desired, lrep := library.Plan(in)
 	out.Library = lrep
 
@@ -205,8 +211,133 @@ func (a *App) Publish(ctx context.Context, pres db.Presentation, opts PublishOpt
 			"result": res.Counts, "changed_dirs": ChangedRel(res)}); err != nil {
 			return out, err
 		}
+		if err := a.emitEntryEvents(ctx, pres, in.Anime, res); err != nil {
+			return out, err
+		}
 	}
 	return out, nil
+}
+
+// entryEventAnime bounds the per-anime events of one publish. A publish
+// that touches more anime (the first one, a conversion) writes one summary
+// event instead: the event log is not the place for a row per anime of a
+// whole library.
+const entryEventAnime = 50
+
+// entryPaths bounds the paths one entry event lists.
+const entryPaths = 5
+
+type entryChange struct {
+	created, retargeted, moved, removed             int
+	createdPaths, retargetedPaths, paths, removedAt []string
+}
+
+func addPath(list []string, p string) []string {
+	if len(list) < entryPaths {
+		list = append(list, p)
+	}
+	return list
+}
+
+// emitEntryEvents writes what a publish did to the links of each anime:
+// library.entry_changed for links created, retargeted or moved, and
+// library.entry_removed for links removed. Paths are relative to the
+// presentation's root. Sidecars and directories are not entries.
+func (a *App) emitEntryEvents(ctx context.Context, pres db.Presentation, anime []library.Anime, res publish.Result) error {
+	by := map[string]*entryChange{}
+	var order []string
+	for _, r := range res.Ops {
+		if !r.Changed || r.Outcome != publish.OutcomeDone {
+			continue
+		}
+		parts := strings.SplitN(r.Op.Key, ":", 3)
+		if len(parts) < 3 || parts[0] != "ep" {
+			continue
+		}
+		c := by[parts[1]]
+		if c == nil {
+			c = &entryChange{}
+			by[parts[1]] = c
+			order = append(order, parts[1])
+		}
+		switch r.Op.Kind {
+		case publish.OpCreateLink:
+			c.created++
+			c.createdPaths, c.paths = addPath(c.createdPaths, r.Op.RelPath), addPath(c.paths, r.Op.RelPath)
+		case publish.OpRetargetLink:
+			c.retargeted++
+			c.retargetedPaths, c.paths = addPath(c.retargetedPaths, r.Op.RelPath), addPath(c.paths, r.Op.RelPath)
+		case publish.OpMoveLink:
+			c.moved++
+			c.paths = addPath(c.paths, r.Op.RelPath)
+		case publish.OpRemoveLink:
+			c.removed++
+			c.removedAt = addPath(c.removedAt, r.Op.RelPath)
+		}
+	}
+	if len(by) == 0 {
+		return nil
+	}
+	return a.Store.Tx(ctx, func(q *db.Queries) error {
+		if len(by) > entryEventAnime {
+			var sum entryChange
+			for _, c := range by {
+				sum.created, sum.retargeted, sum.moved, sum.removed = sum.created+c.created, sum.retargeted+c.retargeted, sum.moved+c.moved, sum.removed+c.removed
+			}
+			if sum.created+sum.retargeted+sum.moved > 0 {
+				if err := a.Store.Emit(ctx, q, "library.entry_changed", map[string]any{"presentation": pres.Name, "anime": len(by),
+					"created": sum.created, "retargeted": sum.retargeted, "moved": sum.moved, "paths": []string{}, "created_paths": []string{}, "retargeted_paths": []string{}}); err != nil {
+					return err
+				}
+			}
+			if sum.removed > 0 {
+				return a.Store.Emit(ctx, q, "library.entry_removed", map[string]any{"presentation": pres.Name, "anime": len(by), "removed": sum.removed, "paths": []string{}})
+			}
+			return nil
+		}
+		titles := map[string]*library.Anime{}
+		for i := range anime {
+			an := &anime[i]
+			titles[strings.TrimSuffix(strings.TrimPrefix(domain.EpisodeKeyPrefix(an.AID, an.ID), "ep:"), ":")] = an
+		}
+		for _, key := range order {
+			c := by[key]
+			base := map[string]any{"presentation": pres.Name}
+			if an := titles[key]; an != nil {
+				base["anime_id"], base["title"] = an.ID, an.Title
+				if an.AID > 0 {
+					base["aid"] = an.AID
+				}
+			}
+			if c.created+c.retargeted+c.moved > 0 {
+				ev := map[string]any{"created": c.created, "retargeted": c.retargeted, "moved": c.moved, "paths": orEmptyStrings(c.paths),
+					"created_paths": orEmptyStrings(c.createdPaths), "retargeted_paths": orEmptyStrings(c.retargetedPaths)}
+				for k, v := range base {
+					ev[k] = v
+				}
+				if err := a.Store.Emit(ctx, q, "library.entry_changed", ev); err != nil {
+					return err
+				}
+			}
+			if c.removed > 0 {
+				ev := map[string]any{"removed": c.removed, "paths": orEmptyStrings(c.removedAt)}
+				for k, v := range base {
+					ev[k] = v
+				}
+				if err := a.Store.Emit(ctx, q, "library.entry_removed", ev); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+}
+
+func orEmptyStrings(v []string) []string {
+	if v == nil {
+		return []string{}
+	}
+	return v
 }
 
 // ChangedRel lists the changed directories of a result relative to the

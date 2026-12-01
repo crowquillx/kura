@@ -100,6 +100,8 @@ make vet
 | [docs/remote-storage.md](docs/remote-storage.md) | Analysis modes, enforcement, mount health, deletion rules. |
 | [docs/silo-integration.md](docs/silo-integration.md) | Verified Silo behaviour and the integration design. |
 | [docs/anidb.md](docs/anidb.md) | What an operator must do at AniDB before the AniDB features can be turned on, and the limits Kura keeps. |
+| [docs/notifications.md](docs/notifications.md) | Outbound webhooks: the kinds of message, the `v1` payload and its signature, the Discord format, coalescing, retries and the delivery log. |
+| [docs/anilist.md](docs/anilist.md) | Connecting an AniList account, the rule per list, who owns which field, what a sync can and cannot do, and the sequel and prequel suggestions. |
 | [docs/security.md](docs/security.md) | Threats, controls that exist, controls that are planned. |
 | [docs/deployment.md](docs/deployment.md) | Target deployment, mount propagation, path namespaces. |
 | [docs/testing.md](docs/testing.md) | Test taxonomy, the content-read lint, fixture policy. |

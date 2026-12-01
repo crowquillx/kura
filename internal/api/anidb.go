@@ -74,16 +74,10 @@ func set[T any](dst *T, src *T) {
 	}
 }
 
-func (s *Server) handlePutAniDB(w http.ResponseWriter, r *http.Request) error {
-	ctx := r.Context()
-	var in anidbInput
-	if err := decode(r, &in); err != nil {
-		return err
-	}
-	cfg, err := s.app.AniDBSettings(ctx)
-	if err != nil {
-		return err
-	}
+// apply lays the fields the request carries over a configuration. The
+// password is taken as given: empty means "keep the stored one" to the
+// callers.
+func (in anidbInput) apply(cfg *app.AniDBSettings) {
 	cfg.Password = in.Password
 	set(&cfg.Enabled, in.Enabled)
 	set(&cfg.HTTPEnabled, in.HTTPEnabled)
@@ -99,6 +93,19 @@ func (s *Server) handlePutAniDB(w http.ResponseWriter, r *http.Request) error {
 	set(&cfg.UDPKeepAlive, in.UDPKeepAlive)
 	set(&cfg.MetadataBackfill, in.MetadataBackfill)
 	set(&cfg.FileLookups, in.FileLookups)
+}
+
+func (s *Server) handlePutAniDB(w http.ResponseWriter, r *http.Request) error {
+	ctx := r.Context()
+	var in anidbInput
+	if err := decode(r, &in); err != nil {
+		return err
+	}
+	cfg, err := s.app.AniDBSettings(ctx)
+	if err != nil {
+		return err
+	}
+	in.apply(&cfg)
 	if in.ClearPassword && in.Password != "" {
 		return errField("clear_password", "cannot be combined with a new password")
 	}
@@ -120,7 +127,38 @@ func (s *Server) handlePutAniDB(w http.ResponseWriter, r *http.Request) error {
 // the stored configuration. All three go through the limiters, so the call
 // takes a few seconds and can be refused by a back-off or a budget.
 func (s *Server) handleTestAniDB(w http.ResponseWriter, r *http.Request) error {
-	res, err := s.app.TestAniDB(r.Context())
+	ctx := r.Context()
+	var in anidbInput
+	if err := decodeOptional(r, &in); err != nil {
+		return err
+	}
+	if in == (anidbInput{}) {
+		res, err := s.app.TestAniDB(ctx)
+		if err != nil {
+			return err
+		}
+		return writeJSON(w, http.StatusOK, res)
+	}
+	// A draft: the stored configuration with the fields of the body laid
+	// over it, tested and not stored.
+	cfg, err := s.app.AniDBSettings(ctx)
+	if err != nil {
+		return err
+	}
+	if in.ClearPassword && in.Password != "" {
+		return errField("clear_password", "cannot be combined with a new password")
+	}
+	in.apply(&cfg)
+	if in.ClearPassword {
+		// Validation refuses a UDP channel without a password; a draft
+		// that clears it tests the HTTP channel alone.
+		cfg.Password, cfg.UDPEnabled = "", false
+	}
+	res, err := s.app.TestAniDBDraft(ctx, cfg)
+	var bad *app.ErrInvalidAniDBSettings
+	if errors.As(err, &bad) {
+		return errInvalid(bad.Fields)
+	}
 	if err != nil {
 		return err
 	}

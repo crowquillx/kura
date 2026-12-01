@@ -248,6 +248,24 @@ type anidbClients struct {
 	cfg    AniDBSettings
 }
 
+// anidbConfigs turns a configuration into what the clients are built from.
+func (a *App) anidbConfigs(ctx context.Context, cfg AniDBSettings) (anidb.HTTPConfig, anidb.UDPConfig, anidb.ImagesConfig, anidb.Deps) {
+	allow := a.SettingBool(ctx, SettingAllowPrivate)
+	images := a.SettingBool(ctx, SettingAniDBImages)
+	hc := anidb.HTTPConfig{Enabled: cfg.Enabled && cfg.HTTPEnabled, Client: cfg.HTTPClient, ClientVer: cfg.HTTPClientVersion,
+		AllowPrivate: allow, DailyBudget: cfg.HTTPDailyBudget}
+	uc := anidb.UDPConfig{Enabled: cfg.Enabled && cfg.UDPEnabled, Client: cfg.UDPClient, ClientVer: cfg.UDPClientVersion, User: cfg.Username, Pass: cfg.Password,
+		AllowPrivate: allow, DailyBudget: cfg.UDPDailyBudget, LocalPort: cfg.UDPLocalPort, KeepAlive: cfg.UDPKeepAlive}
+	ic := anidb.ImagesConfig{Enabled: cfg.HTTPConfigured() && images, Dir: filepath.Join(a.DataDir, "anidb", "images"), AllowPrivate: allow}
+	st := &a.anidbSt
+	deps := anidb.Deps{State: anidbStore{a.Store}, Cache: anidbStore{a.Store}, Metrics: &st.metrics,
+		Clock: storeClock{now: func() time.Time { return a.Store.Clock() }, sleep: anidb.RealClock().Sleep}}
+	if a.opts.TuneAniDB != nil {
+		a.opts.TuneAniDB(&hc, &uc, &ic, &deps)
+	}
+	return hc, uc, ic, deps
+}
+
 // anidbClients returns the clients for the stored configuration, building
 // them anew when it changed. Unconfigured clients are returned too: their
 // every call answers ErrNotConfigured or ErrDisabled and sends nothing.
@@ -257,13 +275,7 @@ func (a *App) anidbClients(ctx context.Context) *anidbClients {
 		a.Log.Error("read AniDB settings", "error", err)
 		cfg = DefaultAniDBSettings()
 	}
-	allow := a.SettingBool(ctx, SettingAllowPrivate)
-	images := a.SettingBool(ctx, SettingAniDBImages)
-	hc := anidb.HTTPConfig{Enabled: cfg.Enabled && cfg.HTTPEnabled, Client: cfg.HTTPClient, ClientVer: cfg.HTTPClientVersion,
-		AllowPrivate: allow, DailyBudget: cfg.HTTPDailyBudget}
-	uc := anidb.UDPConfig{Enabled: cfg.Enabled && cfg.UDPEnabled, Client: cfg.UDPClient, ClientVer: cfg.UDPClientVersion, User: cfg.Username, Pass: cfg.Password,
-		AllowPrivate: allow, DailyBudget: cfg.UDPDailyBudget, LocalPort: cfg.UDPLocalPort, KeepAlive: cfg.UDPKeepAlive}
-	ic := anidb.ImagesConfig{Enabled: cfg.HTTPConfigured() && images, Dir: filepath.Join(a.DataDir, "anidb", "images"), AllowPrivate: allow}
+	hc, uc, ic, deps := a.anidbConfigs(ctx, cfg)
 	// One stamp per channel: a change that does not concern the UDP client
 	// must not cost it its socket and its session.
 	stamps := [3]string{fmt.Sprintf("%+v", hc), fmt.Sprintf("%+v", uc), fmt.Sprintf("%+v", ic)}
@@ -278,11 +290,6 @@ func (a *App) anidbClients(ctx context.Context) *anidbClients {
 			st.clients = old
 		}
 		return old
-	}
-	deps := anidb.Deps{State: anidbStore{a.Store}, Cache: anidbStore{a.Store}, Metrics: &st.metrics,
-		Clock: storeClock{now: func() time.Time { return a.Store.Clock() }, sleep: anidb.RealClock().Sleep}}
-	if a.opts.TuneAniDB != nil {
-		a.opts.TuneAniDB(&hc, &uc, &ic, &deps)
 	}
 	next := &anidbClients{cfg: cfg}
 	if old != nil && st.stamps[0] == stamps[0] {
@@ -473,6 +480,9 @@ type AniDBTestResult struct {
 	HTTP AniDBTestStep `json:"http"`
 	AID  int           `json:"http_aid"`
 	Stat AniDBStatus   `json:"status"`
+	// Draft is true when the test ran with a configuration from the
+	// request instead of the stored one.
+	Draft bool `json:"draft"`
 }
 
 // AniDBTestStep is one step of the test.
@@ -502,14 +512,18 @@ func anidbStep(err error, okDetail string) AniDBTestStep {
 // is answered from the cache).
 func (a *App) TestAniDB(ctx context.Context) (AniDBTestResult, error) {
 	c := a.anidbClients(ctx)
+	return a.testAniDB(ctx, c.http, c.udp)
+}
+
+func (a *App) testAniDB(ctx context.Context, hc *anidb.HTTP, uc *anidb.UDP) (AniDBTestResult, error) {
 	res := AniDBTestResult{AID: AniDBTestAID}
-	res.UDP = anidbStep(c.udp.Ping(ctx), "300 PONG")
+	res.UDP = anidbStep(uc.Ping(ctx), "300 PONG")
 	if res.UDP.Outcome == "failed" {
 		res.Auth = AniDBTestStep{Outcome: "skipped", Detail: "the PING failed"}
 	} else {
-		res.Auth = anidbStep(c.udp.Auth(ctx), "login accepted")
+		res.Auth = anidbStep(uc.Auth(ctx), "login accepted")
 	}
-	_, info, err := c.http.Anime(ctx, AniDBTestAID, false)
+	_, info, err := hc.Anime(ctx, AniDBTestAID, false)
 	switch {
 	case errors.Is(err, anidb.ErrNotFound):
 		res.HTTP = AniDBTestStep{Outcome: "ok", Detail: "the API answered: no such anime"}
@@ -522,4 +536,42 @@ func (a *App) TestAniDB(ctx context.Context) (AniDBTestResult, error) {
 	var serr error
 	res.Stat, serr = a.AniDBStatus(ctx)
 	return res, serr
+}
+
+// TestAniDBDraft runs the same three steps with a configuration that is
+// not stored: the operator tries a client name or a password before saving
+// it. An empty password in the draft stands for the stored one. Nothing is
+// stored, and nothing gets around the limiters: the draft clients share the
+// persisted state, the queue and the reply cache of each channel with the
+// stored ones, so a ban, a back-off and the daily budget hold, and a
+// refusal the draft earns (a bad login) backs the channel off like any
+// other. The stored UDP client is logged out first, because both would
+// use the one local port; it logs in again when next needed.
+func (a *App) TestAniDBDraft(ctx context.Context, cfg AniDBSettings) (AniDBTestResult, error) {
+	cur, err := a.AniDBSettings(ctx)
+	if err != nil {
+		return AniDBTestResult{}, err
+	}
+	if cfg.Password == "" {
+		cfg.Password = cur.Password
+	}
+	if bad := cfg.Validate(); len(bad) > 0 {
+		return AniDBTestResult{}, &ErrInvalidAniDBSettings{Fields: bad}
+	}
+	if cfg == cur {
+		return a.TestAniDB(ctx)
+	}
+	a.closeAniDB()
+	hc, uc, _, deps := a.anidbConfigs(ctx, cfg)
+	udp := anidb.NewUDP(uc, deps)
+	defer func() {
+		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		defer cancel()
+		if err := udp.Close(c); err != nil {
+			a.Log.Debug("AniDB logout", "error", err)
+		}
+	}()
+	res, err := a.testAniDB(ctx, anidb.NewHTTP(hc, deps), udp)
+	res.Draft = true
+	return res, err
 }

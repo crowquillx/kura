@@ -2,9 +2,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Plan, PresentationShow } from "../api/types";
+import type { Conversion, Plan, PresentationShow } from "../api/types";
+import { refusal, renderWithQuery, stubApi } from "../test/server";
 import { Toaster } from "../ui/Toast";
-import { forcePhrase, PlanPreview, PresentationForm } from "./presentations";
+import { ConvertDialog, forcePhrase, PlanPreview, PresentationForm } from "./presentations";
 
 const base: Plan = {
   presentation: { id: 1, name: "anidb", root_path: "/srv/lib", mode: "anidb", naming_options: {}, created_at: "2026-01-01T00:00:00Z" },
@@ -251,5 +252,118 @@ describe("PlanPreview layout", () => {
     await user.click(screen.getByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
     expect(calls).toEqual([{ method: "POST", path: "/presentations/3/shows/7/rename", body: undefined }]);
+  });
+});
+
+describe("ConvertDialog", () => {
+  const presentation = { ...base.presentation, id: 3, name: "main", mode: "franchise" as const };
+  const PLAN: Conversion = {
+    presentation: { ...presentation, mode: "anidb" },
+    dry_run: true,
+    from_mode: "franchise",
+    to_mode: "anidb",
+    desired: { shows: 18, links: 1096, sidecars: 18 },
+    op_counts: { move_link: 1096, mkdir: 30, remove_file: 12, rmdir: 9 },
+    ops_total: 1147,
+    removals: 0,
+    remove_fraction: 0,
+    owned_links: 1096,
+    conflicts_total: 0,
+    drifted_total: 1,
+    held_total: 0,
+    foreign_total: 2,
+    result: { Done: 0, Skipped: 0, Drifted: 0, Failed: 0, Changed: 0 },
+    new_shows: [{ ref: "a239", folder_name: "Naruto (2002) [anidb-239]", title: "Naruto", year: 2002 }],
+    new_seasons: [],
+    out_of_order_seasons: [],
+    title_changes: [],
+  };
+  type ConvertBody = { mode: string; dry_run?: boolean; force?: boolean; confirm?: string };
+  const converts = (calls: { method: string; body: unknown }[]) => calls.filter((c) => c.method === "POST").map((c) => c.body as ConvertBody);
+
+  it("runs the dry run first, shows its plan, and converts only when asked", async () => {
+    const calls = stubApi((c) => {
+      if (c.path !== "/presentations/3/convert") return undefined;
+      const b = c.body as ConvertBody;
+      return { status: 200, body: b.dry_run ? PLAN : { ...PLAN, dry_run: false, result: { Done: 1147, Skipped: 0, Drifted: 0, Failed: 0, Changed: 1147 } } };
+    });
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    renderWithQuery(<ConvertDialog presentation={presentation} onClose={onClose} />);
+    const dialog = screen.getByRole("dialog", { name: "Convert main to AniDB mode" });
+    // Nothing can be converted before the plan is there.
+    expect(within(dialog).getByRole("button", { name: "Convert" })).toBeDisabled();
+    const plan = await within(dialog).findByTestId("conversion-plan");
+    expect(converts(calls)).toEqual([{ mode: "anidb", dry_run: true }]);
+    expect(plan).toHaveTextContent("A dry run: nothing was changed.");
+    expect(plan).toHaveTextContent("1,096 links in 18 shows");
+    const counts = within(plan).getByTestId("conversion-op-counts");
+    expect(within(counts).getByText("Move link")).toBeInTheDocument();
+    expect(counts.querySelector("[data-op='move_link']")).toHaveTextContent("1,096");
+    expect(counts.querySelector("[data-op='remove_file']")).toHaveTextContent("12");
+    expect(plan).toHaveTextContent("Removals (0% of 1,096 links)");
+    expect(within(plan).getByTestId("conversion-new-shows")).toHaveTextContent("Naruto (2002) [anidb-239]");
+    // Force is not on offer: the server has not asked for it.
+    expect(within(dialog).queryByRole("button", { name: "Force convert" })).not.toBeInTheDocument();
+    expect(within(dialog).queryByLabelText(/To lift the removal gate/)).not.toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("button", { name: "Convert" }));
+    const done = await within(dialog).findByTestId("conversion-done");
+    expect(converts(calls)).toEqual([{ mode: "anidb", dry_run: true }, { mode: "anidb" }]);
+    expect(done).toHaveTextContent("main is in AniDB mode now.");
+    expect(done).toHaveTextContent("1,147 done");
+    await user.click(within(dialog).getByRole("button", { name: "Done" }));
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("offers force only after the server refused over the removal gate, behind the typed phrase", async () => {
+    const calls = stubApi((c) => {
+      if (c.path !== "/presentations/3/convert") return undefined;
+      const b = c.body as ConvertBody;
+      if (b.dry_run) return { status: 200, body: { ...PLAN, removals: 400, remove_fraction: 0.36 } };
+      if (!b.force) return refusal(409, "too_many_removals", "the plan removes 36% of the published links");
+      return { status: 200, body: { ...PLAN, dry_run: false } };
+    });
+    const user = userEvent.setup();
+    renderWithQuery(<ConvertDialog presentation={presentation} onClose={() => {}} />);
+    const dialog = screen.getByRole("dialog");
+    await within(dialog).findByTestId("conversion-plan");
+    // The dry run shows the removals, and still no force.
+    expect(within(dialog).queryByRole("button", { name: "Force convert" })).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Convert" }));
+    const refused = await within(dialog).findByTestId("conversion-refused");
+    expect(refused).toHaveAttribute("data-code", "too_many_removals");
+    expect(refused).toHaveTextContent("the plan removes 36% of the published links");
+    const force = within(dialog).getByRole("button", { name: "Force convert" });
+    expect(force).toBeDisabled();
+    const typed = within(dialog).getByLabelText(/To lift the removal gate, type force publish main/);
+    await user.type(typed, "force publish mai");
+    expect(force).toBeDisabled();
+    await user.type(typed, "n");
+    await user.click(force);
+    await within(dialog).findByTestId("conversion-done");
+    expect(converts(calls).at(-1)).toEqual({ mode: "anidb", force: true, confirm: "force publish main" });
+  });
+
+  it("explains a conversion that cannot be planned or did not go through, and offers no force for it", async () => {
+    stubApi(() => refusal(409, "no_targets", "no storage root can hold link targets; run an import first"));
+    const { unmount } = renderWithQuery(<ConvertDialog presentation={{ ...presentation, mode: "anidb" }} onClose={() => {}} />);
+    let dialog = screen.getByRole("dialog", { name: "Convert main to Franchise mode" });
+    let refused = await within(dialog).findByTestId("conversion-refused");
+    expect(refused).toHaveAttribute("data-code", "no_targets");
+    expect(refused).toHaveTextContent("run an import first");
+    expect(within(dialog).getByRole("button", { name: "Convert" })).toBeDisabled();
+    unmount();
+
+    stubApi((c) => ((c.body as ConvertBody).dry_run ? { status: 200, body: PLAN } : refusal(409, "convert_failed", "publish: 3 operations failed")));
+    const user = userEvent.setup();
+    renderWithQuery(<ConvertDialog presentation={presentation} onClose={() => {}} />);
+    dialog = screen.getByRole("dialog");
+    await within(dialog).findByTestId("conversion-plan");
+    await user.click(within(dialog).getByRole("button", { name: "Convert" }));
+    refused = await within(dialog).findByTestId("conversion-refused");
+    expect(refused).toHaveAttribute("data-code", "convert_failed");
+    expect(refused).toHaveTextContent("publish: 3 operations failed");
+    expect(within(dialog).queryByRole("button", { name: "Force convert" })).not.toBeInTheDocument();
   });
 });

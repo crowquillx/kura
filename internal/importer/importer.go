@@ -187,6 +187,9 @@ func (e *Engine) Run(ctx context.Context, rootName string, jobID int64) (Report,
 		return rep, err
 	}
 	s.deferFolder = true
+	if err := s.capEvents(ctx); err != nil {
+		return rep, err
+	}
 	q := e.Store.Q()
 	var lib db.StorageRoot
 	for _, r := range s.roots {
@@ -364,18 +367,20 @@ func (e *Engine) Run(ctx context.Context, rootName string, jobID int64) (Report,
 					seen[src.linkPath] = true
 					obsLinks[row.id] = append(obsLinks[row.id], src.linkPath)
 					old, had := sources[src.linkPath]
-					parsed := trimmed(s.parse(src.linkPath))
+					// Rendered only when a row is written: most scans change
+					// nothing.
+					parsed := func() string { return stored(s.parse(src.linkPath), src.linkPath) }
 					now := e.Store.Now()
 					switch {
 					case !had:
 						if _, err := q.InsertAssetSource(ctx, db.InsertAssetSourceParams{AssetID: row.id, StorageRootID: lib.ID,
-							LinkPath: src.linkPath, LinkTarget: src.target, Parsed: parsed, FirstSeenAt: now, LastSeenAt: now}); err != nil {
+							LinkPath: src.linkPath, LinkTarget: src.target, Parsed: parsed(), FirstSeenAt: now, LastSeenAt: now}); err != nil {
 							return fmt.Errorf("source %s: %w", src.linkPath, err)
 						}
 						rep.SourcesNew++
 						changed = true
 					case old.assetID != row.id || old.target != src.target || !old.present:
-						if err := q.UpdateAssetSource(ctx, db.UpdateAssetSourceParams{AssetID: row.id, LinkTarget: src.target, Parsed: parsed, Present: 1, LastSeenAt: now, ID: old.id}); err != nil {
+						if err := q.UpdateAssetSource(ctx, db.UpdateAssetSourceParams{AssetID: row.id, LinkTarget: src.target, Parsed: parsed(), Present: 1, LastSeenAt: now, ID: old.id}); err != nil {
 							return err
 						}
 						rep.SourcesChanged++
@@ -421,7 +426,7 @@ func (e *Engine) Run(ctx context.Context, rootName string, jobID int64) (Report,
 			err := e.Store.Tx(ctx, func(q *db.Queries) error {
 				for _, linkPath := range gone {
 					r := sources[linkPath]
-					if err := q.UpdateAssetSource(ctx, db.UpdateAssetSourceParams{AssetID: r.assetID, LinkTarget: r.target, Parsed: trimmed(s.parse(linkPath)), Present: 0, LastSeenAt: e.Store.Now(), ID: r.id}); err != nil {
+					if err := q.UpdateAssetSource(ctx, db.UpdateAssetSourceParams{AssetID: r.assetID, LinkTarget: r.target, Parsed: stored(s.parse(linkPath), linkPath), Present: 0, LastSeenAt: e.Store.Now(), ID: r.id}); err != nil {
 						return err
 					}
 					rep.SourcesGone++
@@ -462,6 +467,9 @@ func (e *Engine) Run(ctx context.Context, rootName string, jobID int64) (Report,
 	// release folder settles one can be said only now that every file of
 	// the folder is recorded.
 	if err := s.consensusPass(ctx); err != nil {
+		return rep, err
+	}
+	if err := s.flushCapped(ctx, "scan:"+rootName); err != nil {
 		return rep, err
 	}
 
@@ -649,14 +657,14 @@ func (e *Engine) applyAsset(ctx context.Context, q *db.Queries, s *session, old 
 			missing = now
 		}
 		id, err := q.InsertAsset(ctx, db.InsertAssetParams{StorageRootID: oa.rootID, RelPath: oa.rel, Size: oa.size, Mtime: store.NullString(oa.mtime),
-			State: oa.state, FirstSeenAt: now, LastSeenAt: now, MissingSince: store.NullString(missing), Release: trimmed(rel),
+			State: oa.state, FirstSeenAt: now, LastSeenAt: now, MissingSince: store.NullString(missing), Release: stored(rel, releaseName(s.roots[oa.rootID], oa.rel)),
 			Resolution: int64(rel.Resolution), ReleaseVersion: int64(rel.Version)})
 		if err != nil {
 			return old, fmt.Errorf("asset %s: %w", oa.rel, err)
 		}
 		rep.AssetsNew++
 		row := assetRow{id: id, rootID: oa.rootID, rel: oa.rel, size: oa.size, mtime: oa.mtime, state: oa.state, missing: missing}
-		return row, e.Store.Emit(ctx, q, "asset.discovered", map[string]any{"asset_id": id, "root": s.roots[oa.rootID].Name, "rel_path": oa.rel, "state": oa.state, "size": oa.size})
+		return row, s.emit(ctx, q, "asset.discovered", map[string]any{"asset_id": id, "root": s.roots[oa.rootID].Name, "rel_path": oa.rel, "state": oa.state, "size": oa.size})
 	}
 	next := e.observe(old, oa, now)
 	if next == old {

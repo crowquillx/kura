@@ -22,6 +22,9 @@ One record per significant decision: context, decision, consequences. A record i
 | [0016](0016-owned-elsewhere-refuses-by-default.md) | An anime another library already holds is not acquired by default (`acquire.owned_elsewhere=refuse`) | Accepted |
 | [0017](0017-scheduled-backups-on-by-default.md) | Scheduled backups are on by default; the key file stays out of them | Accepted |
 | [0018](0018-folder-consensus-at-0.85.md) | A release-folder consensus identifies at a fixed confidence of 0.85 | Accepted |
+| [0019](0019-webhooks-from-the-event-log.md) | Outbound webhooks are derived from the event log | Accepted |
+| [0020](0020-anilist-lists-never-delete.md) | An AniList list creates monitors and never deletes anything | Accepted |
+| [0021](0021-compact-stored-parses-evidence-and-capped-events.md) | Stored parses and evidence are compact, and bulk runs cap per-file events | Accepted |
 
 ## Writing a new record
 

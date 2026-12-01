@@ -24,7 +24,7 @@ func tieRow(m *metaRig, rel string, aids ...int) int64 {
 	asset, err := q.InsertAsset(m.ctx, db.InsertAssetParams{StorageRootID: root.ID, RelPath: rel, Size: 1 << 30, State: importer.StateAvailable,
 		FirstSeenAt: now, LastSeenAt: now, Release: "{}"})
 	m.must(err)
-	id, err := q.InsertIdentification(m.ctx, db.InsertIdentificationParams{AssetID: asset, Status: identify.StatusReview, Tier: "weak", Reason: identify.ReasonAmbiguousAnime,
+	id, err := q.InsertIdentification(m.ctx, db.InsertIdentificationParams{Origins: "[]", AssetID: asset, Status: identify.StatusReview, Tier: "weak", Reason: identify.ReasonAmbiguousAnime,
 		Summary: "candidates span anime", ResultHash: "x", CreatedAt: now})
 	m.must(err)
 	var readings []map[string]any

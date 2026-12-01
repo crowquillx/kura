@@ -88,7 +88,21 @@ function AssetLine({ asset, role, onWhy }: { asset: EpisodeAsset; role: "publish
   );
 }
 
-function EpisodeRow({ ep, aid, onWhy }: { ep: Episode; aid: number | null; onWhy: (id: number) => void }) {
+/**
+ * The still of an episode in a fixed 16:9 box, from Kura's image cache. The
+ * box stays empty when the episode has none or the image does not load, so
+ * the rows of a group stay aligned.
+ */
+export function EpisodeStill({ src }: { src: string | null | undefined }) {
+  const [failed, setFailed] = useState<string | null>(null);
+  return (
+    <div className="hidden aspect-video w-32 shrink-0 overflow-hidden rounded-md bg-raised sm:block" data-testid="episode-still" data-empty={!src || failed === src || undefined}>
+      {src && failed !== src ? <img src={src} alt="" loading="lazy" decoding="async" onError={() => setFailed(src)} className="size-full object-cover" /> : null}
+    </div>
+  );
+}
+
+export function EpisodeRow({ ep, aid, onWhy, stills = false }: { ep: Episode; aid: number | null; onWhy: (id: number) => void; /** True when some episode of the group has a still: every row then keeps the box. */ stills?: boolean }) {
   const alternates = new Set(ep.alternates);
   const search =
     aid !== null ? (
@@ -100,10 +114,11 @@ function EpisodeRow({ ep, aid, onWhy }: { ep: Episode; aid: number | null; onWhy
   const title = ep.preferred_title || ep.title;
   const facts = [ep.air_date ? `aired ${ep.air_date}` : "", ep.length_minutes ? `${ep.length_minutes} min` : ""].filter(Boolean);
   return (
-    <li className="grid grid-cols-[2.75rem_minmax(0,1fr)] gap-x-3 px-4 py-2.5" data-testid="episode-row" data-available={ep.available}>
+    <li className={cx("grid gap-x-3 px-4 py-2.5", stills ? "grid-cols-[2.75rem_minmax(0,1fr)] sm:grid-cols-[2.75rem_auto_minmax(0,1fr)]" : "grid-cols-[2.75rem_minmax(0,1fr)]")} data-testid="episode-row" data-available={ep.available}>
       <div className="pt-0.5">
         <span className={cx("text-sm font-semibold tnum", ep.available ? "text-fg" : "text-faint")}>{ep.label}</span>
       </div>
+      {stills ? <EpisodeStill src={ep.still_url} /> : null}
       <div className="flex min-w-0 flex-col gap-1.5">
         {title || search || facts.length > 0 ? (
           <div className="flex items-start justify-between gap-2">
@@ -359,7 +374,7 @@ export function AnimeDetailPage() {
         {a.aid !== null ? (
           <Card data-testid="related-card">
             <CardHeader title="Franchise and related anime" description="Relations decide which anime share a show in a franchise presentation." />
-            <RelatedPanel animeId={a.id} />
+            <RelatedPanel animeId={a.id} aid={a.aid} />
           </Card>
         ) : null}
       </div>
@@ -403,6 +418,7 @@ export function AnimeDetailPage() {
           {groups.map(([kind, eps]) => {
             const have = eps.filter((e) => e.available).length;
             const visible = eps.filter((e) => (show === "all" ? true : show === "have" ? e.available : !e.available));
+            const stills = eps.some((e) => Boolean(e.still_url));
             return (
               <Card key={kind} data-testid={`episode-group-${kind}`}>
                 <div className="flex items-baseline justify-between gap-3 border-b border-line px-4 py-2.5">
@@ -416,7 +432,7 @@ export function AnimeDetailPage() {
                 ) : (
                   <ol className="divide-y divide-line">
                     {visible.map((e) => (
-                      <EpisodeRow key={`${e.kind}:${e.number}`} ep={e} aid={a.aid} onWhy={setWhy} />
+                      <EpisodeRow key={`${e.kind}:${e.number}`} ep={e} aid={a.aid} onWhy={setWhy} stills={stills} />
                     ))}
                   </ol>
                 )}

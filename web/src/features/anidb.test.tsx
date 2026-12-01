@@ -1,7 +1,9 @@
-import { render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
-import type { AniDBLimiter, AniDBStatus } from "../api/types";
-import { activeBackoffs, AniDBStatusPanel, AniDBTestResultView } from "./anidb";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AniDBLimiter, AniDBSettings, AniDBStatus } from "../api/types";
+import { refusal, renderWithQuery, stubApi } from "../test/server";
+import { activeBackoffs, AniDBForm, AniDBStatusPanel, AniDBTestResultView } from "./anidb";
 
 const limiter = (channel: AniDBLimiter["channel"], daily_budget: number, extra: Partial<AniDBLimiter> = {}): AniDBLimiter => ({
   channel,
@@ -149,5 +151,86 @@ describe("AniDBTestResultView", () => {
     expect(within(view).getAllByRole("listitem").map((li) => li.dataset.outcome)).toEqual(["ok", "failed", "skipped"]);
     expect(view).toHaveTextContent("500 LOGIN FAILED");
     expect(view).toHaveTextContent("HTTP request for anime 1");
+  });
+});
+
+const SETTINGS: AniDBSettings = {
+  enabled: true,
+  http_enabled: true,
+  udp_enabled: false,
+  http_client: "storedclient",
+  http_client_version: 1,
+  udp_client: "",
+  udp_client_version: 0,
+  username: "",
+  password_set: true,
+  http_daily_budget: 100,
+  udp_daily_budget: 500,
+  udp_local_port: 0,
+  udp_keepalive: false,
+  metadata_backfill: true,
+  file_lookups: false,
+  http_configured: true,
+  udp_configured: false,
+  limits: { http_daily_budget_max: 200, udp_daily_budget_max: 1000 },
+};
+
+const step = (outcome: "ok" | "skipped" | "failed", detail = "") => ({ outcome, detail });
+
+describe("AniDB test with a draft", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const tested = (draft: boolean) => ({ status: 200, body: { ok: true, ...(draft ? { draft: true } : {}), udp_ping: step("skipped"), udp_auth: step("skipped"), http: step("ok", "anime 1 answered"), http_aid: 1, status: OK } });
+
+  it("tests the stored settings with no body while the form is unchanged", async () => {
+    const calls = stubApi((c) => (c.path === "/settings/anidb/test" ? tested(false) : undefined));
+    const user = userEvent.setup();
+    renderWithQuery(<AniDBForm initial={SETTINGS} />);
+    const button = screen.getByTestId("anidb-test-button");
+    expect(button).toHaveTextContent("Test saved settings");
+    expect(button).not.toHaveAttribute("data-draft");
+    await user.click(button);
+    expect(await screen.findByTestId("anidb-test")).not.toHaveAttribute("data-draft");
+    expect(calls).toEqual([{ method: "POST", path: "/settings/anidb/test", body: undefined }]);
+  });
+
+  it("sends the unsaved form as a draft, says so, and stores nothing", async () => {
+    const calls = stubApi((c) => (c.path === "/settings/anidb/test" ? tested(true) : undefined));
+    const user = userEvent.setup();
+    renderWithQuery(<AniDBForm initial={SETTINGS} />);
+    const name = screen.getByLabelText("HTTP client name");
+    await user.clear(name);
+    await user.type(name, "draftclient");
+    const button = screen.getByTestId("anidb-test-button");
+    expect(button).toHaveTextContent("Test these values (not saved)");
+    expect(button).toHaveAttribute("data-draft", "true");
+    await user.click(button);
+    const result = await screen.findByTestId("anidb-test");
+    expect(result).toHaveAttribute("data-draft", "true");
+    expect(result).toHaveTextContent("This test ran with the values in the form, which are not saved.");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.method).toBe("POST");
+    expect(calls[0]?.path).toBe("/settings/anidb/test");
+    // The form's values; no password field, so the stored password is used.
+    expect(calls[0]?.body).toMatchObject({ enabled: true, http_client: "draftclient", http_client_version: 1, http_daily_budget: 100 });
+    expect(calls[0]?.body).not.toHaveProperty("password");
+    // Nothing was saved.
+    expect(calls.some((c) => c.method === "PUT")).toBe(false);
+  });
+
+  it("sends a typed password with the draft, and shows the server's field errors at the fields", async () => {
+    const calls = stubApi((c) => (c.path === "/settings/anidb/test" ? refusal(422, "validation_failed", "invalid", { http_client: "lower-case letters and digits only" }) : undefined));
+    const user = userEvent.setup();
+    renderWithQuery(<AniDBForm initial={SETTINGS} />);
+    await user.type(screen.getByLabelText("AniDB password"), "new-secret");
+    const name = screen.getByLabelText("HTTP client name");
+    await user.clear(name);
+    await user.type(name, "Bad Name");
+    await user.click(screen.getByRole("button", { name: "Test these values (not saved)" }));
+    expect(await screen.findByText("lower-case letters and digits only")).toBeInTheDocument();
+    expect(name).toHaveAttribute("aria-invalid", "true");
+    expect(screen.queryByTestId("anidb-test")).not.toBeInTheDocument();
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]?.body).toMatchObject({ http_client: "Bad Name", password: "new-secret" });
   });
 });

@@ -39,8 +39,14 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.clearEpisodeEIDStmt, err = db.PrepareContext(ctx, clearEpisodeEID); err != nil {
 		return nil, fmt.Errorf("error preparing query ClearEpisodeEID: %w", err)
 	}
+	if q.clearWebhookSecretsStmt, err = db.PrepareContext(ctx, clearWebhookSecrets); err != nil {
+		return nil, fmt.Errorf("error preparing query ClearWebhookSecrets: %w", err)
+	}
 	if q.completeJobStmt, err = db.PrepareContext(ctx, completeJob); err != nil {
 		return nil, fmt.Errorf("error preparing query CompleteJob: %w", err)
+	}
+	if q.countAcquisitionsOfAIDSinceStmt, err = db.PrepareContext(ctx, countAcquisitionsOfAIDSince); err != nil {
+		return nil, fmt.Errorf("error preparing query CountAcquisitionsOfAIDSince: %w", err)
 	}
 	if q.countAcquisitionsOfBackendStmt, err = db.PrepareContext(ctx, countAcquisitionsOfBackend); err != nil {
 		return nil, fmt.Errorf("error preparing query CountAcquisitionsOfBackend: %w", err)
@@ -66,6 +72,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.countDueAniDBFileLookupsStmt, err = db.PrepareContext(ctx, countDueAniDBFileLookups); err != nil {
 		return nil, fmt.Errorf("error preparing query CountDueAniDBFileLookups: %w", err)
 	}
+	if q.countEnabledWebhooksStmt, err = db.PrepareContext(ctx, countEnabledWebhooks); err != nil {
+		return nil, fmt.Errorf("error preparing query CountEnabledWebhooks: %w", err)
+	}
 	if q.countEpisodesStmt, err = db.PrepareContext(ctx, countEpisodes); err != nil {
 		return nil, fmt.Errorf("error preparing query CountEpisodes: %w", err)
 	}
@@ -89,6 +98,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.countPendingMetadataImagesStmt, err = db.PrepareContext(ctx, countPendingMetadataImages); err != nil {
 		return nil, fmt.Errorf("error preparing query CountPendingMetadataImages: %w", err)
+	}
+	if q.countPendingWebhookDeliveriesStmt, err = db.PrepareContext(ctx, countPendingWebhookDeliveries); err != nil {
+		return nil, fmt.Errorf("error preparing query CountPendingWebhookDeliveries: %w", err)
 	}
 	if q.countPublishedEntriesStmt, err = db.PrepareContext(ctx, countPublishedEntries); err != nil {
 		return nil, fmt.Errorf("error preparing query CountPublishedEntries: %w", err)
@@ -116,6 +128,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.deleteAniDBTitlesStmt, err = db.PrepareContext(ctx, deleteAniDBTitles); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteAniDBTitles: %w", err)
+	}
+	if q.deleteAniListEntriesStmt, err = db.PrepareContext(ctx, deleteAniListEntries); err != nil {
+		return nil, fmt.Errorf("error preparing query DeleteAniListEntries: %w", err)
 	}
 	if q.deleteAssetEpisodesStmt, err = db.PrepareContext(ctx, deleteAssetEpisodes); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteAssetEpisodes: %w", err)
@@ -213,6 +228,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.deleteStorageRootStmt, err = db.PrepareContext(ctx, deleteStorageRoot); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteStorageRoot: %w", err)
 	}
+	if q.deleteWebhookStmt, err = db.PrepareContext(ctx, deleteWebhook); err != nil {
+		return nil, fmt.Errorf("error preparing query DeleteWebhook: %w", err)
+	}
 	if q.failExhaustedJobsStmt, err = db.PrepareContext(ctx, failExhaustedJobs); err != nil {
 		return nil, fmt.Errorf("error preparing query FailExhaustedJobs: %w", err)
 	}
@@ -221,6 +239,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.finishJournalOpStmt, err = db.PrepareContext(ctx, finishJournalOp); err != nil {
 		return nil, fmt.Errorf("error preparing query FinishJournalOp: %w", err)
+	}
+	if q.finishWebhookDeliveryStmt, err = db.PrepareContext(ctx, finishWebhookDelivery); err != nil {
+		return nil, fmt.Errorf("error preparing query FinishWebhookDelivery: %w", err)
 	}
 	if q.getAPIKeyByHashStmt, err = db.PrepareContext(ctx, getAPIKeyByHash); err != nil {
 		return nil, fmt.Errorf("error preparing query GetAPIKeyByHash: %w", err)
@@ -309,6 +330,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.getMonitorByAIDStmt, err = db.PrepareContext(ctx, getMonitorByAID); err != nil {
 		return nil, fmt.Errorf("error preparing query GetMonitorByAID: %w", err)
 	}
+	if q.getOpenWebhookDeliveryStmt, err = db.PrepareContext(ctx, getOpenWebhookDelivery); err != nil {
+		return nil, fmt.Errorf("error preparing query GetOpenWebhookDelivery: %w", err)
+	}
 	if q.getPendingJournalOpStmt, err = db.PrepareContext(ctx, getPendingJournalOp); err != nil {
 		return nil, fmt.Errorf("error preparing query GetPendingJournalOp: %w", err)
 	}
@@ -345,6 +369,12 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.getUserByUsernameStmt, err = db.PrepareContext(ctx, getUserByUsername); err != nil {
 		return nil, fmt.Errorf("error preparing query GetUserByUsername: %w", err)
 	}
+	if q.getWebhookStmt, err = db.PrepareContext(ctx, getWebhook); err != nil {
+		return nil, fmt.Errorf("error preparing query GetWebhook: %w", err)
+	}
+	if q.getWebhookDeliveryStmt, err = db.PrepareContext(ctx, getWebhookDelivery); err != nil {
+		return nil, fmt.Errorf("error preparing query GetWebhookDelivery: %w", err)
+	}
 	if q.heartbeatJobStmt, err = db.PrepareContext(ctx, heartbeatJob); err != nil {
 		return nil, fmt.Errorf("error preparing query HeartbeatJob: %w", err)
 	}
@@ -374,6 +404,12 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.insertAniDBTitleStmt, err = db.PrepareContext(ctx, insertAniDBTitle); err != nil {
 		return nil, fmt.Errorf("error preparing query InsertAniDBTitle: %w", err)
+	}
+	if q.insertAniListEntryStmt, err = db.PrepareContext(ctx, insertAniListEntry); err != nil {
+		return nil, fmt.Errorf("error preparing query InsertAniListEntry: %w", err)
+	}
+	if q.insertAniListRuleMonitorStmt, err = db.PrepareContext(ctx, insertAniListRuleMonitor); err != nil {
+		return nil, fmt.Errorf("error preparing query InsertAniListRuleMonitor: %w", err)
 	}
 	if q.insertAnimeStmt, err = db.PrepareContext(ctx, insertAnime); err != nil {
 		return nil, fmt.Errorf("error preparing query InsertAnime: %w", err)
@@ -468,6 +504,12 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.insertUserStmt, err = db.PrepareContext(ctx, insertUser); err != nil {
 		return nil, fmt.Errorf("error preparing query InsertUser: %w", err)
 	}
+	if q.insertWebhookStmt, err = db.PrepareContext(ctx, insertWebhook); err != nil {
+		return nil, fmt.Errorf("error preparing query InsertWebhook: %w", err)
+	}
+	if q.insertWebhookDeliveryStmt, err = db.PrepareContext(ctx, insertWebhookDelivery); err != nil {
+		return nil, fmt.Errorf("error preparing query InsertWebhookDelivery: %w", err)
+	}
 	if q.lastEventIDBeforeStmt, err = db.PrepareContext(ctx, lastEventIDBefore); err != nil {
 		return nil, fmt.Errorf("error preparing query LastEventIDBefore: %w", err)
 	}
@@ -543,8 +585,14 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listAniDBTitlesOfStmt, err = db.PrepareContext(ctx, listAniDBTitlesOf); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAniDBTitlesOf: %w", err)
 	}
+	if q.listAniListEntriesStmt, err = db.PrepareContext(ctx, listAniListEntries); err != nil {
+		return nil, fmt.Errorf("error preparing query ListAniListEntries: %w", err)
+	}
 	if q.listAniListMediaStmt, err = db.PrepareContext(ctx, listAniListMedia); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAniListMedia: %w", err)
+	}
+	if q.listAniListRuleMonitorsStmt, err = db.PrepareContext(ctx, listAniListRuleMonitors); err != nil {
+		return nil, fmt.Errorf("error preparing query ListAniListRuleMonitors: %w", err)
 	}
 	if q.listAniZipCacheStmt, err = db.PrepareContext(ctx, listAniZipCache); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAniZipCache: %w", err)
@@ -602,6 +650,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listDueAniDBFileLookupsStmt, err = db.PrepareContext(ctx, listDueAniDBFileLookups); err != nil {
 		return nil, fmt.Errorf("error preparing query ListDueAniDBFileLookups: %w", err)
+	}
+	if q.listDueWebhookDeliveriesStmt, err = db.PrepareContext(ctx, listDueWebhookDeliveries); err != nil {
+		return nil, fmt.Errorf("error preparing query ListDueWebhookDeliveries: %w", err)
 	}
 	if q.listEpisodeAssetsStmt, err = db.PrepareContext(ctx, listEpisodeAssets); err != nil {
 		return nil, fmt.Errorf("error preparing query ListEpisodeAssets: %w", err)
@@ -699,6 +750,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listPublishedLinksToStmt, err = db.PrepareContext(ctx, listPublishedLinksTo); err != nil {
 		return nil, fmt.Errorf("error preparing query ListPublishedLinksTo: %w", err)
 	}
+	if q.listQualityProfileIDsStmt, err = db.PrepareContext(ctx, listQualityProfileIDs); err != nil {
+		return nil, fmt.Errorf("error preparing query ListQualityProfileIDs: %w", err)
+	}
 	if q.listQualityProfilesStmt, err = db.PrepareContext(ctx, listQualityProfiles); err != nil {
 		return nil, fmt.Errorf("error preparing query ListQualityProfiles: %w", err)
 	}
@@ -720,6 +774,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listStorageRootsStmt, err = db.PrepareContext(ctx, listStorageRoots); err != nil {
 		return nil, fmt.Errorf("error preparing query ListStorageRoots: %w", err)
 	}
+	if q.listWebhooksStmt, err = db.PrepareContext(ctx, listWebhooks); err != nil {
+		return nil, fmt.Errorf("error preparing query ListWebhooks: %w", err)
+	}
 	if q.maxEpisodeNumbersStmt, err = db.PrepareContext(ctx, maxEpisodeNumbers); err != nil {
 		return nil, fmt.Errorf("error preparing query MaxEpisodeNumbers: %w", err)
 	}
@@ -729,11 +786,17 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.mergeQueuedJobPayloadStmt, err = db.PrepareContext(ctx, mergeQueuedJobPayload); err != nil {
 		return nil, fmt.Errorf("error preparing query MergeQueuedJobPayload: %w", err)
 	}
+	if q.mergeWebhookDeliveryStmt, err = db.PrepareContext(ctx, mergeWebhookDelivery); err != nil {
+		return nil, fmt.Errorf("error preparing query MergeWebhookDelivery: %w", err)
+	}
 	if q.noteAcquisitionErrorStmt, err = db.PrepareContext(ctx, noteAcquisitionError); err != nil {
 		return nil, fmt.Errorf("error preparing query NoteAcquisitionError: %w", err)
 	}
 	if q.promoteAnimeStmt, err = db.PrepareContext(ctx, promoteAnime); err != nil {
 		return nil, fmt.Errorf("error preparing query PromoteAnime: %w", err)
+	}
+	if q.pruneWebhookDeliveriesStmt, err = db.PrepareContext(ctx, pruneWebhookDeliveries); err != nil {
+		return nil, fmt.Errorf("error preparing query PruneWebhookDeliveries: %w", err)
 	}
 	if q.rejectDatasetImportStmt, err = db.PrepareContext(ctx, rejectDatasetImport); err != nil {
 		return nil, fmt.Errorf("error preparing query RejectDatasetImport: %w", err)
@@ -792,6 +855,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.setAniDBFileLookupRecordStmt, err = db.PrepareContext(ctx, setAniDBFileLookupRecord); err != nil {
 		return nil, fmt.Errorf("error preparing query SetAniDBFileLookupRecord: %w", err)
 	}
+	if q.setAniListRuleMonitorStoppedStmt, err = db.PrepareContext(ctx, setAniListRuleMonitorStopped); err != nil {
+		return nil, fmt.Errorf("error preparing query SetAniListRuleMonitorStopped: %w", err)
+	}
 	if q.setAnimeFolderNameStmt, err = db.PrepareContext(ctx, setAnimeFolderName); err != nil {
 		return nil, fmt.Errorf("error preparing query SetAnimeFolderName: %w", err)
 	}
@@ -839,6 +905,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.setMetadataImageStmt, err = db.PrepareContext(ctx, setMetadataImage); err != nil {
 		return nil, fmt.Errorf("error preparing query SetMetadataImage: %w", err)
+	}
+	if q.setMonitorEnabledStmt, err = db.PrepareContext(ctx, setMonitorEnabled); err != nil {
+		return nil, fmt.Errorf("error preparing query SetMonitorEnabled: %w", err)
 	}
 	if q.setMonitorSearchedStmt, err = db.PrepareContext(ctx, setMonitorSearched); err != nil {
 		return nil, fmt.Errorf("error preparing query SetMonitorSearched: %w", err)
@@ -905,6 +974,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.updateUserPasswordStmt, err = db.PrepareContext(ctx, updateUserPassword); err != nil {
 		return nil, fmt.Errorf("error preparing query UpdateUserPassword: %w", err)
+	}
+	if q.updateWebhookStmt, err = db.PrepareContext(ctx, updateWebhook); err != nil {
+		return nil, fmt.Errorf("error preparing query UpdateWebhook: %w", err)
 	}
 	if q.upsertAniDBAnimeStmt, err = db.PrepareContext(ctx, upsertAniDBAnime); err != nil {
 		return nil, fmt.Errorf("error preparing query UpsertAniDBAnime: %w", err)
@@ -975,9 +1047,19 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing clearEpisodeEIDStmt: %w", cerr)
 		}
 	}
+	if q.clearWebhookSecretsStmt != nil {
+		if cerr := q.clearWebhookSecretsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing clearWebhookSecretsStmt: %w", cerr)
+		}
+	}
 	if q.completeJobStmt != nil {
 		if cerr := q.completeJobStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing completeJobStmt: %w", cerr)
+		}
+	}
+	if q.countAcquisitionsOfAIDSinceStmt != nil {
+		if cerr := q.countAcquisitionsOfAIDSinceStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing countAcquisitionsOfAIDSinceStmt: %w", cerr)
 		}
 	}
 	if q.countAcquisitionsOfBackendStmt != nil {
@@ -1020,6 +1102,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing countDueAniDBFileLookupsStmt: %w", cerr)
 		}
 	}
+	if q.countEnabledWebhooksStmt != nil {
+		if cerr := q.countEnabledWebhooksStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing countEnabledWebhooksStmt: %w", cerr)
+		}
+	}
 	if q.countEpisodesStmt != nil {
 		if cerr := q.countEpisodesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing countEpisodesStmt: %w", cerr)
@@ -1058,6 +1145,11 @@ func (q *Queries) Close() error {
 	if q.countPendingMetadataImagesStmt != nil {
 		if cerr := q.countPendingMetadataImagesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing countPendingMetadataImagesStmt: %w", cerr)
+		}
+	}
+	if q.countPendingWebhookDeliveriesStmt != nil {
+		if cerr := q.countPendingWebhookDeliveriesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing countPendingWebhookDeliveriesStmt: %w", cerr)
 		}
 	}
 	if q.countPublishedEntriesStmt != nil {
@@ -1103,6 +1195,11 @@ func (q *Queries) Close() error {
 	if q.deleteAniDBTitlesStmt != nil {
 		if cerr := q.deleteAniDBTitlesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing deleteAniDBTitlesStmt: %w", cerr)
+		}
+	}
+	if q.deleteAniListEntriesStmt != nil {
+		if cerr := q.deleteAniListEntriesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing deleteAniListEntriesStmt: %w", cerr)
 		}
 	}
 	if q.deleteAssetEpisodesStmt != nil {
@@ -1265,6 +1362,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing deleteStorageRootStmt: %w", cerr)
 		}
 	}
+	if q.deleteWebhookStmt != nil {
+		if cerr := q.deleteWebhookStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing deleteWebhookStmt: %w", cerr)
+		}
+	}
 	if q.failExhaustedJobsStmt != nil {
 		if cerr := q.failExhaustedJobsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing failExhaustedJobsStmt: %w", cerr)
@@ -1278,6 +1380,11 @@ func (q *Queries) Close() error {
 	if q.finishJournalOpStmt != nil {
 		if cerr := q.finishJournalOpStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing finishJournalOpStmt: %w", cerr)
+		}
+	}
+	if q.finishWebhookDeliveryStmt != nil {
+		if cerr := q.finishWebhookDeliveryStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing finishWebhookDeliveryStmt: %w", cerr)
 		}
 	}
 	if q.getAPIKeyByHashStmt != nil {
@@ -1425,6 +1532,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing getMonitorByAIDStmt: %w", cerr)
 		}
 	}
+	if q.getOpenWebhookDeliveryStmt != nil {
+		if cerr := q.getOpenWebhookDeliveryStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getOpenWebhookDeliveryStmt: %w", cerr)
+		}
+	}
 	if q.getPendingJournalOpStmt != nil {
 		if cerr := q.getPendingJournalOpStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getPendingJournalOpStmt: %w", cerr)
@@ -1485,6 +1597,16 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing getUserByUsernameStmt: %w", cerr)
 		}
 	}
+	if q.getWebhookStmt != nil {
+		if cerr := q.getWebhookStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getWebhookStmt: %w", cerr)
+		}
+	}
+	if q.getWebhookDeliveryStmt != nil {
+		if cerr := q.getWebhookDeliveryStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getWebhookDeliveryStmt: %w", cerr)
+		}
+	}
 	if q.heartbeatJobStmt != nil {
 		if cerr := q.heartbeatJobStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing heartbeatJobStmt: %w", cerr)
@@ -1533,6 +1655,16 @@ func (q *Queries) Close() error {
 	if q.insertAniDBTitleStmt != nil {
 		if cerr := q.insertAniDBTitleStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing insertAniDBTitleStmt: %w", cerr)
+		}
+	}
+	if q.insertAniListEntryStmt != nil {
+		if cerr := q.insertAniListEntryStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing insertAniListEntryStmt: %w", cerr)
+		}
+	}
+	if q.insertAniListRuleMonitorStmt != nil {
+		if cerr := q.insertAniListRuleMonitorStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing insertAniListRuleMonitorStmt: %w", cerr)
 		}
 	}
 	if q.insertAnimeStmt != nil {
@@ -1690,6 +1822,16 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing insertUserStmt: %w", cerr)
 		}
 	}
+	if q.insertWebhookStmt != nil {
+		if cerr := q.insertWebhookStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing insertWebhookStmt: %w", cerr)
+		}
+	}
+	if q.insertWebhookDeliveryStmt != nil {
+		if cerr := q.insertWebhookDeliveryStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing insertWebhookDeliveryStmt: %w", cerr)
+		}
+	}
 	if q.lastEventIDBeforeStmt != nil {
 		if cerr := q.lastEventIDBeforeStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing lastEventIDBeforeStmt: %w", cerr)
@@ -1815,9 +1957,19 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listAniDBTitlesOfStmt: %w", cerr)
 		}
 	}
+	if q.listAniListEntriesStmt != nil {
+		if cerr := q.listAniListEntriesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listAniListEntriesStmt: %w", cerr)
+		}
+	}
 	if q.listAniListMediaStmt != nil {
 		if cerr := q.listAniListMediaStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listAniListMediaStmt: %w", cerr)
+		}
+	}
+	if q.listAniListRuleMonitorsStmt != nil {
+		if cerr := q.listAniListRuleMonitorsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listAniListRuleMonitorsStmt: %w", cerr)
 		}
 	}
 	if q.listAniZipCacheStmt != nil {
@@ -1913,6 +2065,11 @@ func (q *Queries) Close() error {
 	if q.listDueAniDBFileLookupsStmt != nil {
 		if cerr := q.listDueAniDBFileLookupsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listDueAniDBFileLookupsStmt: %w", cerr)
+		}
+	}
+	if q.listDueWebhookDeliveriesStmt != nil {
+		if cerr := q.listDueWebhookDeliveriesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listDueWebhookDeliveriesStmt: %w", cerr)
 		}
 	}
 	if q.listEpisodeAssetsStmt != nil {
@@ -2075,6 +2232,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listPublishedLinksToStmt: %w", cerr)
 		}
 	}
+	if q.listQualityProfileIDsStmt != nil {
+		if cerr := q.listQualityProfileIDsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listQualityProfileIDsStmt: %w", cerr)
+		}
+	}
 	if q.listQualityProfilesStmt != nil {
 		if cerr := q.listQualityProfilesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listQualityProfilesStmt: %w", cerr)
@@ -2110,6 +2272,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listStorageRootsStmt: %w", cerr)
 		}
 	}
+	if q.listWebhooksStmt != nil {
+		if cerr := q.listWebhooksStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listWebhooksStmt: %w", cerr)
+		}
+	}
 	if q.maxEpisodeNumbersStmt != nil {
 		if cerr := q.maxEpisodeNumbersStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing maxEpisodeNumbersStmt: %w", cerr)
@@ -2125,6 +2292,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing mergeQueuedJobPayloadStmt: %w", cerr)
 		}
 	}
+	if q.mergeWebhookDeliveryStmt != nil {
+		if cerr := q.mergeWebhookDeliveryStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing mergeWebhookDeliveryStmt: %w", cerr)
+		}
+	}
 	if q.noteAcquisitionErrorStmt != nil {
 		if cerr := q.noteAcquisitionErrorStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing noteAcquisitionErrorStmt: %w", cerr)
@@ -2133,6 +2305,11 @@ func (q *Queries) Close() error {
 	if q.promoteAnimeStmt != nil {
 		if cerr := q.promoteAnimeStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing promoteAnimeStmt: %w", cerr)
+		}
+	}
+	if q.pruneWebhookDeliveriesStmt != nil {
+		if cerr := q.pruneWebhookDeliveriesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing pruneWebhookDeliveriesStmt: %w", cerr)
 		}
 	}
 	if q.rejectDatasetImportStmt != nil {
@@ -2230,6 +2407,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing setAniDBFileLookupRecordStmt: %w", cerr)
 		}
 	}
+	if q.setAniListRuleMonitorStoppedStmt != nil {
+		if cerr := q.setAniListRuleMonitorStoppedStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setAniListRuleMonitorStoppedStmt: %w", cerr)
+		}
+	}
 	if q.setAnimeFolderNameStmt != nil {
 		if cerr := q.setAnimeFolderNameStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing setAnimeFolderNameStmt: %w", cerr)
@@ -2308,6 +2490,11 @@ func (q *Queries) Close() error {
 	if q.setMetadataImageStmt != nil {
 		if cerr := q.setMetadataImageStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing setMetadataImageStmt: %w", cerr)
+		}
+	}
+	if q.setMonitorEnabledStmt != nil {
+		if cerr := q.setMonitorEnabledStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setMonitorEnabledStmt: %w", cerr)
 		}
 	}
 	if q.setMonitorSearchedStmt != nil {
@@ -2420,6 +2607,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing updateUserPasswordStmt: %w", cerr)
 		}
 	}
+	if q.updateWebhookStmt != nil {
+		if cerr := q.updateWebhookStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing updateWebhookStmt: %w", cerr)
+		}
+	}
 	if q.upsertAniDBAnimeStmt != nil {
 		if cerr := q.upsertAniDBAnimeStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing upsertAniDBAnimeStmt: %w", cerr)
@@ -2529,7 +2721,9 @@ type Queries struct {
 	cancelJobStmt                        *sql.Stmt
 	casAcquisitionStateStmt              *sql.Stmt
 	clearEpisodeEIDStmt                  *sql.Stmt
+	clearWebhookSecretsStmt              *sql.Stmt
 	completeJobStmt                      *sql.Stmt
+	countAcquisitionsOfAIDSinceStmt      *sql.Stmt
 	countAcquisitionsOfBackendStmt       *sql.Stmt
 	countAniDBAnimeStmt                  *sql.Stmt
 	countAniDBFileLookupsByStateStmt     *sql.Stmt
@@ -2538,6 +2732,7 @@ type Queries struct {
 	countAssetsByStateStmt               *sql.Stmt
 	countAssetsInRootStmt                *sql.Stmt
 	countDueAniDBFileLookupsStmt         *sql.Stmt
+	countEnabledWebhooksStmt             *sql.Stmt
 	countEpisodesStmt                    *sql.Stmt
 	countEventsStmt                      *sql.Stmt
 	countIdentificationsByStatusTierStmt *sql.Stmt
@@ -2546,6 +2741,7 @@ type Queries struct {
 	countOpenSourceFindingsStmt          *sql.Stmt
 	countOwnershipConflictsStmt          *sql.Stmt
 	countPendingMetadataImagesStmt       *sql.Stmt
+	countPendingWebhookDeliveriesStmt    *sql.Stmt
 	countPublishedEntriesStmt            *sql.Stmt
 	countPublishedLinksToStmt            *sql.Stmt
 	countReferenceEntriesOfRootStmt      *sql.Stmt
@@ -2555,6 +2751,7 @@ type Queries struct {
 	deleteAniDBEpisodesStmt              *sql.Stmt
 	deleteAniDBRelationsStmt             *sql.Stmt
 	deleteAniDBTitlesStmt                *sql.Stmt
+	deleteAniListEntriesStmt             *sql.Stmt
 	deleteAssetEpisodesStmt              *sql.Stmt
 	deleteBackendStmt                    *sql.Stmt
 	deleteBlockStmt                      *sql.Stmt
@@ -2587,9 +2784,11 @@ type Queries struct {
 	deleteSessionStmt                    *sql.Stmt
 	deleteSettingStmt                    *sql.Stmt
 	deleteStorageRootStmt                *sql.Stmt
+	deleteWebhookStmt                    *sql.Stmt
 	failExhaustedJobsStmt                *sql.Stmt
 	failJobStmt                          *sql.Stmt
 	finishJournalOpStmt                  *sql.Stmt
+	finishWebhookDeliveryStmt            *sql.Stmt
 	getAPIKeyByHashStmt                  *sql.Stmt
 	getAcquisitionStmt                   *sql.Stmt
 	getActiveDatasetImportStmt           *sql.Stmt
@@ -2619,6 +2818,7 @@ type Queries struct {
 	getMetadataStateStmt                 *sql.Stmt
 	getMonitorStmt                       *sql.Stmt
 	getMonitorByAIDStmt                  *sql.Stmt
+	getOpenWebhookDeliveryStmt           *sql.Stmt
 	getPendingJournalOpStmt              *sql.Stmt
 	getPresentationStmt                  *sql.Stmt
 	getPresentationByNameStmt            *sql.Stmt
@@ -2631,6 +2831,8 @@ type Queries struct {
 	getStorageRootByNameStmt             *sql.Stmt
 	getUserStmt                          *sql.Stmt
 	getUserByUsernameStmt                *sql.Stmt
+	getWebhookStmt                       *sql.Stmt
+	getWebhookDeliveryStmt               *sql.Stmt
 	heartbeatJobStmt                     *sql.Stmt
 	insertAPIKeyStmt                     *sql.Stmt
 	insertAcquisitionStmt                *sql.Stmt
@@ -2641,6 +2843,8 @@ type Queries struct {
 	insertAniDBFileLookupStmt            *sql.Stmt
 	insertAniDBRelationStmt              *sql.Stmt
 	insertAniDBTitleStmt                 *sql.Stmt
+	insertAniListEntryStmt               *sql.Stmt
+	insertAniListRuleMonitorStmt         *sql.Stmt
 	insertAnimeStmt                      *sql.Stmt
 	insertAnimeLinkStmt                  *sql.Stmt
 	insertAnimeTitleStmt                 *sql.Stmt
@@ -2672,6 +2876,8 @@ type Queries struct {
 	insertSourceFindingStmt              *sql.Stmt
 	insertStorageRootStmt                *sql.Stmt
 	insertUserStmt                       *sql.Stmt
+	insertWebhookStmt                    *sql.Stmt
+	insertWebhookDeliveryStmt            *sql.Stmt
 	lastEventIDBeforeStmt                *sql.Stmt
 	latestJobByDedupeKeyStmt             *sql.Stmt
 	leaseJobStmt                         *sql.Stmt
@@ -2697,7 +2903,9 @@ type Queries struct {
 	listAniDBRelationsStmt               *sql.Stmt
 	listAniDBTitlesStmt                  *sql.Stmt
 	listAniDBTitlesOfStmt                *sql.Stmt
+	listAniListEntriesStmt               *sql.Stmt
 	listAniListMediaStmt                 *sql.Stmt
+	listAniListRuleMonitorsStmt          *sql.Stmt
 	listAniZipCacheStmt                  *sql.Stmt
 	listAnimeStmt                        *sql.Stmt
 	listAnimeTitlesStmt                  *sql.Stmt
@@ -2717,6 +2925,7 @@ type Queries struct {
 	listCurrentIdentificationsStmt       *sql.Stmt
 	listDatasetImportsStmt               *sql.Stmt
 	listDueAniDBFileLookupsStmt          *sql.Stmt
+	listDueWebhookDeliveriesStmt         *sql.Stmt
 	listEpisodeAssetsStmt                *sql.Stmt
 	listEpisodesStmt                     *sql.Stmt
 	listEpisodesOfAnimeStmt              *sql.Stmt
@@ -2749,6 +2958,7 @@ type Queries struct {
 	listPublishedFilesStmt               *sql.Stmt
 	listPublishedLinksStmt               *sql.Stmt
 	listPublishedLinksToStmt             *sql.Stmt
+	listQualityProfileIDsStmt            *sql.Stmt
 	listQualityProfilesStmt              *sql.Stmt
 	listQueuedKindsStmt                  *sql.Stmt
 	listReferenceEntriesStmt             *sql.Stmt
@@ -2756,11 +2966,14 @@ type Queries struct {
 	listReviewStmt                       *sql.Stmt
 	listSettingsStmt                     *sql.Stmt
 	listStorageRootsStmt                 *sql.Stmt
+	listWebhooksStmt                     *sql.Stmt
 	maxEpisodeNumbersStmt                *sql.Stmt
 	maxEventIDStmt                       *sql.Stmt
 	mergeQueuedJobPayloadStmt            *sql.Stmt
+	mergeWebhookDeliveryStmt             *sql.Stmt
 	noteAcquisitionErrorStmt             *sql.Stmt
 	promoteAnimeStmt                     *sql.Stmt
+	pruneWebhookDeliveriesStmt           *sql.Stmt
 	rejectDatasetImportStmt              *sql.Stmt
 	rekeyPublishedLinksStmt              *sql.Stmt
 	requeueExpiredJobsStmt               *sql.Stmt
@@ -2780,6 +2993,7 @@ type Queries struct {
 	setAniDBFileLookupFoundStmt          *sql.Stmt
 	setAniDBFileLookupMissedStmt         *sql.Stmt
 	setAniDBFileLookupRecordStmt         *sql.Stmt
+	setAniListRuleMonitorStoppedStmt     *sql.Stmt
 	setAnimeFolderNameStmt               *sql.Stmt
 	setAnimeMainTitleStmt                *sql.Stmt
 	setAssetAcquiredStmt                 *sql.Stmt
@@ -2796,6 +3010,7 @@ type Queries struct {
 	setIndexerRSSStmt                    *sql.Stmt
 	setJournalOpJSONStmt                 *sql.Stmt
 	setMetadataImageStmt                 *sql.Stmt
+	setMonitorEnabledStmt                *sql.Stmt
 	setMonitorSearchedStmt               *sql.Stmt
 	setPresentationModeStmt              *sql.Stmt
 	setPresentationSeasonTitleStmt       *sql.Stmt
@@ -2818,6 +3033,7 @@ type Queries struct {
 	updateStorageRootStmt                *sql.Stmt
 	updateStorageRootFullStmt            *sql.Stmt
 	updateUserPasswordStmt               *sql.Stmt
+	updateWebhookStmt                    *sql.Stmt
 	upsertAniDBAnimeStmt                 *sql.Stmt
 	upsertAniDBHTTPCacheStmt             *sql.Stmt
 	upsertAniDBStateStmt                 *sql.Stmt
@@ -2842,7 +3058,9 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		cancelJobStmt:                        q.cancelJobStmt,
 		casAcquisitionStateStmt:              q.casAcquisitionStateStmt,
 		clearEpisodeEIDStmt:                  q.clearEpisodeEIDStmt,
+		clearWebhookSecretsStmt:              q.clearWebhookSecretsStmt,
 		completeJobStmt:                      q.completeJobStmt,
+		countAcquisitionsOfAIDSinceStmt:      q.countAcquisitionsOfAIDSinceStmt,
 		countAcquisitionsOfBackendStmt:       q.countAcquisitionsOfBackendStmt,
 		countAniDBAnimeStmt:                  q.countAniDBAnimeStmt,
 		countAniDBFileLookupsByStateStmt:     q.countAniDBFileLookupsByStateStmt,
@@ -2851,6 +3069,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		countAssetsByStateStmt:               q.countAssetsByStateStmt,
 		countAssetsInRootStmt:                q.countAssetsInRootStmt,
 		countDueAniDBFileLookupsStmt:         q.countDueAniDBFileLookupsStmt,
+		countEnabledWebhooksStmt:             q.countEnabledWebhooksStmt,
 		countEpisodesStmt:                    q.countEpisodesStmt,
 		countEventsStmt:                      q.countEventsStmt,
 		countIdentificationsByStatusTierStmt: q.countIdentificationsByStatusTierStmt,
@@ -2859,6 +3078,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		countOpenSourceFindingsStmt:          q.countOpenSourceFindingsStmt,
 		countOwnershipConflictsStmt:          q.countOwnershipConflictsStmt,
 		countPendingMetadataImagesStmt:       q.countPendingMetadataImagesStmt,
+		countPendingWebhookDeliveriesStmt:    q.countPendingWebhookDeliveriesStmt,
 		countPublishedEntriesStmt:            q.countPublishedEntriesStmt,
 		countPublishedLinksToStmt:            q.countPublishedLinksToStmt,
 		countReferenceEntriesOfRootStmt:      q.countReferenceEntriesOfRootStmt,
@@ -2868,6 +3088,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		deleteAniDBEpisodesStmt:              q.deleteAniDBEpisodesStmt,
 		deleteAniDBRelationsStmt:             q.deleteAniDBRelationsStmt,
 		deleteAniDBTitlesStmt:                q.deleteAniDBTitlesStmt,
+		deleteAniListEntriesStmt:             q.deleteAniListEntriesStmt,
 		deleteAssetEpisodesStmt:              q.deleteAssetEpisodesStmt,
 		deleteBackendStmt:                    q.deleteBackendStmt,
 		deleteBlockStmt:                      q.deleteBlockStmt,
@@ -2900,9 +3121,11 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		deleteSessionStmt:                    q.deleteSessionStmt,
 		deleteSettingStmt:                    q.deleteSettingStmt,
 		deleteStorageRootStmt:                q.deleteStorageRootStmt,
+		deleteWebhookStmt:                    q.deleteWebhookStmt,
 		failExhaustedJobsStmt:                q.failExhaustedJobsStmt,
 		failJobStmt:                          q.failJobStmt,
 		finishJournalOpStmt:                  q.finishJournalOpStmt,
+		finishWebhookDeliveryStmt:            q.finishWebhookDeliveryStmt,
 		getAPIKeyByHashStmt:                  q.getAPIKeyByHashStmt,
 		getAcquisitionStmt:                   q.getAcquisitionStmt,
 		getActiveDatasetImportStmt:           q.getActiveDatasetImportStmt,
@@ -2932,6 +3155,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		getMetadataStateStmt:                 q.getMetadataStateStmt,
 		getMonitorStmt:                       q.getMonitorStmt,
 		getMonitorByAIDStmt:                  q.getMonitorByAIDStmt,
+		getOpenWebhookDeliveryStmt:           q.getOpenWebhookDeliveryStmt,
 		getPendingJournalOpStmt:              q.getPendingJournalOpStmt,
 		getPresentationStmt:                  q.getPresentationStmt,
 		getPresentationByNameStmt:            q.getPresentationByNameStmt,
@@ -2944,6 +3168,8 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		getStorageRootByNameStmt:             q.getStorageRootByNameStmt,
 		getUserStmt:                          q.getUserStmt,
 		getUserByUsernameStmt:                q.getUserByUsernameStmt,
+		getWebhookStmt:                       q.getWebhookStmt,
+		getWebhookDeliveryStmt:               q.getWebhookDeliveryStmt,
 		heartbeatJobStmt:                     q.heartbeatJobStmt,
 		insertAPIKeyStmt:                     q.insertAPIKeyStmt,
 		insertAcquisitionStmt:                q.insertAcquisitionStmt,
@@ -2954,6 +3180,8 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		insertAniDBFileLookupStmt:            q.insertAniDBFileLookupStmt,
 		insertAniDBRelationStmt:              q.insertAniDBRelationStmt,
 		insertAniDBTitleStmt:                 q.insertAniDBTitleStmt,
+		insertAniListEntryStmt:               q.insertAniListEntryStmt,
+		insertAniListRuleMonitorStmt:         q.insertAniListRuleMonitorStmt,
 		insertAnimeStmt:                      q.insertAnimeStmt,
 		insertAnimeLinkStmt:                  q.insertAnimeLinkStmt,
 		insertAnimeTitleStmt:                 q.insertAnimeTitleStmt,
@@ -2985,6 +3213,8 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		insertSourceFindingStmt:              q.insertSourceFindingStmt,
 		insertStorageRootStmt:                q.insertStorageRootStmt,
 		insertUserStmt:                       q.insertUserStmt,
+		insertWebhookStmt:                    q.insertWebhookStmt,
+		insertWebhookDeliveryStmt:            q.insertWebhookDeliveryStmt,
 		lastEventIDBeforeStmt:                q.lastEventIDBeforeStmt,
 		latestJobByDedupeKeyStmt:             q.latestJobByDedupeKeyStmt,
 		leaseJobStmt:                         q.leaseJobStmt,
@@ -3010,7 +3240,9 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listAniDBRelationsStmt:               q.listAniDBRelationsStmt,
 		listAniDBTitlesStmt:                  q.listAniDBTitlesStmt,
 		listAniDBTitlesOfStmt:                q.listAniDBTitlesOfStmt,
+		listAniListEntriesStmt:               q.listAniListEntriesStmt,
 		listAniListMediaStmt:                 q.listAniListMediaStmt,
+		listAniListRuleMonitorsStmt:          q.listAniListRuleMonitorsStmt,
 		listAniZipCacheStmt:                  q.listAniZipCacheStmt,
 		listAnimeStmt:                        q.listAnimeStmt,
 		listAnimeTitlesStmt:                  q.listAnimeTitlesStmt,
@@ -3030,6 +3262,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listCurrentIdentificationsStmt:       q.listCurrentIdentificationsStmt,
 		listDatasetImportsStmt:               q.listDatasetImportsStmt,
 		listDueAniDBFileLookupsStmt:          q.listDueAniDBFileLookupsStmt,
+		listDueWebhookDeliveriesStmt:         q.listDueWebhookDeliveriesStmt,
 		listEpisodeAssetsStmt:                q.listEpisodeAssetsStmt,
 		listEpisodesStmt:                     q.listEpisodesStmt,
 		listEpisodesOfAnimeStmt:              q.listEpisodesOfAnimeStmt,
@@ -3062,6 +3295,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listPublishedFilesStmt:               q.listPublishedFilesStmt,
 		listPublishedLinksStmt:               q.listPublishedLinksStmt,
 		listPublishedLinksToStmt:             q.listPublishedLinksToStmt,
+		listQualityProfileIDsStmt:            q.listQualityProfileIDsStmt,
 		listQualityProfilesStmt:              q.listQualityProfilesStmt,
 		listQueuedKindsStmt:                  q.listQueuedKindsStmt,
 		listReferenceEntriesStmt:             q.listReferenceEntriesStmt,
@@ -3069,11 +3303,14 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listReviewStmt:                       q.listReviewStmt,
 		listSettingsStmt:                     q.listSettingsStmt,
 		listStorageRootsStmt:                 q.listStorageRootsStmt,
+		listWebhooksStmt:                     q.listWebhooksStmt,
 		maxEpisodeNumbersStmt:                q.maxEpisodeNumbersStmt,
 		maxEventIDStmt:                       q.maxEventIDStmt,
 		mergeQueuedJobPayloadStmt:            q.mergeQueuedJobPayloadStmt,
+		mergeWebhookDeliveryStmt:             q.mergeWebhookDeliveryStmt,
 		noteAcquisitionErrorStmt:             q.noteAcquisitionErrorStmt,
 		promoteAnimeStmt:                     q.promoteAnimeStmt,
+		pruneWebhookDeliveriesStmt:           q.pruneWebhookDeliveriesStmt,
 		rejectDatasetImportStmt:              q.rejectDatasetImportStmt,
 		rekeyPublishedLinksStmt:              q.rekeyPublishedLinksStmt,
 		requeueExpiredJobsStmt:               q.requeueExpiredJobsStmt,
@@ -3093,6 +3330,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		setAniDBFileLookupFoundStmt:          q.setAniDBFileLookupFoundStmt,
 		setAniDBFileLookupMissedStmt:         q.setAniDBFileLookupMissedStmt,
 		setAniDBFileLookupRecordStmt:         q.setAniDBFileLookupRecordStmt,
+		setAniListRuleMonitorStoppedStmt:     q.setAniListRuleMonitorStoppedStmt,
 		setAnimeFolderNameStmt:               q.setAnimeFolderNameStmt,
 		setAnimeMainTitleStmt:                q.setAnimeMainTitleStmt,
 		setAssetAcquiredStmt:                 q.setAssetAcquiredStmt,
@@ -3109,6 +3347,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		setIndexerRSSStmt:                    q.setIndexerRSSStmt,
 		setJournalOpJSONStmt:                 q.setJournalOpJSONStmt,
 		setMetadataImageStmt:                 q.setMetadataImageStmt,
+		setMonitorEnabledStmt:                q.setMonitorEnabledStmt,
 		setMonitorSearchedStmt:               q.setMonitorSearchedStmt,
 		setPresentationModeStmt:              q.setPresentationModeStmt,
 		setPresentationSeasonTitleStmt:       q.setPresentationSeasonTitleStmt,
@@ -3131,6 +3370,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		updateStorageRootStmt:                q.updateStorageRootStmt,
 		updateStorageRootFullStmt:            q.updateStorageRootFullStmt,
 		updateUserPasswordStmt:               q.updateUserPasswordStmt,
+		updateWebhookStmt:                    q.updateWebhookStmt,
 		upsertAniDBAnimeStmt:                 q.upsertAniDBAnimeStmt,
 		upsertAniDBHTTPCacheStmt:             q.upsertAniDBHTTPCacheStmt,
 		upsertAniDBStateStmt:                 q.upsertAniDBStateStmt,

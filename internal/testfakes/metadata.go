@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 )
 
@@ -64,11 +65,109 @@ type AniList struct {
 	TooMany int
 	// Broken answers every request with 500.
 	Broken bool
+
+	// The account side. ClientID and ClientSecret are what the token
+	// endpoint (path /oauth/token) accepts; Codes maps an authorization
+	// code to the token it buys, once; Accounts maps a token to its user;
+	// Lists holds the lists of a user ID, each a map as AniList renders a
+	// MediaListGroup; ChunkSize, when above 0, splits a collection into
+	// chunks of that many lists. Saved records SaveMediaListEntry calls,
+	// and Authenticated counts the requests that carried a valid token.
+	ClientID, ClientSecret string
+	RedirectURI            string
+	Codes                  map[string]string
+	Accounts               map[string]AniListAccount
+	Lists                  map[int][]map[string]any
+	ChunkSize              int
+	Saved                  [][2]int
+	Authenticated          int
+	TokenRequests          int
+}
+
+// AniListAccount is a user of the fake.
+type AniListAccount struct {
+	ID   int
+	Name string
+}
+
+// AniListEntry builds a list entry of the fake for a media record made
+// with AniListMedia.
+func AniListEntry(media map[string]any, status string, progress int) map[string]any {
+	return map[string]any{"mediaId": media["id"], "status": status, "progress": progress, "updatedAt": 1790000000,
+		"media": map[string]any{"id": media["id"], "idMal": media["idMal"], "title": media["title"], "format": media["format"], "status": media["status"],
+			"episodes": media["episodes"], "startDate": media["startDate"]}}
+}
+
+// AniListList builds one list of the fake.
+func AniListList(name, status string, custom bool, entries ...map[string]any) map[string]any {
+	return map[string]any{"name": name, "isCustomList": custom, "status": status, "entries": entries}
+}
+
+func (f *AniList) token(w http.ResponseWriter, r *http.Request) {
+	f.TokenRequests++
+	var req map[string]string
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	w.Header().Set("Content-Type", "application/json")
+	token, ok := f.Codes[req["code"]]
+	if req["grant_type"] != "authorization_code" || req["client_id"] != f.ClientID || req["client_secret"] != f.ClientSecret || req["redirect_uri"] != f.RedirectURI || !ok {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, `{"error":"invalid_request","message":"The request is missing a required parameter.","hint":"Check the code"}`)
+		return
+	}
+	delete(f.Codes, req["code"])
+	_ = json.NewEncoder(w).Encode(map[string]any{"token_type": "Bearer", "expires_in": 31536000, "access_token": token, "refresh_token": "unused"})
+}
+
+// account answers the queries that need a token. It reports false when
+// the query is not one of them.
+func (f *AniList) account(w http.ResponseWriter, r *http.Request, query string, vars map[string]any) bool {
+	var kind string
+	for _, k := range []string{"Viewer", "MediaListCollection", "SaveMediaListEntry"} {
+		if strings.Contains(query, k) {
+			kind = k
+		}
+	}
+	if kind == "" {
+		return false
+	}
+	w.Header().Set("Content-Type", "application/json")
+	acct, ok := f.Accounts[strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")]
+	if !ok {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = io.WriteString(w, `{"errors":[{"message":"Invalid token","status":401}],"data":null}`)
+		return true
+	}
+	f.Authenticated++
+	num := func(k string) int { v, _ := vars[k].(float64); return int(v) }
+	var data any
+	switch kind {
+	case "Viewer":
+		data = map[string]any{"Viewer": map[string]any{"id": acct.ID, "name": acct.Name}}
+	case "MediaListCollection":
+		lists := f.Lists[num("userId")]
+		chunk, more := max(num("chunk"), 1), false
+		if f.ChunkSize > 0 {
+			from := min((chunk-1)*f.ChunkSize, len(lists))
+			to := min(from+f.ChunkSize, len(lists))
+			more, lists = to < len(lists), lists[from:to]
+		} else if chunk > 1 {
+			lists = nil
+		}
+		if lists == nil {
+			lists = []map[string]any{}
+		}
+		data = map[string]any{"MediaListCollection": map[string]any{"hasNextChunk": more, "lists": lists}}
+	case "SaveMediaListEntry":
+		f.Saved = append(f.Saved, [2]int{num("mediaId"), num("progress")})
+		data = map[string]any{"SaveMediaListEntry": map[string]any{"id": 1, "progress": num("progress")}}
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
+	return true
 }
 
 // NewAniList starts the fake.
 func NewAniList() *AniList {
-	f := &AniList{Media: map[int]map[string]any{}}
+	f := &AniList{Media: map[int]map[string]any{}, Codes: map[string]string{}, Accounts: map[string]AniListAccount{}, Lists: map[int][]map[string]any{}}
 	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
 	return f
 }
@@ -91,11 +190,23 @@ func (f *AniList) serve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "broken", http.StatusInternalServerError)
 		return
 	}
+	if r.URL.Path == "/oauth/token" {
+		f.token(w, r)
+		return
+	}
 	if f.TooMany > 0 {
 		f.TooMany--
 		w.Header().Set("Retry-After", "1")
 		w.WriteHeader(http.StatusTooManyRequests)
 		_, _ = io.WriteString(w, `{"errors":[{"message":"Too Many Requests.","status":429}],"data":null}`)
+		return
+	}
+	raw, _ := io.ReadAll(r.Body) //kura:allow-content-io reads an HTTP request body in a test fake, never a file
+	var generic struct {
+		Query     string         `json:"query"`
+		Variables map[string]any `json:"variables"`
+	}
+	if err := json.Unmarshal(raw, &generic); err == nil && f.account(w, r, generic.Query, generic.Variables) {
 		return
 	}
 	var req struct {
@@ -105,7 +216,7 @@ func (f *AniList) serve(w http.ResponseWriter, r *http.Request) {
 			Page int   `json:"page"`
 		} `json:"variables"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Query == "" {
+	if err := json.Unmarshal(raw, &req); err != nil || req.Query == "" {
 		http.Error(w, `{"errors":[{"message":"bad request"}]}`, http.StatusBadRequest)
 		return
 	}

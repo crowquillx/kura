@@ -155,7 +155,7 @@ func (e *Engine) ImportAcquired(ctx context.Context, in AcquiredInput) (Acquired
 			case errors.Is(err, sql.ErrNoRows):
 				rel := s.parse(releaseName(p.root, p.rel))
 				row.id, err = q.InsertAsset(ctx, db.InsertAssetParams{StorageRootID: p.root.ID, RelPath: p.rel, Size: p.file.Size, State: StateAvailable,
-					FirstSeenAt: now, LastSeenAt: now, Release: trimmed(rel), Resolution: int64(rel.Resolution), ReleaseVersion: int64(rel.Version)})
+					FirstSeenAt: now, LastSeenAt: now, Release: stored(rel, releaseName(p.root, p.rel)), Resolution: int64(rel.Resolution), ReleaseVersion: int64(rel.Version)})
 				if err != nil {
 					return fmt.Errorf("asset %s: %w", p.rel, err)
 				}

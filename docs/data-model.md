@@ -76,6 +76,16 @@ Two constraints in the schema enforce design rules directly:
 - No new table for secrets: sealed values replace the plaintext in the columns that held it, and the wrapped data key is the `settings` row `secrets.data_key`.
 - A candidate in `acquisitions.candidates` gains `outcome`; its `magnet` and `download_url` are sealed.
 
+### Added on 2026-12-01 (migrations `0012` to `0015`)
+
+- `webhooks (name, url, url_host, secret, format, enabled, kinds, since_event_id)`: an outbound webhook. `url` and `secret` are sealed; `url_host` is the host in clear for display; `kinds` is a JSON list (empty means every kind); events up to `since_event_id` are not this webhook's.
+- `webhook_deliveries`: one row per message and webhook, with the first and last event it stands for, its `count`, the `data` as sent, `status` (`pending`, `delivered`, `failed`), attempts, the last HTTP status and error, the end of its coalescing window and its next attempt. Deleted with its webhook, and pruned with the events. The reader's cursor is the `settings` row `webhooks.cursor`.
+- `anilist_entries (media_id, list, status, progress, title, …, aids, mapped_by)`: the connected account's lists as last read, one row per anime and list; `aids` is the AniDB mapping, empty when none is known.
+- `anilist_rule_monitors (monitor_id, anidb_aid, media_id, list, created_at, stopped_at)`: the monitors a list rule (or `anilist.auto_monitor_sequels`, list `auto:sequel`) created. Only these can be switched off by a sync. The account itself (client ID, sealed client secret and token, rules, last sync) is the `settings` row `anilist`.
+- `identifications.origins`: a JSON list of the long strings the identification's evidence refers to (a link path, the release name). `identification_evidence.provenance` holds `<scheme>:` and a reference (the unit separator 0x1F and an index) where it named one; `importer.ExpandProvenance` joins them. Rows from before hold the full text and `[]`.
+- `media_assets.release` and `asset_sources.parsed` hold a compact parse: no field that is empty, and no `raw` when it equals the row's own path (`parse.Result.Compact`, `parse.Expand`). Rows from before hold the full rendering and read the same.
+- Indexes: `identifications_status` is now `(status, reason, tier) WHERE current = 1`; `published_links_target (target)` is new.
+
 ## The segment model
 
 A mapping between AniDB and another provider is stored as **segments**, not as episode pairs. A `domain.Segment` is one linear run from AniDB episodes `SrcStart..SrcEnd` of one kind to a provider object.

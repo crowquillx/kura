@@ -5,7 +5,7 @@ import { api, ApiError } from "../api/client";
 import { acquisitionQuery, backendsQuery, profilesQuery, qk } from "../api/queries";
 import type { AcquisitionDetail } from "../api/types";
 import { AcquisitionStateBadge, CandidatesTried, STATE_HELP, Timeline } from "../features/acquisitions";
-import { useLibraryByAid } from "../features/library";
+import { useAnimeByAid } from "../features/library";
 import { WhyDrawer } from "../features/why";
 import { basename, bytes, dateTime, episodeText, humanize, num, relative } from "../lib/format";
 import { Dialog } from "../ui/Dialog";
@@ -97,7 +97,7 @@ export function AcquisitionDetailPage() {
   const q = useQuery({ ...acquisitionQuery(id), enabled: valid });
   const backends = useQuery(backendsQuery);
   const profiles = useQuery(profilesQuery);
-  const library = useLibraryByAid();
+  const anime = useAnimeByAid(q.data?.aid);
   const [why, setWhy] = useState<number | null>(null);
 
   const back = (
@@ -122,7 +122,6 @@ export function AcquisitionDetailPage() {
     );
 
   const a = q.data;
-  const anime = library.get(a.aid);
   const backend = a.backend_id === null ? null : backends.data?.items.find((b) => b.id === a.backend_id);
   const profile = a.profile_id === null ? null : profiles.data?.items.find((p) => p.id === a.profile_id);
   return (

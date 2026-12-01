@@ -335,16 +335,21 @@ func (q *Queries) ListAniZipCache(ctx context.Context) ([]AnizipCache, error) {
 }
 
 const listLibraryAIDs = `-- name: ListLibraryAIDs :many
-SELECT DISTINCT an.anidb_aid
-FROM asset_episodes ae
-JOIN media_assets a ON a.id = ae.asset_id
-JOIN identifications i ON i.id = ae.identification_id
-JOIN episodes e ON e.id = ae.episode_id
-JOIN anime an ON an.id = e.anime_id
-WHERE a.state <> 'retired' AND i.current = 1 AND i.status IN ('auto', 'confirmed') AND an.anidb_aid IS NOT NULL
+SELECT an.anidb_aid
+FROM anime an
+WHERE an.anidb_aid IS NOT NULL AND EXISTS (
+    SELECT 1
+    FROM episodes e
+    JOIN asset_episodes ae ON ae.episode_id = e.id
+    JOIN media_assets a ON a.id = ae.asset_id
+    JOIN identifications i ON i.id = ae.identification_id
+    WHERE e.anime_id = an.id AND a.state <> 'retired' AND i.current = 1 AND i.status IN ('auto', 'confirmed'))
 ORDER BY an.anidb_aid
 `
 
+// The anime the library holds a publishable file of. EXISTS stops at the
+// first such file of an anime; a join over asset_episodes read every row
+// of the library to say the same.
 func (q *Queries) ListLibraryAIDs(ctx context.Context) ([]sql.NullInt64, error) {
 	rows, err := q.query(ctx, q.listLibraryAIDsStmt, listLibraryAIDs)
 	if err != nil {

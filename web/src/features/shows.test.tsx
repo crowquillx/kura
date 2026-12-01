@@ -1,10 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Presentation, PresentationShow } from "../api/types";
+import type { LayoutPreview, Presentation, PresentationShow } from "../api/types";
 import { toast, Toaster } from "../ui/Toast";
-import { DeletePresentationDialog, renumbered, ShowsView } from "./presentations";
+import { DeletePresentationDialog, ShowsView } from "./presentations";
 
 const PRESENTATION: Presentation = { id: 3, name: "main", root_path: "/srv/lib", mode: "franchise", naming_options: {}, created_at: "2026-01-01T00:00:00Z" };
 
@@ -40,7 +40,41 @@ interface Call {
   body: unknown;
 }
 
-function server(opts: { shows?: PresentationShow[]; notFranchise?: boolean; seasonTaken?: boolean; inUse?: boolean } = {}) {
+type Refusal = { status: number; code: string; message: string; fields?: Record<string, string> };
+
+const RENUMBERED: PresentationShow = { ...NARUTO, out_of_order: false, seasons: [NARUTO.seasons[0]!, { ...NARUTO.seasons[2]!, season: 2 }, { ...NARUTO.seasons[1]!, season: 3 }] };
+
+/** What the server's dry run answers; `plan` and `show` vary per test. */
+function previewOf(show: PresentationShow, extra: Partial<LayoutPreview> = {}): LayoutPreview {
+  return {
+    dry_run: true,
+    before: NARUTO,
+    show,
+    removed_shows: [],
+    plan: {
+      available: true,
+      op_counts: { move_link: 440, write_file: 3 },
+      ops_total: 443,
+      removals: 0,
+      moves_total: 440,
+      moves: [
+        { kind: "move_link", from: "Naruto (2002) [anidb-239]/Season 03/Shippuuden - S03E001.mkv", to: "Naruto (2002) [anidb-239]/Season 02/Shippuuden - S02E001.mkv" },
+        { kind: "move_link", from: "Naruto (2002) [anidb-239]/Season 03/Shippuuden - S03E002.mkv", to: "Naruto (2002) [anidb-239]/Season 02/Shippuuden - S02E002.mkv" },
+      ],
+    },
+    ...extra,
+  };
+}
+
+interface ServerOptions {
+  shows?: PresentationShow[];
+  notFranchise?: boolean;
+  inUse?: boolean;
+  /** The answer to a dry run, by the request. Default: a preview of the renumbered show. */
+  preview?: (path: string, body: Record<string, unknown>) => LayoutPreview | Refusal;
+}
+
+function server(opts: ServerOptions = {}) {
   const calls: Call[] = [];
   const json = (status: number, body: unknown) => new Response(body === undefined ? null : JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
   const shows = opts.shows ?? [NARUTO, BLEACH];
@@ -55,10 +89,15 @@ function server(opts: { shows?: PresentationShow[]; notFranchise?: boolean; seas
         if (opts.notFranchise) return json(409, { error: { code: "not_franchise", message: "the presentation is not in mode franchise" } });
         return json(200, { items: shows, total: shows.length });
       }
-      if (method === "POST" && /\/shows\/7\/(renumber|rename)$/.test(path)) return json(200, { ...NARUTO, out_of_order: false, title_changed: false });
-      if (method === "PUT" && path === "/presentations/3/seasons/3") {
-        if (opts.seasonTaken) return json(409, { error: { code: "season_taken", message: "season 1 of the show is taken" } });
-        return json(200, BLEACH);
+      const layout = (method === "POST" && /\/shows\/\d+\/(renumber|rename|place)$/.test(path)) || (method === "PUT" && path === "/presentations/3/seasons/3");
+      if (layout) {
+        const b = (body ?? {}) as Record<string, unknown>;
+        if (b.dry_run === true) {
+          const answer = opts.preview ? opts.preview(path, b) : previewOf(RENUMBERED);
+          if ("code" in answer) return json(answer.status, { error: { code: answer.code, message: answer.message, ...(answer.fields ? { details: { fields: answer.fields } } : {}) } });
+          return json(200, answer);
+        }
+        return json(200, path.includes("/shows/8/") ? BLEACH : { ...NARUTO, out_of_order: false, title_changed: false });
       }
       if (method === "DELETE" && path === "/presentations/3") {
         if (opts.inUse && !(body as { unpublish?: boolean } | undefined)?.unpublish) {
@@ -72,6 +111,9 @@ function server(opts: { shows?: PresentationShow[]; notFranchise?: boolean; seas
   return calls;
 }
 
+const real = (calls: Call[]) => calls.filter((c) => (c.body as { dry_run?: boolean } | undefined)?.dry_run !== true);
+const dry = (calls: Call[]) => calls.filter((c) => (c.body as { dry_run?: boolean } | undefined)?.dry_run === true);
+
 function wrap(ui: React.ReactNode) {
   return render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -84,18 +126,8 @@ function wrap(ui: React.ReactNode) {
 beforeEach(() => toast.clear());
 afterEach(() => vi.unstubAllGlobals());
 
-describe("renumbered", () => {
-  it("numbers the seasons 1 to n by first airing", () => {
-    expect(renumbered(NARUTO).map((r) => [r.season.title, r.season.season, r.to])).toEqual([
-      ["Naruto", 1, 1],
-      ["Shippuuden", 3, 2],
-      ["Naruto Movie", 2, 3],
-    ]);
-  });
-});
-
 describe("ShowsView", () => {
-  it("lists the stored shows and seasons, with frozen names and out-of-order seasons flagged", async () => {
+  it("lists the stored shows and seasons, with frozen names, season posters and out-of-order seasons flagged", async () => {
     server();
     wrap(<ShowsView presentation={PRESENTATION} />);
     const shows = await screen.findAllByTestId("stored-show");
@@ -116,87 +148,177 @@ describe("ShowsView", () => {
     expect(within(bleach).queryByText("seasons out of order")).not.toBeInTheDocument();
     // One season: nothing to renumber.
     expect(within(bleach).getByRole("button", { name: "Renumber Bleach" })).toBeDisabled();
+
+    // Each season asks the season-poster route; one the server has none for hides itself.
+    const posters = within(naruto).getAllByTestId("season-poster");
+    expect(posters.map((p) => p.getAttribute("src"))).toEqual([1, 2, 3].map((n) => `/api/v1/presentations/3/shows/7/seasons/${n}/poster`));
+    expect(posters[0]).toHaveAttribute("loading", "lazy");
+    fireEvent.error(posters[1] as HTMLElement);
+    expect(within(naruto).getAllByTestId("season-poster")).toHaveLength(2);
   });
 
-  it("renumbers only after a preview of the new numbers was confirmed", async () => {
+  it("renumbers behind the server's dry run: the preview is the server's answer, the confirmation the same call without dry_run", async () => {
     const calls = server();
     const user = userEvent.setup();
     wrap(<ShowsView presentation={PRESENTATION} />);
     await user.click(await screen.findByRole("button", { name: "Renumber Naruto" }));
     const dialog = screen.getByRole("dialog", { name: "Renumber the seasons of Naruto?" });
     expect(dialog).toHaveTextContent("Nothing moves on disk now: the links move at the next publish.");
-    const rows = within(within(dialog).getByTestId("show-action-preview")).getAllByRole("listitem");
-    expect(rows.map((r) => r.textContent)).toEqual([expect.stringContaining("unchanged"), expect.stringContaining("Season 3 → Season 2"), expect.stringContaining("Season 2 → Season 3")]);
-    expect(calls).toHaveLength(0);
+    const preview = await within(dialog).findByTestId("layout-preview");
+    expect(calls).toEqual([{ method: "POST", path: "/presentations/3/shows/7/renumber", body: { dry_run: true } }]);
+    const rows = within(within(preview).getByTestId("layout-preview-seasons")).getAllByRole("listitem");
+    expect(rows.map((r) => r.textContent)).toEqual([expect.stringContaining("Season 1 (unchanged)"), expect.stringContaining("Season 3 → Season 2"), expect.stringContaining("Season 2 → Season 3")]);
+    expect(within(preview).getByTestId("layout-preview-show")).toHaveTextContent("Naruto (2002) [anidb-239] (unchanged)");
+    // The publish that would follow, as the server counted it.
+    expect(within(preview).getByTestId("layout-preview-ops")).toHaveTextContent("440 move link");
+    expect(within(preview).getByTestId("layout-preview-ops")).toHaveTextContent("0 removals");
+    expect(preview).toHaveTextContent("the first 2 of 440");
+    expect(within(preview).getByTestId("layout-preview-moves")).toHaveTextContent("Season 03/Shippuuden - S03E001.mkv → Naruto (2002) [anidb-239]/Season 02/Shippuuden - S02E001.mkv");
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    expect(calls).toHaveLength(0);
+    expect(real(calls)).toHaveLength(0);
 
     await user.click(screen.getByRole("button", { name: "Renumber Naruto" }));
-    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Renumber" }));
-    await waitFor(() => expect(calls).toHaveLength(1));
-    expect(calls[0]).toEqual({ method: "POST", path: "/presentations/3/shows/7/renumber", body: undefined });
+    const confirm = within(screen.getByRole("dialog")).getByRole("button", { name: "Renumber" });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    await user.click(confirm);
+    await waitFor(() => expect(real(calls)).toHaveLength(1));
+    expect(real(calls)[0]).toEqual({ method: "POST", path: "/presentations/3/shows/7/renumber", body: undefined });
     expect(await screen.findByText("Seasons renumbered")).toBeInTheDocument();
     // The layout changed, nothing moved: the plan is offered.
     expect(screen.getByTestId("layout-changed")).toHaveTextContent("Nothing moved on disk");
   });
 
-  it("renames from metadata with no body, after showing stored and current names", async () => {
-    const calls = server();
+  it("renames from metadata with no body, after the server showed stored and new names", async () => {
+    const renamed: PresentationShow = { ...NARUTO, title: "NARUTO", folder_name: "NARUTO (2002) [anidb-239]", title_changed: false, seasons: NARUTO.seasons.map((s) => ({ ...s, title: s.current_title })) };
+    const calls = server({ preview: () => previewOf(renamed) });
     const user = userEvent.setup();
     wrap(<ShowsView presentation={PRESENTATION} />);
     await user.click(await screen.findByRole("button", { name: "Rename Naruto from metadata" }));
     const dialog = screen.getByRole("dialog", { name: "Take the names of Naruto from metadata?" });
-    expect(dialog).toHaveTextContent("Naruto (2002) [anidb-239] → NARUTO (2002) [anidb-239]");
-    expect(dialog).toHaveTextContent("Shippuuden → Naruto Shippuden");
+    const preview = await within(dialog).findByTestId("layout-preview");
+    expect(dry(calls)).toEqual([{ method: "POST", path: "/presentations/3/shows/7/rename", body: { dry_run: true } }]);
+    expect(preview).toHaveTextContent("Naruto (2002) [anidb-239] → NARUTO (2002) [anidb-239]");
+    expect(preview).toHaveTextContent("Shippuuden → Naruto Shippuden");
     await user.click(within(dialog).getByRole("button", { name: "Rename from metadata" }));
-    await waitFor(() => expect(calls).toHaveLength(1));
-    expect(calls[0]).toEqual({ method: "POST", path: "/presentations/3/shows/7/rename", body: undefined });
+    await waitFor(() => expect(real(calls)).toHaveLength(1));
+    expect(real(calls)[0]).toEqual({ method: "POST", path: "/presentations/3/shows/7/rename", body: undefined });
   });
 
-  it("renames to a given title and year", async () => {
-    const calls = server();
+  it("previews a typed rename after a pause, and confirms with the previewed title and year", async () => {
+    const calls = server({
+      preview: (_path, b) => previewOf({ ...NARUTO, title: String(b.title), year: Number(b.year) || null, folder_name: `${String(b.title)} [anidb-239]` }),
+    });
     const user = userEvent.setup();
     wrap(<ShowsView presentation={PRESENTATION} />);
     await user.click(await screen.findByRole("button", { name: "Rename Naruto" }));
     const dialog = screen.getByRole("dialog", { name: "Rename Naruto" });
+    const confirm = within(dialog).getByRole("button", { name: "Rename show" });
+    await within(dialog).findByTestId("layout-preview");
     const title = within(dialog).getByLabelText("Show title");
     await user.clear(title);
-    expect(within(dialog).getByRole("button", { name: "Rename show" })).toBeDisabled();
+    // No title: no request can be made, and nothing can be confirmed.
+    expect(confirm).toBeDisabled();
+    expect(within(dialog).getByTestId("layout-preview-incomplete")).toBeInTheDocument();
     await user.type(title, "Naruto Complete");
     await user.clear(within(dialog).getByLabelText("Year"));
-    await user.click(within(dialog).getByRole("button", { name: "Rename show" }));
-    await waitFor(() => expect(calls).toHaveLength(1));
-    expect(calls[0]).toEqual({ method: "POST", path: "/presentations/3/shows/7/rename", body: { title: "Naruto Complete", year: 0 } });
+    // The inputs changed: the old preview does not allow a confirmation.
+    expect(confirm).toBeDisabled();
+    await waitFor(() => expect(within(dialog).getByTestId("layout-preview-show")).toHaveTextContent("Naruto (2002) [anidb-239] → Naruto Complete [anidb-239]"));
+    // Typing was debounced: not one request per key.
+    expect(dry(calls).length).toBeLessThan(6);
+    expect(dry(calls).at(-1)?.body).toEqual({ title: "Naruto Complete", year: 0, dry_run: true });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    await user.click(confirm);
+    await waitFor(() => expect(real(calls)).toHaveLength(1));
+    expect(real(calls)[0]).toEqual({ method: "POST", path: "/presentations/3/shows/7/rename", body: { title: "Naruto Complete", year: 0 } });
   });
 
-  it("places an anime in another show, in a show of its own, or under another season number", async () => {
-    const calls = server();
+  it("shows a refusal of the dry run in the dialog and does not offer the confirmation", async () => {
+    const calls = server({
+      preview: (_path, b) => (b.title === "Bleach" ? { status: 409, code: "folder_taken", message: "another show has the folder Bleach (2004)" } : b.year === 99 ? { status: 422, code: "validation_failed", message: "invalid", fields: { year: "a year has four digits" } } : previewOf(NARUTO)),
+    });
+    const user = userEvent.setup();
+    wrap(<ShowsView presentation={PRESENTATION} />);
+    await user.click(await screen.findByRole("button", { name: "Rename Naruto" }));
+    const dialog = screen.getByRole("dialog", { name: "Rename Naruto" });
+    const confirm = within(dialog).getByRole("button", { name: "Rename show" });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    const title = within(dialog).getByLabelText("Show title");
+    await user.clear(title);
+    await user.type(title, "Bleach");
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Another show of this presentation already has that folder name.");
+    expect(within(dialog).queryByTestId("layout-preview")).not.toBeInTheDocument();
+    expect(confirm).toBeDisabled();
+    // A field problem (422) is shown at its field.
+    await user.clear(title);
+    await user.type(title, "Naruto");
+    const year = within(dialog).getByLabelText("Year");
+    await user.clear(year);
+    await user.type(year, "99");
+    expect(await within(dialog).findByText("a year has four digits")).toBeInTheDocument();
+    expect(confirm).toBeDisabled();
+    expect(real(calls)).toHaveLength(0);
+  });
+
+  it("says why the publish plan is missing when the server could not compute it", async () => {
+    server({ preview: () => previewOf(RENUMBERED, { plan: { available: false, reason: "no storage root can hold link targets; run an import first", op_counts: {}, ops_total: 0, removals: 0, moves: [], moves_total: 0 } }) });
+    const user = userEvent.setup();
+    wrap(<ShowsView presentation={PRESENTATION} />);
+    await user.click(await screen.findByRole("button", { name: "Renumber Naruto" }));
+    const dialog = screen.getByRole("dialog");
+    expect(await within(dialog).findByTestId("layout-preview-unavailable")).toHaveTextContent("The publish plan is not available: no storage root can hold link targets; run an import first");
+    // The stored layout is still previewed, so the action can be confirmed.
+    expect(within(dialog).getByTestId("layout-preview-seasons")).toHaveTextContent("Season 3 → Season 2");
+    expect(within(dialog).getByRole("button", { name: "Renumber" })).toBeEnabled();
+  });
+
+  it("places an anime in another show, in a show of its own, or under another season number, each behind its dry run", async () => {
+    const moved = { ...NARUTO.seasons[2]!, season: 2 };
+    const calls = server({
+      preview: (path, b) =>
+        b.own_show
+          ? previewOf({ id: -1, folder_name: "Naruto Shippuden (2007) [anidb-4880]", title: "Naruto Shippuden", year: 2007, current_folder_name: "Naruto Shippuden (2007) [anidb-4880]", out_of_order: false, title_changed: false, seasons: [{ ...moved, season: 1 }] }, { before: null })
+          : path.includes("/shows/8/")
+            ? previewOf({ ...BLEACH, seasons: [...BLEACH.seasons, moved] }, { before: BLEACH })
+            : previewOf(RENUMBERED),
+    });
     const user = userEvent.setup();
     wrap(<ShowsView presentation={PRESENTATION} />);
     const place = async () => {
       await user.click((await screen.findAllByRole("button", { name: "Place Shippuuden" }))[0] as HTMLElement);
       return screen.getByRole("dialog", { name: "Place Naruto Shippuden" });
     };
+    const confirmIn = async (dialog: HTMLElement) => {
+      const confirm = within(dialog).getByRole("button", { name: "Place anime" });
+      await waitFor(() => expect(confirm).toBeEnabled());
+      await user.click(confirm);
+    };
 
     // Nothing changed yet: nothing to send.
     let dialog = await place();
     expect(dialog).toHaveTextContent("Now: season 3 of Naruto (2002).");
+    await within(dialog).findByTestId("layout-preview");
     expect(within(dialog).getByRole("button", { name: "Place anime" })).toBeDisabled();
     await user.click(within(dialog).getByRole("radio", { name: "Move it into another show" }));
     expect(within(dialog).getByRole("button", { name: "Place anime" })).toBeDisabled();
     await user.selectOptions(within(dialog).getByLabelText("Show"), "8");
     await user.clear(within(dialog).getByLabelText("Season number"));
-    await user.click(within(dialog).getByRole("button", { name: "Place anime" }));
-    await waitFor(() => expect(calls).toHaveLength(1));
-    expect(calls[0]).toEqual({ method: "PUT", path: "/presentations/3/seasons/3", body: { show_id: 8 } });
+    await waitFor(() => expect(within(dialog).getByTestId("layout-preview-seasons")).toHaveTextContent("joins this show"));
+    expect(dry(calls).at(-1)).toEqual({ method: "POST", path: "/presentations/3/shows/8/place", body: { anime_id: 3, dry_run: true } });
+    await confirmIn(dialog);
+    await waitFor(() => expect(real(calls)).toHaveLength(1));
+    expect(real(calls)[0]).toEqual({ method: "POST", path: "/presentations/3/shows/8/place", body: { anime_id: 3 } });
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
     dialog = await place();
     await user.click(within(dialog).getByRole("radio", { name: "Make it a show of its own" }));
     expect(within(dialog).queryByLabelText("Season number")).not.toBeInTheDocument();
-    await user.click(within(dialog).getByRole("button", { name: "Place anime" }));
-    await waitFor(() => expect(calls).toHaveLength(2));
-    expect(calls[1]?.body).toEqual({ own_show: true });
+    // The show does not exist yet: the server names it, and the preview says it is new.
+    await waitFor(() => expect(within(dialog).getByTestId("layout-preview-show")).toHaveTextContent("Naruto Shippuden (2007) new show"));
+    expect(dry(calls).at(-1)).toEqual({ method: "PUT", path: "/presentations/3/seasons/3", body: { own_show: true, dry_run: true } });
+    await confirmIn(dialog);
+    await waitFor(() => expect(real(calls)).toHaveLength(2));
+    expect(real(calls)[1]).toEqual({ method: "PUT", path: "/presentations/3/seasons/3", body: { own_show: true } });
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
     dialog = await place();
@@ -206,13 +328,14 @@ describe("ShowsView", () => {
     const name = within(dialog).getByLabelText("Title in file names");
     await user.clear(name);
     await user.type(name, "Naruto Shippuden");
-    await user.click(within(dialog).getByRole("button", { name: "Place anime" }));
-    await waitFor(() => expect(calls).toHaveLength(3));
-    expect(calls[2]?.body).toEqual({ season: 2, title: "Naruto Shippuden" });
+    await waitFor(() => expect(dry(calls).at(-1)?.body).toEqual({ anime_id: 3, title: "Naruto Shippuden", season: 2, dry_run: true }));
+    await confirmIn(dialog);
+    await waitFor(() => expect(real(calls)).toHaveLength(3));
+    expect(real(calls)[2]).toEqual({ method: "POST", path: "/presentations/3/shows/7/place", body: { anime_id: 3, title: "Naruto Shippuden", season: 2 } });
   });
 
-  it("keeps the dialog open and explains a refusal", async () => {
-    const calls = server({ seasonTaken: true });
+  it("keeps the dialog open, explains a taken season from the dry run, and sends nothing", async () => {
+    const calls = server({ preview: (_path, b) => (b.season === 1 ? { status: 409, code: "season_taken", message: "season 1 of the show is taken" } : previewOf(NARUTO)) });
     const user = userEvent.setup();
     wrap(<ShowsView presentation={PRESENTATION} />);
     await user.click((await screen.findAllByRole("button", { name: "Place Shippuuden" }))[0] as HTMLElement);
@@ -220,9 +343,9 @@ describe("ShowsView", () => {
     const number = within(dialog).getByLabelText("Season number");
     await user.clear(number);
     await user.type(number, "1");
-    await user.click(within(dialog).getByRole("button", { name: "Place anime" }));
-    await waitFor(() => expect(calls).toHaveLength(1));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("That show already has a season with this number.");
+    expect(within(dialog).getByRole("button", { name: "Place anime" })).toBeDisabled();
+    expect(real(calls)).toHaveLength(0);
     expect(screen.queryByTestId("layout-changed")).not.toBeInTheDocument();
   });
 

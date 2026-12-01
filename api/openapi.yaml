@@ -47,6 +47,8 @@ tags:
   - name: events
   - name: settings
   - name: acquisition
+  - name: notifications
+  - name: anilist
 paths:
   /health:
     get:
@@ -599,6 +601,86 @@ paths:
             image/gif: {}
         "404":
           $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+  /episodes/{id}/still:
+    get:
+      tags: [library]
+      summary: The still of an episode, from Kura's image cache.
+      description: |
+        Serves the cached file; it never fetches anything. `404` until the
+        image was downloaded (`metadata.episode_thumbnails`). The episode
+        list carries `still_url` only for an episode whose still is cached.
+        The content type is the one of the stored file.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200":
+          description: The image.
+          content:
+            image/jpeg: {}
+            image/png: {}
+            image/webp: {}
+            image/gif: {}
+          headers:
+            ETag:
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+              description: "`private, max-age=86400`."
+        "304":
+          description: "The copy named by `If-None-Match` is current."
+        "404":
+          $ref: "#/components/responses/Error"
+  /metadata/refresh:
+    post:
+      tags: [library]
+      summary: Queue a metadata refresh of the whole library.
+      description: |
+        Splits the library anime into `metadata_refresh` jobs of 40. Each
+        job keeps the time budget of a refresh and hands what it did not
+        reach to a follow-up job; every request still passes the AniList
+        and ani.zip rate limits and caches. With the AniDB HTTP API
+        configured, the AniDB backfill job is queued too, under its own
+        limiter and its 24-hour rule per anime. `force` lowers the re-fetch
+        age to twelve hours for AniList and ani.zip, and no further.
+        `409 anidb_not_configured` when no source may be asked.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                force:
+                  type: boolean
+      responses:
+        "202":
+          description: What was queued.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [anime, job_ids, created, sources]
+                properties:
+                  anime:
+                    type: integer
+                  job_ids:
+                    type: array
+                    items:
+                      type: integer
+                  created:
+                    type: integer
+                    description: Jobs that were not already queued.
+                  sources:
+                    type: array
+                    items:
+                      type: string
+                  anidb_job_id:
+                    type: integer
         "409":
           $ref: "#/components/responses/Error"
   /metadata/status:
@@ -1892,17 +1974,31 @@ paths:
         The explicit action behind `out_of_order_seasons`: nothing renumbers
         a published season by itself. It changes the stored layout only; the
         next publish moves the links, and the Season 00 numbers of the
-        members that changed season with them.
+        members that changed season with them. With `dry_run` nothing is
+        stored and the answer is a `LayoutPreview`.
       parameters:
         - $ref: "#/components/parameters/id"
         - $ref: "#/components/parameters/show_id"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                dry_run:
+                  type: boolean
+                  description: "Store nothing; answer with a `LayoutPreview`."
       responses:
         "200":
-          description: The show.
+          description: "The show, or with `dry_run` the preview."
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/PresentationShow"
+                oneOf:
+                  - $ref: "#/components/schemas/PresentationShow"
+                  - $ref: "#/components/schemas/LayoutPreview"
         "404":
           $ref: "#/components/responses/Error"
         "409":
@@ -1938,18 +2034,111 @@ paths:
                   description: File-name title per anime row ID.
                   additionalProperties:
                     type: string
+                dry_run:
+                  type: boolean
+                  description: "Store nothing; answer with a `LayoutPreview`."
       responses:
         "200":
-          description: The show.
+          description: "The show, or with `dry_run` the preview."
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/PresentationShow"
+                oneOf:
+                  - $ref: "#/components/schemas/PresentationShow"
+                  - $ref: "#/components/schemas/LayoutPreview"
         "404":
           $ref: "#/components/responses/Error"
         "409":
           $ref: "#/components/responses/Error"
         "422":
+          $ref: "#/components/responses/Error"
+  /presentations/{id}/shows/{show_id}/place:
+    post:
+      tags: [presentations]
+      summary: Place one anime in this show.
+      description: |
+        The placement of `PUT /presentations/{id}/seasons/{anime_id}`,
+        addressed by the show the anime goes to. Without `season` an anime
+        that comes from another show gets the next free number. With
+        `dry_run` nothing is stored and the answer is a `LayoutPreview`.
+        `409 season_taken` when the season belongs to another anime.
+      parameters:
+        - $ref: "#/components/parameters/id"
+        - $ref: "#/components/parameters/show_id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [anime_id]
+              properties:
+                anime_id:
+                  type: integer
+                  minimum: 1
+                season:
+                  type: integer
+                  minimum: 1
+                  maximum: 100
+                title:
+                  type: string
+                dry_run:
+                  type: boolean
+                  description: "Store nothing; answer with a `LayoutPreview`."
+      responses:
+        "200":
+          description: "The show, or with `dry_run` the preview."
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/PresentationShow"
+                  - $ref: "#/components/schemas/LayoutPreview"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /presentations/{id}/shows/{show_id}/seasons/{season}/poster:
+    get:
+      tags: [presentations]
+      summary: The poster of one season of a stored show, from the image cache.
+      description: |
+        The poster of the anime placed at that season; for season 0, the
+        poster of the show's first season, as the published sidecars have
+        it. It never fetches anything.
+      parameters:
+        - $ref: "#/components/parameters/id"
+        - $ref: "#/components/parameters/show_id"
+        - name: season
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 0
+      responses:
+        "200":
+          description: The image.
+          content:
+            image/jpeg: {}
+            image/png: {}
+            image/webp: {}
+            image/gif: {}
+          headers:
+            ETag:
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+              description: "`private, max-age=86400`."
+        "304":
+          description: "The copy named by `If-None-Match` is current."
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
           $ref: "#/components/responses/Error"
   /presentations/{id}/seasons/{anime_id}:
     put:
@@ -2152,6 +2341,41 @@ paths:
                         type: array
                         items:
                           $ref: "#/components/schemas/Event"
+  /events/kinds:
+    get:
+      tags: [events]
+      summary: Every kind of event Kura writes.
+      description: |
+        The kinds this build writes, each with a sentence and the number of
+        rows the log holds now, followed by any kind found in the log that
+        this build does not know (`known` false).
+      responses:
+        "200":
+          description: The kinds, sorted.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, total]
+                properties:
+                  total:
+                    type: integer
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [kind, description, known, count, last_event_id]
+                      properties:
+                        kind:
+                          type: string
+                        description:
+                          type: string
+                        known:
+                          type: boolean
+                        count:
+                          type: integer
+                        last_event_id:
+                          type: integer
   /events/stream:
     get:
       tags: [events]
@@ -2412,13 +2636,336 @@ paths:
         back-off like any other request. A second test within a day is
         answered from the cache for the HTTP part. A step whose channel is
         off or unconfigured is `skipped`.
+
+        With a body, the test runs with the stored configuration overlaid
+        by the fields given, and stores nothing (`draft` true in the
+        answer): a client name or a password can be tried before it is
+        saved. An empty `password` stands for the stored one. The draft
+        goes through the same limiters, budgets and reply cache; the stored
+        UDP session is logged out first because both use one local port.
+        `422` when the draft is not valid.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AniDBSettingsInput"
       responses:
+        "422":
+          $ref: "#/components/responses/Error"
         "200":
           description: "The outcome. `ok` false is a completed test that failed, not an API error."
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/AniDBTestResult"
+  /settings/anilist:
+    get:
+      tags: [anilist]
+      summary: The AniList account integration.
+      description: |
+        The configuration without its secrets, the connected account, the
+        rule of every list, the lists as last read and the last sync.
+        `redirect_uri` is the address to register at AniList; it is null
+        when the server was started without `--base-url`.
+      responses:
+        "200":
+          description: The settings.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AniListSettings"
+    put:
+      tags: [anilist]
+      summary: Change the AniList settings.
+      description: |
+        A field that is absent keeps what is stored; an empty
+        `client_secret` keeps the stored one. `rules` replaces every rule.
+        `outbound_enabled` true is refused with `409 outbound_unavailable`,
+        because Kura has no watch data to send.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                client_id:
+                  type: string
+                  maxLength: 64
+                client_secret:
+                  type: string
+                  maxLength: 256
+                  writeOnly: true
+                clear_client_secret:
+                  type: boolean
+                inbound_enabled:
+                  type: boolean
+                outbound_enabled:
+                  type: boolean
+                rules:
+                  type: object
+                  description: "By list key: a status in upper case, or `custom:<name>`."
+                  additionalProperties:
+                    $ref: "#/components/schemas/AniListRule"
+      responses:
+        "200":
+          description: The settings.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AniListSettings"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /settings/anilist/connect:
+    post:
+      tags: [anilist]
+      summary: Start connecting an AniList account.
+      description: |
+        Starts the OAuth authorization-code flow: stores the hash of a
+        fresh random `state`, good for ten minutes and one use, and answers
+        with the address at AniList to send the browser to. `409
+        base_url_required` without `--base-url`, `409
+        anilist_not_configured` without a client ID and secret.
+      responses:
+        "200":
+          description: Where to send the browser.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [authorize_url, redirect_uri, expires_at]
+                properties:
+                  authorize_url:
+                    type: string
+                  redirect_uri:
+                    type: string
+                  expires_at:
+                    type: string
+                    format: date-time
+        "409":
+          $ref: "#/components/responses/Error"
+  /settings/anilist/disconnect:
+    post:
+      tags: [anilist]
+      summary: Disconnect the AniList account.
+      description: |
+        Removes the token and the account. The rules, the stored entries
+        and every monitor stay.
+      responses:
+        "200":
+          description: The settings.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AniListSettings"
+        "409":
+          $ref: "#/components/responses/Error"
+  /anilist/oauth/callback:
+    get:
+      tags: [anilist]
+      summary: Where AniList sends the browser back to.
+      description: |
+        Completes the authorization. The browser must carry the session,
+        and `state` must be the unused, unexpired one
+        `POST /settings/anilist/connect` issued. The answer is always a
+        redirect to `/settings/anilist?anilist=<outcome>`, with outcome
+        `connected`, `denied`, `bad_state`, `refused`, `not_configured` or
+        `failed`; the page never receives the code.
+      parameters:
+        - name: code
+          in: query
+          schema:
+            type: string
+        - name: state
+          in: query
+          schema:
+            type: string
+        - name: error
+          in: query
+          schema:
+            type: string
+      responses:
+        "303":
+          description: To the settings page.
+  /anilist/sync:
+    post:
+      tags: [anilist]
+      summary: Sync the AniList lists, or say what a sync would change.
+      description: |
+        With `dry_run` the lists are read from AniList once and the answer
+        is the full report of what a sync would do; nothing is written.
+        Without it the `anilist_sync` job is queued. A sync never deletes
+        anything: an entry that left AniList at most switches off a
+        monitor a rule created, and only when nothing was grabbed for the
+        anime since.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                dry_run:
+                  type: boolean
+      responses:
+        "200":
+          description: The dry-run report.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AniListSyncReport"
+        "202":
+          description: The queued job.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [job_id, created]
+                properties:
+                  job_id:
+                    type: integer
+                  created:
+                    type: boolean
+        "409":
+          $ref: "#/components/responses/Error"
+  /anilist/entries:
+    get:
+      tags: [anilist]
+      summary: The list entries as last read.
+      parameters:
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/offset"
+        - name: mapped
+          in: query
+          description: "`false` for the entries no AniDB ID is known for."
+          schema:
+            type: boolean
+        - name: list
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: A page of entries.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, total, limit, offset]
+                properties:
+                  total:
+                    type: integer
+                  limit:
+                    type: integer
+                  offset:
+                    type: integer
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [anilist_id, list, status, progress, title, format, air_status, episodes, start_date, aids, mapped_by, synced_at]
+                      properties:
+                        anilist_id:
+                          type: integer
+                        list:
+                          type: string
+                        status:
+                          type: string
+                        progress:
+                          type: integer
+                        title:
+                          type: string
+                        format:
+                          type: string
+                        air_status:
+                          type: string
+                        episodes:
+                          type: integer
+                        start_date:
+                          type: string
+                        aids:
+                          type: array
+                          items:
+                            type: integer
+                        mapped_by:
+                          type: string
+                          description: "`anilist`, `mal`, `metadata` or empty."
+                        synced_at:
+                          type: string
+                          format: date-time
+        "422":
+          $ref: "#/components/responses/Error"
+  /anilist/suggestions:
+    get:
+      tags: [anilist]
+      summary: Sequels and prequels of monitored anime that Kura does not have.
+      description: |
+        Read from stored AniList records; the request sends nothing. A
+        record Kura has not fetched yet is `pending`. Nothing is monitored
+        from this list unless `anilist.auto_monitor_sequels` is on, and
+        then only a direct sequel; add a monitor with `POST /monitors`.
+      responses:
+        "200":
+          description: The suggestions.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, total, auto_monitor_sequels]
+                properties:
+                  total:
+                    type: integer
+                  auto_monitor_sequels:
+                    type: boolean
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [anilist_id, title, format, air_status, start_date, episodes, relation, direct, from_aid, from_title, aids, pending, owned_elsewhere, monitorable]
+                      properties:
+                        anilist_id:
+                          type: integer
+                        title:
+                          type: string
+                        format:
+                          type: string
+                        air_status:
+                          type: string
+                          description: "FINISHED, RELEASING, NOT_YET_RELEASED, CANCELLED, HIATUS, or empty while pending."
+                        start_date:
+                          type: string
+                        episodes:
+                          type: integer
+                        relation:
+                          type: string
+                          enum: [SEQUEL, PREQUEL]
+                        direct:
+                          type: boolean
+                        from_aid:
+                          type: integer
+                        from_title:
+                          type: string
+                        from_profile_id:
+                          type: integer
+                          description: The quality profile of the monitor it was reached from.
+                        from_mode:
+                          type: string
+                          description: The mode of that monitor.
+                        aids:
+                          type: array
+                          items:
+                            type: integer
+                        pending:
+                          type: boolean
+                        owned_elsewhere:
+                          type: [object, "null"]
+                        monitorable:
+                          type: boolean
   /settings/seadex:
     get:
       tags: [acquisition]
@@ -3174,6 +3721,210 @@ paths:
       responses:
         "202":
           $ref: "#/components/responses/Enqueued"
+  /webhooks:
+    get:
+      tags: [notifications]
+      summary: The outbound webhooks.
+      responses:
+        "200":
+          description: The webhooks. Neither a URL nor a secret is ever returned.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, total]
+                properties:
+                  total:
+                    type: integer
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Webhook"
+    post:
+      tags: [notifications]
+      summary: Create a webhook.
+      description: |
+        The URL and the secret are stored encrypted and are write-only. A
+        `generic` webhook signs every message, so it must have a secret of
+        16 to 256 characters; when none is given one is generated and
+        returned once, in this answer, as `secret`. A `discord` webhook is
+        authenticated by its URL and has no secret. A new webhook receives
+        what happens from now on, never the history.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WebhookInput"
+      responses:
+        "201":
+          description: The webhook.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Webhook"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /webhooks/kinds:
+    get:
+      tags: [notifications]
+      summary: The kinds of message a webhook can filter on.
+      responses:
+        "200":
+          description: The kinds, with the constants of delivery.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, total, payload_version, formats, window_seconds, max_attempts, signature_header]
+                properties:
+                  total:
+                    type: integer
+                  payload_version:
+                    type: string
+                  formats:
+                    type: array
+                    items:
+                      type: string
+                  window_seconds:
+                    type: integer
+                    description: The coalescing window.
+                  max_attempts:
+                    type: integer
+                  signature_header:
+                    type: string
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [kind, title, description]
+                      properties:
+                        kind:
+                          type: string
+                        title:
+                          type: string
+                        description:
+                          type: string
+  /webhooks/{id}:
+    get:
+      tags: [notifications]
+      summary: One webhook.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200":
+          description: The webhook.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Webhook"
+        "404":
+          $ref: "#/components/responses/Error"
+    patch:
+      tags: [notifications]
+      summary: Change a webhook.
+      description: |
+        A field that is absent keeps what is stored; so does an empty `url`
+        or `secret`. `generate_secret` replaces the secret by a random one
+        and returns it once. Switching a webhook on again starts it at the
+        present: what happened while it was off is not sent.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WebhookInput"
+      responses:
+        "200":
+          description: The webhook.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Webhook"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+    delete:
+      tags: [notifications]
+      summary: Delete a webhook and its delivery log.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "204":
+          description: Deleted.
+        "404":
+          $ref: "#/components/responses/Error"
+  /webhooks/{id}/test:
+    post:
+      tags: [notifications]
+      summary: Send one test message now.
+      description: |
+        A message of kind `test`, signed or rendered like any other. It is
+        not written to the delivery log and is not retried.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200":
+          description: "The outcome. `ok` false is a completed test that failed, not an API error."
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, http_status]
+                properties:
+                  ok:
+                    type: boolean
+                  http_status:
+                    type: integer
+                    description: 0 when no response arrived.
+                  error:
+                    type: string
+                    description: Never holds the URL.
+        "404":
+          $ref: "#/components/responses/Error"
+  /webhooks/{id}/deliveries:
+    get:
+      tags: [notifications]
+      summary: The delivery log of a webhook, newest first.
+      parameters:
+        - $ref: "#/components/parameters/id"
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/offset"
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [pending, delivered, failed]
+      responses:
+        "200":
+          description: A page of deliveries.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, total, limit, offset]
+                properties:
+                  total:
+                    type: integer
+                  limit:
+                    type: integer
+                  offset:
+                    type: integer
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/WebhookDelivery"
+        "404":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
   /backups:
     get:
       tags: [system]
@@ -3877,6 +4628,59 @@ components:
           enum: [ok, skipped, failed]
         detail:
           type: string
+    LayoutPreview:
+      type: object
+      description: |
+        What a layout action would store and what the publish after it
+        would do. Nothing was changed.
+      required: [dry_run, before, show, removed_shows, plan]
+      properties:
+        dry_run:
+          type: boolean
+        before:
+          description: The show as stored now; null when the action creates it.
+          oneOf:
+            - $ref: "#/components/schemas/PresentationShow"
+            - type: "null"
+        show:
+          $ref: "#/components/schemas/PresentationShow"
+        removed_shows:
+          type: array
+          description: Folders of shows the action leaves without seasons.
+          items:
+            type: string
+        plan:
+          type: object
+          required: [available, op_counts, ops_total, removals, moves, moves_total]
+          properties:
+            available:
+              type: boolean
+              description: False when the plan could not be computed; see reason.
+            reason:
+              type: string
+            op_counts:
+              type: object
+              additionalProperties:
+                type: integer
+            ops_total:
+              type: integer
+            removals:
+              type: integer
+            moves_total:
+              type: integer
+            moves:
+              type: array
+              description: At most 50.
+              items:
+                type: object
+                required: [kind, from, to]
+                properties:
+                  kind:
+                    type: string
+                  from:
+                    type: string
+                  to:
+                    type: string
     AniDBTestResult:
       type: object
       properties:
@@ -3892,6 +4696,9 @@ components:
           type: integer
         status:
           $ref: "#/components/schemas/AniDBStatus"
+        draft:
+          type: boolean
+          description: True when the test ran with a configuration from the request.
     EpisodeRef:
       type: object
       required: [aid, kind, number]
@@ -4682,6 +5489,316 @@ components:
         anilist_id:
           type: integer
           minimum: 1
+    Webhook:
+      type: object
+      required: [id, name, format, enabled, kinds, url_host, url_set, secret_set, created_at, updated_at]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        format:
+          type: string
+          enum: [generic, discord]
+        enabled:
+          type: boolean
+        kinds:
+          type: array
+          description: The kinds of message it receives; empty means every kind.
+          items:
+            type: string
+        url_host:
+          type: string
+          description: The host of the URL, and nothing else of it.
+        url_set:
+          type: boolean
+          description: False after a secrets reset, until the URL is entered again.
+        secret_set:
+          type: boolean
+        secret:
+          type: string
+          description: Only in the answer to the request that generated the secret.
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    WebhookInput:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        url:
+          type: string
+          maxLength: 2000
+          writeOnly: true
+          description: "http or https, no credentials, no fragment. Required on create."
+        secret:
+          type: string
+          minLength: 16
+          maxLength: 256
+          writeOnly: true
+        generate_secret:
+          type: boolean
+        format:
+          type: string
+          enum: [generic, discord]
+          default: generic
+        enabled:
+          type: boolean
+          default: true
+        kinds:
+          type: array
+          items:
+            type: string
+    WebhookDelivery:
+      type: object
+      required: [id, webhook_id, event_id, last_event_id, kind, count, status, attempts, http_status, last_error, event_at, next_attempt_at, delivered_at, updated_at, data]
+      properties:
+        id:
+          type: integer
+        webhook_id:
+          type: integer
+        event_id:
+          type: integer
+          description: The first event of the message; its idempotency key.
+        last_event_id:
+          type: integer
+        kind:
+          type: string
+        count:
+          type: integer
+          description: How many events the message stands for.
+        status:
+          type: string
+          enum: [pending, delivered, failed]
+        attempts:
+          type: integer
+        http_status:
+          type: integer
+        last_error:
+          type: string
+        event_at:
+          type: string
+          format: date-time
+        next_attempt_at:
+          type: [string, "null"]
+          format: date-time
+        delivered_at:
+          type: [string, "null"]
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        data:
+          type: object
+          description: The data object of the message as sent.
+    AniListRule:
+      type: object
+      required: [action]
+      properties:
+        action:
+          type: string
+          enum: [monitor, add_unmonitored, ignore]
+        profile_id:
+          type: integer
+          description: "Required for `monitor`; optional for `add_unmonitored` (the first profile otherwise)."
+        mode:
+          type: string
+          description: "For `monitor`, one of all, future, missing, existing_upgrades, specials."
+    AniListList:
+      type: object
+      required: [key, name, custom, entries, rule]
+      properties:
+        key:
+          type: string
+        name:
+          type: string
+        custom:
+          type: boolean
+        entries:
+          type: integer
+        rule:
+          $ref: "#/components/schemas/AniListRule"
+    AniListOutbound:
+      type: object
+      required: [enabled, available, sent, reason]
+      properties:
+        enabled:
+          type: boolean
+        available:
+          type: boolean
+        sent:
+          type: integer
+        reason:
+          type: string
+    AniListSettings:
+      type: object
+      required: [available, client_id, client_secret_set, connected, user, inbound_enabled, outbound, rules, lists, statuses, last_sync, sync_interval_hours, auto_monitor_sequels, rule_monitors, redirect_uri]
+      properties:
+        available:
+          type: boolean
+          description: False in a build that was given no AniList address.
+        client_id:
+          type: string
+        client_secret_set:
+          type: boolean
+        connected:
+          type: boolean
+        user:
+          type: string
+        user_id:
+          type: integer
+        connected_at:
+          type: string
+        token_expires_at:
+          type: string
+        token_refused:
+          type: boolean
+          description: AniList refused the token; connect again.
+        inbound_enabled:
+          type: boolean
+        outbound:
+          $ref: "#/components/schemas/AniListOutbound"
+        rules:
+          type: object
+          additionalProperties:
+            $ref: "#/components/schemas/AniListRule"
+        lists:
+          type: array
+          items:
+            $ref: "#/components/schemas/AniListList"
+        statuses:
+          type: array
+          items:
+            type: string
+        last_sync:
+          type: [object, "null"]
+          properties:
+            at:
+              type: string
+              format: date-time
+            ok:
+              type: boolean
+            error:
+              type: string
+            entries:
+              type: integer
+            unmapped:
+              type: integer
+            created:
+              type: integer
+            stopped:
+              type: integer
+            resumed:
+              type: integer
+        sync_interval_hours:
+          type: integer
+        auto_monitor_sequels:
+          type: boolean
+        rule_monitors:
+          type: integer
+        redirect_uri:
+          type: [string, "null"]
+    AniListChange:
+      type: object
+      required: [aid, anilist_id, title, list, action]
+      properties:
+        aid:
+          type: integer
+        anilist_id:
+          type: integer
+        title:
+          type: string
+        list:
+          type: string
+        action:
+          type: string
+        monitor_id:
+          type: integer
+        profile_id:
+          type: integer
+        mode:
+          type: string
+        reason:
+          type: string
+    AniListSyncReport:
+      type: object
+      required: [dry_run, at, user, lists, entries, create, stop, resume, kept, skipped, unmapped, stops_withheld, outbound]
+      properties:
+        dry_run:
+          type: boolean
+        at:
+          type: string
+          format: date-time
+        user:
+          type: string
+        lists:
+          type: array
+          items:
+            $ref: "#/components/schemas/AniListList"
+        entries:
+          type: integer
+        create:
+          type: array
+          description: Monitors to create.
+          items:
+            $ref: "#/components/schemas/AniListChange"
+        stop:
+          type: array
+          description: Rule-made monitors to switch off; nothing was grabbed since.
+          items:
+            $ref: "#/components/schemas/AniListChange"
+        resume:
+          type: array
+          items:
+            $ref: "#/components/schemas/AniListChange"
+        kept:
+          type: array
+          description: Rule-made monitors whose entry left and which stay.
+          items:
+            $ref: "#/components/schemas/AniListChange"
+        skipped:
+          type: array
+          items:
+            type: object
+            required: [aid, anilist_id, title, list, reason]
+            properties:
+              aid:
+                type: integer
+              anilist_id:
+                type: integer
+              title:
+                type: string
+              list:
+                type: string
+              reason:
+                type: string
+                enum: [owned_elsewhere, already_monitored, no_quality_profile]
+              owned_elsewhere:
+                type: object
+        unmapped:
+          type: array
+          items:
+            type: object
+            required: [anilist_id, title, format, list]
+            properties:
+              anilist_id:
+                type: integer
+              title:
+                type: string
+              format:
+                type: string
+              list:
+                type: string
+        stops_withheld:
+          type: boolean
+        outbound:
+          $ref: "#/components/schemas/AniListOutbound"
     TestResult:
       type: object
       required: [ok]

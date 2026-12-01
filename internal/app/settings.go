@@ -51,6 +51,8 @@ var SettingDefs = []SettingDef{
 		Description: "Release-folder consensus: how many files of one release folder must be identified under one reading of their own numbers before a file of that folder whose single library link disagrees with its own name is identified by the name (confidence 0.85, reason folder_consensus, the link recorded as a wrong link). 0 turns the rule off."},
 	{Key: importer.SettingFolderMinAgreement, Type: "number", Default: identify.DefaultFolderMinAgreement, Min: 0.5, Max: 1,
 		Description: "Release-folder consensus: the share of the folder's files with library links whose links must agree with that reading."},
+	{Key: importer.SettingEventCap, Type: "int", Default: importer.DefaultEventCap, Min: 0, Max: 10000000,
+		Description: "The most events of one per-file kind (a file found, an identification Kura made) that one scan or re-identification writes to the event log. What goes beyond is counted in one scan.events_capped event. 0 writes every event. Decisions of a person and files sent to review are always logged."},
 	{Key: importer.SettingPathMap, Type: "path_map", Default: []fsmeta.Mapping{},
 		Description: "Translation of link targets from the namespace they were written in to Kura's."},
 	{Key: library.SettingMissingGraceHours, Type: "number", Default: 72.0, Min: 0.01, Max: 87600,

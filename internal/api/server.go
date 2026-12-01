@@ -573,6 +573,8 @@ func (s *Server) table() []Route {
 		auth(get, "/anime/{id}/related", s.handleRelatedAnime),
 		auth(get, "/anime/{id}/poster", s.handleAnimePoster),
 		auth(get, "/metadata/status", s.handleMetadataStatus),
+		auth(post, "/metadata/refresh", s.handleRefreshAllMetadata),
+		auth(get, "/episodes/{id}/still", s.handleEpisodeStill),
 		auth(put, "/anime/{id}/franchise", s.handlePutFranchise),
 		auth(del, "/anime/{id}/franchise", s.handleDeleteFranchise),
 		auth(get, "/anidb/status", s.handleAniDBStatus),
@@ -620,6 +622,8 @@ func (s *Server) table() []Route {
 		auth(get, "/presentations/{id}/shows", s.handleListShows),
 		auth(post, "/presentations/{id}/shows/{show_id}/renumber", s.handleRenumberShow),
 		auth(post, "/presentations/{id}/shows/{show_id}/rename", s.handleRenameShow),
+		auth(post, "/presentations/{id}/shows/{show_id}/place", s.handlePlaceInShow),
+		auth(get, "/presentations/{id}/shows/{show_id}/seasons/{season}/poster", s.handleSeasonPoster),
 		auth(put, "/presentations/{id}/seasons/{anime_id}", s.handlePlaceSeason),
 
 		auth(get, "/datasets", s.handleDatasets),
@@ -631,6 +635,7 @@ func (s *Server) table() []Route {
 		auth(post, "/jobs/{id}/cancel", s.handleCancelJob),
 
 		auth(get, "/events", s.handleListEvents),
+		auth(get, "/events/kinds", s.handleEventKinds),
 		{Method: get, Path: "/events/stream", Access: Authenticated, Stream: true, handler: s.handleEventStream},
 
 		auth(get, "/settings", s.handleGetSettings),
@@ -642,6 +647,14 @@ func (s *Server) table() []Route {
 		auth(get, "/settings/anidb", s.handleGetAniDB),
 		auth(put, "/settings/anidb", s.handlePutAniDB),
 		auth(post, "/settings/anidb/test", s.handleTestAniDB),
+		auth(get, "/settings/anilist", s.handleGetAniList),
+		auth(put, "/settings/anilist", s.handlePutAniList),
+		auth(post, "/settings/anilist/connect", s.handleAniListConnect),
+		auth(post, "/settings/anilist/disconnect", s.handleAniListDisconnect),
+		auth(get, aniListCallbackPath, s.handleAniListCallback),
+		auth(post, "/anilist/sync", s.handleAniListSync),
+		auth(get, "/anilist/entries", s.handleAniListEntries),
+		auth(get, "/anilist/suggestions", s.handleAniListSuggestions),
 		auth(get, "/settings/seadex", s.handleGetSeaDex),
 		auth(put, "/settings/seadex", s.handlePutSeaDex),
 		auth(post, "/settings/seadex/test", s.handleTestSeaDex),
@@ -695,6 +708,15 @@ func (s *Server) table() []Route {
 
 		auth(get, "/rss", s.handleRSSStatus),
 		auth(post, "/rss/sync", s.handleRSSSync),
+
+		auth(get, "/webhooks", s.handleListWebhooks),
+		auth(post, "/webhooks", s.handleCreateWebhook),
+		auth(get, "/webhooks/kinds", s.handleWebhookKinds),
+		auth(get, "/webhooks/{id}", s.handleGetWebhook),
+		auth(patch, "/webhooks/{id}", s.handleUpdateWebhook),
+		auth(del, "/webhooks/{id}", s.handleDeleteWebhook),
+		auth(post, "/webhooks/{id}/test", s.handleTestWebhook),
+		auth(get, "/webhooks/{id}/deliveries", s.handleWebhookDeliveries),
 
 		auth(get, "/backups", s.handleListBackups),
 		auth(post, "/backups", s.handleCreateBackup),

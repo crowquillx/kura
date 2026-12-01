@@ -32,6 +32,8 @@ These are decided. Each has an ADR in [docs/adr/](docs/adr/). Do not reopen one 
 - Never present something tested against a fake as validated against the live service.
 - Never let a test contact AniDB, and never send AniDB anything except through `internal/anidb`'s limiter. Never ship or borrow an AniDB client name.
 - Never let a test contact AniList, ani.zip or an image host. Never call either service except through its package's polite client and SQL cache.
+- Never let an AniList list delete anything, change a monitor a person made, or get an anime monitored that a reference library holds. Never send AniList a mutation while Kura has no watch data. (ADR 0020)
+- Never put an event's payload into a webhook message as it is: a message is built from named fields, and holds no path outside the library-relative form, no URL and no secret. Never return, log or put into an event a webhook's URL or secret, the AniList client secret, an authorization code or the token. (ADR 0019)
 - Never let a plan change a stored show folder, season number or file-name title. Only the explicit layout actions do.
 - Never run destructive reconciliation when a mount probe is not `healthy`.
 - Never pick automatically between two real episodes. Send the file to review.
@@ -58,13 +60,14 @@ These are decided. Each has an ADR in [docs/adr/](docs/adr/). Do not reopen one 
 | `internal/library` | Desired library state: naming, layout, owned manifest. | Exists |
 | `internal/netguard` | The outbound HTTP rule: address guard, polite client (rate limit, retries, body cap), URL-free errors. | Exists |
 | `internal/mediaserver` | `Notifier`, the Silo scan client, coalescer. | Exists; not validated live |
+| `internal/notify` | Outbound webhooks: event to message with named fields only, coalescing merge, the `v1` envelope, HMAC signature, Discord embed, one-attempt sender. | Exists; not validated live |
 | `internal/release` | The normalised release model; typed attributes with provenance. | Exists |
 | `internal/quality` | Profiles, evaluation, comparison, batch optimiser. Pure. | Exists |
 | `internal/indexer` | Prowlarr, Torznab and Newznab clients; search planning; resolution to AniDB coordinates. | Exists; not validated live |
 | `internal/seadex` | SeaDex client; marks and manifest evidence. | Exists; not validated live |
 | `internal/extindex` | AnimeTosho-successor client by info hash: manifest evidence, and `AniDBFile` through a lookup the application installs. Off by default. | Exists; not validated live |
 | `internal/anidb` | AniDB HTTP and UDP clients, the limiter, the poster downloader. Disabled until configured. | Exists; never run against AniDB |
-| `internal/anilist` | AniList GraphQL client: show metadata and the relations that form a franchise. No account. | Exists; run by hand against the live API once |
+| `internal/anilist` | AniList GraphQL client: show metadata and the relations that form a franchise, without an account; and the account part (OAuth code exchange, viewer, lists, the unused progress mutation). | Exists; the anonymous part run by hand against the live API once, the account part never |
 | `internal/anizip` | ani.zip client: episode metadata by AniDB ID. Unofficial, undocumented service; one setting switches it off. | Exists; run by hand against the live service once |
 | `internal/artwork` | Image cache under the data directory: https only, allow-listed hosts, type and size checked. | Exists |
 | `internal/secretbox` | Envelope encryption (AES-256-GCM) of the secrets stored in SQLite; the key file. Standard library only. | Exists |
@@ -79,7 +82,7 @@ These are decided. Each has an ADR in [docs/adr/](docs/adr/). Do not reopen one 
 | `web` | Embed of the built web interface (`web/dist`). | Placeholder only |
 | `cmd/kura` | Command-line entry point, `serve`, `healthcheck`. | Exists |
 
-Checked on 2026-12-01, after reference libraries, backup and restore, and encryption of stored secrets were added. Check the tree.
+Checked on 2026-12-01, after webhooks, the AniList account and the store pass were added. Check the tree.
 
 ### Dependency direction
 
@@ -94,7 +97,7 @@ domain  <-  parse, mapping, fsmeta, netguard  <-  publish, identify, release  <-
 - `publish` and `identify` may import the layer below.
 - `store` and `datasets` are infrastructure for `importer` and `library`. `store` implements the journal interface that `publish` defines, so it imports `publish`; `datasets` imports `mapping` and `store`. Keep SQL types out of `parse`, `mapping`, `fsmeta`, `publish` and `identify`.
 - `netguard` imports nothing from Kura. Every outbound HTTP client is built on it.
-- `mediaserver` and `worker` are infrastructure for `app`: `mediaserver` imports only `netguard`, and `worker` imports only `store`.
+- `mediaserver`, `notify` and `worker` are infrastructure for `app`: `mediaserver` and `notify` import only `netguard`, and `worker` imports only `store`.
 - `release`, `quality` and `monitor` are pure: no database, no network, no clock. `quality` never reads a release title.
 - `acquire` is the only package that calls a download backend, and `indexer`, `seadex`, `extindex`, `anidb`, `anilist`, `anizip` and `artwork` the only ones that call their services. `anidb` imports only `domain` and `netguard`; it reaches the database through two small interfaces that `app` implements. `anilist`, `anizip` and `artwork` import only `netguard`; `app` implements their caches in SQL and turns their answers into `library.Facts`, so `library` stays free of them.
 - `app.Options.Metadata` names the services AniList, ani.zip and the image hosts are reached at. Its zero value disables all three: a test that does not set it cannot reach the network. Only `cmd/kura` passes the real addresses, and its tests replace them. Each has an `httptest` fake in `internal/testfakes`, written from `docs/research/`, and a README that says it is not validated against a live service.

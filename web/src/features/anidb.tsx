@@ -153,7 +153,7 @@ function StepLine({ name, step }: { name: string; step: AniDBTestStep }) {
 
 export function AniDBTestResultView({ result }: { result: AniDBTestResult }) {
   return (
-    <div role="status" className="rounded-md border border-line bg-raised p-3 text-sm" data-testid="anidb-test" data-ok={result.ok}>
+    <div role="status" className="rounded-md border border-line bg-raised p-3 text-sm" data-testid="anidb-test" data-ok={result.ok} data-draft={result.draft || undefined}>
       <p className="mb-2 flex items-center gap-2 font-medium">
         {result.ok ? <IconCheck className="text-ok" /> : <IconX className="text-danger" />}
         {result.ok ? "AniDB answered every step that was tried" : "The test did not pass"}
@@ -163,16 +163,17 @@ export function AniDBTestResultView({ result }: { result: AniDBTestResult }) {
         <StepLine name="UDP login" step={result.udp_auth} />
         <StepLine name={`HTTP request for anime ${result.http_aid}`} step={result.http} />
       </ul>
-      <p className="mt-2 text-xs text-faint">A skipped step is a channel that is off or not configured. Every step that ran counted against today's budget.</p>
+      <p className="mt-2 text-xs text-faint">
+        {result.draft ? "This test ran with the values in the form, which are not saved. " : ""}A skipped step is a channel that is off or not configured. Every step that ran counted against today's budget.
+      </p>
     </div>
   );
 }
 
 const intOf = (v: string): number | undefined => (/^\d+$/.test(v.trim()) ? Number(v.trim()) : undefined);
 
-function AniDBForm({ initial }: { initial: AniDBSettings }) {
-  const client = useQueryClient();
-  const [d, setD] = useState({
+function draftOf(initial: AniDBSettings) {
+  return {
     enabled: initial.enabled,
     http_enabled: initial.http_enabled,
     udp_enabled: initial.udp_enabled,
@@ -187,35 +188,47 @@ function AniDBForm({ initial }: { initial: AniDBSettings }) {
     udp_keepalive: initial.udp_keepalive,
     metadata_backfill: initial.metadata_backfill,
     file_lookups: initial.file_lookups,
-  });
+  };
+}
+
+export function AniDBForm({ initial }: { initial: AniDBSettings }) {
+  const client = useQueryClient();
+  const [d, setD] = useState(() => draftOf(initial));
   const [password, setPassword] = useState("");
   const [clearPassword, setClearPassword] = useState(false);
   const [result, setResult] = useState<AniDBTestResult | null>(null);
   const set = <K extends keyof typeof d>(k: K, v: (typeof d)[K]) => setD((prev) => ({ ...prev, [k]: v }));
 
+  const stored = draftOf(initial);
+  /** True when the form differs from what is stored: a test then sends the form as a draft. */
+  const dirty = password !== "" || clearPassword || (Object.keys(stored) as (keyof typeof stored)[]).some((k) => d[k] !== stored[k]);
+
+  /** The form as the body of `PUT /settings/anidb`; the test takes the same body as a draft. */
+  function input(): AniDBSettingsInput {
+    const body: AniDBSettingsInput = {
+      enabled: d.enabled,
+      http_enabled: d.http_enabled,
+      udp_enabled: d.udp_enabled,
+      http_client: d.http_client.trim(),
+      udp_client: d.udp_client.trim(),
+      username: d.username.trim(),
+      udp_keepalive: d.udp_keepalive,
+      metadata_backfill: d.metadata_backfill,
+      file_lookups: d.file_lookups,
+    };
+    // A number left empty keeps its stored value; a wrong one is the server's to refuse.
+    for (const k of ["http_client_version", "udp_client_version", "http_daily_budget", "udp_daily_budget", "udp_local_port"] as const) {
+      const n = intOf(d[k]);
+      if (n !== undefined) body[k] = n;
+    }
+    // The password is write-only: an empty value keeps the stored one.
+    if (clearPassword) body.clear_password = true;
+    else if (password !== "") body.password = password;
+    return body;
+  }
+
   const save = useMutation({
-    mutationFn: () => {
-      const body: AniDBSettingsInput = {
-        enabled: d.enabled,
-        http_enabled: d.http_enabled,
-        udp_enabled: d.udp_enabled,
-        http_client: d.http_client.trim(),
-        udp_client: d.udp_client.trim(),
-        username: d.username.trim(),
-        udp_keepalive: d.udp_keepalive,
-        metadata_backfill: d.metadata_backfill,
-        file_lookups: d.file_lookups,
-      };
-      // A number left empty keeps its stored value; a wrong one is the server's to refuse.
-      for (const k of ["http_client_version", "udp_client_version", "http_daily_budget", "udp_daily_budget", "udp_local_port"] as const) {
-        const n = intOf(d[k]);
-        if (n !== undefined) body[k] = n;
-      }
-      // The password is write-only: an empty value keeps the stored one.
-      if (clearPassword) body.clear_password = true;
-      else if (password !== "") body.password = password;
-      return api.put<AniDBSettings>("/settings/anidb", { body });
-    },
+    mutationFn: () => api.put<AniDBSettings>("/settings/anidb", { body: input() }),
     onSuccess: (next) => {
       toast.ok("AniDB settings saved");
       setPassword("");
@@ -226,18 +239,29 @@ function AniDBForm({ initial }: { initial: AniDBSettings }) {
     },
   });
   const test = useMutation({
-    mutationFn: () => api.post<AniDBTestResult>("/settings/anidb/test"),
+    // A changed form is tested as a draft: overlaid on the stored settings, and nothing is stored.
+    mutationFn: () => (dirty ? api.post<AniDBTestResult>("/settings/anidb/test", { body: input() }) : api.post<AniDBTestResult>("/settings/anidb/test")),
+    onMutate: () => {
+      setResult(null);
+      save.reset();
+    },
     onSuccess: (r) => {
       setResult(r);
       client.setQueryData(anidbStatusQuery.queryKey, r.status);
     },
-    onError: (e) => toast.error("The test could not run", e),
+    onError: (e) => {
+      // A draft that is not valid is answered field by field; the fields show it.
+      if (!(e instanceof ApiError && Object.keys(e.fields).length > 0)) toast.error("The test could not run", e);
+    },
   });
-  const fields = save.error instanceof ApiError ? save.error.fields : {};
-  const other = save.error && Object.keys(fields).length === 0 ? save.error : null;
+  const testFields = test.error instanceof ApiError ? test.error.fields : {};
+  const saveFields = save.error instanceof ApiError ? save.error.fields : {};
+  const fields = Object.keys(saveFields).length > 0 ? saveFields : testFields;
+  const other = save.error && Object.keys(saveFields).length === 0 ? save.error : null;
 
   function submit(e: FormEvent) {
     e.preventDefault();
+    test.reset();
     save.mutate();
   }
 
@@ -326,10 +350,13 @@ function AniDBForm({ initial }: { initial: AniDBSettings }) {
 
       <div className="flex flex-wrap items-center justify-end gap-2">
         <p className="mr-auto max-w-[60ch] text-xs text-faint">
-          The test uses the saved settings: one UDP ping, one UDP login and one HTTP request. It takes several seconds, counts against the budgets and is refused during a back-off.
+          {dirty
+            ? "The form has unsaved changes: the test runs with these values and stores nothing. An empty password stands for the stored one."
+            : "The test uses the saved settings."}{" "}
+          One UDP ping, one UDP login and one HTTP request. It takes several seconds, counts against the budgets and is refused during a back-off.
         </p>
-        <Button busy={test.isPending} onClick={() => test.mutate()} data-testid="anidb-test-button">
-          Test
+        <Button busy={test.isPending} onClick={() => test.mutate()} data-testid="anidb-test-button" data-draft={dirty || undefined}>
+          {dirty ? "Test these values (not saved)" : "Test saved settings"}
         </Button>
         <Button type="submit" variant="primary" busy={save.isPending}>
           Save

@@ -1,16 +1,31 @@
-import { useQuery } from "@tanstack/react-query";
-import { animeListQuery } from "../api/queries";
+import { useQueries, useQuery } from "@tanstack/react-query";
+import { animeByAidQuery } from "../api/queries";
+
+export interface LibraryAnime {
+  id: number;
+  title: string;
+}
 
 /**
- * Library anime by AniDB ID. Monitors, searches and acquisitions name an
- * anime by its AniDB ID, the library pages by Kura's own ID, and the API has
- * no lookup from one to the other: this reads the first 500 anime (the most
- * a page holds) and builds the map. An anime that is not in the library has
- * no page and is absent.
+ * The library anime with an AniDB ID. Monitors, searches and acquisitions
+ * name an anime by its AniDB ID, the library pages by Kura's own ID;
+ * `GET /anime/by-aid/{aid}` is the lookup from one to the other. Undefined
+ * while it is being read and when the library does not hold the anime (the
+ * server answers 404, which is not retried).
  */
-export function useLibraryByAid(): Map<number, { id: number; title: string }> {
-  const q = useQuery({ ...animeListQuery({ limit: 500, offset: 0 }), staleTime: 60_000 });
-  const map = new Map<number, { id: number; title: string }>();
-  for (const a of q.data?.items ?? []) if (a.aid !== null) map.set(a.aid, { id: a.id, title: a.title });
+export function useAnimeByAid(aid: number | null | undefined): LibraryAnime | undefined {
+  const q = useQuery(animeByAidQuery(aid ?? 0));
+  return q.data ? { id: q.data.id, title: q.data.title } : undefined;
+}
+
+/** The same lookup for a list of AniDB IDs: one cached request per ID, and only the IDs given. */
+export function useAnimeByAids(aids: readonly number[]): Map<number, LibraryAnime> {
+  const unique = [...new Set(aids)];
+  const results = useQueries({ queries: unique.map((aid) => animeByAidQuery(aid)) });
+  const map = new Map<number, LibraryAnime>();
+  unique.forEach((aid, i) => {
+    const d = results[i]?.data;
+    if (d) map.set(aid, { id: d.id, title: d.title });
+  });
   return map;
 }

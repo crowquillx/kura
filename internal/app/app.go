@@ -26,6 +26,7 @@ import (
 	"github.com/crowquillx/kura/internal/indexer"
 	"github.com/crowquillx/kura/internal/mediaserver"
 	"github.com/crowquillx/kura/internal/mediaserver/silo"
+	"github.com/crowquillx/kura/internal/netguard"
 	"github.com/crowquillx/kura/internal/seadex"
 	"github.com/crowquillx/kura/internal/store"
 	"github.com/crowquillx/kura/internal/store/db"
@@ -62,6 +63,9 @@ type Options struct {
 	// TuneAniDB adjusts the AniDB clients as they are built: tests point
 	// them at fakes and replace the limiter clock. Nothing else should.
 	TuneAniDB func(*anidb.HTTPConfig, *anidb.UDPConfig, *anidb.ImagesConfig, *anidb.Deps)
+	// TuneWebhooks adjusts the client that sends webhook messages: tests
+	// give it the client of an httptest server. Nothing else should.
+	TuneWebhooks func(*netguard.Client)
 	// Metadata names the services AniList, ani.zip and the image hosts are
 	// reached at. The zero value disables all three, so that a test which
 	// does not set it can never reach the network; the command line passes
@@ -92,8 +96,11 @@ type App struct {
 	notified map[int64]map[string]bool // job ID -> directories already accepted
 	acquire  *acquireState
 	anidbSt  anidbState
-	meta     metaState
-	secrets  secretsState
+	// imgIdx caches which image belongs to which anime and episode for
+	// the routes that serve images (imageIndex).
+	imgIdx  atomic.Pointer[imageIndex]
+	meta    metaState
+	secrets secretsState
 
 	// eventFloor, when set, returns the lowest event ID a connected event
 	// stream has not been sent yet; retention never deletes at or above it.

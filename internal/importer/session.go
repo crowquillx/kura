@@ -114,6 +114,57 @@ type session struct {
 	deferFolder bool
 	deferred    []deferredAsset
 	isDeferred  map[int64]bool
+
+	// eventCap bounds the per-asset events of each kind one run writes
+	// (capEvents); 0 means no bound. written and withheld count them.
+	eventCap int
+	written  map[string]int
+	withheld map[string]int
+}
+
+// SettingEventCap is the most per-asset events of one kind (a file found,
+// an identification made by Kura) that one scan or re-identification
+// writes to the event log. What goes beyond is counted, and the run ends
+// with one scan.events_capped event that holds the counts. 0 writes every
+// event. The facts themselves are in the tables whatever this is: an asset
+// row has the time it was first seen, an identification its evidence.
+const SettingEventCap = "import.events_per_run"
+
+// DefaultEventCap is the default of SettingEventCap.
+const DefaultEventCap = 500
+
+// capEvents switches the bound on for this session, from the setting.
+func (s *session) capEvents(ctx context.Context) error {
+	limit := float64(DefaultEventCap)
+	if _, err := s.e.Store.Setting(ctx, SettingEventCap, &limit); err != nil {
+		return fmt.Errorf("setting %s: %w", SettingEventCap, err)
+	}
+	s.eventCap, s.written, s.withheld = int(limit), map[string]int{}, map[string]int{}
+	return nil
+}
+
+// emit writes a per-asset event unless the run has written its share of
+// that kind already.
+func (s *session) emit(ctx context.Context, q *db.Queries, kind string, payload any) error {
+	if s.eventCap > 0 {
+		if s.written[kind] >= s.eventCap {
+			s.withheld[kind]++
+			return nil
+		}
+		s.written[kind]++
+	}
+	return s.e.Store.Emit(ctx, q, kind, payload)
+}
+
+// flushCapped ends a run: when events were withheld, one event says how
+// many of each kind.
+func (s *session) flushCapped(ctx context.Context, scope string) error {
+	if len(s.withheld) == 0 {
+		return nil
+	}
+	kinds := s.withheld
+	s.withheld = map[string]int{}
+	return s.e.Store.Emit(ctx, s.e.Store.Q(), "scan.events_capped", map[string]any{"scope": scope, "cap": s.eventCap, "withheld": kinds})
 }
 
 // ExternalKey is the key of an AniDB file lookup: the ED2K in upper case
@@ -306,14 +357,54 @@ func (s *session) input(a assetRow, links []string) identify.Input {
 	return in
 }
 
-// trimmed renders a parse result for storage, without the token list.
-func trimmed(p parse.Result) string {
+// stored renders a parse result for storage: without the token list,
+// without the fields that are empty, and without the raw name when it is
+// known, the name the row holds anyway.
+func stored(p parse.Result, known string) string {
 	p.Tokens = nil
-	b, err := json.Marshal(p)
-	if err != nil {
-		return "{}"
+	return p.Compact(known)
+}
+
+// originMark opens a reference into an identification's origins list.
+const originMark = "\x1f"
+
+// minOrigin is the length from which a provenance is worth a reference.
+const minOrigin = 16
+
+// compactProvenance replaces the long part of a provenance ("link:<path>",
+// "name:<release name>") by a reference into origins, appending to origins
+// when the string is new. A short provenance is kept as it is.
+func compactProvenance(prov string, origins *[]string) string {
+	scheme, rest, ok := strings.Cut(prov, ":")
+	if !ok || len(rest) < minOrigin || strings.Contains(prov, originMark) {
+		return prov
 	}
-	return string(b)
+	for i, o := range *origins {
+		if o == rest {
+			return scheme + ":" + originMark + strconv.Itoa(i)
+		}
+	}
+	*origins = append(*origins, rest)
+	return scheme + ":" + originMark + strconv.Itoa(len(*origins)-1)
+}
+
+// ExpandProvenance returns the provenance of an evidence row as it was
+// given: a reference is replaced by the string of the identification's
+// origins list (the stored JSON) it points at. A provenance stored in full
+// is returned as it is.
+func ExpandProvenance(prov, origins string) string {
+	scheme, ref, ok := strings.Cut(prov, ":"+originMark)
+	if !ok {
+		return prov
+	}
+	var list []string
+	if err := json.Unmarshal([]byte(origins), &list); err != nil {
+		return scheme + ":"
+	}
+	if i, err := strconv.Atoi(ref); err == nil && i >= 0 && i < len(list) {
+		return scheme + ":" + list[i]
+	}
+	return scheme + ":"
 }
 
 // decide identifies one asset and stores the result when it differs from the
@@ -554,9 +645,19 @@ func (s *session) persist(ctx context.Context, q *db.Queries, assetID int64, res
 	if res.Status != identify.StatusReview {
 		decided = store.NullString(now)
 	}
+	// The link paths and the release name the evidence refers to, once.
+	var origins []string
+	provenance := make([]string, len(res.Evidence))
+	for i, ev := range res.Evidence {
+		provenance[i] = compactProvenance(ev.Provenance, &origins)
+	}
+	originsJSON := []byte("[]")
+	if len(origins) > 0 {
+		originsJSON, _ = json.Marshal(origins)
+	}
 	id, err := q.InsertIdentification(ctx, db.InsertIdentificationParams{
 		AssetID: assetID, Status: res.Status, Tier: string(res.Tier), Confidence: res.Confidence, Manual: store.Bool(manual),
-		Reason: res.Reason, Summary: res.Summary, ResultHash: hash, CreatedAt: now, DecidedAt: decided,
+		Reason: res.Reason, Summary: res.Summary, ResultHash: hash, CreatedAt: now, DecidedAt: decided, Origins: string(originsJSON),
 	})
 	if err != nil {
 		return fmt.Errorf("asset %d: insert identification: %w", assetID, err)
@@ -567,7 +668,7 @@ func (s *session) persist(ctx context.Context, q *db.Queries, assetID int64, res
 		}
 		s.stats.Superseded++
 	}
-	for _, ev := range res.Evidence {
+	for i, ev := range res.Evidence {
 		detail, _ := json.Marshal(ev.Detail)
 		if ev.Detail == nil {
 			detail = []byte("{}")
@@ -576,7 +677,7 @@ func (s *session) persist(ctx context.Context, q *db.Queries, assetID int64, res
 		if ev.Readings == nil {
 			cands = []byte("[]")
 		}
-		if err := q.InsertEvidence(ctx, db.InsertEvidenceParams{IdentificationID: id, Kind: ev.Kind, Provenance: ev.Provenance,
+		if err := q.InsertEvidence(ctx, db.InsertEvidenceParams{IdentificationID: id, Kind: ev.Kind, Provenance: provenance[i],
 			Verdict: ev.Verdict, Weight: ev.Weight, Detail: string(detail), Candidates: string(cands)}); err != nil {
 			return fmt.Errorf("asset %d: insert evidence: %w", assetID, err)
 		}
@@ -620,10 +721,16 @@ func (s *session) persist(ctx context.Context, q *db.Queries, assetID int64, res
 	s.idents[assetID] = currentIdent{id: id, status: res.Status, manual: manual, hash: hash, reason: res.Reason}
 	s.stats.Created++
 	s.stats.ByStatus[res.Status]++
-	return s.e.Store.Emit(ctx, q, "identification.decided", map[string]any{
+	payload := map[string]any{
 		"asset_id": assetID, "identification_id": id, "status": res.Status, "tier": res.Tier,
 		"confidence": res.Confidence, "reason": res.Reason, "manual": manual, "refs": res.Refs,
-	})
+	}
+	if manual || res.Status == identify.StatusReview {
+		// A person's decision, and a file that needs one, are always in
+		// the log.
+		return s.e.Store.Emit(ctx, q, "identification.decided", payload)
+	}
+	return s.emit(ctx, q, "identification.decided", payload)
 }
 
 func refAt(refs []domain.EpisodeRef, i int) domain.EpisodeRef {
@@ -764,6 +871,9 @@ func (s *session) ensureAnime(ctx context.Context, q *db.Queries, aid int) (int6
 	if err != nil {
 		return 0, fmt.Errorf("insert anime %d: %w", aid, err)
 	}
+	if err := s.e.Store.Emit(ctx, q, "anime.added", map[string]any{"anime_id": id, "aid": aid, "title": title}); err != nil {
+		return 0, err
+	}
 	for _, t := range rec.Titles {
 		if err := q.InsertAnimeTitle(ctx, db.InsertAnimeTitleParams{AnimeID: id, Lang: t.Lang, Type: t.Type, Value: t.Value}); err != nil {
 			return 0, err
@@ -824,6 +934,9 @@ func (e *Engine) ReidentifyScope(ctx context.Context, sc Scope) (IdentifyStats, 
 		return IdentifyStats{}, err
 	}
 	s.deferFolder = true
+	if err := s.capEvents(ctx); err != nil {
+		return s.stats, err
+	}
 	q := e.Store.Q()
 	assets, err := q.ListAssets(ctx)
 	if err != nil {
@@ -879,7 +992,7 @@ func (e *Engine) ReidentifyScope(ctx context.Context, sc Scope) (IdentifyStats, 
 	if err := s.consensusPass(ctx); err != nil {
 		return s.stats, err
 	}
-	return s.stats, nil
+	return s.stats, s.flushCapped(ctx, "reidentify")
 }
 
 // ErrNoAsset reports an unknown asset ID.

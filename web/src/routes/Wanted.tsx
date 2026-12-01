@@ -3,7 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { monitorsQuery, profilesQuery, wantedQuery } from "../api/queries";
 import type { Monitor } from "../api/types";
-import { useLibraryByAid } from "../features/library";
+import { useAnimeByAids } from "../features/library";
 import { MODE, MonitorForm, useCreateDefaultProfile, useMonitorSearch, WantedChips } from "../features/monitor";
 import { num, relative } from "../lib/format";
 import { Dialog } from "../ui/Dialog";
@@ -46,11 +46,11 @@ function AddMonitor({ onClose }: { onClose: () => void }) {
 /** Wanted: every episode a monitor is looking for, across all monitored anime. */
 export function WantedPage() {
   const monitors = useQuery(monitorsQuery);
-  const library = useLibraryByAid();
   const search = useMonitorSearch();
   const [show, setShow] = useState<Show>("all");
   const [adding, setAdding] = useState(false);
   const list: Monitor[] = monitors.data?.items ?? [];
+  const library = useAnimeByAids(list.map((m) => m.aid));
   const wanted = useQueries({ queries: list.map((m) => wantedQuery(m.id)) });
 
   const header = (

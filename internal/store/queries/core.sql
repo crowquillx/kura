@@ -114,8 +114,8 @@ UPDATE asset_sources SET asset_id = ?, link_target = ?, parsed = ?, present = ?,
 SELECT id, asset_id, storage_root_id, link_path, link_target, present FROM asset_sources ORDER BY id;
 
 -- name: InsertIdentification :one
-INSERT INTO identifications (asset_id, status, tier, confidence, manual, reason, summary, result_hash, created_at, decided_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO identifications (asset_id, status, tier, confidence, manual, reason, summary, result_hash, created_at, decided_at, origins)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING id;
 
 -- name: ListCurrentIdentifications :many

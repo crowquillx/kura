@@ -50,7 +50,7 @@ export function invalidationKeys(kind: string): QueryKey[] {
     case "match_rule":
       return [...always, qk.rules, qk.identifications, qk.jobs];
     case "settings":
-      return [...always, qk.settings, qk.mediaServer, qk.seadex, qk.rss, qk.anidb, qk.metadata, qk.backups, qk.ownership];
+      return [...always, qk.settings, qk.mediaServer, qk.seadex, qk.rss, qk.anidb, qk.metadata, qk.backups, qk.ownership, qk.anilist];
     case "media_server":
       return [...always, qk.jobs];
     case "auth":
@@ -61,13 +61,16 @@ export function invalidationKeys(kind: string): QueryKey[] {
       return [...always, qk.metadata, qk.anime];
     case "backup":
       return [...always, qk.backups];
+    case "anilist":
+      // A sync creates, stops and resumes monitors.
+      return [...always, qk.anilist, qk.monitors, qk.jobs];
     case "acquisition":
       // An import adds files and episodes; a transition changes what a monitor still wants.
       return kind === "acquisition.imported"
         ? [...always, qk.acquisitions, qk.monitors, ...LIBRARY, qk.jobs]
         : [...always, qk.acquisitions, qk.monitors, qk.blocklist];
     case "monitor":
-      return [...always, qk.monitors, qk.acquisitions, qk.jobs];
+      return [...always, qk.monitors, qk.acquisitions, qk.jobs, qk.anilist];
     case "rss":
       return [...always, qk.rss, qk.indexers, qk.acquisitions, qk.jobs];
     case "blocklist":

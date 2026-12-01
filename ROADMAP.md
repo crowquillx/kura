@@ -2,7 +2,7 @@
 
 Phases follow section 21 of the product specification. A phase is complete when every acceptance criterion is met and tested. A box is checked only when the work exists in the repository.
 
-Status on 2026-11-30: Phase 0 done except CI. Phase 1 in progress. The acquisition engine of Phase 3 and the scoring core of Phase 4 were built early and are tested against fakes only; a box in those phases is checked when the code and its test exist, and says so when nothing live has been tried. See [docs/development-status.md](docs/development-status.md) for detail.
+Status on 2026-12-01: Phase 0 done except CI. Phase 1 in progress. The acquisition engine of Phase 3 and the scoring core of Phase 4 were built early and are tested against fakes only; a box in those phases is checked when the code and its test exist, and says so when nothing live has been tried. See [docs/development-status.md](docs/development-status.md) for detail.
 
 | Phase | Subject | Status |
 |---|---|---|
@@ -42,7 +42,7 @@ Acceptance criteria:
 - [ ] `kura publish` writes the AniDB-oriented symlink library; `--dry-run` changes nothing. Re-running with no changes performs no operations.
 - [ ] A crash at any step of a publish is recovered at the next start. (The publisher already tests this; the criterion is the end-to-end path with the SQLite journal.)
 - [ ] Nothing under a mount root is opened, unlinked or removed. Destructive reconciliation is refused when the mount probe is not `healthy`.
-- [ ] Import of a library of 1,000 anime and 50,000 assets is measured and recorded.
+- [x] Import of a library of 1,000 anime and 50,000 assets is measured and recorded. (A synthetic library on a `MemFS`: 18.7 s, 154 MB. [docs/testing.md](docs/testing.md#store-size-and-route-timings). A real library of that size has not been imported.)
 - [ ] Web interface: library view, import preview with evidence and confidence, review queue, manual identification, mapping overrides. Everything in this phase can be done without the command line.
 - [x] REST API with an OpenAPI document for the above, and SSE for live updates. (The OpenAPI document is checked against the route table, not against response bodies.)
 - [x] Authentication for the web interface and API. (One administrator; sessions and API keys. The web interface itself does not exist yet.)
@@ -92,7 +92,8 @@ Acceptance criteria:
 - [x] SeaDex as a release-preference source, keyed through AniList IDs; behaviours: prefer, require, upgrade target, alternates, fallback. (Fake only. Modes `ignore`, `prefer`, `require`, `upgrade_target`; alternates score below the best pick.)
 - [ ] Release upgrades follow the eight steps in specification section 14, with a one-step revert while the old reference is retained. (The order is implemented and tested with restarts between the steps. No revert.)
 - [x] Batch planning by episode coverage: a batch is not taken to obtain one missing episode unless the profile says so. (Greedy set cover with a cost per needlessly covered episode.)
-- [ ] AniList authentication and list sync, with a stated source of truth per field and outbound changes separately switchable.
+- [ ] AniList authentication and list sync, with a stated source of truth per field and outbound changes separately switchable. (Built on 2026-12-01 against a fake: OAuth connect, a rule per list, dry run, scheduled sync, sequel and prequel suggestions; the table of owners is in [docs/anilist.md](docs/anilist.md). Outbound has its switch and cannot be switched on until Kura has watch data. **Never run against AniList**: the box stays open until an account was connected to the live service.)
+- [ ] Outbound webhooks and notifications. (Specification item; built on 2026-12-01 against a fake receiver: signed `v1` messages, a Discord format, coalescing, retries, a delivery log. [docs/notifications.md](docs/notifications.md). Open until a message reached a real receiver.)
 - [ ] Franchise monitoring, storage fallback and automatic recovery of unavailable media. (A first piece on 2026-12-01: reference libraries and the ownership guard keep Kura from acquiring a franchise another library already holds.)
 - [ ] External identification evidence: the index lookup by info hash and AniDB UDP `FILE`, each behind an explicit setting. See [docs/identification.md](docs/identification.md). (Both exist: the index behind `index.animetosho.enabled`, the AniDB lookup behind the AniDB settings, which need a client the operator registers. Fakes only: the box stays open until both have run against the live services. The heuristic tier `matched` is not started.)
 - [ ] Franchise presentation: one show per franchise, one season per AniDB anime, names and season numbers assigned once (ADR 0015). (Built ahead of its phase at the owner's request, as the default mode: layout after the owner's Shoko-based library, explicit renumber, rename and place, conversion by moving links. Checked against Silo's own parsing code; the box stays open until it has been scanned by a running Silo.)
@@ -104,7 +105,7 @@ Acceptance criteria:
 Acceptance criteria:
 
 - [ ] Automated tests cover every core workflow, including restart recovery and failure injection.
-- [ ] Performance measured at 1,000 anime, 25,000 episodes and 50,000 assets; results recorded.
+- [x] Performance measured at 1,000 anime, 25,000 episodes and 50,000 assets; results recorded. (Import, plan, database size before and after the store pass, and the API routes, on a synthetic library: [docs/testing.md](docs/testing.md#store-size-and-route-timings). Not measured: a real mount, a real disk for the published tree, the web interface.)
 - [ ] Security review against [docs/security.md](docs/security.md); dependency vulnerability scanning in CI.
 - [ ] Backup and restore of the database, configuration and overrides; documented rebuild of the library from a restored database. (Built on 2026-12-01: `kura backup`, `kura restore`, `kura library rebuild`, a scheduled job, API routes; stored secrets encrypted with a key file. Tested on temporary directories only; open until it has been used on a real deployment.)
 - [ ] Docker images for `amd64` and `arm64`; Docker Compose example; release automation.

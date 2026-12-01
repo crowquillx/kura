@@ -350,6 +350,20 @@ func (a *App) ResetSecrets(ctx context.Context) (int, error) {
 				n++
 			}
 		}
+		hooks, err := q.ListWebhooks(ctx)
+		if err != nil {
+			return err
+		}
+		for _, w := range hooks {
+			// A webhook without its URL can send nothing: it is switched
+			// off until the URL is entered again.
+			if secretbox.IsSealed(w.Url) || secretbox.IsSealed(w.Secret) {
+				if err := q.ClearWebhookSecrets(ctx, w.ID); err != nil {
+					return err
+				}
+				n++
+			}
+		}
 		return nil
 	})
 	if err != nil {
@@ -371,6 +385,17 @@ func (a *App) ResetSecrets(ctx context.Context) (int, error) {
 	} else if found && secretbox.IsSealed(ad.Password) {
 		ad.Password = ""
 		if err := a.Store.SetSetting(ctx, SettingKeyAniDB, ad); err != nil {
+			return n, err
+		}
+		n++
+	}
+	var al AniListAccount
+	if found, err := a.Store.Setting(ctx, SettingKeyAniList, &al); err != nil {
+		return n, err
+	} else if found && (secretbox.IsSealed(al.ClientSecret) || secretbox.IsSealed(al.Token)) {
+		// Without its token the account is not connected any more.
+		al.ClientSecret, al.Token, al.TokenExpiresAt, al.UserID, al.UserName, al.ConnectedAt, al.State = "", "", "", 0, "", "", nil
+		if err := a.Store.SetSetting(ctx, SettingKeyAniList, al); err != nil {
 			return n, err
 		}
 		n++
