@@ -9,6 +9,7 @@ import (
 
 	"github.com/crowquillx/kura/internal/domain"
 	"github.com/crowquillx/kura/internal/mapping"
+	"github.com/crowquillx/kura/internal/parse"
 )
 
 func (e *Evidence) has(key string) (Reading, bool) {
@@ -99,6 +100,11 @@ func (d *identifier) decide() Result {
 				w = append(w, e.label())
 			}
 			return review(ReasonUnmapped, "numbers were found but none resolves to a real AniDB episode: "+strings.Join(w, ", "))
+		case len(d.cand) == 0 && d.title != "":
+			// The name has a title and nothing knows it: most often a show
+			// newer than the datasets. A person can confirm it as a
+			// provisional anime.
+			return review(ReasonUnknownAnime, fmt.Sprintf("the release title %q matches no anime in the datasets, and no ID tag or match rule names one", d.title))
 		case len(d.cand) == 0:
 			return review(ReasonNoAnime, "no ID tag, match rule or title match names an anime")
 		default:
@@ -124,6 +130,17 @@ func (d *identifier) decide() Result {
 			consensus[k] = true
 			refsOf[k] = refs
 			note = "; several links, one per episode, together match the range in the release name"
+		}
+	}
+	// A wrong library link is not a doubt about the file: when the release
+	// name and at least one library link agree and only library links
+	// dissent, the identity stands and the dissenting links are findings.
+	var findings []SourceFinding
+	agreeing := 0
+	if len(consensus) == 0 {
+		if k, f, n, ok := d.linkConflict(resolved, refsOf); ok {
+			consensus[k] = true
+			findings, agreeing = f, n
 		}
 	}
 	if len(consensus) == 0 {
@@ -154,6 +171,26 @@ func (d *identifier) decide() Result {
 		}
 	}
 	if len(left) > 1 {
+		// Second tie-breaker: the release title against the dataset titles of
+		// the candidate anime themselves, as a subtitle of the series.
+		if named := d.candidateTitles(left, refsOf); len(named) > 0 {
+			var byTitle []string
+			for _, k := range left {
+				all := true
+				for _, a := range aidsOf(refsOf[k]) {
+					all = all && named[a]
+				}
+				if all {
+					byTitle = append(byTitle, k)
+				}
+			}
+			if len(byTitle) == 1 {
+				left = byTitle
+				note += "; a dataset title of one candidate anime matches the release title and broke the tie between anime"
+			}
+		}
+	}
+	if len(left) > 1 {
 		aids := map[int]bool{}
 		for _, k := range left {
 			for _, a := range aidsOf(refsOf[k]) {
@@ -176,9 +213,9 @@ func (d *identifier) decide() Result {
 	pen, penConf := math.Inf(1), ""
 	var said []string
 	for _, e := range resolved {
-		origins[e.origin] = true
 		said = append(said, e.Kind+" "+e.written)
 		if r, ok := e.has(key); ok {
+			origins[e.origin] = true
 			if p := penalty(r.MappingConfidence); p < pen {
 				pen, penConf = p, r.MappingConfidence
 			}
@@ -187,6 +224,10 @@ func (d *identifier) decide() Result {
 	conf, basis := ConfSingle, "one name only"
 	if len(origins) >= 2 {
 		conf, basis = ConfAgreed, "library link and release name agree"
+	}
+	if len(findings) > 0 {
+		conf = ConfLinkConflict
+		basis = fmt.Sprintf("the release name and %d library link(s) agree; %d other library link(s) point at this file under another episode", agreeing, len(findings))
 	}
 	summary := fmt.Sprintf("%s: %s (%s) → %.2f", RefsLabel(refs), basis, strings.Join(said, ", "), conf)
 	if pen > 0 && !math.IsInf(pen, 1) {
@@ -204,6 +245,12 @@ func (d *identifier) decide() Result {
 	conf = math.Round(conf*100) / 100
 	d.verdicts(key, refs)
 	res := Result{Status: StatusAuto, Tier: domain.TierInferred, Confidence: conf, Refs: refs, Candidates: cands, Evidence: d.ev, Summary: summary}
+	if len(findings) > 0 {
+		for i := range findings {
+			findings[i].Is = refs
+		}
+		res.Reason = ReasonSourceLinkConflict
+	}
 
 	// A file the release name calls NCOP, SP, OVA and the like is never
 	// applied to a regular episode of a TV series without a person.
@@ -217,11 +264,125 @@ func (d *identifier) decide() Result {
 			}
 		}
 	}
+	if why, bad := d.sizeCheck(refs); bad {
+		res.Evidence = d.ev
+		res.Status, res.Tier, res.Refs, res.Reason = StatusReview, domain.TierWeak, nil, ReasonImplausibleRange
+		res.Summary = why + "; " + summary
+		return res
+	}
+	res.Evidence = d.ev
 	if conf < d.opt.AutoThreshold {
 		res.Status, res.Refs, res.Reason = StatusReview, nil, ReasonBelowThreshold
 		res.Summary = fmt.Sprintf("confidence %.2f is below the auto threshold %.2f; ", conf, d.opt.AutoThreshold) + summary
+		return res
 	}
+	res.SourceFindings = findings
 	return res
+}
+
+// sizeCheck adds size_plausibility evidence for a claim of more than
+// sizeCheckAbove regular episodes whose size is known. bad is true when the
+// size per claimed episode is under the floor. Size is used for nothing
+// else: it never supports a claim and never chooses between candidates.
+func (d *identifier) sizeCheck(refs []domain.EpisodeRef) (why string, bad bool) {
+	n := int64(0)
+	for _, r := range refs {
+		if r.Kind == domain.KindRegular {
+			n++
+		}
+	}
+	floor := d.opt.MinBytesPerEpisode
+	if n <= sizeCheckAbove || d.in.Size <= 0 || floor <= 0 {
+		return "", false
+	}
+	per := d.in.Size / n
+	e := Evidence{Kind: KindSizePlausibility, Provenance: "size", Verdict: VerdictNeutral,
+		Detail: map[string]any{"size": d.in.Size, "claimed_regular_episodes": n, "bytes_per_episode": per, "min_bytes_per_episode": floor,
+			"note": "the size comes from file metadata; the content was not read"}}
+	if per < floor {
+		e.Verdict, e.Weight = VerdictConflicts, 1
+		why = fmt.Sprintf("the names claim %d regular episodes but the file is %d bytes, %d per episode, under the floor of %d: too small to hold that range",
+			n, d.in.Size, per, floor)
+		bad = true
+	}
+	d.ev = append(d.ev, e)
+	return why, bad
+}
+
+// linkConflict looks for the wrong-library-link case. Evidence is grouped by
+// origin: each library link is one origin and the release name is one. An
+// origin supports an episode set when every piece of its resolved evidence
+// allows it. The case holds for a set that the release name and at least one
+// library link support (two independent origins), while every origin that
+// does not support it is a library link. Exactly one set must qualify;
+// otherwise the caller reports a positional conflict.
+//
+// When the release name itself is the dissenter, nothing here applies: the
+// file's own name is then in doubt, and that is a review.
+func (d *identifier) linkConflict(resolved []*Evidence, refsOf map[string][]domain.EpisodeRef) (key string, findings []SourceFinding, agreeing int, ok bool) {
+	type origin struct {
+		key     string
+		release bool
+		sets    map[string]bool
+	}
+	var origins []*origin
+	byKey := map[string]*origin{}
+	for _, e := range resolved {
+		o := byKey[e.originKey]
+		if o == nil {
+			o = &origin{key: e.originKey, release: e.origin == originRelease, sets: map[string]bool{}}
+			for _, r := range e.Readings {
+				o.sets[refsKey(r.Refs)] = true
+			}
+			byKey[e.originKey] = o
+			origins = append(origins, o)
+			continue
+		}
+		for k := range o.sets {
+			if _, has := e.has(k); !has {
+				delete(o.sets, k)
+			}
+		}
+	}
+	keys := make([]string, 0, len(refsOf))
+	for k := range refsOf {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool { return refLess(refsOf[keys[i]], refsOf[keys[j]]) })
+	found := 0
+	for _, k := range keys {
+		releaseAgrees, links, dissent := false, 0, []*origin(nil)
+		for _, o := range origins {
+			switch {
+			case o.sets[k] && o.release:
+				releaseAgrees = true
+			case o.sets[k]:
+				links++
+			default:
+				dissent = append(dissent, o)
+			}
+		}
+		if !releaseAgrees || links == 0 || len(dissent) == 0 {
+			continue
+		}
+		// releaseAgrees with one release origin means every dissenter is a
+		// library link.
+		found++
+		key, agreeing, findings = k, links, nil
+		for _, o := range dissent {
+			f := SourceFinding{Kind: FindingWrongLink, Link: strings.TrimPrefix(o.key, "link:"), Claims: []domain.EpisodeRef{}}
+			if len(o.sets) == 1 {
+				for c := range o.sets {
+					f.Claims = refsOf[c]
+				}
+			}
+			findings = append(findings, f)
+		}
+	}
+	if found != 1 {
+		return "", nil, 0, false
+	}
+	return key, findings, agreeing, true
 }
 
 // unionOfLinks handles one file linked once per episode: every link agrees
@@ -330,4 +491,91 @@ func refLess(a, b []domain.EpisodeRef) bool {
 		}
 	}
 	return len(a) < len(b)
+}
+
+// candidateTitles is the title path for a tie between anime that the title
+// index could not settle. It compares the release title with the dataset
+// titles of the candidate anime only, and it also accepts a subtitle: the
+// release title with the series title removed from its front or its end
+// against a dataset title treated the same way. The series title is the
+// title the library links carry. So "Show The Lost Chapter" under a "Show"
+// link matches a candidate whose dataset title is "Show: The Lost Chapter"
+// or just "The Lost Chapter".
+//
+// It can only use titles the datasets hold. A film known to the datasets by
+// its romanised title alone is not matched by an English release title, and
+// the tie then stays a review. Nothing is guessed from word overlap.
+func (d *identifier) candidateTitles(left []string, refsOf map[string][]domain.EpisodeRef) map[int]bool {
+	if d.title == "" {
+		return nil
+	}
+	release := parse.NormalizeTitle(d.title)
+	if release == "" {
+		return nil
+	}
+	var series []string
+	for _, s := range d.in.Sources {
+		if n := parse.NormalizeTitle(s.Parsed.Title); n != "" {
+			series = append(series, n)
+			if st, ok := StripWording(n); ok {
+				series = append(series, st)
+			}
+		}
+	}
+	// forms lists a normalised title and what is left of it without a
+	// series title at either end.
+	forms := func(n string) []string {
+		out := []string{n}
+		for _, st := range series {
+			if rest, ok := strings.CutPrefix(n, st+" "); ok && rest != "" {
+				out = append(out, rest)
+			}
+			if rest, ok := strings.CutSuffix(n, " "+st); ok && rest != "" {
+				out = append(out, rest)
+			}
+		}
+		return out
+	}
+	want := map[string]bool{}
+	for _, f := range forms(release) {
+		want[f] = true
+	}
+	// A bare series title names every anime of the series and settles
+	// nothing.
+	for _, st := range series {
+		delete(want, st)
+	}
+	if len(want) == 0 {
+		return nil
+	}
+	named := map[int]bool{}
+	matched := map[string]string{}
+	seen := map[int]bool{}
+	for _, k := range left {
+		for _, aid := range aidsOf(refsOf[k]) {
+			if seen[aid] {
+				continue
+			}
+			seen[aid] = true
+			rec, _ := d.ix.Anime(aid)
+			for _, t := range rec.Titles {
+				n := parse.NormalizeTitle(t.Value)
+				if n == "" {
+					continue
+				}
+				for _, f := range forms(n) {
+					if want[f] && !named[aid] {
+						named[aid] = true
+						matched[fmt.Sprint(aid)] = t.Value
+					}
+				}
+			}
+		}
+	}
+	if len(named) == 0 {
+		return nil
+	}
+	d.ev = append(d.ev, Evidence{Kind: KindTitleMatch, Provenance: "candidates:" + d.namedRelease().Raw, Verdict: VerdictNeutral, Weight: 0.25,
+		Detail: map[string]any{"title": d.title, "normalised": release, "stage": "candidate_subtitle", "anime": sortedKeys(named), "matched_titles": matched}})
+	return named
 }

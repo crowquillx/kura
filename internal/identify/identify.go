@@ -42,6 +42,10 @@ const (
 	KindReleaseTags      = "release_tags"
 	KindMatchRule        = "match_rule"
 	KindExternalFile     = "external_file"
+	// KindSizePlausibility compares the file size with the number of regular
+	// episodes the names claim. It is never positional and never supports a
+	// claim: it is neutral, or it conflicts.
+	KindSizePlausibility = "size_plausibility"
 )
 
 // Verdicts of one piece of evidence relative to the decision.
@@ -62,19 +66,40 @@ const (
 	ReasonSpecialKind        = "special_kind"        // an NCOP/SP/OVA-style file would land on a regular TV episode
 	ReasonBelowThreshold     = "below_threshold"
 	ReasonRuleIgnore         = "rule_ignore"
+	ReasonImplausibleRange   = "implausible_range" // the file is too small for the episodes its names claim
+	ReasonUnknownAnime       = "unknown_anime"     // the release has a title, and no dataset anime carries it
+
+	// ReasonSourceLinkConflict is the reason of an automatic claim, not of a
+	// review: the identity is settled, and at least one library link points
+	// at the wrong file. Each such link is in Result.SourceFindings.
+	ReasonSourceLinkConflict = "source_link_conflict"
 )
+
+// FindingWrongLink is the kind of a SourceFinding: a library link that
+// claims other episodes than the file it points at is.
+const FindingWrongLink = "wrong_link"
 
 // Confidence values of the decision rule.
 const (
-	ConfVerified     = 1.0
-	ConfAgreed       = 0.95 // two independent names agree
-	ConfSingle       = 0.70 // one name only
+	ConfVerified = 1.0
+	ConfAgreed   = 0.95 // two independent names agree
+	ConfSingle   = 0.70 // one name only
+	// ConfLinkConflict: the release name and at least one library link
+	// agree, and every other origin that disagrees is a library link.
+	ConfLinkConflict = 0.90
 	PenaltyConflict  = 0.15
 	PenaltyDefault   = 0.10
 	maxNumbers       = 100 // a longer range names a batch, not a file
 	originLibrary    = "library"
 	originRelease    = "release"
 	DefaultThreshold = 0.70
+	// DefaultMinBytesPerEpisode is the size floor per claimed regular
+	// episode below which a claim of more than sizeCheckAbove episodes goes
+	// to review. 15 MB per episode is far below any real encode of a
+	// 20-minute episode; a file that small naming a long range is far more
+	// likely one episode, a sample or a mislabelled extra.
+	DefaultMinBytesPerEpisode = 15_000_000
+	sizeCheckAbove            = 3
 )
 
 // Source is one library link (or the library file itself) that leads to the
@@ -142,6 +167,10 @@ type Options struct {
 	// AutoThreshold is the lowest confidence applied without review.
 	// Setting "identify.auto_threshold"; 0 means DefaultThreshold.
 	AutoThreshold float64
+	// MinBytesPerEpisode is the floor of the size_plausibility check.
+	// Setting "identify.min_bytes_per_episode"; 0 means
+	// DefaultMinBytesPerEpisode, a negative value turns the check off.
+	MinBytesPerEpisode int64
 }
 
 // Reading is one meaning a piece of positional evidence could have.
@@ -165,13 +194,29 @@ type Evidence struct {
 
 	positional bool
 	origin     string
-	written    string
+	// originKey names the one origin this evidence comes from: "release",
+	// or the provenance of one library link. Evidence with the same key is
+	// one account of the file, however many kinds it produced.
+	originKey string
+	written   string
 }
 
 // Candidate is one episode set some positional evidence supports.
 type Candidate struct {
 	Refs        []domain.EpisodeRef `json:"refs"`
 	SupportedBy []string            `json:"supported_by"`
+}
+
+// SourceFinding says that one library link is wrong although the identity of
+// the asset is settled.
+type SourceFinding struct {
+	Kind string `json:"kind"`
+	// Link is the library-relative path of the link.
+	Link string `json:"link"`
+	// Claims is the episode set the link's own name resolves to; empty when
+	// the link's name has no single reading. Is is what the file is.
+	Claims []domain.EpisodeRef `json:"claims"`
+	Is     []domain.EpisodeRef `json:"is"`
 }
 
 // Result is the decision for one asset.
@@ -184,6 +229,9 @@ type Result struct {
 	Refs       []domain.EpisodeRef `json:"refs,omitempty"` // set only when Status is auto
 	Candidates []Candidate         `json:"candidates,omitempty"`
 	Evidence   []Evidence          `json:"evidence"`
+	// SourceFindings is set only on an automatic claim with reason
+	// source_link_conflict.
+	SourceFindings []SourceFinding `json:"source_findings,omitempty"`
 }
 
 // Hash identifies the decision and its evidence. Two runs that reach the same
@@ -213,12 +261,17 @@ type identifier struct {
 	series    []series
 	titleAIDs map[int]bool
 	offset    int
+	// title is the release title when the name carries one.
+	title string
 }
 
 // Identify applies every evidence producer and the decision rule.
 func Identify(in Input, ix *mapping.Index, titles *TitleIndex, opt Options) Result {
 	if opt.AutoThreshold == 0 {
 		opt.AutoThreshold = DefaultThreshold
+	}
+	if opt.MinBytesPerEpisode == 0 {
+		opt.MinBytesPerEpisode = DefaultMinBytesPerEpisode
 	}
 	d := &identifier{in: in, ix: ix, titles: titles, opt: opt, pin: map[int]bool{}, titleAIDs: map[int]bool{}}
 	if res, done := d.rules(); done {
@@ -362,6 +415,7 @@ func (d *identifier) titleMatch() {
 	if rel.Title == "" {
 		return
 	}
+	d.title = rel.Title
 	m := d.titles.Lookup(rel.Title)
 	e := Evidence{Kind: KindTitleMatch, Provenance: "name:" + rel.Raw, Verdict: VerdictNeutral, Weight: 0.25,
 		Detail: map[string]any{"title": rel.Title, "normalised": m.Normalised, "stage": m.Stage, "anime": m.AIDs}}
@@ -606,7 +660,7 @@ func (d *identifier) library() {
 		prov := "link:" + s.Path
 		if len(p.Episodes) > 0 && p.Episodes[0].Marker == parse.MarkerSxxEyy && p.HasSeason {
 			nums, written, ok := expand(p.Episodes, 0)
-			e := Evidence{Kind: KindLibraryNumbering, Provenance: prov, positional: true, origin: originLibrary,
+			e := Evidence{Kind: KindLibraryNumbering, Provenance: prov, positional: true, origin: originLibrary, originKey: prov,
 				written: fmt.Sprintf("S%02dE%s", p.Season, written), Detail: map[string]any{"season": p.Season, "episodes": written}}
 			if ok {
 				e.Readings = d.seasonal("provider_season_episode", p.Season, nums)
@@ -614,7 +668,7 @@ func (d *identifier) library() {
 			d.ev = append(d.ev, e)
 			if len(p.AltEpisodes) > 0 {
 				nums, written, ok := expand(p.AltEpisodes[:1], 0)
-				e := Evidence{Kind: KindLibraryAbsolute, Provenance: prov, positional: true, origin: originLibrary,
+				e := Evidence{Kind: KindLibraryAbsolute, Provenance: prov, positional: true, origin: originLibrary, originKey: prov,
 					written: "absolute " + written, Detail: map[string]any{"absolute": written}}
 				if ok {
 					e.Readings = d.absolute("provider_absolute", nums)
@@ -662,6 +716,10 @@ func (d *identifier) release() {
 		p, origin = d.in.Sources[0].Parsed, originLibrary
 	}
 	prov := "release:" + p.Raw
+	originKey := originRelease
+	if origin == originLibrary {
+		originKey = "link:" + d.in.Sources[0].Path
+	}
 	if kind, alsoRegular, ok := kindOf(p.EpisodeKind); ok {
 		n := p.KindIndex
 		if n == 0 && len(p.Episodes) > 0 && !p.Episodes[0].IsRange() {
@@ -670,7 +728,7 @@ func (d *identifier) release() {
 		if n == 0 {
 			n = 1
 		}
-		e := Evidence{Kind: KindReleaseNumbering, Provenance: prov, positional: true, origin: origin,
+		e := Evidence{Kind: KindReleaseNumbering, Provenance: prov, positional: true, origin: origin, originKey: originKey,
 			written: fmt.Sprintf("%s %d", p.EpisodeKind, n), Detail: map[string]any{"episode_kind": p.EpisodeKind, "index": n, "anidb_kind": string(kind)}}
 		e.Readings = d.relative("anidb_kind_"+string(kind), kind, []int{n}, nil)
 		if alsoRegular {
@@ -685,7 +743,7 @@ func (d *identifier) release() {
 	}
 	nums, written, ok := expand(p.Episodes, d.offset)
 	marker := p.Episodes[0].Marker
-	e := Evidence{Kind: KindReleaseNumbering, Provenance: prov, positional: true, origin: origin,
+	e := Evidence{Kind: KindReleaseNumbering, Provenance: prov, positional: true, origin: origin, originKey: originKey,
 		Detail: map[string]any{"episodes": written, "marker": marker}}
 	if d.offset != 0 {
 		e.Detail["offset"] = d.offset

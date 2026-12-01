@@ -87,7 +87,7 @@ Planned. The design follows `research/acquisition-and-storage.md`, "Recommended 
 | `datasets` | Download, raw store, import records | `mapping`, `store` | Exists |
 | `importer` | Library walk to assets and claims | `fsmeta`, `parse`, `identify`, `store` | Exists |
 | `library` | Naming, layout, desired state, owned manifest | `publish`, `store`, `mapping` | Exists |
-| `mediaserver` | `Notifier`, Silo scan client, coalescer, outbound address guard | none | Exists; not validated live |
+| `mediaserver` | `Notifier`, Silo scan client, outbound address guard (the pending batch of changed directories is a job row, kept by `app`) | none | Exists; not validated live |
 | `worker` | Runs jobs on fenced leases; scheduler | `store` | Exists |
 | `app` | Runtime wiring: store, datasets, index, filesystem counters, publish, job handlers, settings | everything above | Exists |
 | `api` | REST, OpenAPI, SSE, metrics, sessions, API keys | `app` and the packages whose types it returns | Exists |

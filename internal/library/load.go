@@ -65,6 +65,11 @@ func Load(ctx context.Context, st *store.Store, last func(aid int) map[domain.Ep
 		for k, n := range seen[a.ID] {
 			row.Last[k] = n
 		}
+		// What a person said about the length of a provisional anime fixes
+		// its padding until the datasets know better.
+		if n := int(a.EpisodeCount.Int64); n > row.Last[domain.KindRegular] {
+			row.Last[domain.KindRegular] = n
+		}
 		if last != nil && row.AID != 0 {
 			for k, n := range last(row.AID) {
 				if n > row.Last[k] {

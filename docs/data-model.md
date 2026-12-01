@@ -2,7 +2,7 @@
 
 This page maps every entity in specification section 5 to where it lives, explains the segment model that carries episode mappings, and describes provisional identities and overrides.
 
-**Source of truth for the schema** is `internal/store/migrations/`. Table and column names below were read from `0001_init.sql` on 2026-11-30, while that package was still being written. If this page and the migrations disagree, the migrations are right and this page needs fixing.
+**Source of truth for the schema** is `internal/store/migrations/` (`0001` to `0006` on 2026-11-30: the initial schema, the append-only event triggers, accounts, source findings, event retention, and the provisional episode count). Table and column names below were first read from `0001_init.sql` on 2026-11-30, while that package was still being written, and were updated the same day for `0004` to `0006`. If this page and the migrations disagree, the migrations are right and this page needs fixing.
 
 ## Core ideas
 
@@ -19,7 +19,7 @@ This page maps every entity in specification section 5 to where it lives, explai
 | Specification entity | Where it lives | Notes |
 |---|---|---|
 | Franchise | Not modelled yet | Planned. A franchise is a derived grouping over anime relationships plus manual overrides. It is a presentation concern; no file is keyed to a franchise. |
-| Anime entry | `anime` | Stable internal `id`. `anidb_aid` is unique and may be NULL only when `provisional = 1`. `folder_name` is assigned once, at first publish. |
+| Anime entry | `anime` | Stable internal `id`. `anidb_aid` is unique and may be NULL only when `provisional = 1`. `folder_name` is assigned once, at first publish. `episode_count` is what a person stated for a provisional anime, NULL otherwise. |
 | Anime titles | `anime_titles` for library anime; in memory for all others | The index holds titles for every anime in the datasets, for matching. Rows are written only for anime the library contains. |
 | Episode | `episodes` | Stable internal `id`. Unique on `(anime_id, kind, number)`. `anidb_eid` is nullable and unique when set. |
 | External provider identifier | `anime_links` for library anime; in memory, derived, for all others | `provider`, `obj_kind`, `external_id`, and `source` (which dataset said so). The index answers lookups for anime not yet in the library. |
@@ -31,6 +31,7 @@ This page maps every entity in specification section 5 to where it lives, explai
 | Media-to-episode association | `asset_episodes` | `(asset_id, episode_id)` with `percent_start` and `percent_end`, and the identification that created it. Several rows for a multi-episode file; partial ranges for a part of an episode. |
 | Storage backend | `storage_roots` with `kind = 'mount'` | A mount root with its probe settings (`sentinel`, `allow_same_device`). Acquisition backends (API endpoints, credentials) are a separate, planned table. |
 | Storage location | `media_assets` (root and relative path), and `asset_sources` | `asset_sources` records every library link through which an asset was found: the link path, and the link target exactly as written. One asset can have several. |
+| Source finding | `asset_source_findings` | A statement about one library link while the asset's identity is settled. `kind` is `wrong_link` today: the link points at the file under another episode. `claimed` is the episode set the link's name resolves to, `actual` the set the file is, both as JSON lists of `{aid, kind, number}`. `detected_at` and `resolved_at`; rows are resolved, never deleted, and at most one is open per link and kind. See [identification.md](identification.md#wrong-identity-and-wrong-library-link). |
 | Path namespace | `storage_roots.path` and `storage_roots.media_path` | The same root as Kura sees it and as the media server sees it. See [deployment.md](deployment.md#path-namespaces). |
 | Acquisition job | Not modelled yet | Phase 3. Acquisition work will run on `jobs`; ownership and reference counts need their own tables. |
 | Quality profile | Not modelled yet | Phase 4. |
@@ -40,8 +41,8 @@ This page maps every entity in specification section 5 to where it lives, explai
 | Identification evidence | `identification_evidence` | One row per piece of evidence: `kind`, `provenance`, `verdict` (`supports`, `conflicts`, `neutral`), `weight`, `detail`, `candidates`. |
 | Identification result (claim) | `identifications` | `status`, `tier`, `confidence`, `manual`, `content_verified`, `current`, `superseded_by`. One current row per asset; history is kept. |
 | Manual override | `identifications` with `manual = 1`; `mapping_overrides`; `match_rules` | Three kinds: a decision about one file, a correction to a mapping, and a remembered rule. |
-| Synchronization event | `events` | Append-only. Media-server sync requests will be jobs; their outcomes are events. |
-| Background job | `jobs` | See [architecture.md](architecture.md#job-system). |
+| Synchronization event | `events` | Append-only. Media-server sync requests are `notify_media_server` jobs; their outcomes are events. Old events are deleted by retention, and only through the mark in `events_retention` (one row, `prune_before_id`): a `DELETE` of an event at or above the mark is refused by trigger, and the mark only rises. |
+| Background job | `jobs` | See [architecture.md](architecture.md#job-system). A `notify_media_server` row is also the durable pending batch of changed directories, with `run_after` as its debounce. Finished jobs are deleted by retention (`retention.jobs_days`), except the newest job of each recurring key. |
 | I/O observation | `io_counters` | Per storage root and job: metadata call counts, errors, timeouts, latency, and `content_opens` and `content_bytes_read`. |
 | Settings | `settings` | Key and JSON value. The media-server configuration is one value under `media_server` and holds that server's API key. |
 | User | `users` | The administrator created by first-run setup. `password_hash` is an argon2id PHC string. (`0003_auth.sql`) |
@@ -153,6 +154,8 @@ A new simulcast episode, or an anime not yet in any dataset, has no AniDB coordi
 - `anime.provisional = 1` with `anidb_aid` NULL represents an anime Kura cannot yet tie to AniDB. The schema allows a NULL `anidb_aid` only for provisional rows.
 - An episode row can exist with `anidb_eid` NULL. The coordinate `(aid, kind, number)` is the identity; the eid is filled in when a dataset or AniDB supplies it.
 - A provisional identity never blocks import or publishing. It blocks only irreversible actions, such as retiring a file as a duplicate. (`research/anidb-identification.md`, section 6)
+- **Implemented on 2026-11-30 for anime a person creates.** A file in review with reason `unknown_anime` can be confirmed as episodes of a provisional anime (`importer.Engine.ConfirmProvisional`, `POST /identifications/{id}/confirm` with `provisional`). Its episodes are `episodes` rows of that anime row: `(anime id, kind, number)`. It is published under its title, with link keys `ep:p<anime id>:<label>`.
+- **Promotion** (`importer.Engine.PromoteAnime`, `POST /anime/{id}/promote`) gives the row its `anidb_aid` in one transaction, with type, year and titles from the dataset record, `anidb_eid` on its episodes where known, and its published-link keys renamed to `ep:<aid>:<label>`. Episode rows keep their `id`, kind and number, so `asset_episodes` and `identifications` are untouched.
 - When the authoritative identity arrives, the provisional row is given its `anidb_aid`. The internal `id`, the `folder_name` and every association keyed on the internal `id` are unchanged. If it turns out the anime already exists under another row, that is a merge and goes to review. (Merge handling is planned.)
 - Stronger evidence is requested on a schedule that ends. After the last attempt the identity is marked "no AniDB record" and is no longer re-queried. (Planned with the external-evidence work; see [identification.md](identification.md).)
 
@@ -174,7 +177,7 @@ Not implemented yet, from `research/mappings-and-parsing.md`, section 6.5: a `pi
 
 **Identification decisions** (`identifications` with `manual = 1`). A user's confirmation or assignment for one asset. It is keyed by the asset, and the association rows are keyed by Kura's own `episodes.id`. Re-running identification after a dataset refresh does not replace a manual decision: user corrections take priority over automatic matching.
 
-**Match rules** (`match_rules`). A remembered correction that applies to future files: scope `release_folder` or `title_group`, action `assign_anime`, `offset` or `ignore`. The identifier applies rules before its own decision rule.
+**Match rules** (`match_rules`). A remembered correction that applies to future files: scope `release_folder` or `title_group`, action `assign_anime`, `offset` or `ignore`. The identifier applies rules before its own decision rule. Rules are listed and deleted through `/api/v1/match-rules`; creating or deleting one re-identifies the release folder it is scoped to.
 
 ## What changing a presentation does not touch
 

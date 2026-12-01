@@ -16,11 +16,23 @@ import (
 	"github.com/crowquillx/kura/internal/store/db"
 )
 
-// SettingAutoThreshold and SettingPathMap are the settings keys read here.
+// The settings keys read here.
 const (
 	SettingAutoThreshold = "identify.auto_threshold"
 	SettingPathMap       = "import.path_map"
+	// SettingMinBytesPerEpisode is the floor of the identifier's
+	// size_plausibility check, in bytes; 0 turns the check off.
+	SettingMinBytesPerEpisode = "identify.min_bytes_per_episode"
 )
+
+// openFinding is a source finding that has not been resolved.
+type openFinding struct {
+	id       int64
+	sourceID int64
+	kind     string
+	claimed  string
+	actual   string
+}
 
 type currentIdent struct {
 	id     int64
@@ -53,6 +65,8 @@ type session struct {
 	// parsed memoises parse.ParsePath within one batch; a name is needed
 	// for the stored JSON and again for identification.
 	parsed map[string]parse.Result
+	// findings holds the open source findings per asset.
+	findings map[int64][]openFinding
 }
 
 // parse returns the parse of a path, computed once per batch.
@@ -83,7 +97,7 @@ type IdentifyStats struct {
 
 func (e *Engine) newSession(ctx context.Context) (*session, error) {
 	s := &session{e: e, roots: map[int64]db.StorageRoot{}, idents: map[int64]currentIdent{}, anime: map[int]int64{},
-		eps: map[[2]int64]map[domain.EpKind]int64{}, stats: IdentifyStats{ByStatus: map[string]int{}}}
+		eps: map[[2]int64]map[domain.EpKind]int64{}, stats: IdentifyStats{ByStatus: map[string]int{}}, findings: map[int64][]openFinding{}}
 	q := e.Store.Q()
 	roots, err := q.ListStorageRoots(ctx)
 	if err != nil {
@@ -101,6 +115,23 @@ func (e *Engine) newSession(ctx context.Context) (*session, error) {
 	}
 	if _, err := e.Store.Setting(ctx, SettingAutoThreshold, &s.opt.AutoThreshold); err != nil {
 		return nil, fmt.Errorf("setting %s: %w", SettingAutoThreshold, err)
+	}
+	var floor float64
+	if found, err := e.Store.Setting(ctx, SettingMinBytesPerEpisode, &floor); err != nil {
+		return nil, fmt.Errorf("setting %s: %w", SettingMinBytesPerEpisode, err)
+	} else if found {
+		// The identifier reads 0 as "use the default"; the setting's 0
+		// means "off".
+		if s.opt.MinBytesPerEpisode = int64(floor); s.opt.MinBytesPerEpisode <= 0 {
+			s.opt.MinBytesPerEpisode = -1
+		}
+	}
+	open, err := q.ListOpenSourceFindings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range open {
+		s.findings[f.AssetID] = append(s.findings[f.AssetID], openFinding{id: f.ID, sourceID: f.AssetSourceID, kind: f.Kind, claimed: f.Claimed, actual: f.Actual})
 	}
 	idents, err := q.ListCurrentIdentifications(ctx)
 	if err != nil {
@@ -205,14 +236,37 @@ func (s *session) decide(ctx context.Context, q *db.Queries, a assetRow, links [
 		s.stats.Unchanged++
 		return nil
 	}
-	return s.persist(ctx, q, a.id, res, hash, false)
+	return s.persist(ctx, q, a.id, res, hash, false, nil)
 }
 
 // persist stores a decision as the asset's current identification and
-// supersedes the previous one.
-func (s *session) persist(ctx context.Context, q *db.Queries, assetID int64, res identify.Result, hash string, manual bool) error {
+// supersedes the previous one. episodeIDs, when not nil, are the episode rows
+// to link instead of res.Refs (a provisional anime has no AniDB coordinates).
+//
+// The current identification is read again here, inside the caller's write
+// transaction, and not taken from the session: a person may have decided the
+// asset since the session was loaded, and an automatic result must never
+// replace that decision.
+func (s *session) persist(ctx context.Context, q *db.Queries, assetID int64, res identify.Result, hash string, manual bool, episodeIDs []int64) error {
 	now := s.e.Store.Now()
-	cur, has := s.idents[assetID]
+	cur, has := currentIdent{}, false
+	switch row, err := q.GetCurrentIdentification(ctx, assetID); {
+	case err == nil:
+		cur, has = currentIdent{id: row.ID, status: row.Status, manual: row.Manual != 0, hash: row.ResultHash}, true
+		s.idents[assetID] = cur
+	case errors.Is(err, sql.ErrNoRows):
+		delete(s.idents, assetID)
+	default:
+		return err
+	}
+	if has && cur.manual && !manual {
+		s.stats.ManualKept++
+		return nil
+	}
+	if has && !manual && cur.hash == hash {
+		s.stats.Unchanged++
+		return nil
+	}
 	if has {
 		if err := q.RetireIdentification(ctx, cur.id); err != nil {
 			return err
@@ -253,17 +307,26 @@ func (s *session) persist(ctx context.Context, q *db.Queries, assetID int64, res
 		return err
 	}
 	if res.Status == identify.StatusAuto || res.Status == identify.StatusConfirmed {
-		n := int64(len(res.Refs))
-		for i, ref := range res.Refs {
-			epID, err := s.ensureEpisode(ctx, q, ref)
-			if err != nil {
-				return err
+		ids := episodeIDs
+		if ids == nil {
+			for _, ref := range res.Refs {
+				epID, err := s.ensureEpisode(ctx, q, ref)
+				if err != nil {
+					return err
+				}
+				ids = append(ids, epID)
 			}
+		}
+		n := int64(len(ids))
+		for i, epID := range ids {
 			if err := q.InsertAssetEpisode(ctx, db.InsertAssetEpisodeParams{AssetID: assetID, EpisodeID: epID, IdentificationID: id,
 				PercentStart: int64(i) * 100 / n, PercentEnd: int64(i+1) * 100 / n}); err != nil {
 				return fmt.Errorf("asset %d: link episode: %w", assetID, err)
 			}
 		}
+	}
+	if err := s.syncFindings(ctx, q, assetID, res.SourceFindings); err != nil {
+		return err
 	}
 	s.idents[assetID] = currentIdent{id: id, status: res.Status, manual: manual, hash: hash}
 	s.stats.Created++
@@ -272,6 +335,112 @@ func (s *session) persist(ctx context.Context, q *db.Queries, assetID int64, res
 		"asset_id": assetID, "identification_id": id, "status": res.Status, "tier": res.Tier,
 		"confidence": res.Confidence, "reason": res.Reason, "manual": manual, "refs": res.Refs,
 	})
+}
+
+// syncFindings makes the open source findings of an asset equal to the ones
+// its new identification carries: a finding that no longer holds is resolved,
+// a new one is inserted, an unchanged one is left alone. A decision without
+// findings (a review, a manual decision) therefore closes them: they were
+// derived from an automatic claim that no longer stands.
+func (s *session) syncFindings(ctx context.Context, q *db.Queries, assetID int64, want []identify.SourceFinding) error {
+	open := s.findings[assetID]
+	if len(open) == 0 && len(want) == 0 {
+		return nil
+	}
+	srcs, err := q.ListAssetSourcesOfAsset(ctx, assetID)
+	if err != nil {
+		return err
+	}
+	byPath := map[string]int64{}
+	pathOf := map[int64]string{}
+	for _, src := range srcs {
+		pathOf[src.ID] = src.LinkPath
+		if src.Present != 0 {
+			byPath[src.LinkPath] = src.ID
+		}
+	}
+	type wanted struct {
+		f                identify.SourceFinding
+		claimed, actual  string
+		sourceID         int64
+		alreadyOpen, bad bool
+	}
+	var ws []wanted
+	for _, f := range want {
+		w := wanted{f: f, sourceID: byPath[f.Link]}
+		c, _ := json.Marshal(f.Claims)
+		a, _ := json.Marshal(f.Is)
+		w.claimed, w.actual = string(c), string(a)
+		if w.sourceID == 0 {
+			continue // the link is not recorded (it cannot be: the input came from these rows)
+		}
+		ws = append(ws, w)
+	}
+	now := s.e.Store.Now()
+	var kept []openFinding
+	for _, o := range open {
+		still := false
+		for i := range ws {
+			if ws[i].sourceID == o.sourceID && ws[i].f.Kind == o.kind && ws[i].claimed == o.claimed && ws[i].actual == o.actual {
+				ws[i].alreadyOpen, still = true, true
+			}
+		}
+		if still {
+			kept = append(kept, o)
+			continue
+		}
+		if err := q.ResolveSourceFinding(ctx, db.ResolveSourceFindingParams{ResolvedAt: store.NullString(now), ID: o.id}); err != nil {
+			return err
+		}
+		if err := s.e.Store.Emit(ctx, q, "source_finding.resolved", map[string]any{"finding_id": o.id, "asset_id": assetID, "kind": o.kind, "link": pathOf[o.sourceID]}); err != nil {
+			return err
+		}
+	}
+	for _, w := range ws {
+		if w.alreadyOpen {
+			continue
+		}
+		id, err := q.InsertSourceFinding(ctx, db.InsertSourceFindingParams{AssetSourceID: w.sourceID, AssetID: assetID, Kind: w.f.Kind,
+			Claimed: w.claimed, Actual: w.actual, DetectedAt: now})
+		if err != nil {
+			return fmt.Errorf("asset %d: insert source finding: %w", assetID, err)
+		}
+		kept = append(kept, openFinding{id: id, sourceID: w.sourceID, kind: w.f.Kind, claimed: w.claimed, actual: w.actual})
+		if err := s.e.Store.Emit(ctx, q, "source_finding.detected", map[string]any{"finding_id": id, "asset_id": assetID, "kind": w.f.Kind,
+			"link": w.f.Link, "claims": w.f.Claims, "is": w.f.Is}); err != nil {
+			return err
+		}
+	}
+	if len(kept) == 0 {
+		delete(s.findings, assetID)
+	} else {
+		s.findings[assetID] = kept
+	}
+	return nil
+}
+
+// resolveFindingsOfSource closes the open findings about one link, which has
+// gone from the library.
+func (s *session) resolveFindingsOfSource(ctx context.Context, q *db.Queries, assetID, sourceID int64, link string) error {
+	var kept []openFinding
+	for _, o := range s.findings[assetID] {
+		if o.sourceID != sourceID {
+			kept = append(kept, o)
+			continue
+		}
+		if err := q.ResolveSourceFinding(ctx, db.ResolveSourceFindingParams{ResolvedAt: store.NullString(s.e.Store.Now()), ID: o.id}); err != nil {
+			return err
+		}
+		if err := s.e.Store.Emit(ctx, q, "source_finding.resolved", map[string]any{"finding_id": o.id, "asset_id": assetID, "kind": o.kind, "link": link}); err != nil {
+			return err
+		}
+	}
+	if len(kept) == 0 {
+		delete(s.findings, assetID)
+	} else {
+		s.findings[assetID] = kept
+	}
+	return nil
 }
 
 // ensureAnime returns the row ID of an AniDB anime, creating it with its
@@ -333,10 +502,27 @@ func (s *session) ensureEpisode(ctx context.Context, q *db.Queries, ref domain.E
 	return id, nil
 }
 
+// Scope limits a re-identification. The zero value means every asset.
+type Scope struct {
+	// AssetIDs, when not empty, names the assets.
+	AssetIDs []int64 `json:"asset_ids,omitempty"`
+	// ReleaseFolder, when not empty, selects the assets whose content lives
+	// in a release folder of that name (see ReleaseFolder).
+	ReleaseFolder string `json:"release_folder,omitempty"`
+}
+
+// All reports whether the scope selects every asset.
+func (sc Scope) All() bool { return len(sc.AssetIDs) == 0 && sc.ReleaseFolder == "" }
+
 // Reidentify runs the identifier again for every asset that is not retired.
 // A result equal to the current one changes nothing; a different one
 // supersedes it; manual identifications are left alone.
 func (e *Engine) Reidentify(ctx context.Context) (IdentifyStats, error) {
+	return e.ReidentifyScope(ctx, Scope{})
+}
+
+// ReidentifyScope is Reidentify for the assets a scope selects.
+func (e *Engine) ReidentifyScope(ctx context.Context, sc Scope) (IdentifyStats, error) {
 	s, err := e.newSession(ctx)
 	if err != nil {
 		return IdentifyStats{}, err
@@ -345,6 +531,19 @@ func (e *Engine) Reidentify(ctx context.Context) (IdentifyStats, error) {
 	assets, err := q.ListAssets(ctx)
 	if err != nil {
 		return s.stats, err
+	}
+	if !sc.All() {
+		want := map[int64]bool{}
+		for _, id := range sc.AssetIDs {
+			want[id] = true
+		}
+		kept := assets[:0]
+		for _, a := range assets {
+			if want[a.ID] || (sc.ReleaseFolder != "" && ReleaseFolder(s.roots[a.StorageRootID], a.RelPath) == sc.ReleaseFolder) {
+				kept = append(kept, a)
+			}
+		}
+		assets = kept
 	}
 	srcs, err := q.ListAssetSources(ctx)
 	if err != nil {
@@ -357,6 +556,11 @@ func (e *Engine) Reidentify(ctx context.Context) (IdentifyStats, error) {
 		}
 	}
 	for start := 0; start < len(assets); start += batchSize {
+		if e.Beat != nil {
+			if err := e.Beat(ctx); err != nil {
+				return s.stats, err
+			}
+		}
 		end := min(start+batchSize, len(assets))
 		s.nextBatch()
 		err := e.Store.Tx(ctx, func(q *db.Queries) error {
@@ -402,7 +606,7 @@ func (e *Engine) Confirm(ctx context.Context, assetID int64, refs []domain.Episo
 		Evidence: []identify.Evidence{{Kind: "manual", Provenance: "user", Verdict: identify.VerdictSupports, Weight: 1,
 			Detail: map[string]any{"note": note}, Readings: []identify.Reading{{Via: "manual", Refs: refs}}}}}
 	return e.Store.Tx(ctx, func(q *db.Queries) error {
-		return s.persist(ctx, q, assetID, res, res.Hash(), true)
+		return s.persist(ctx, q, assetID, res, res.Hash(), true, nil)
 	})
 }
 
@@ -426,6 +630,6 @@ func (e *Engine) SetStatus(ctx context.Context, assetID int64, status, note stri
 		Evidence: []identify.Evidence{{Kind: "manual", Provenance: "user", Verdict: identify.VerdictNeutral, Weight: 1,
 			Detail: map[string]any{"note": note}}}}
 	return e.Store.Tx(ctx, func(q *db.Queries) error {
-		return s.persist(ctx, q, assetID, res, res.Hash(), true)
+		return s.persist(ctx, q, assetID, res, res.Hash(), true, nil)
 	})
 }

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/crowquillx/kura/internal/store"
@@ -36,6 +37,8 @@ type hub struct {
 // "there is something after your cursor".
 type subscriber struct {
 	wake chan struct{}
+	// cursor is the ID of the last event sent on the stream.
+	cursor atomic.Int64
 }
 
 func newHub(st *store.Store, log *slog.Logger) *hub {
@@ -98,6 +101,20 @@ func (h *hub) subscribe() (*subscriber, int64) {
 	defer h.mu.Unlock()
 	h.subs[s] = struct{}{}
 	return s, h.last
+}
+
+// floor returns the lowest event ID that some connected stream has not been
+// sent yet. Retention never deletes at or above it. ok is false when no
+// stream is connected.
+func (h *hub) floor() (id int64, ok bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for s := range h.subs {
+		if c := s.cursor.Load() + 1; !ok || c < id {
+			id, ok = c, true
+		}
+	}
+	return id, ok
 }
 
 func (h *hub) unsubscribe(s *subscriber) {
@@ -189,6 +206,7 @@ func (s *Server) handleEventStream(w http.ResponseWriter, r *http.Request) error
 	if lastID < 0 {
 		lastID = head
 	}
+	sub.cursor.Store(lastID)
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream; charset=utf-8")
 	h.Set("X-Accel-Buffering", "no")
@@ -231,6 +249,7 @@ func (s *Server) handleEventStream(w http.ResponseWriter, r *http.Request) error
 					return nil
 				}
 				lastID = e.ID
+				sub.cursor.Store(lastID)
 			}
 			if len(rows) < 500 {
 				break

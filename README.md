@@ -10,7 +10,7 @@ The long-term goal is to replace Sonarr, Shoko and the glue between them for ani
 
 | Exists today | Does not exist yet |
 |---|---|
-| Research reports and design documents | Web interface (the server answers `/` with a placeholder page) |
+| Research reports and design documents | Artwork in the web interface (covers are generated) |
 | Release-name parser (`internal/parse`) | Webhooks |
 | Mapping dataset parsers and resolver (`internal/mapping`) | Acquisition: indexers, Decypharr, quality profiles |
 | Metadata-only filesystem layer (`internal/fsmeta`) | Any Silo plugin; sidecars beyond `tvshow.nfo` |
@@ -120,3 +120,20 @@ Kura does not ship third-party datasets. It downloads them into the user's own i
 | SeaDex | No published terms | Planned, optional. |
 
 The full table, with evidence, is in [docs/research.md](docs/research.md#licensing).
+
+## Web interface
+
+The interface is in `web/`: React 19, TypeScript, Vite, TanStack Query and Router, Tailwind CSS v4, built with `pnpm` into `web/dist` and embedded in the binary. A binary built without it answers `/` with a placeholder page.
+
+```sh
+make web          # pnpm install and pnpm build in web/
+make build        # the Go binary, with web/dist embedded
+
+cd web
+pnpm dev          # Vite on :5173, /api proxied to KURA_API (default http://127.0.0.1:8484)
+pnpm typecheck && pnpm lint && pnpm test
+pnpm e2e          # Playwright against a real, seeded server; see docs/testing.md
+pnpm gen:api      # regenerate src/api/schema.d.ts from api/openapi.yaml
+```
+
+Screens: first-run setup and a wizard, sign-in, dashboard, library, anime detail, the review queue (keyboard driven, with link findings and match rules), mapping, activity and settings. It was tested in headless Chromium only, against the synthetic seed and a private real-library manifest. See [docs/development-status.md](docs/development-status.md) for what the API does not yet give it.

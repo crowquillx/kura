@@ -24,8 +24,12 @@ const DefaultMissingGrace = 72 * time.Hour
 
 // Anime is one show as the planner sees it.
 type Anime struct {
-	ID            int64
-	AID           int // 0 for a provisional entry, which is not published
+	ID int64
+	// AID is 0 for a provisional entry: an anime a person created for a
+	// show the datasets do not know. It is published like any other, under
+	// a folder without an AniDB tag, and keeps that folder when it is later
+	// bound to an AniDB anime.
+	AID           int
 	Title         string
 	OriginalTitle string
 	Year          int
@@ -88,11 +92,15 @@ type Report struct {
 	// MissingKept: links kept for missing assets inside the grace period.
 	// MissingExpired: assets dropped because the grace period passed.
 	// MountUnavailableKept: links kept while their mount is down.
-	MissingKept          int    `json:"missing_kept"`
-	MissingExpired       int    `json:"missing_expired"`
-	MountUnavailableKept int    `json:"mount_unavailable_kept"`
-	Provisional          int    `json:"provisional_anime_skipped"`
-	Notes                []Note `json:"notes,omitempty"`
+	MissingKept          int `json:"missing_kept"`
+	MissingExpired       int `json:"missing_expired"`
+	MountUnavailableKept int `json:"mount_unavailable_kept"`
+	// Provisional counts items skipped because their anime row is unknown
+	// to the planner. Provisional anime are published since 2026-11-30 and
+	// are counted in ProvisionalShows.
+	Provisional      int    `json:"provisional_anime_skipped"`
+	ProvisionalShows int    `json:"provisional_anime"`
+	Notes            []Note `json:"notes,omitempty"`
 	// NewFolderNames holds folder names assigned by this plan, by anime row
 	// ID. They must be stored before the plan is applied.
 	NewFolderNames map[int64]string `json:"new_folder_names,omitempty"`
@@ -131,8 +139,10 @@ func FolderName(title string, aid int) string {
 
 // folderTitle is the title part of a stored folder name.
 func folderTitle(folder string) string {
-	if i := strings.LastIndex(folder, " [anidb-"); i > 0 {
-		return folder[:i]
+	for _, tag := range []string{" [anidb-", " [provisional-"} {
+		if i := strings.LastIndex(folder, tag); i > 0 {
+			return folder[:i]
+		}
 	}
 	return folder
 }
@@ -238,6 +248,13 @@ func Plan(in Inputs) (publish.Desired, Report) {
 	}
 	rep.MissingExpired = len(expired)
 
+	// Folder names already assigned, so a new untagged name cannot collide.
+	takenFolders := map[string]bool{}
+	for _, a := range in.Anime {
+		if a.FolderName != "" {
+			takenFolders[a.FolderName] = true
+		}
+	}
 	ids := make([]int64, 0, len(perAnime))
 	for id := range perAnime {
 		ids = append(ids, id)
@@ -245,15 +262,26 @@ func Plan(in Inputs) (publish.Desired, Report) {
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
 	for _, id := range ids {
 		a := animeByID[id]
-		if a == nil || a.AID == 0 {
+		if a == nil {
 			rep.Provisional++
 			continue
 		}
 		folder := a.FolderName
 		if folder == "" {
-			folder = FolderName(a.Title, a.AID)
+			if a.AID != 0 {
+				folder = FolderName(a.Title, a.AID)
+			} else {
+				// No AniDB ID, so no tag. The name must not collide with
+				// another show's folder; an AniDB folder always carries
+				// its tag, so only another untagged one can.
+				folder = SanitizeTitle(a.Title)
+				if takenFolders[folder] {
+					folder = fmt.Sprintf("%s [provisional-%d]", folder, a.ID)
+				}
+			}
 			rep.NewFolderNames[a.ID] = folder
 		}
+		takenFolders[folder] = true
 		title := folderTitle(folder)
 		us := perAnime[id]
 		for _, u := range us {
@@ -343,7 +371,7 @@ func Plan(in Inputs) (publish.Desired, Report) {
 			}
 			used[strings.TrimSuffix(rel, ext)] = true
 			des.Links = append(des.Links, publish.Link{RelPath: rel, Target: u.item.Target,
-				Key: fmt.Sprintf("ep:%d:%s", a.AID, episodesLabel(u.kind, nums))})
+				Key: domain.EpisodeKeyPrefix(a.AID, a.ID) + episodesLabel(u.kind, nums)})
 			switch u.item.State {
 			case "missing":
 				rep.MissingKept++
@@ -357,7 +385,12 @@ func Plan(in Inputs) (publish.Desired, Report) {
 		}
 		if len(published) > 0 {
 			rep.Shows++
-			des.Files = append(des.Files, publish.Sidecar{RelPath: folder + "/tvshow.nfo", Content: TVShowNFO(*a), Key: fmt.Sprintf("nfo:%d", a.AID)})
+			nfoKey := fmt.Sprintf("nfo:%d", a.AID)
+			if a.AID == 0 {
+				rep.ProvisionalShows++
+				nfoKey = fmt.Sprintf("nfo:p%d", a.ID)
+			}
+			des.Files = append(des.Files, publish.Sidecar{RelPath: folder + "/tvshow.nfo", Content: TVShowNFO(*a), Key: nfoKey})
 		}
 	}
 	sort.Slice(des.Links, func(i, j int) bool { return des.Links[i].RelPath < des.Links[j].RelPath })
@@ -397,6 +430,11 @@ func TVShowNFO(a Anime) []byte {
 	if a.Year > 0 {
 		el("year", strconv.Itoa(a.Year))
 	}
-	fmt.Fprintf(&b, "  <uniqueid type=\"anidb\" default=\"true\">%d</uniqueid>\n</tvshow>\n", a.AID)
+	// A provisional anime has no AniDB ID to state; the element appears
+	// when the anime is bound to one.
+	if a.AID > 0 {
+		fmt.Fprintf(&b, "  <uniqueid type=\"anidb\" default=\"true\">%d</uniqueid>\n", a.AID)
+	}
+	b.WriteString("</tvshow>\n")
 	return b.Bytes()
 }

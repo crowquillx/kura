@@ -1,0 +1,329 @@
+@import "tailwindcss";
+
+/*
+ * Design tokens. Every colour is one custom property holding a light and a
+ * dark value; which one applies follows `color-scheme`, which follows the
+ * system setting unless the root element carries data-theme (set by
+ * public/theme-boot.js and src/lib/theme.ts).
+ */
+:root {
+  color-scheme: dark light;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+@theme {
+  --color-*: initial;
+
+  --color-bg: light-dark(#f4f5f8, #0c0e13);
+  --color-surface: light-dark(#ffffff, #14171f);
+  --color-raised: light-dark(#f0f2f6, #1b1f2a);
+  --color-hover: light-dark(#e9ecf2, #222736);
+  --color-line: light-dark(#dde1e9, #262b39);
+  --color-line-strong: light-dark(#c3c9d5, #394055);
+
+  --color-fg: light-dark(#161a22, #e7eaf2);
+  --color-muted: light-dark(#4f5869, #a3abbd);
+  --color-faint: light-dark(#6d7688, #7d869a);
+
+  --color-accent: light-dark(#3553d1, #8aa4ff);
+  --color-accent-strong: light-dark(#2942b4, #a5b9ff);
+  --color-accent-fg: light-dark(#ffffff, #0b0e17);
+  --color-accent-soft: light-dark(#e6ebff, #1c2443);
+
+  --color-ok: light-dark(#17734a, #58c896);
+  --color-ok-soft: light-dark(#dff3e8, #12281f);
+  --color-warn: light-dark(#8a5a00, #e6b65a);
+  --color-warn-soft: light-dark(#fbefd3, #2c2413);
+  --color-danger: light-dark(#bd2a36, #f0787f);
+  --color-danger-soft: light-dark(#fde5e6, #2e171a);
+  --color-info: light-dark(#0c6a94, #62bde9);
+  --color-info-soft: light-dark(#dcf0f9, #11252f);
+
+  --color-backdrop: light-dark(rgb(20 24 34 / 0.4), rgb(0 0 0 / 0.6));
+  --color-white: #ffffff;
+  --color-transparent: transparent;
+  --color-current: currentColor;
+
+  --font-sans:
+    "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace;
+
+  --text-2xs: 0.6875rem;
+  --text-2xs--line-height: 1rem;
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1.1rem;
+  --text-sm: 0.8125rem;
+  --text-sm--line-height: 1.25rem;
+  --text-base: 0.875rem;
+  --text-base--line-height: 1.4rem;
+  --text-lg: 1rem;
+  --text-lg--line-height: 1.5rem;
+  --text-xl: 1.25rem;
+  --text-xl--line-height: 1.75rem;
+  --text-2xl: 1.625rem;
+  --text-2xl--line-height: 2rem;
+  --text-3xl: 2.125rem;
+  --text-3xl--line-height: 2.4rem;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --radius-xl: 14px;
+
+  --shadow-pop: 0 10px 30px -10px rgb(0 0 0 / 0.45), 0 2px 6px rgb(0 0 0 / 0.2);
+
+  --animate-fade-in: fade-in 140ms ease-out;
+  --animate-slide-in: slide-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  --animate-pulse-soft: pulse-soft 1.4s ease-in-out infinite;
+
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes slide-in {
+    from {
+      opacity: 0;
+      transform: translateX(16px);
+    }
+  }
+  @keyframes pulse-soft {
+    50% {
+      opacity: 0.45;
+    }
+  }
+}
+
+@layer base {
+  html {
+    background: var(--color-bg);
+    color: var(--color-fg);
+    font-family: var(--font-sans);
+    font-size: 16px;
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    font-size: var(--text-base);
+    line-height: var(--text-base--line-height);
+    min-height: 100dvh;
+    overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  ::selection {
+    background: var(--color-accent-soft);
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+    border-radius: 3px;
+  }
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+  button:not(:disabled),
+  summary,
+  [role="tab"] {
+    cursor: pointer;
+  }
+  code,
+  kbd,
+  .font-mono {
+    font-family: var(--font-mono);
+    font-size: 0.92em;
+  }
+  kbd {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.35rem;
+    height: 1.25rem;
+    padding: 0 0.3rem;
+    border: 1px solid var(--color-line-strong);
+    border-bottom-width: 2px;
+    border-radius: var(--radius-sm);
+    background: var(--color-raised);
+    color: var(--color-muted);
+    font-size: var(--text-2xs);
+    line-height: 1;
+  }
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--color-faint);
+  }
+  * {
+    scrollbar-color: var(--color-line-strong) transparent;
+    scrollbar-width: thin;
+  }
+}
+
+@utility tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+@utility wrap-anywhere {
+  overflow-wrap: anywhere;
+}
+
+/*
+ * A table that becomes stacked rows on a phone: each cell shows its column
+ * name (data-label) before the value, and the header row is hidden from
+ * sight but stays in the accessibility tree.
+ */
+@layer components {
+  .rtable {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--text-sm);
+  }
+  .rtable th {
+    text-align: left;
+    font-weight: 500;
+    font-size: var(--text-xs);
+    color: var(--color-faint);
+    letter-spacing: 0.02em;
+    padding: 0.5rem 0.75rem;
+    border-bottom: 1px solid var(--color-line);
+    white-space: nowrap;
+  }
+  .rtable td {
+    padding: 0.5rem 0.75rem;
+    border-bottom: 1px solid var(--color-line);
+    vertical-align: top;
+  }
+  .rtable tbody tr:last-child td {
+    border-bottom: 0;
+  }
+  .rtable tbody tr:hover {
+    background: color-mix(in srgb, var(--color-raised) 60%, transparent);
+  }
+  .rtable .num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  @media (max-width: 719px) {
+    .rtable thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    .rtable,
+    .rtable tbody,
+    .rtable tr,
+    .rtable td {
+      display: block;
+    }
+    .rtable tr {
+      padding: 0.6rem 0.75rem;
+      border-bottom: 1px solid var(--color-line);
+    }
+    .rtable tbody tr:last-child {
+      border-bottom: 0;
+    }
+    .rtable td {
+      display: grid;
+      grid-template-columns: 6.5rem minmax(0, 1fr);
+      gap: 0.75rem;
+      padding: 0.15rem 0;
+      border: 0;
+      overflow-wrap: anywhere;
+    }
+    .rtable td::before {
+      content: attr(data-label);
+      color: var(--color-faint);
+      font-size: var(--text-xs);
+    }
+    .rtable td[data-label=""],
+    .rtable td:not([data-label]) {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .rtable td[data-label=""]::before,
+    .rtable td:not([data-label])::before {
+      content: none;
+    }
+    .rtable .num {
+      text-align: left;
+    }
+  }
+
+  /* Parser token highlight, one colour family per class group. */
+  .tok {
+    border-radius: 3px;
+    padding: 0.05em 0.2em;
+    margin: 0 -0.02em;
+    box-decoration-break: clone;
+    -webkit-box-decoration-break: clone;
+  }
+  .tok[data-family="title"] {
+    background: light-dark(#e3e9ff, #1e2748);
+    color: light-dark(#243ca8, #b3c2ff);
+  }
+  .tok[data-family="eptitle"] {
+    background: light-dark(#eceef4, #20242f);
+    color: light-dark(#454d5e, #b6bdcc);
+  }
+  .tok[data-family="episode"] {
+    background: light-dark(#ffe6c9, #3a2a10);
+    color: light-dark(#8a4a00, #ffc878);
+    font-weight: 600;
+  }
+  .tok[data-family="season"] {
+    background: light-dark(#fff0b8, #33300f);
+    color: light-dark(#6d5a00, #e9d667);
+  }
+  .tok[data-family="group"] {
+    background: light-dark(#f6dcf6, #33183a);
+    color: light-dark(#86218d, #e6a1ee);
+  }
+  .tok[data-family="version"],
+  .tok[data-family="checksum"],
+  .tok[data-family="id"] {
+    background: light-dark(#d9f2f0, #10302e);
+    color: light-dark(#0c6660, #6fd6cc);
+  }
+  .tok[data-family="year"] {
+    background: light-dark(#dcefdc, #152d1a);
+    color: light-dark(#1f6b2c, #86d394);
+  }
+  .tok[data-family="video"] {
+    background: light-dark(#dcecf9, #12283a);
+    color: light-dark(#0d5c93, #7cc3f2);
+  }
+  .tok[data-family="audio"] {
+    background: light-dark(#e9e3fb, #251f41);
+    color: light-dark(#51389f, #bcaaf5);
+  }
+  .tok[data-family="other"] {
+    background: light-dark(#eceef2, #1e222c);
+    color: light-dark(#555e70, #9ea7b9);
+  }
+  .tok[data-family="unknown"] {
+    background: transparent;
+    color: var(--color-danger);
+    text-decoration: underline wavy;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}

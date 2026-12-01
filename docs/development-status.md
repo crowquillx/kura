@@ -4,7 +4,7 @@ Last updated: 2026-11-30.
 
 This file is the hand-over between sessions. It is updated in the same commit as any behaviour change. If you are starting cold, read [AGENTS.md](../AGENTS.md), then this file, then go to "Next steps for a cold start" at the bottom.
 
-**Summary.** Pre-alpha. Phase 0 is done except CI. Phase 1 has a working slice from the command line and, since 2026-11-30, an HTTP server: `kura serve` runs the REST API, an event stream, a job worker and a scheduler, and after a publish it sends scan requests to Silo. There is no web interface: the server answers `/` with a page that says so. There is no acquisition. **Nothing has been tested against a running Silo**; the Silo client is tested against a fake written from Silo's source.
+**Summary.** Pre-alpha. Phase 0 is done except CI. Phase 1 has a working slice from the command line and, since 2026-11-30, an HTTP server: `kura serve` runs the REST API, an event stream, a job worker and a scheduler, and after a publish it sends scan requests to Silo. A later session on 2026-11-30 closed a list of back-end gaps (see "Back-end gaps closed on 2026-11-30"). A first version of the web interface exists under `web/` (see "Web interface" at the end); the server serves whatever `web/dist` holds at build time (a placeholder page when it holds nothing). There is no acquisition. **Nothing has been tested against a running Silo**; the Silo client is tested against a fake written from Silo's source.
 
 ## Completed
 
@@ -23,14 +23,14 @@ This file is the hand-over between sessions. It is updated in the same commit as
 | `internal/mapping` | Anime-Lists and Animap parsers, merge with authority and conflicts, resolver | Fixtures, fuzz, round trip, optional real-file test |
 | `internal/fsmeta` | `FS`, `OSFS`, `Counting`, `PathMap`, `MountProbe`, `MemFS`, `AssertNoContentReads` | Unit |
 | `internal/publish` | Plan, apply, journal, recover for the symlink library | Unit, crash injection, benchmark |
-| `internal/store` | SQLite (WAL), migrations 0001 to 0003, sqlc queries, publish journal, fenced job leases, accounts | Unit |
+| `internal/store` | SQLite (WAL), migrations 0001 to 0006, sqlc queries, publish journal, fenced job leases, accounts, source findings, retention of jobs and events, mergeable delayed jobs | Unit |
 | `internal/datasets` | Download, raw store by SHA-256, validation, `dataset_imports`, load | Unit |
-| `internal/identify` | Evidence and the decision rule | Table-driven; optional real-data test |
-| `internal/importer` | Walk a library through `fsmeta`, record assets and claims; confirm, reject, ignore | Unit on `MemFS`; a synthetic performance test |
-| `internal/library` | Naming, layout, desired state | Unit |
+| `internal/identify` | Evidence grouped by origin and the decision rule; source findings; size plausibility | Table-driven; optional real-data test with pinned counts |
+| `internal/importer` | Walk a library through `fsmeta`, record assets, claims and source findings; confirm, reject, ignore; scoped re-identification; provisional anime and their promotion | Unit on `MemFS`; a synthetic performance test |
+| `internal/library` | Naming, layout, desired state, provisional anime included | Unit |
 | `internal/app` | Runtime wiring shared by the command line and the server: store, datasets, index with atomic swap, per-root counters, publish, job handlers, settings | Unit |
 | `internal/worker` | Job runner on fenced leases: heartbeat, backoff, cancel, graceful shutdown; a stateless scheduler | Unit, including lease expiry and stale completion |
-| `internal/mediaserver` | `Notifier`, Silo scan client, burst coalescer, outbound address guard | Unit against `httptest`. Not validated against a live Silo |
+| `internal/mediaserver` | `Notifier`, Silo scan client, outbound address guard; a `Coalescer` type that `app` no longer uses | Unit against `httptest`. Not validated against a live Silo |
 | `internal/api` | REST API v1, sessions, API keys, CSRF, SSE, metrics, embedded-interface serving | Integration through `httptest` on a real SQLite file and a `MemFS` |
 | `cmd/kura` | Command line; `serve` and `healthcheck` | Smoke test in manifest mode; a test that starts and stops the real server |
 
@@ -39,7 +39,7 @@ This file is the hand-over between sessions. It is updated in the same commit as
 - `flake.nix` dev shell; `Makefile` that works without Go on `PATH`.
 - README, AGENTS, ROADMAP, CHANGELOG, CONTRIBUTING and the documents under `docs/`.
 - `Dockerfile` (distroless, non-root, health check through `kura healthcheck`), `compose.yaml` example, `.dockerignore`. Built and started once on 2026-11-30, `linux/amd64` only: the image is 26.5 MB. Multi-architecture builds have not been run.
-- `api/openapi.yaml`: hand-written OpenAPI 3.1 for the 54 routes, kept in step with the route table by a test (methods and paths only).
+- `api/openapi.yaml`: hand-written OpenAPI 3.1 for the 60 routes, kept in step with the route table by a test (methods and paths only).
 
 ## Current work
 
@@ -49,13 +49,37 @@ What the HTTP server session of 2026-11-30 added, and did not add:
 
 | Added | Not added |
 |---|---|
-| `kura serve`, `kura healthcheck` | A web interface (`web/` holds only a placeholder for the embed) |
+| `kura serve`, `kura healthcheck`; the web interface | Artwork (covers are generated in the browser) |
 | REST API v1 with OpenAPI, SSE, Prometheus metrics | Validation of request and response bodies against the OpenAPI schemas |
-| First-run setup, password login, sessions, API keys, CSRF check, login rate limit | User management, password change, roles, API-key scopes, TLS listener |
-| Job worker and scheduler; `scan_root`, `identify_rerun`, `publish`, `datasets_update`, `notify_media_server` | Pruning of finished jobs and of the event log |
+| First-run setup with a setup token, password login and change, sessions, API keys, CSRF check, Host allow-list, login rate limit | User management, roles, API-key scopes, TLS listener |
+| Job worker and scheduler; `scan_root`, `identify_rerun`, `publish`, `datasets_update`, `notify_media_server`, `prune` | Pruning of `io_counters` |
 | Silo scan client with coalescing, retries and an outbound address guard | Any run against a real Silo; sidecars beyond `tvshow.nfo`; any plugin |
-| Review through the API: confirm (with a remembered rule), reject, ignore, bulk by release folder, candidate search | A way to list, edit or delete match rules through the API |
+| Review through the API: confirm (with a remembered rule, or as a provisional anime), reject, ignore, bulk by release folder, candidate search; list and delete match rules; scoped re-identification; source findings | A way to edit or disable a match rule; a way to dismiss a source finding |
 | Docker image and Compose example | Multi-architecture images, published images, CI |
+
+### Back-end gaps closed on 2026-11-30
+
+A second session on 2026-11-30 worked through a list of known gaps. The API contract rule for it was: routes and optional response fields may be added, nothing existing is renamed, removed or changed in meaning, because the web interface was being written against the document at the same time. One reason code did change meaning by design, see the first row.
+
+| Area | What changed | Tests |
+|---|---|---|
+| Identification: wrong link against wrong identity | Evidence is grouped by origin (each library link, the release name). When the release name and at least one link agree and only library links dissent, the claim is applied at 0.90 with reason `source_link_conflict` and each dissenting link is a source finding (`asset_source_findings`, kind `wrong_link`). A lone wrong link is still a `positional_conflict` review. `no_anime_candidate` is now split: a name with a title that nothing knows is `unknown_anime`. | `internal/identify` `TestIdentify`, `TestWrongLinkFindingNamesTheLink`, `TestRealLibrary`; `internal/importer` `TestImportIdentifiesAndIsIdempotent`, `TestDanglingLinkAndRemovedLink`; `internal/api` `TestSourceFindings` |
+| Identification: candidate-title tie-breaker | A tie between anime can be broken by a dataset title of one candidate that equals the release title or its subtitle. It does not break the reference library's one tie: the datasets do not hold the title needed (see [identification.md](identification.md#title-tie-breakers)). | `TestIdentify` (two cases) |
+| Identification: implausible ranges | `size_plausibility`: more than three regular episodes claimed at under `identify.min_bytes_per_episode` (default 15,000,000) each goes to review as `implausible_range`. | `TestIdentify` (five cases); `cmd/kura` `TestRealManifest` |
+| Match rules and re-identification | `GET /match-rules`, `DELETE /match-rules/{id}`, `POST /identifications/rerun`. A confirm or bulk confirm with `remember` queues a rerun of the release folder. A manual decision is re-checked inside the write transaction and never replaced. | `internal/api` `TestRememberedRuleTakesEffectAtOnce`, `TestRerunDedupeKey`; `internal/importer` `TestScopedRerun`, `TestStaleSessionNeverReplacesAManualDecision` |
+| Accounts | `POST /auth/password`; password rules (length, username deny-list); a one-time setup token for first-run setup from anywhere but loopback; a `Host` allow-list (`--allowed-host`, 421). | `internal/api` `TestChangePassword`, `TestPasswordRules`, `TestSetupToken`, `TestHostPolicy`, `TestHostAllowList`; `cmd/kura` `TestServe`, `TestSetupTokenFile`, `TestAllowedHosts` |
+| Housekeeping | A daily `prune` job on `retention.jobs_days` (30) and `retention.events_days` (90); events are deleted only through a retention mark that the append-only trigger honours. The command line's `import` and the server's scans are one job kind with one dedupe key per root. The media-server notifier's pending batch is a job row created at publish time. | `internal/store` `TestEventRetention`, `TestPruneJobs`, `TestEnqueueMerge`; `internal/api` `TestRetention`, `TestPendingNotificationSurvivesRestart`; `internal/importer` `TestRunsAsDedupedJob`; `internal/app` `TestSchedules` |
+| Provisional identity | Confirm a file as episodes of an anime the datasets do not know; publish it; promote it to an AniDB anime later without the tree moving. | `internal/importer` `TestProvisionalAnime`; `internal/library` `TestProvisionalAnime`; `internal/api` `TestProvisionalAnimeFlow` |
+
+Not done from that list, or done with a limit:
+
+- The reference library's `ambiguous_anime` file is still in review. The title path was added; the datasets do not carry the title that would let it decide.
+- With sizes, the reference library has 1,108 applied and 6 in review, not the 1,109 and 5 that item 1 alone gives: the sixth is the 294 MB, 26-episode file that item 2 exists for.
+- Notification persistence has a residual window: the job row is written when the publish returns, not inside the publisher's transactions.
+- A retried notify job still remembers accepted directories only in memory.
+- `io_counters` rows are not pruned.
+- `remember` and bulk confirm have no provisional form. Merging a provisional anime into an existing row is not implemented.
+- Two tests assumed that `web/dist` holds no build (`internal/api` `TestRequestHandling`, `cmd/kura` `TestServe`). They now accept either the placeholder or a built entry page, because the tree they run in may hold a build.
 
 The schema in `internal/store/migrations/` is described in [data-model.md](data-model.md). The constants of the decision rule are quoted in [identification.md](identification.md). Both documents were written from code that was still changing: re-check them.
 
@@ -72,21 +96,20 @@ Statuses below marked "not re-checked" were not examined in the 2026-11-30 serve
 5. Restart-recovery test on the SQLite-backed journal: **done** for one crash point (`internal/api` `TestRestartRecovery`: a crash between a link's journal begin and its commit, then a restart). Not done: a crash at every step boundary on the SQLite journal, and any crash during an import.
 6. A mapping override and a manual identification survive a dataset refresh: manual identifications survive a re-identification (tested); the override case is **not re-checked**.
 7. Reject a bad dataset import and keep the last good one: implemented in `internal/datasets`; **not re-checked**.
-8. Review queue: list by reason, show evidence, confirm, reject, ignore, bulk confirm and save a match rule are **done through the API**. The command line has list and confirm only. Match rules cannot be listed or removed through either.
+8. Review queue: list by reason, show evidence, confirm, reject, ignore, bulk confirm and save a match rule are **done through the API**, and so are listing and deleting match rules and re-running identification for a scope. The command line has list and confirm only.
 9. Sidecar writing beyond `tvshow.nfo`, and a source for the metadata. Blocked on question I4.
 10. CI: build, vet, test, race, the content-read lint. **Not done.**
 11. REST API with OpenAPI, SSE from the `events` table, authentication: **done**. Request bodies are validated by hand in each handler, not against the OpenAPI schema.
-12. Web interface: **not started**. This is the next large task. The API it needs exists.
+12. Web interface: **a first version exists** since 2026-11-30 under `web/`; see "Web interface" at the end of this document for what it covers, what was verified and what the API does not yet give it. The API it needs exists; the routes and fields added on 2026-11-30 are listed in `internal/api/README.md`.
 13. Performance run at 1,000 anime and 50,000 assets, recorded in [testing.md](testing.md): the importer has a synthetic test; the numbers are **not recorded**, and nothing measures the API at that size.
 
 Smaller follow-ups from the server work, in rough order of value:
 
-- Run the server against a real library, read-only, and against a disposable Silo.
-- A `Host` allow-list (DNS rebinding) and an optional setup token for first-run on a non-loopback address.
-- Password change, more than one user, API-key scopes (the Silo plugin key must be separate from an administrator's).
-- Persist the media-server coalescer's pending batch, or queue per directory with a delayed `run_after`.
-- Prune finished jobs; decide on retention for `events`, which cannot be deleted from at all today.
-- Endpoints to list and delete match rules.
+- Run the server against a real library, read-only, and against a disposable Silo. The Host allow-list, the setup token and the CSRF rule have met no browser and no real reverse proxy yet.
+- More than one user, API-key scopes (the Silo plugin key must be separate from an administrator's), a common-password list.
+- A title source of Kura's own (AniDB titles, question I4), which would settle ties that the dataset titles cannot.
+- Edit and disable match rules; a provisional form of `remember` and of bulk confirm; merge of a provisional anime into an existing row.
+- Persist which directories a notify job already got accepted, so a retry after a restart does not resend the batch.
 
 ### Phase 2 onward
 
@@ -143,12 +166,15 @@ The README lists no open defects. Structural limits:
 
 ### `internal/app`, `internal/worker`
 
-- The media-server coalescer is in memory. A crash inside its 5 s window loses that batch of scan requests.
+- The pending batch of media-server notifications is a job row, written when the publish returns. A crash between the publisher's last commit and that insert loses the batch (a re-run publish then finds nothing to report).
 - A retried notify job remembers accepted directories only in memory; after a restart the whole batch is sent again.
-- The command line's `import` job kind and the server's `scan_root` kind do not share a dedupe key, so a command-line import and a server scan of one root can overlap.
+- When a running server's worker leases a scan the command line just queued, `kura import` reports the job ID and exits with an error instead of printing the report.
 - `kura publish` on the command line does not notify the media server; only the server's publish job does.
 - An automatic publish (`publish.auto`) publishes every presentation, not only those a change affects.
-- Finished jobs are never pruned. A scheduled scan every 15 minutes adds 96 job rows and 96 `io_counters` rows per root per day.
+- `io_counters` rows are never pruned: a scheduled scan every 15 minutes adds 96 rows per root per day. Finished jobs are pruned after `retention.jobs_days`.
+- Retention keeps the newest job of each recurring key (one row per schedule) whatever its age.
+- An event-stream client that reconnects with a `Last-Event-ID` older than the retained log is not told that events are missing.
+- An asset first seen while its mount was down has no size, so the size check cannot judge it until a scan with the mount up reads the size; that scan identifies it again.
 - A handler that ignores its context cannot be stopped; at the shutdown deadline it is abandoned and the process exits around it.
 - A cancelled running job is noticed within about two seconds, not at once.
 
@@ -162,22 +188,25 @@ The README lists no open defects. Structural limits:
 
 ### `internal/api`
 
-- No web interface uses it yet, so nothing has exercised it from a real browser. The CSRF rule in particular is tested only with requests that imitate a browser's headers.
+- The web interface exercises it from headless Chromium in the Playwright suite, including the CSRF rule with the browser's own `Sec-Fetch-Site` header. No other browser has been tried.
 - The OpenAPI document is checked for routes, not for schemas. A response can drift from its described shape without a test failing.
-- One administrator, created by first-run setup. Until setup is done, anyone who can reach the port can create that account.
-- No defence against DNS rebinding (`Host` is not checked against an allow-list).
+- One administrator, created by first-run setup. Until setup is done, anyone on the machine itself, or anyone with the setup token, can create that account.
+- The Host allow-list accepts every IP address literal when the server listens on a wildcard address; names must be configured.
+- A password change does not revoke API keys, and there is no list of common passwords.
 - Login rate limits are in memory and reset at restart.
 - The anime list, the anime detail and the dashboard compute episode totals in memory from every anime row on each request. Not measured at 1,000 anime.
 - The dashboard and the storage-root health endpoints probe mounts on each request; a hung mount delays them by the filesystem timeout.
 - `episodes_missing` is `expected - have`, where `have` counts distinct regular episode numbers. An episode numbered above the known count makes the figure too low.
-- Confirm writes the decision and then, separately, the percent ranges and the remembered rule.
-- The event log is append-only at the database level and nothing prunes it.
+- Confirm writes the decision and then, separately, the percent ranges and the remembered rule, and then queues the folder's re-identification. A failure between the steps leaves the earlier ones in place.
+- Deleting a match rule answers `204` without the ID of the re-identification job it queued.
 
 ### Project-wide
 
 - The ED2K-from-index path that the `verified` tier depends on is unimplemented and untested against any live service.
 - The season 0 number ranges for non-regular AniDB kinds are a proposal, not validated in Silo.
-- A provisional anime that turns out to be an existing entry cannot be merged yet.
+- A provisional anime that turns out to be an existing entry cannot be merged yet: promotion refuses an AniDB ID that another row has.
+- Publishing a provisional anime is an exception to "one show folder per AniDB anime" that [data-model.md](data-model.md#provisional-identities) already described ("a provisional identity never blocks import or publishing"); ADR 0006 does not mention it. If the rule in AGENTS.md is read strictly, this needs a line there or an ADR.
+- The one `ambiguous_anime` file of the reference library cannot be decided from dataset titles (checked 2026-11-30).
 
 ## Unresolved architectural questions
 
@@ -194,8 +223,7 @@ The full list, with owners, is in [research.md](research.md#unresolved-questions
 | A source for franchise-wide absolute numbering (M4) | Needed to place releases numbered across sequels. |
 | Release identity on usenet (A10) | Needed for deduplication, blocklisting and reference counting. |
 | Reference-counting schema and crash safety | Decision made (ADR 0010); design not written. |
-| Retention of `events` and `jobs` | `events` refuses `DELETE` by trigger. A retention design needs a new migration and a decision on what the audit trail must keep. |
-| How first-run setup is protected off loopback | Today the first caller wins. A setup token printed at start-up is the likely answer. |
+| What the audit trail must keep | Retention exists (`0005_events_retention.sql`) and deletes every kind of event alike after `retention.events_days`. Whether some kinds (manual decisions, account events) must outlive the rest is undecided. |
 
 ## External limitations
 
@@ -229,16 +257,19 @@ Things Kura cannot fix from its side.
 | Mapping parse, merge and index of the real files | About 0.8 s, about 150 MB live heap | `internal/mapping/README.md` |
 | Publisher crash injection | Recovery at every step boundary | Reported by the lead |
 | Publisher benchmark | 50,000 links in 1.6 s on tmpfs | Reported by the lead |
-| First real-library import (about 1,100 files, Sonarr-managed) | 17 library-versus-release disagreements, each a Sonarr mis-import | Reported by the lead; not reproducible from the repository |
-| `go vet ./...` | Clean | Run on 2026-11-30 after the server work |
-| `go test ./...` | Pass, 15 packages with tests | Run on 2026-11-30 |
-| `go test ./... -race` | Pass; the long importer performance test is skipped under the race detector | Run on 2026-11-30 |
+| First real-library import (about 1,100 files, Sonarr-managed) | 17 library-versus-release disagreements, each a Sonarr mis-import | Reported by the lead; reproducible only with the private files under `local/` |
+| Reference library, identification only (`internal/identify` `TestRealLibrary`) | 1,114 files: 1,109 applied (1,096 at 0.95, 13 at 0.90), 5 in review (4 `positional_conflict`, 1 `ambiguous_anime`), 13 `wrong_link` findings | Run on 2026-11-30 with the private files; skipped without them |
+| Reference library, full flow with sizes (`cmd/kura` `TestRealManifest`) | 1,108 applied (1,095 at 0.95, 13 at 0.90), 6 in review (the 5 above and 1 `implausible_range`), 13 open findings, 1,108 links in 6 shows, zero content opens, second run a no-op | Run on 2026-11-30 with the private files; skipped without them |
+| `gofmt -l`, `go vet ./...` | Clean | Run on 2026-11-30 after the gap-closing session |
+| `go test ./...` | Pass, 15 packages with tests | Run on 2026-11-30 after the gap-closing session |
+| `go test ./... -race` | Pass; the long importer performance test is skipped under the race detector | Run on 2026-11-30 after the gap-closing session |
 | API end to end (`internal/api` `TestEndToEnd`) | Setup, login, CSRF, roots, scan, dashboard, review with both candidates, confirm with a remembered rule, rule applied on the next scan, plan, publish, links on disk, Silo fake called with exactly the changed directories, second publish a no-op with no notification, zero content access on `MemFS` | Run on 2026-11-30 |
-| Auth (`TestEveryRouteNeedsAuth`, `TestLoginRateLimit`, `TestSessionExpiryAndLogout`, `TestAPIKeys`) | 49 non-public routes refuse a missing, bad or forged credential; rate limit, idle and absolute expiry, key revocation behave as documented | Run on 2026-11-30 |
+| Auth (`TestEveryRouteNeedsAuth`, `TestLoginRateLimit`, `TestSessionExpiryAndLogout`, `TestAPIKeys`) | 55 non-public routes refuse a missing, bad or forged credential; rate limit, idle and absolute expiry, key revocation behave as documented | Run on 2026-11-30 |
 | SSE (`TestEventStream`, `TestSlowStreamIsDropped`) | Delivery, heartbeat, resume after `Last-Event-ID`, an unread stream is dropped | Run on 2026-11-30 |
 | Worker (`internal/worker`) | Lease expiry and takeover, stale completion rejected, backoff, permanent failure, cancel, graceful and overdue shutdown, scheduler dedupe | Run on 2026-11-30 |
 | Restart recovery (`TestRestartRecovery`) | Crash between journal begin and commit, restart, journal settled, next publish converges with no operation left | Run on 2026-11-30 |
-| OpenAPI parity (`TestOpenAPIMatchesRoutes`) | 54 routes, 54 documented operations, every `$ref` resolves | Run on 2026-11-30 |
+| OpenAPI parity (`TestOpenAPIMatchesRoutes`) | 60 routes, 60 documented operations, every `$ref` resolves | Run on 2026-11-30 |
+| Source findings, rules and rerun, accounts, retention, durable notifications, provisional anime | See the table under "Back-end gaps closed on 2026-11-30" | Run on 2026-11-30 |
 | Docker image | Builds; container reports healthy; answers `/api/v1/health`; exits 0 on `SIGTERM`; 26.5 MB; `linux/amd64` only | Built and run once on 2026-11-30 |
 | The server against a real library or a real mount | Not run | — |
 | Anything against a live Silo, Decypharr, AniDB or index | Not run | — |
@@ -257,9 +288,34 @@ Do these in order. Do not skip step 1.
 2. **Read the invariants**: the numbered list and the "Never" list in [AGENTS.md](../AGENTS.md).
 3. **Run the server once.** `bin/kura --data-dir /tmp/k serve`, then `curl 127.0.0.1:8484/api/v1/health`. The wiring is in `internal/app`; the route table is `internal/api/server.go`, `table()`; the API description is `api/openapi.yaml`.
 4. **Check the open items in "Outstanding tasks"** that are marked "not re-checked", and fix this file where it is wrong.
-5. **Start the web interface** (outstanding task 12) or CI (task 10). The interface goes in `web/`, builds into `web/dist`, and is embedded by `web/embed.go`; the Dockerfile needs a Node stage once it exists.
+5. **Continue with CI** (task 10), or check on the web interface (task 12), which is being built under `web/`. It builds into `web/dist` and is embedded by `web/embed.go`; the Dockerfile needs a Node stage for it.
 6. **Check the documents against the code**: [data-model.md](data-model.md) against `internal/store/migrations/`, [identification.md](identification.md) against `internal/identify`, and the naming contract in [silo-integration.md](silo-integration.md) against `internal/library`. Fix the document or the code, in the same commit.
 7. **Try a real import, read-only**, if a library and the dataset files are available locally: `kura datasets update`, `kura import`, `kura publish --dry-run`. Put private inputs under `local/`. Record counts here, with no paths, hostnames or names.
 8. **Update this file, `CHANGELOG.md` and the boxes in `ROADMAP.md`** in the same commit as the change.
 
 The Silo scan client is Phase 2 work that was built early, at the owner's request. It does not make Phase 2 started in the sense of the roadmap: nothing in it is validated live. Do not start Phase 3 work until Phase 1 is complete.
+
+## Web interface
+
+Checked on 2026-11-30 against the API as it was that evening (the route table was still growing).
+
+**What exists.** `web/` is a single-page application: React 19, TypeScript (strict), Vite, TanStack Query and Router, Tailwind CSS v4, no component kit. It builds into `web/dist` (`make web`), which `web/embed.go` embeds; the build writes `web/dist/.placeholder` back so a checkout without a build still compiles. Types come from `api/openapi.yaml` through `pnpm gen:api` into `web/src/api/schema.d.ts`; `web/src/api/types.ts` holds the response shapes the handlers actually write, because the document leaves many bodies as a bare object. One `EventSource` on `/events/stream` invalidates query families by event kind (`web/src/api/events.ts`).
+
+Screens: first-run setup (with the setup token when the server asks for it) and a five-step wizard whose progress is read from the server; sign-in and sign-out; dashboard; library (grid and table); anime detail with a "why" drawer per file and binding of a provisional anime; review queue with keyboard actions, manual and provisional assignment, bulk confirm behind a dry run, link findings and match rules; mapping lookup, conflicts and overrides; jobs and events; settings (storage roots, presentations with plan preview and forced publish, datasets, media server, typed general settings, API keys, password, theme).
+
+**Verified.** `pnpm typecheck`, `pnpm lint`, 33 unit and component tests, and the Playwright journey against the real binary under its Content-Security-Policy with no violation reported, on the synthetic seed and on the private real-library manifest. Bundle: about 167 kB of JavaScript and 8 kB of CSS after gzip, of which 119 kB is the entry chunk.
+
+**Not verified.** Any browser other than headless Chromium; a screen reader; the Dockerfile's Node stage; the setup-token path, password change, provisional confirm, promote, manual and bulk assignment, overrides, media-server test and forced publish from a browser (they are built against the handlers and covered by no end-to-end test).
+
+**What the API does not give the interface.** Each is shown as "not available yet" or worked around as stated, never filled with invented data.
+
+- No artwork. Covers are initials on a colour derived from the AniDB ID; `web/src/ui/Cover.tsx` takes an image URL when one exists.
+- Episode lists (`/anime/{id}`) carry no release group or source per asset, and episode titles were null in the data seen. Group and source are shown in the "why" drawer from the parsed release name.
+- `year` was null for every anime seen, and candidates carry `year: 0`.
+- No job-state events on the event stream, so job lists are polled while a job is queued or running.
+- The stream names each message by its kind and `EventSource` cannot subscribe to all names, so the interface lists the kinds it knows (`EVENT_KINDS`); a new kind is invisible until it is added there. An unnamed copy of each message, or a kinds endpoint, would remove the list.
+- No endpoint undoes a decision, so the one-key review actions have no undo.
+- `/identifications` has no filter by release folder and pages at 500; the queue shows the first 500.
+- `/presentations` has no delete, and `/settings/media-server` no way to clear the stored key.
+- `/mapping/overrides` has no update or enable/disable, only create and delete.
+- `api/openapi.yaml` is not valid for a strict YAML parser (a plain scalar containing `: ` in the `Error.details` description); `web/scripts/gen-api.mjs` quotes such lines in a temporary copy. Most schemas mark nothing as required.

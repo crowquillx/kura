@@ -9,15 +9,16 @@ import (
 )
 
 type Anime struct {
-	ID          int64
-	AnidbAid    sql.NullInt64
-	Provisional int64
-	Type        string
-	MainTitle   string
-	Year        sql.NullInt64
-	FolderName  sql.NullString
-	CreatedAt   string
-	UpdatedAt   string
+	ID           int64
+	AnidbAid     sql.NullInt64
+	Provisional  int64
+	Type         string
+	MainTitle    string
+	Year         sql.NullInt64
+	FolderName   sql.NullString
+	CreatedAt    string
+	UpdatedAt    string
+	EpisodeCount sql.NullInt64
 }
 
 type AnimeLink struct {
@@ -68,6 +69,17 @@ type AssetSource struct {
 	LastSeenAt    string
 }
 
+type AssetSourceFinding struct {
+	ID            int64
+	AssetSourceID int64
+	AssetID       int64
+	Kind          string
+	Claimed       string
+	Actual        string
+	DetectedAt    string
+	ResolvedAt    sql.NullString
+}
+
 type DatasetImport struct {
 	ID           int64
 	Source       string
@@ -98,6 +110,12 @@ type Event struct {
 	Ts      string
 	Kind    string
 	Payload string
+}
+
+type EventsRetention struct {
+	ID            int64
+	PruneBeforeID int64
+	UpdatedAt     string
 }
 
 type Identification struct {

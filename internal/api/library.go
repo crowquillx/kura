@@ -43,7 +43,9 @@ type animeAgg struct {
 func (a animeAgg) dto() M {
 	out := M{"id": a.row.ID, "aid": nullInt(a.row.AnidbAid), "title": a.row.MainTitle, "type": a.row.Type, "year": nullInt(a.row.Year),
 		"folder_name": nullStr(a.row.FolderName), "provisional": a.row.Provisional != 0, "episodes_have": a.have,
-		"episodes_expected": nil, "episodes_missing": nil, "review_count": a.review, "created_at": a.row.CreatedAt}
+		"episodes_expected": nil, "episodes_missing": nil, "review_count": a.review, "created_at": a.row.CreatedAt,
+		// What a person said about the length of a provisional anime.
+		"episode_count": nullInt(a.row.EpisodeCount)}
 	if a.expected > 0 {
 		out["episodes_expected"], out["episodes_missing"] = a.expected, a.missing
 	}
@@ -246,9 +248,12 @@ func (s *Server) episodeList(ctx context.Context, a animeAgg) ([]M, error) {
 		rel  string
 	}
 	published := map[string][]pubLink{}
-	if a.row.AnidbAid.Valid {
-		pr, err := rd.QueryContext(ctx, `SELECT presentation_id, rel_path, target FROM published_links WHERE key LIKE ? ORDER BY presentation_id, rel_path`,
-			fmt.Sprintf("ep:%d:%%", a.row.AnidbAid.Int64))
+	{
+		// Link keys start with the anime's identity: its AniDB ID, or its
+		// row ID while it is provisional.
+		prefix := domain.EpisodeKeyPrefix(int(a.row.AnidbAid.Int64), a.row.ID)
+		pr, err := rd.QueryContext(ctx, `SELECT presentation_id, rel_path, target FROM published_links WHERE substr(key, 1, length(?1)) = ?1 ORDER BY presentation_id, rel_path`,
+			prefix)
 		if err != nil {
 			return nil, err
 		}
@@ -575,6 +580,12 @@ func (s *Server) handleGetAsset(w http.ResponseWriter, r *http.Request) error {
 		// Kura reads names and sizes only. This is stated here so that no
 		// client presents the asset as inspected.
 		"content_read": false}
+	// Findings about this asset's library links, open ones first.
+	findings, _, err := s.sourceFindings(ctx, "f.asset_id = ?", []any{id}, page{})
+	if err != nil {
+		return err
+	}
+	out["source_findings"] = findings
 	cur, err := q.GetCurrentIdentification(ctx, id)
 	if err == nil {
 		detail, err := s.identificationDetail(ctx, cur)
@@ -641,6 +652,11 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) error {
 	}
 	out["identifications"] = identItems
 	out["review"] = M{"count": reviewCount, "by_reason": reasonItems}
+	// Library links that point at the wrong file, while the file's own
+	// identity is settled.
+	if out["source_findings"], err = s.openFindingCounts(ctx); err != nil {
+		return err
+	}
 
 	aggs, err := s.animeAggs(ctx)
 	if err != nil {

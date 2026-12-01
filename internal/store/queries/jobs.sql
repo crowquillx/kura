@@ -59,3 +59,18 @@ SELECT * FROM jobs WHERE dedupe_key = ? ORDER BY id DESC LIMIT 1;
 
 -- name: ListQueuedKinds :many
 SELECT DISTINCT kind FROM jobs WHERE state IN ('queued', 'running');
+
+-- name: LeaseJobByID :one
+UPDATE jobs SET state = 'running', attempts = attempts + 1, lease_owner = sqlc.arg(owner),
+       lease_until = sqlc.arg(lease_until), lease_epoch = lease_epoch + 1, updated_at = sqlc.arg(now)
+WHERE id = sqlc.arg(id)
+  AND ((state = 'queued' AND run_after <= sqlc.arg(now))
+    OR (state = 'running' AND lease_until < sqlc.arg(now)))
+RETURNING *;
+
+-- name: MergeQueuedJobPayload :execrows
+UPDATE jobs SET payload = ?, run_after = ?, updated_at = ? WHERE id = ? AND state = 'queued';
+
+-- name: RunQueuedJobsNow :execrows
+UPDATE jobs SET run_after = sqlc.arg(now), updated_at = sqlc.arg(now)
+WHERE kind = sqlc.arg(kind) AND state = 'queued' AND run_after > sqlc.arg(now);

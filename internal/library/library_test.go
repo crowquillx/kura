@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -64,6 +65,8 @@ func TestPlanShape(t *testing.T) {
 		"Naruto [anidb-239]/Season 00/Naruto - S00E01.mp4":                                                        "/media/remote/__all__/Rel/Naruto.SP1.mp4",
 		"Boruto - Naruto Next Generations [anidb-12661]/Season 01/Boruto - Naruto Next Generations - S01E007.mkv": "/media/remote/b7.mkv",
 		"Long Runner [anidb-9]/Season 01/Long Runner - S01E1001.mkv":                                              "/media/remote/l.mkv",
+		// A provisional anime has no AniDB ID: no tag in the folder name.
+		"Provisional/Season 01/Provisional - S01E01.mkv": "/media/remote/p.mkv",
 	}
 	if len(got) != len(want) {
 		t.Errorf("links: %v", got)
@@ -73,13 +76,13 @@ func TestPlanShape(t *testing.T) {
 			t.Errorf("link %q -> %q, want %q", p, got[p], target)
 		}
 	}
-	if rep.Shows != 3 || rep.Links != 6 || rep.Sidecars != 3 || rep.Provisional != 1 {
+	if rep.Shows != 4 || rep.Links != 7 || rep.Sidecars != 4 || rep.Provisional != 0 || rep.ProvisionalShows != 1 {
 		t.Errorf("report: %+v", rep)
 	}
 	if rep.UnpublishedKinds["C"] != 1 || rep.UnpublishedKinds["T"] != 1 {
 		t.Errorf("unpublished kinds: %v", rep.UnpublishedKinds)
 	}
-	if rep.NewFolderNames[1] != "Naruto [anidb-239]" || len(rep.NewFolderNames) != 3 {
+	if rep.NewFolderNames[1] != "Naruto [anidb-239]" || rep.NewFolderNames[4] != "Provisional" || len(rep.NewFolderNames) != 4 {
 		t.Errorf("new folder names: %v", rep.NewFolderNames)
 	}
 	keys := map[string]bool{}
@@ -305,5 +308,64 @@ func TestUpgradeRetargetsSamePath(t *testing.T) {
 	nfo, err := os.ReadFile(filepath.Join(root, "Naruto [anidb-239]/tvshow.nfo"))
 	if err != nil || !strings.Contains(string(nfo), `type="anidb"`) {
 		t.Errorf("sidecar: %q %v", nfo, err)
+	}
+}
+
+// TestProvisionalAnime: an anime without an AniDB ID is published under an
+// untagged folder, and keeps every path when it later gets its ID.
+func TestProvisionalAnime(t *testing.T) {
+	items := []Item{
+		{AssetID: 1, AnimeID: 7, Kind: "R", Number: 3, Target: "/media/remote/new3.mkv", State: "available"},
+		{AssetID: 2, AnimeID: 8, Kind: "R", Number: 1, Target: "/media/remote/other1.mkv", State: "available"},
+	}
+	in := Inputs{Now: now, Items: items, Anime: []Anime{
+		{ID: 7, Title: "Brand New: Show", Last: map[domain.EpKind]int{"R": 12}},
+		// Another provisional anime whose title makes the same folder name.
+		{ID: 8, Title: "Brand New - Show"},
+	}}
+	des, rep := Plan(in)
+	got := paths(des)
+	if got["Brand New - Show/Season 01/Brand New - Show - S01E03.mkv"] != "/media/remote/new3.mkv" ||
+		got["Brand New - Show [provisional-8]/Season 01/Brand New - Show - S01E01.mkv"] != "/media/remote/other1.mkv" || len(got) != 2 {
+		t.Fatalf("links: %v", got)
+	}
+	if rep.NewFolderNames[7] != "Brand New - Show" || rep.NewFolderNames[8] != "Brand New - Show [provisional-8]" || rep.ProvisionalShows != 2 {
+		t.Errorf("report: %+v", rep)
+	}
+	keys := map[string]string{}
+	for _, l := range des.Links {
+		keys[l.RelPath] = l.Key
+	}
+	if keys["Brand New - Show/Season 01/Brand New - Show - S01E03.mkv"] != "ep:p7:3" {
+		t.Errorf("keys: %v", keys)
+	}
+	var nfo string
+	for _, f := range des.Files {
+		if f.RelPath == "Brand New - Show/tvshow.nfo" {
+			nfo = string(f.Content)
+		}
+	}
+	if !strings.Contains(nfo, "<title>Brand New: Show</title>") || strings.Contains(nfo, "uniqueid") {
+		t.Errorf("NFO of a provisional anime must not state an AniDB ID:\n%s", nfo)
+	}
+
+	// Promotion: the row gets its AniDB ID and the dataset's title; the
+	// folder name stored at first publish stays.
+	in.Anime[0] = Anime{ID: 7, AID: 11827, Title: "Koyomimonogatari", FolderName: "Brand New - Show", Last: map[domain.EpKind]int{"R": 12}}
+	in.Anime[1].FolderName = "Brand New - Show [provisional-8]"
+	des2, rep2 := Plan(in)
+	got2 := paths(des2)
+	if len(rep2.NewFolderNames) != 0 || !reflect.DeepEqual(got, got2) {
+		t.Fatalf("the tree moved at promotion:\n%v\n%v (new names %v)", got, got2, rep2.NewFolderNames)
+	}
+	for _, l := range des2.Links {
+		if l.RelPath == "Brand New - Show/Season 01/Brand New - Show - S01E03.mkv" && l.Key != "ep:11827:3" {
+			t.Errorf("key after the promotion: %s", l.Key)
+		}
+	}
+	for _, f := range des2.Files {
+		if f.RelPath == "Brand New - Show/tvshow.nfo" && !strings.Contains(string(f.Content), `<uniqueid type="anidb" default="true">11827</uniqueid>`) {
+			t.Errorf("NFO after the promotion:\n%s", f.Content)
+		}
 	}
 }

@@ -9,3 +9,7 @@
 *.db-shm
 .direnv/
 result
+/web/.e2e/
+/web/test-results/
+/web/playwright-report/
+/web/*.tsbuildinfo

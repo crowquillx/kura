@@ -22,6 +22,12 @@ st.Tx(ctx, func(q *db.Queries) error { … }) // one write transaction
 
 `Enqueue(kind, dedupeKey, payload)` adds a job unless a queued or running one has the same key (a partial unique index enforces it). `LeaseJob` claims the oldest runnable job of a kind, or a running one whose lease expired, and increments `lease_epoch`. `Heartbeat`, `CompleteJob` and `FailJob` match on the epoch; a worker whose lease was taken over gets `ErrStaleLease` and its write is not applied. A job whose lease expires after its last attempt is failed.
 
+`LeaseJobByID` claims one named job under the same conditions; the command line uses it to run exactly the scan it queued.
+
+`EnqueueMerge` keeps one queued job per key that later calls add to: the callback receives the queued job's payload and returns the merged one, and `run_after` is pushed out by the debounce, never beyond `created_at` plus the maximum wait. A running job has taken its payload, so the next call queues a second job under `<key>:2`. `RunQueuedNow` makes the queued jobs of a kind runnable at once.
+
+`PruneJobs` deletes finished jobs older than a cutoff, except the newest job of each key it is told to keep; `io_counters` rows of a deleted job keep their numbers and lose the reference.
+
 `EnqueueWith` adds a retry budget and a start delay. `RequeueExpired` queues every running job whose lease has expired (a worker calls it at start-up). `FailJobPermanent` fails a job whatever attempts remain. `CancelJob` cancels a queued or running job; a running job's worker then fails its next fenced write. `RetryJob` queues a failed or cancelled job again with a fresh budget, unless an active job holds its dedupe key.
 
 ## Accounts
@@ -32,11 +38,12 @@ st.Tx(ctx, func(q *db.Queries) error { … }) // one write transaction
 
 ## Events
 
-`Emit` appends to `events`. Triggers refuse `UPDATE` and `DELETE` on the table.
+`Emit` appends to `events`. A trigger refuses `UPDATE`. `DELETE` is refused for every row at or above the retention mark, `events_retention.prune_before_id` (`0005_events_retention.sql`); the mark starts at 0, so nothing can be deleted until a prune raises it, and it only rises. `PruneEvents(cutoff, keepFromID)` raises the mark and deletes below it in one transaction: events written before the cutoff, and never one with an ID at or above `keepFromID`. The mark is the record of how far the log has been cut. Event IDs are `AUTOINCREMENT` and are never reused.
 
 ## Notes on the schema
 
 - `identifications.current` marks the one live identification per asset (partial unique index); `superseded_by` links an old row to its replacement. `content_verified` has `CHECK (content_verified = 0)`.
 - `media_assets.last_seen_at` is written when an asset is first seen and when what was observed changes. For an unchanged asset the last sighting is `storage_roots.last_scan_at`. This keeps a repeated scan from rewriting every row.
 - `storage_roots.sentinel` and `allow_same_device` configure the mount probe.
+- `asset_source_findings` (`0004_source_findings.sql`) holds findings about library links; a partial unique index allows one open finding per link and kind. `anime.episode_count` (`0006_provisional_anime.sql`) is what a person said about the length of a provisional anime.
 - `Dump(tables...)` and `StateTables` give a deterministic text of the state tables and the event log; `kura report --state-hash` prints its SHA-256.

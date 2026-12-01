@@ -2,7 +2,7 @@
 
 Kura is pre-alpha. Since 2026-11-30 it has a network listener (`kura serve`), an authenticated API and one outbound integration. This page separates the controls that exist in code from those that are planned, so that nobody mistakes a plan for a protection.
 
-Do not expose a pre-alpha build to a network you do not trust. `kura serve` listens on `127.0.0.1:8484` unless told otherwise, has no TLS listener, and until first-run setup is done lets the first caller create the administrator.
+Do not expose a pre-alpha build to a network you do not trust. `kura serve` listens on `127.0.0.1:8484` unless told otherwise and has no TLS listener. Until first-run setup is done, the administrator can be created from the machine itself, or from elsewhere with the one-time setup token.
 
 ## What Kura handles
 
@@ -32,14 +32,18 @@ Everything Kura did not write is untrusted: file and folder names on a mount, sy
 | Fail-closed mount health | `fsmeta.MountProbe` | The zero value is not healthy. Anything other than `healthy` withholds destructive work. |
 | Bounded blocking | `fsmeta.OSFS` | Per-call timeout and a cap on calls stuck on a hung mount. |
 | Hardened parsers | `internal/parse`, `internal/mapping` | Fuzz-tested. Malformed dataset rows become warnings, not panics. Numbers above 1,000,000 are treated as malformed. |
-| Append-only audit log | `events` table | Triggers refuse `UPDATE` and `DELETE`. |
+| Append-only audit log with retention | `events` table, `events_retention` | A trigger refuses `UPDATE`. `DELETE` is refused for every event at or above the retention mark; only the `prune` job raises the mark (events older than `retention.events_days`, default 90; 0 keeps all), and the mark only rises. The mark records how far the log has been cut. |
 | No secrets in the repository | `.gitignore`; review | `local/` and database files are ignored. Fixtures are synthetic. |
 | Authentication on every route but five | `internal/api`, route table | `/health`, `/openapi.yaml`, `/setup/status`, `/setup` and `/auth/login` are public. Everything else needs a session or an API key; `/metrics` too unless `metrics.public` is set. A test walks the table and pins the number of public routes. |
+| Host allow-list (DNS rebinding) | `internal/api/hosts.go`; `kura serve --allowed-host` | Every request, API and web interface alike, is refused with `421` unless its `Host` is a loopback name or address, the listen address, the host of `--base-url`, or an `--allowed-host`. See "DNS rebinding" below. |
+| Setup token | `kura serve`; `internal/api` | While no user exists, each start makes a 192-bit random one-time token, logs it and writes it to `<data dir>/setup-token` (mode 0600, created with `O_EXCL` after removing any old file). `POST /setup` needs it unless the request comes from loopback. Compared in constant time; 20 wrong tokens per client address in 10 minutes, then `429`. The file is removed when the administrator exists. |
+| Password rules and change | `internal/api`, `passwordProblem`, `POST /auth/password` | At least 10 characters, at most 1024 bytes; not the username, the username backwards or repeated, nor (for a name of three characters or more) anything containing it, compared without case. A change needs the current password (5 wrong tries per user in 10 minutes, then `429`) and deletes every other session of the user. |
 | Password storage | `internal/api`; ADR 0011 | argon2id (46 MiB, 1 pass), PHC strings, random salt, constant-time comparison. At most four hashes at once. An unknown username costs a hash too. |
 | Sessions | `internal/api`; `sessions` table | 256-bit random token; only its SHA-256 is stored. Cookie `HttpOnly`, `SameSite=Lax`, `Secure` when the request came over TLS or through a trusted proxy that says so. Ends after 24 h idle and 30 days absolute. Logout deletes the row. |
 | API keys | `internal/api`; `api_keys` table | 256-bit random, shown once, stored as SHA-256, sent as `X-Api-Key`. Revocation is immediate. |
 | CSRF | `internal/api`, `checkCSRF` | A cookie-authenticated request that changes state needs `Sec-Fetch-Site: same-origin` (or `none`), or an `Origin` whose host is this server's. One with neither header is refused. API-key requests are exempt. |
 | Login rate limit | `internal/api` | 5 failed attempts per username and 20 per client address in 10 minutes, then `429`. |
+| Manual decisions are final | `internal/importer`, `persist` | An automatic result is written only after the asset's current identification was read again inside the same write transaction; a manual one is never replaced, also by a run that started before the person decided. |
 | Trusted proxies | `kura serve --trusted-proxy` | `X-Forwarded-For` and `X-Forwarded-Proto` are believed only from the listed networks. Default: none. |
 | Request limits and strict decoding | `internal/api` | 1 MiB bodies, 64 KiB headers, one JSON value, unknown fields refused, `Content-Type` checked. Header read timeout 10 s. |
 | Input validation | `internal/api` handlers | Checked by hand in each handler: ranges, enumerations, clean absolute paths that are not `/` and exist. Sort keys and filters come from fixed lists; values reach SQL only as parameters. |
@@ -56,12 +60,39 @@ Known gaps in these controls, from the package READMEs:
 - The publisher assumes a single writer per root. Between its pre-check and the `rename` of a move or a sidecar, another process could create the destination, and `rename` would replace it.
 - Sidecar content on disk is compared by size and stored checksum, not re-read. A file edited to the same size is not noticed.
 
+### First-run setup
+
+Until an administrator exists, `POST /setup` creates one. Who may call it:
+
+- **A request from loopback**, with nothing else. "From loopback" means the peer address is loopback and no forwarding header (`X-Forwarded-For`, `Forwarded`, `X-Forwarded-Host`, `X-Real-Ip`) is present; or the peer is a configured trusted proxy and the client address it reports is loopback. A reverse proxy on the same host connects from loopback too, which is why a forwarding header from an unconfigured proxy makes the request count as remote.
+- **Any other request**, only with the setup token: body field `setup_token` or header `X-Setup-Token`.
+
+The token is proof of being able to read the server's log or its data directory. It is made anew at every start while no user exists, so an old log line is useless after a restart. It is logged on purpose, once, at warning level, under the attribute `setup_code`; it is the one credential Kura writes to its log, and it stops working when the administrator is created. In a container the published port is not loopback from the server's point of view (requests arrive from the bridge address), so setup there always needs the token: read it from the container log or from the file.
+
+What this leaves open: anyone with a shell on the host can complete setup first, with or without the token. Kura trusts local users of the machine it runs on.
+
+### DNS rebinding
+
+A page on any site can make a browser send requests to a name the attacker controls and then point that name at Kura's address. The browser treats the result as the attacker's own origin, so the same-origin policy does not protect a server that listens on loopback or on a home network. Such a request carries the attacker's name in `Host`, and Kura refuses it.
+
+| `Host` value | Accepted |
+|---|---|
+| `localhost`, a name under `.localhost`, `127.0.0.0/8`, `::1` | Always |
+| The address in `--listen`, when it is a specific address | Always |
+| Any IP address literal | Only when `--listen` is a wildcard address (`0.0.0.0`, `[::]`, or no host): the listen address then stands for every address of the machine. An address literal cannot be rebound, because the page's origin would be that address. |
+| The host of `--base-url` | Always |
+| Each `--allowed-host` (or `KURA_ALLOWED_HOSTS`), compared without case, port ignored | Always |
+| Anything else | `421 Misdirected Request`, code `misdirected_request` |
+
+`--allowed-host '*'` turns the check off; do that only behind a reverse proxy that enforces its own host names. A reverse proxy that passes the public `Host` through needs that name in `--allowed-host` or `--base-url`. The CSRF rule is a separate, second control: it protects cookie-authenticated writes and does not cover the public routes or reads, which is what the Host check adds.
+
 Known gaps in the server, as built on 2026-11-30:
 
-- **First-run setup is open.** Until an administrator exists, anyone who can reach the port can create one. `kura serve` warns when it listens on a non-loopback address in that state. There is no setup token.
 - **No TLS listener.** The session cookie is sent in clear unless a TLS reverse proxy is in front and is listed in `--trusted-proxy` (otherwise the cookie is not even marked `Secure`).
-- **No DNS-rebinding defence.** The `Host` header is not checked against an allow-list. A rebinding page gets no cookie, so it reaches only the public routes; that includes first-run setup on a loopback-only instance.
-- **One administrator, one role.** No user management, no password change, no API-key scopes. Every API key has full access, so the "separate key for a Silo plugin" below is not yet possible in a meaningful way.
+- **One administrator, one role.** No user management, no API-key scopes. Every API key has full access, so the "separate key for a Silo plugin" below is not yet possible in a meaningful way. A password change ends the other sessions and does not revoke API keys.
+- **No list of common passwords.** The only deny-list is the username. `correcthorse` passes.
+- **No rehash at login** when the argon2 cost changes; a hash is renewed only by a password change.
+- **The Host check and the setup token have been exercised only by tests**, like the CSRF rule: no browser and no real reverse proxy has gone through them.
 - **Rate-limit state is in memory.** It resets at restart, and behind a proxy that is not listed as trusted every client shares the proxy's address.
 - **Request bodies are not validated against the OpenAPI schema.** Each handler validates by hand; the document and the handlers can disagree.
 - **`network.allow_private` defaults to true.** An administrator who can change the media-server URL can make Kura send a `POST` with the stored key to any non-link-local address it can reach. The administrator is trusted; this matters if an account is taken over.
@@ -76,10 +107,8 @@ Nothing in this section exists. Each item is a requirement from specification se
 
 Built: see "Controls that exist". Still planned:
 
-- A setup token, or another check, for first-run setup on a non-loopback address.
-- More than one user, password change, rehash at login when the cost changes.
+- More than one user, rehash at login when the cost changes, a check against a list of common passwords.
 - Scoped API keys. The key a Silo plugin uses must be separate from an administrator's and limited to what the plugin needs.
-- A `Host` allow-list.
 
 ### Request handling
 
@@ -139,7 +168,7 @@ A backup must contain the database (which holds overrides, match rules, ownershi
 
 ## Deployment hardening
 
-See [deployment.md](deployment.md). In short: run as a non-root user, mount the remote filesystem read-only into Kura where possible, give Kura write access only to its data directory and library root, do not run the container privileged, keep the port on loopback or behind a TLS reverse proxy, and do first-run setup before anything else can reach the port.
+See [deployment.md](deployment.md). In short: run as a non-root user, mount the remote filesystem read-only into Kura where possible, give Kura write access only to its data directory and library root, do not run the container privileged, keep the port on loopback or behind a TLS reverse proxy, name the host the server is reached by (`--allowed-host` or `--base-url`), and do first-run setup, with the setup token when not on the machine itself, before anything else can reach the port.
 
 ## Privacy
 

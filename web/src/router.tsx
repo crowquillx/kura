@@ -1,0 +1,249 @@
+import type { QueryClient } from "@tanstack/react-query";
+import { createRootRouteWithContext, createRoute, createRouter, lazyRouteComponent, Outlet, redirect } from "@tanstack/react-router";
+import { ApiError } from "./api/client";
+import { meQuery, setupStatusQuery } from "./api/queries";
+import { AppShell } from "./routes/AppShell";
+import { LoginPage, SetupPage } from "./routes/Auth";
+import { DashboardPage } from "./routes/Dashboard";
+import { ErrorState, Loading } from "./ui/primitives";
+import { Toaster } from "./ui/Toast";
+
+interface Ctx {
+  queryClient: QueryClient;
+}
+
+const str = (v: unknown): string | undefined => (typeof v === "string" && v !== "" ? v : undefined);
+const posInt = (v: unknown): number | undefined => {
+  const n = typeof v === "number" ? v : typeof v === "string" ? Number(v) : NaN;
+  return Number.isInteger(n) && n > 0 ? n : undefined;
+};
+const flag = (v: unknown): true | undefined => (v === true || v === "true" || v === 1 ? true : undefined);
+function oneOf<T extends string>(v: unknown, values: readonly T[]): T | undefined {
+  return typeof v === "string" && (values as readonly string[]).includes(v) ? (v as T) : undefined;
+}
+
+const rootRoute = createRootRouteWithContext<Ctx>()({
+  component: () => (
+    <>
+      <Outlet />
+      <Toaster />
+    </>
+  ),
+  notFoundComponent: () => (
+    <main className="mx-auto max-w-md p-8">
+      <h1 className="text-xl font-semibold">Not found</h1>
+      <p className="mt-2 text-sm text-muted">There is no page at this address.</p>
+      <a className="mt-4 inline-block text-accent underline" href="/">
+        Go to the dashboard
+      </a>
+    </main>
+  ),
+  errorComponent: ({ error, reset }) => (
+    <main className="mx-auto max-w-xl p-8">
+      <ErrorState error={error} retry={reset} title="Something went wrong" />
+    </main>
+  ),
+});
+
+const setupRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/setup",
+  beforeLoad: async ({ context }) => {
+    const s = await context.queryClient.fetchQuery(setupStatusQuery);
+    if (!s.needs_setup) throw redirect({ to: "/login" });
+  },
+  component: SetupPage,
+});
+
+const loginRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/login",
+  validateSearch: (s: Record<string, unknown>): { next?: string } => {
+    const next = str(s.next);
+    // Only a path on this origin is accepted as the place to return to.
+    return next && next.startsWith("/") && !next.startsWith("//") ? { next } : {};
+  },
+  beforeLoad: async ({ context }) => {
+    const s = await context.queryClient.fetchQuery(setupStatusQuery);
+    if (s.needs_setup) throw redirect({ to: "/setup" });
+  },
+  component: LoginPage,
+});
+
+const appRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  id: "app",
+  beforeLoad: async ({ context, location }) => {
+    try {
+      await context.queryClient.ensureQueryData(meQuery);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        const s = await context.queryClient.fetchQuery(setupStatusQuery);
+        if (s.needs_setup) throw redirect({ to: "/setup" });
+        throw redirect({ to: "/login", search: location.href === "/" ? {} : { next: location.href } });
+      }
+      throw err;
+    }
+  },
+  component: AppShell,
+});
+
+const dashboardRoute = createRoute({ getParentRoute: () => appRoute, path: "/", component: DashboardPage });
+
+export const SORTS = ["title", "-title", "aid", "-aid", "year", "-year", "missing", "-missing", "review", "-review", "added", "-added"] as const;
+export type LibrarySort = (typeof SORTS)[number];
+export interface LibrarySearch {
+  q?: string;
+  sort?: LibrarySort;
+  review?: true;
+  incomplete?: true;
+  page?: number;
+}
+
+const libraryRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/library",
+  validateSearch: (s: Record<string, unknown>): LibrarySearch => {
+    const out: LibrarySearch = {};
+    const q = str(s.q);
+    if (q) out.q = q;
+    const sort = oneOf(s.sort, SORTS);
+    if (sort && sort !== "title") out.sort = sort;
+    if (flag(s.review)) out.review = true;
+    if (flag(s.incomplete)) out.incomplete = true;
+    const page = posInt(s.page);
+    if (page && page > 1) out.page = page;
+    return out;
+  },
+  component: lazyRouteComponent(() => import("./routes/Library"), "LibraryPage"),
+});
+
+const animeRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/anime/$id",
+  component: lazyRouteComponent(() => import("./routes/AnimeDetail"), "AnimeDetailPage"),
+});
+
+export const REVIEW_VIEWS = ["queue", "findings", "rules"] as const;
+export type ReviewView = (typeof REVIEW_VIEWS)[number];
+
+export interface ReviewSearch {
+  view?: ReviewView;
+  reason?: string;
+  id?: number;
+}
+
+const reviewRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/review",
+  validateSearch: (s: Record<string, unknown>): ReviewSearch => {
+    const out: ReviewSearch = {};
+    const view = oneOf(s.view, REVIEW_VIEWS);
+    if (view && view !== "queue") out.view = view;
+    const reason = str(s.reason);
+    if (reason) out.reason = reason;
+    const id = posInt(s.id);
+    if (id) out.id = id;
+    return out;
+  },
+  component: lazyRouteComponent(() => import("./routes/Review"), "ReviewPage"),
+});
+
+export const MAPPING_TABS = ["lookup", "conflicts", "overrides"] as const;
+export type MappingTab = (typeof MAPPING_TABS)[number];
+
+const mappingRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/mapping",
+  validateSearch: (s: Record<string, unknown>): { tab?: MappingTab; aid?: number } => {
+    const out: { tab?: MappingTab; aid?: number } = {};
+    const tab = oneOf(s.tab, MAPPING_TABS);
+    if (tab && tab !== "lookup") out.tab = tab;
+    const aid = posInt(s.aid);
+    if (aid) out.aid = aid;
+    return out;
+  },
+  component: lazyRouteComponent(() => import("./routes/Mapping"), "MappingPage"),
+});
+
+export const ACTIVITY_TABS = ["jobs", "events"] as const;
+export type ActivityTab = (typeof ACTIVITY_TABS)[number];
+
+const activityRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/activity",
+  validateSearch: (s: Record<string, unknown>): { tab?: ActivityTab; state?: string; kind?: string } => {
+    const out: { tab?: ActivityTab; state?: string; kind?: string } = {};
+    const tab = oneOf(s.tab, ACTIVITY_TABS);
+    if (tab && tab !== "jobs") out.tab = tab;
+    const state = str(s.state);
+    if (state) out.state = state;
+    const kind = str(s.kind);
+    if (kind) out.kind = kind;
+    return out;
+  },
+  component: lazyRouteComponent(() => import("./routes/Activity"), "ActivityPage"),
+});
+
+export const SETTINGS_SECTIONS = ["storage", "presentations", "datasets", "media-server", "general", "api-keys", "account", "appearance"] as const;
+export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
+
+const settingsIndexRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/settings",
+  beforeLoad: () => {
+    throw redirect({ to: "/settings/$section", params: { section: "storage" } });
+  },
+});
+
+const settingsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/settings/$section",
+  component: lazyRouteComponent(() => import("./routes/Settings"), "SettingsPage"),
+});
+
+export const WELCOME_STEPS = ["datasets", "storage", "presentation", "media-server", "scan"] as const;
+export type WelcomeStep = (typeof WELCOME_STEPS)[number];
+
+const welcomeRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/welcome",
+  validateSearch: (s: Record<string, unknown>): { step?: WelcomeStep } => {
+    const step = oneOf(s.step, WELCOME_STEPS);
+    return step ? { step } : {};
+  },
+  component: lazyRouteComponent(() => import("./routes/Welcome"), "WelcomePage"),
+});
+
+const routeTree = rootRoute.addChildren([
+  setupRoute,
+  loginRoute,
+  appRoute.addChildren([
+    dashboardRoute,
+    libraryRoute,
+    animeRoute,
+    reviewRoute,
+    mappingRoute,
+    activityRoute,
+    settingsIndexRoute,
+    settingsRoute,
+    welcomeRoute,
+  ]),
+]);
+
+export function createAppRouter(queryClient: QueryClient) {
+  return createRouter({
+    routeTree,
+    context: { queryClient },
+    defaultPreload: "intent",
+    defaultPreloadStaleTime: 0,
+    defaultPendingComponent: () => <Loading />,
+    scrollRestoration: true,
+  });
+}
+
+declare module "@tanstack/react-router" {
+  interface Register {
+    router: ReturnType<typeof createAppRouter>;
+  }
+}

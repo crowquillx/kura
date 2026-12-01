@@ -15,7 +15,7 @@ kura review confirm --asset N --episode AID:LABEL[,AID:LABEL...] [--note TEXT]
 kura publish --presentation NAME [--root PATH] [--dry-run] [--force] [--json]
 kura report [--json] [--state-hash]
 kura serve [--listen ADDR] [--trusted-proxy CIDR,...] [--base-url URL]
-           [--shutdown-timeout D] [--no-scheduler]
+           [--allowed-host HOST]... [--shutdown-timeout D] [--no-scheduler]
 kura healthcheck [--addr ADDR]
 ```
 
@@ -23,9 +23,11 @@ The wiring (store, datasets, index, import engine, publisher) is in `internal/ap
 
 The database is `<data dir>/kura.db`; dataset files are under `<data dir>/datasets/`.
 
-`import` defines or updates storage roots from its flags, queues an import job for the library root and runs it. `--map` stores the translation from the namespace the links were written in to Kura's own.
+`import` defines or updates storage roots from its flags, queues a `scan_root` job for the library root and runs that job itself. The job has the same kind and dedupe key as a scan queued by `kura serve`, so the two cannot overlap on one root: when a scan of the root is already queued or running, `import` says so and does nothing, and when a running server's worker takes the job first, `import` reports the job ID and leaves the result to the server. `--map` stores the translation from the namespace the links were written in to Kura's own.
 
 `publish --root` creates the presentation on first use. It runs `Recover`, stores new folder names, plans and applies. `--dry-run` changes nothing on disk or in the database.
+
+`report` also counts the open source findings by kind (`source_findings` in the JSON form): library links that point at a file under the wrong episode.
 
 `report --state-hash` adds a SHA-256 over every state table and the event log; two equal hashes prove that a run in between changed nothing.
 
@@ -36,8 +38,8 @@ The database is `<data dir>/kura.db`; dataset files are under `<data dir>/datase
 ```
 kura --data-dir /tmp/k datasets import-file anime-lists local/anime-list-master.xml
 kura --data-dir /tmp/k datasets import-file animap local/animap.json
-kura --data-dir /tmp/k --manifest local/tanime-debrid-links.tsv --sizes local/tanime-debrid-sizes.tsv \
-     import --root tanime --library-path /library --mount-path /mnt/remote/decypharr --mount-sentinel __all__
+kura --data-dir /tmp/k --manifest local/library-links.tsv --sizes local/library-sizes.tsv \
+     import --root reference --library-path /library --mount-path /mnt/remote/decypharr --mount-sentinel __all__
 kura --data-dir /tmp/k --manifest … --sizes … publish --presentation anidb --root /tmp/k-library
 ```
 
@@ -50,9 +52,14 @@ Runs the HTTP server (`internal/api`), the job worker and the scheduler in one p
 | `--data-dir` (global) | `KURA_DATA_DIR` | `./data` | Database and dataset files |
 | `--listen` | `KURA_LISTEN` | `127.0.0.1:8484` | Listen address |
 | `--trusted-proxy` | `KURA_TRUSTED_PROXY` | none | Networks whose `X-Forwarded-For` and `X-Forwarded-Proto` are believed |
-| `--base-url` | `KURA_BASE_URL` | none | Public origin, accepted by the CSRF check |
+| `--base-url` | `KURA_BASE_URL` | none | Public origin, accepted by the CSRF check; its host is accepted by the Host check |
+| `--allowed-host` | `KURA_ALLOWED_HOSTS` | none | Host name or address the server answers to, without a port. Repeatable; the flag and the variable also take a comma-separated list. `*` accepts every host. |
 | `--shutdown-timeout` | | `30s` | How long running jobs may finish at shutdown |
 | `--no-scheduler` | | off | Do not schedule dataset updates and scans |
+
+**Host check.** A request is answered only when its `Host` is a loopback name or address, the listen address, the host of `--base-url`, or an `--allowed-host`; any other gets `421`. When `--listen` is a wildcard address (`0.0.0.0`, `[::]`, or no host), "the listen address" is every address of the machine, so a `Host` that is an IP address literal is accepted; a name still has to be listed.
+
+**Setup token.** While no user exists, every start makes a new one-time token, logs it (attribute `setup_code`, at warning level) and writes it to `<data dir>/setup-token` with mode 0600. `POST /api/v1/setup` from another machine must carry it; from loopback it is not needed. The file is removed when the administrator is created, and at the next start if a user exists.
 
 Start-up: load the datasets, recover the publish journal of every presentation, queue jobs whose leases expired, then listen. On `SIGINT` or `SIGTERM`: stop scheduling, end the event streams, stop accepting requests (10 s), wait for running jobs (`--shutdown-timeout`), close the database. A job still running at the deadline keeps its lease and runs again after the next start.
 

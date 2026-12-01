@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/argon2"
 
@@ -353,6 +354,42 @@ type credentials struct {
 	Password string `json:"password"`
 }
 
+// MinPasswordLength is the shortest password a new or changed account may
+// have, in characters.
+const MinPasswordLength = 10
+
+// passwordProblem says what is wrong with a new password, or "" when it is
+// acceptable: at least MinPasswordLength characters, at most 1024 bytes,
+// and not built from the username. The deny-list is the username itself,
+// compared without case: the password must not be it, be it backwards, be
+// it repeated, or (for a name of three characters or more) contain it. Kura
+// ships no list of common passwords.
+func passwordProblem(username, password string) string {
+	if len(password) > 1024 {
+		return "at most 1024 bytes"
+	}
+	if utf8.RuneCountInString(password) < MinPasswordLength {
+		return fmt.Sprintf("at least %d characters", MinPasswordLength)
+	}
+	u, p := strings.ToLower(username), strings.ToLower(password)
+	if u == "" {
+		return ""
+	}
+	reversed := []rune(u)
+	for i, j := 0, len(reversed)-1; i < j; i, j = i+1, j-1 {
+		reversed[i], reversed[j] = reversed[j], reversed[i]
+	}
+	switch {
+	case p == u, p == string(reversed):
+		return "must not be the username"
+	case strings.ReplaceAll(p, u, "") == "":
+		return "must not be the username repeated"
+	case utf8.RuneCountInString(u) >= 3 && strings.Contains(p, u):
+		return "must not contain the username"
+	}
+	return ""
+}
+
 func (c credentials) validate(newAccount bool) error {
 	fields := map[string]string{}
 	if !usernameRe.MatchString(c.Username) {
@@ -361,8 +398,10 @@ func (c credentials) validate(newAccount bool) error {
 	switch {
 	case len(c.Password) > 1024:
 		fields["password"] = "at most 1024 bytes"
-	case newAccount && len(c.Password) < 10:
-		fields["password"] = "at least 10 characters"
+	case newAccount:
+		if why := passwordProblem(c.Username, c.Password); why != "" {
+			fields["password"] = why
+		}
 	case c.Password == "":
 		fields["password"] = "required"
 	}
@@ -371,6 +410,35 @@ func (c credentials) validate(newAccount bool) error {
 	}
 	return nil
 }
+
+// fromLoopback reports whether a request was made on the machine itself: the
+// peer address is loopback and nothing says a proxy passed it on. A reverse
+// proxy on the same host connects from loopback too, so a request that
+// carries a forwarding header counts as remote unless the proxy is a
+// configured trusted proxy, in which case the address it reports decides.
+func (s *Server) fromLoopback(r *http.Request) bool {
+	peer := remoteAddr(r)
+	if !peer.IsValid() || !peer.IsLoopback() {
+		return false
+	}
+	if s.trusted(peer) {
+		return s.clientIP(r).IsLoopback()
+	}
+	for _, h := range []string{"X-Forwarded-For", "Forwarded", "X-Forwarded-Host", "X-Real-Ip"} {
+		if r.Header.Get(h) != "" {
+			return false
+		}
+	}
+	return true
+}
+
+// setupTokenRequired reports whether this request must present the setup
+// token to create the administrator.
+func (s *Server) setupTokenRequired(r *http.Request) bool {
+	return s.cfg.SetupToken != "" && !s.fromLoopback(r)
+}
+
+const setupTokenHeader = "X-Setup-Token"
 
 // hash runs one argon2 computation at a time per slot, so a burst of logins
 // cannot allocate memory without bound.
@@ -390,23 +458,49 @@ func (s *Server) handleSetupStatus(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
-	return writeJSON(w, http.StatusOK, M{"needs_setup": n == 0})
+	// token_required tells this caller whether it would have to send the
+	// setup token; a browser on the machine itself does not.
+	return writeJSON(w, http.StatusOK, M{"needs_setup": n == 0, "token_required": n == 0 && s.setupTokenRequired(r)})
 }
 
-// handleSetup creates the administrator. It works only while no user exists.
+// handleSetup creates the administrator. It works only while no user
+// exists, and from anywhere but loopback only with the setup token that
+// kura serve printed at start-up.
 func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) error {
-	var in credentials
-	if err := decode(r, &in); err != nil {
+	var body struct {
+		credentials
+		SetupToken string `json:"setup_token"`
+	}
+	if err := decode(r, &body); err != nil {
 		return err
 	}
-	if err := in.validate(true); err != nil {
-		return err
-	}
+	in := body.credentials
 	ctx, st := r.Context(), s.app.Store
 	if n, err := st.Q().CountUsers(ctx); err != nil {
 		return err
 	} else if n > 0 {
 		return errConflict("already_set_up", "an administrator already exists")
+	}
+	if s.setupTokenRequired(r) {
+		now, ipKey := st.Clock(), "setup:"+s.clientIP(r).String()
+		if blocked, wait := s.limitIP.blocked(ipKey, now); blocked {
+			return &Error{Status: http.StatusTooManyRequests, Code: "rate_limited", Message: "too many wrong setup tokens; try again later", RetryAfter: wait}
+		}
+		token := body.SetupToken
+		if token == "" {
+			token = r.Header.Get(setupTokenHeader)
+		}
+		if token == "" {
+			return &Error{Status: http.StatusForbidden, Code: "setup_token_required",
+				Message: "first-run setup from another machine needs the setup token: it is in the server log and in the file setup-token in the data directory"}
+		}
+		if subtle.ConstantTimeCompare([]byte(hashToken(token)), []byte(hashToken(s.cfg.SetupToken))) != 1 {
+			s.limitIP.fail(ipKey, now)
+			return &Error{Status: http.StatusForbidden, Code: "setup_token_invalid", Message: "the setup token is not the one this server printed at start-up"}
+		}
+	}
+	if err := in.validate(true); err != nil {
+		return err
 	}
 	var phc string
 	var herr error
@@ -434,7 +528,81 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if s.cfg.OnSetup != nil {
+		s.cfg.OnSetup()
+	}
 	return writeJSON(w, http.StatusCreated, M{"user": M{"id": id, "username": in.Username, "role": "admin"}})
+}
+
+// handleChangePassword replaces the caller's password. It needs the current
+// password even from a signed-in session, so a borrowed browser cannot lock
+// the owner out. Every other session of the user ends; the session that made
+// the request stays. API keys are not touched: they are revoked one by one.
+func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) error {
+	var in struct {
+		Current string `json:"current_password"`
+		New     string `json:"new_password"`
+	}
+	if err := decode(r, &in); err != nil {
+		return err
+	}
+	p := principalOf(r)
+	fields := map[string]string{}
+	if in.Current == "" || len(in.Current) > 1024 {
+		fields["current_password"] = "required, at most 1024 bytes"
+	}
+	if why := passwordProblem(p.Username, in.New); why != "" {
+		fields["new_password"] = why
+	} else if in.New == in.Current {
+		fields["new_password"] = "must differ from the current password"
+	}
+	if len(fields) > 0 {
+		return errInvalid(fields)
+	}
+	ctx, st := r.Context(), s.app.Store
+	now := st.Clock()
+	limitKey := fmt.Sprintf("password:%d", p.UserID)
+	if blocked, wait := s.limitID.blocked(limitKey, now); blocked {
+		return &Error{Status: http.StatusTooManyRequests, Code: "rate_limited", Message: "too many wrong passwords; try again later", RetryAfter: wait}
+	}
+	u, err := st.Q().GetUser(ctx, p.UserID)
+	if err != nil {
+		return err
+	}
+	ok := false
+	if err := s.hash(ctx, func() { ok = VerifyPassword(in.Current, u.PasswordHash) }); err != nil {
+		return err
+	}
+	if !ok {
+		s.limitID.fail(limitKey, now)
+		return &Error{Status: http.StatusForbidden, Code: "wrong_password", Message: "the current password is wrong"}
+	}
+	s.limitID.reset(limitKey)
+	var phc string
+	var herr error
+	if err := s.hash(ctx, func() { phc, herr = HashPassword(in.New, s.cfg.Argon2) }); err != nil {
+		return err
+	}
+	if herr != nil {
+		return herr
+	}
+	var ended int64
+	err = st.Tx(ctx, func(q *db.Queries) error {
+		if err := q.UpdateUserPassword(ctx, db.UpdateUserPasswordParams{PasswordHash: phc, UpdatedAt: st.Now(), ID: u.ID}); err != nil {
+			return err
+		}
+		// SessionID is 0 for an API-key request, which then ends them all.
+		var err error
+		if ended, err = q.DeleteOtherSessions(ctx, db.DeleteOtherSessionsParams{UserID: u.ID, ID: p.SessionID}); err != nil {
+			return err
+		}
+		return st.Emit(ctx, q, "auth.password_changed", M{"user_id": u.ID, "sessions_ended": ended})
+	})
+	if err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
 
 // dummyHash is verified when the username is unknown, so that a login

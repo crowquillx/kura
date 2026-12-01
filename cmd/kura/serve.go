@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"flag"
 	"fmt"
@@ -11,6 +13,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -53,6 +56,69 @@ func parsePrefixes(list string) ([]netip.Prefix, error) {
 	return out, nil
 }
 
+// listFlag collects a repeatable flag; each value may also hold several
+// entries separated by commas.
+type listFlag []string
+
+func (l *listFlag) String() string { return strings.Join(*l, ",") }
+func (l *listFlag) Set(v string) error {
+	for _, part := range strings.Split(v, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			*l = append(*l, part)
+		}
+	}
+	return nil
+}
+
+const setupTokenFile = "setup-token"
+
+// prepareSetupToken handles the one-time first-run token. While no user
+// exists it makes a fresh token on every start, writes it to
+// <data dir>/setup-token with mode 0600 and returns it; the caller logs it.
+// Once a user exists the file is removed and "" is returned.
+func prepareSetupToken(dataDir string, users int64) (string, error) {
+	path := filepath.Join(dataDir, setupTokenFile)
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("remove the old setup token: %w", err)
+	}
+	if users > 0 {
+		return "", nil
+	}
+	raw := make([]byte, 24)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	token := base64.RawURLEncoding.EncodeToString(raw)
+	// O_EXCL after the remove: the file is created here, with this mode, and
+	// is never an existing file or link that someone else put in its place.
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //kura:allow-content-io writes Kura's own setup token into its data directory; never media
+	if err != nil {
+		return "", fmt.Errorf("write the setup token: %w", err)
+	}
+	if _, err := f.WriteString(token + "\n"); err != nil {
+		f.Close()
+		return "", fmt.Errorf("write the setup token: %w", err)
+	}
+	return token, f.Close()
+}
+
+// allowedHosts builds the Host allow-list from the flags. The loopback
+// names are always accepted by the server. A specific listen address is
+// accepted by name; a wildcard listen address stands for every address of
+// the machine, which cannot be listed, so Host values that are IP address
+// literals are accepted then.
+func allowedHosts(listen string, extra []string) (hosts []string, anyIP bool) {
+	hosts = append(hosts, extra...)
+	host, _, err := net.SplitHostPort(listen)
+	if err != nil {
+		return hosts, false
+	}
+	if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
+		return hosts, true
+	}
+	return append(hosts, host), false
+}
+
 func (a *env) cmdServe(args []string) error {
 	fs := a.flags("serve")
 	listen := fs.String("listen", envOr("KURA_LISTEN", defaultListen), "address to listen on (env KURA_LISTEN)")
@@ -60,6 +126,10 @@ func (a *env) cmdServe(args []string) error {
 	baseURL := fs.String("base-url", os.Getenv("KURA_BASE_URL"), "public origin of the server, e.g. https://kura.example (env KURA_BASE_URL)")
 	drain := fs.Duration("shutdown-timeout", 30*time.Second, "how long running jobs may finish at shutdown")
 	noSched := fs.Bool("no-scheduler", false, "do not schedule recurring jobs (dataset updates, scans); jobs are still run when queued through the API")
+	var hostFlag listFlag
+	_ = hostFlag.Set(os.Getenv("KURA_ALLOWED_HOSTS"))
+	fs.Var(&hostFlag, "allowed-host", "host name or address the server answers to, without a port; repeatable, or comma-separated (env KURA_ALLOWED_HOSTS). "+
+		"Loopback names, the listen address and the host of --base-url are always accepted; other Host values get 421. \"*\" accepts every host")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -96,19 +166,38 @@ func (a *env) cmdServe(args []string) error {
 		go (&worker.Scheduler{Store: rt.Store, Plan: rt.Schedules, Wake: w.Wake, Log: log}).Run(schedCtx)
 	}
 
-	srv := api.New(api.Config{App: rt, Log: log, TrustedProxies: trusted, BaseURL: *baseURL, Version: version})
+	users, err := rt.Store.Q().CountUsers(ctx)
+	if err != nil {
+		return err
+	}
+	setupToken, err := prepareSetupToken(a.dataDir, users)
+	if err != nil {
+		return err
+	}
+	hosts, anyIP := allowedHosts(*listen, hostFlag)
+	srv := api.New(api.Config{App: rt, Log: log, TrustedProxies: trusted, BaseURL: *baseURL, Version: version,
+		AllowedHosts: hosts, AllowIPHosts: anyIP, SetupToken: setupToken,
+		OnSetup: func() {
+			// One-time: the token is useless once the administrator exists.
+			if err := os.Remove(filepath.Join(a.dataDir, setupTokenFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				log.Warn("remove the setup token file", "error", err)
+			}
+		}})
 	hs := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: time.Minute, IdleTimeout: 2 * time.Minute,
 		MaxHeaderBytes: 64 << 10, ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelWarn)}
 	ln, err := net.Listen("tcp", *listen)
 	if err != nil {
 		return err
 	}
-	if tcp, ok := ln.Addr().(*net.TCPAddr); ok && !tcp.IP.IsLoopback() {
-		if n, err := rt.Store.Q().CountUsers(ctx); err == nil && n == 0 {
-			log.Warn("listening on a non-loopback address before first-run setup: whoever reaches this port first can create the administrator")
-		}
+	if setupToken != "" {
+		// The token is meant to be read here: it is the proof that whoever
+		// completes first-run setup from another machine can read this log
+		// or the data directory. The attribute is named so that the log
+		// redaction, which hides attributes named "token", leaves it alone.
+		log.Warn("no user exists yet: first-run setup from another machine needs this one-time setup token; setup from this machine (loopback) does not",
+			"setup_code", setupToken, "file", filepath.Join(a.dataDir, setupTokenFile))
 	}
-	log.Info("kura is listening", "addr", ln.Addr().String(), "version", version)
+	log.Info("kura is listening", "addr", ln.Addr().String(), "version", version, "allowed_hosts", strings.Join(hosts, ","), "any_ip_host", anyIP)
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- hs.Serve(ln) }()
 

@@ -254,6 +254,13 @@ func (s *Server) engine(ctx context.Context) (*importer.Engine, *datasets.Loaded
 	return e, e.Data, nil
 }
 
+// provisionalInput describes an anime the datasets do not know.
+type provisionalInput struct {
+	Title        string `json:"title"`
+	Type         string `json:"type"`
+	EpisodeCount *int   `json:"episode_count"`
+}
+
 type episodeInput struct {
 	AID          int    `json:"aid"`
 	Kind         string `json:"kind"`
@@ -336,15 +343,103 @@ func (s *Server) releaseFolderOf(ctx context.Context, assetID int64) (string, db
 	return importer.ReleaseFolder(root, a.RelPath), a, root, nil
 }
 
+// provisionalEpisodes validates the episodes of a confirm request that
+// names a provisional anime. Without an explicit list the numbers come from
+// the release's own name.
+func provisionalEpisodes(p provisionalInput, eps []episodeInput, release parse.Result) (importer.Provisional, []importer.ProvisionalEpisode, error) {
+	fields := map[string]string{}
+	spec := importer.Provisional{Title: strings.TrimSpace(p.Title), Type: p.Type}
+	if spec.Title == "" || len(spec.Title) > 300 || parse.NormalizeTitle(spec.Title) == "" {
+		fields["provisional.title"] = "required, at most 300 characters"
+	}
+	okType := false
+	for _, t := range importer.AnimeTypes {
+		okType = okType || t == p.Type
+	}
+	if !okType {
+		fields["provisional.type"] = "one of " + strings.Join(importer.AnimeTypes, ", ")
+	}
+	if p.EpisodeCount != nil {
+		if *p.EpisodeCount < 1 || *p.EpisodeCount > 100_000 {
+			fields["provisional.episode_count"] = "must be 1 or more when given"
+		} else {
+			spec.EpisodeCount = *p.EpisodeCount
+		}
+	}
+	if len(eps) > 200 {
+		fields["episodes"] = "at most 200 episodes"
+	}
+	var out []importer.ProvisionalEpisode
+	seen := map[importer.ProvisionalEpisode]bool{}
+	for n, e := range eps {
+		at := fmt.Sprintf("episodes[%d]", n)
+		if e.Kind == "" {
+			e.Kind = "R"
+		}
+		ep := importer.ProvisionalEpisode{Kind: domain.EpKind(e.Kind), Number: e.Number}
+		switch {
+		case e.AID != 0:
+			fields[at+".aid"] = "a provisional anime has no AniDB ID; leave aid out"
+		case !domain.ValidKind(ep.Kind):
+			fields[at+".kind"] = "one of R, S, C, T, P, O"
+		case e.Number < 1 || e.Number > 1_000_000:
+			fields[at+".number"] = "must be 1 or more"
+		case seen[ep]:
+			fields[at] = "listed twice"
+		case ep.Kind == domain.KindRegular && spec.EpisodeCount > 0 && e.Number > spec.EpisodeCount:
+			fields[at+".number"] = fmt.Sprintf("above the stated episode count %d", spec.EpisodeCount)
+		}
+		if (e.PercentStart == nil) != (e.PercentEnd == nil) {
+			fields[at+".percent_start"] = "percent_start and percent_end go together"
+		} else if e.PercentStart != nil && (*e.PercentStart < 0 || *e.PercentEnd > 100 || *e.PercentStart >= *e.PercentEnd) {
+			fields[at+".percent_start"] = "need 0 <= percent_start < percent_end <= 100"
+		}
+		seen[ep] = true
+		out = append(out, ep)
+	}
+	if len(eps) == 0 && len(fields) == 0 {
+		// The file's own number, read as a regular episode of the new anime.
+		refs, why := bulkRefs(release, 0, domain.KindRegular, 0, spec.EpisodeCount)
+		if why != "" {
+			fields["episodes"] = "list the episodes: " + why
+		}
+		for _, ref := range refs {
+			out = append(out, importer.ProvisionalEpisode{Kind: ref.Kind, Number: ref.Number})
+		}
+	}
+	if len(fields) > 0 {
+		return spec, nil, errInvalid(fields)
+	}
+	return spec, out, nil
+}
+
+// queueFolderRerun queues a re-identification of one release folder after a
+// rule for it was stored, so the rule takes effect without another step. It
+// returns the job ID, or nil when the job could not be queued; the rule is
+// stored either way and applies at the next scan.
+func (s *Server) queueFolderRerun(ctx context.Context, folder string) any {
+	id, _, err := s.app.EnqueueIdentifyRerunScope(ctx, importer.Scope{ReleaseFolder: folder})
+	if err != nil {
+		s.log.Warn("queue re-identification after a rule was saved", "error", err)
+		return nil
+	}
+	return id
+}
+
 // handleConfirm records a person's decision. With remember, an
-// "assign_anime" rule for the asset's release folder is stored, so the
-// identifier pins that anime for every file of the folder from the next
-// scan or re-identification on.
+// "assign_anime" rule for the asset's release folder is stored and a
+// re-identification of that folder is queued, so the identifier pins that
+// anime for every other file of the folder at once.
+//
+// With provisional instead of AniDB references, the asset is confirmed as
+// episodes of an anime the datasets do not know; the anime row is created
+// (or reused, by title) with no AniDB ID.
 func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) error {
 	var in struct {
-		Episodes []episodeInput `json:"episodes"`
-		Note     string         `json:"note"`
-		Remember bool           `json:"remember"`
+		Episodes    []episodeInput    `json:"episodes"`
+		Note        string            `json:"note"`
+		Remember    bool              `json:"remember"`
+		Provisional *provisionalInput `json:"provisional"`
 	}
 	if err := decode(r, &in); err != nil {
 		return err
@@ -361,11 +456,34 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	refs, err := validateEpisodes(in.Episodes, data)
+	folder, asset, root, err := s.releaseFolderOf(ctx, ident.AssetID)
 	if err != nil {
 		return err
 	}
-	folder, _, _, err := s.releaseFolderOf(ctx, ident.AssetID)
+	if in.Provisional != nil {
+		if in.Remember {
+			return errField("remember", "a match rule names an AniDB anime; a provisional anime has none yet")
+		}
+		spec, eps, err := provisionalEpisodes(*in.Provisional, in.Episodes, parse.ParsePath(importer.ReleaseName(root, asset.RelPath)))
+		if err != nil {
+			return err
+		}
+		animeID, err := e.ConfirmProvisional(ctx, ident.AssetID, spec, eps, in.Note)
+		if errors.Is(err, importer.ErrBadProvisional) {
+			return errInvalid(map[string]string{"provisional": err.Error()})
+		}
+		if err != nil {
+			return err
+		}
+		err = s.app.Store.Tx(ctx, func(q *db.Queries) error {
+			return s.setPercents(ctx, q, ident.AssetID, in.Episodes, func(row db.ListAssetEpisodesRow, _ episodeInput) bool { return row.AnimeID == animeID })
+		})
+		if err != nil {
+			return err
+		}
+		return s.writeCurrent(w, r, ident.AssetID, M{"remembered": false, "provisional_anime_id": animeID})
+	}
+	refs, err := validateEpisodes(in.Episodes, data)
 	if err != nil {
 		return err
 	}
@@ -384,27 +502,10 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) error {
 	}
 	st := s.app.Store
 	err = st.Tx(ctx, func(q *db.Queries) error {
-		eps, err := q.ListAssetEpisodes(ctx)
-		if err != nil {
+		if err := s.setPercents(ctx, q, ident.AssetID, in.Episodes, func(row db.ListAssetEpisodesRow, in episodeInput) bool {
+			return s.aidOf(ctx, q, row.AnimeID) == int64(in.AID)
+		}); err != nil {
 			return err
-		}
-		// Explicit ranges replace the even split Confirm wrote.
-		for _, in := range in.Episodes {
-			if in.PercentStart == nil {
-				continue
-			}
-			kind := in.Kind
-			if kind == "" {
-				kind = "R"
-			}
-			for _, row := range eps {
-				if row.AssetID == ident.AssetID && row.Kind == kind && row.Number == int64(in.Number) && s.aidOf(ctx, q, row.AnimeID) == int64(in.AID) {
-					if err := q.SetAssetEpisodePercent(ctx, db.SetAssetEpisodePercentParams{PercentStart: int64(*in.PercentStart), PercentEnd: int64(*in.PercentEnd),
-						AssetID: ident.AssetID, EpisodeID: row.EpisodeID}); err != nil {
-						return err
-					}
-				}
-			}
 		}
 		if in.Remember {
 			return s.rememberRule(ctx, q, folder, "assign_anime", refs[0].AID, 0, in.Note)
@@ -414,7 +515,47 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return s.writeCurrent(w, r, ident.AssetID, M{"remembered": in.Remember})
+	extra := M{"remembered": in.Remember}
+	if in.Remember {
+		// The rule takes effect now, for the other files of the folder.
+		extra["rerun_job_id"] = s.queueFolderRerun(ctx, folder)
+	}
+	return s.writeCurrent(w, r, ident.AssetID, extra)
+}
+
+// setPercents replaces the even split a confirm wrote with the explicit
+// ranges of the request. same says whether a stored episode row belongs to
+// the anime an input names.
+func (s *Server) setPercents(ctx context.Context, q *db.Queries, assetID int64, inputs []episodeInput, same func(db.ListAssetEpisodesRow, episodeInput) bool) error {
+	explicit := false
+	for _, in := range inputs {
+		explicit = explicit || in.PercentStart != nil
+	}
+	if !explicit {
+		return nil
+	}
+	eps, err := q.ListAssetEpisodes(ctx)
+	if err != nil {
+		return err
+	}
+	for _, in := range inputs {
+		if in.PercentStart == nil {
+			continue
+		}
+		kind := in.Kind
+		if kind == "" {
+			kind = "R"
+		}
+		for _, row := range eps {
+			if row.AssetID == assetID && row.Kind == kind && row.Number == int64(in.Number) && same(row, in) {
+				if err := q.SetAssetEpisodePercent(ctx, db.SetAssetEpisodePercentParams{PercentStart: int64(*in.PercentStart), PercentEnd: int64(*in.PercentEnd),
+					AssetID: assetID, EpisodeID: row.EpisodeID}); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func (s *Server) aidOf(ctx context.Context, q *db.Queries, animeID int64) int64 {
@@ -599,8 +740,13 @@ func (s *Server) handleBulkIdentify(w http.ResponseWriter, r *http.Request) erro
 		items = append(items, pl.item)
 	}
 	sort.SliceStable(items, func(i, j int) bool { return items[i]["rel_path"].(string) < items[j]["rel_path"].(string) })
-	return writeJSON(w, http.StatusOK, M{"dry_run": in.DryRun, "aid": in.AID, "kind": in.Kind, "offset": in.Offset, "release_folder": in.ReleaseFolder,
-		"would_confirm": apply, "skipped": skipped, "confirmed": confirmed, "remembered": in.Remember && !in.DryRun, "items": items})
+	out := M{"dry_run": in.DryRun, "aid": in.AID, "kind": in.Kind, "offset": in.Offset, "release_folder": in.ReleaseFolder,
+		"would_confirm": apply, "skipped": skipped, "confirmed": confirmed, "remembered": in.Remember && !in.DryRun, "items": items}
+	if in.Remember && !in.DryRun {
+		// The files this request skipped are identified again under the rule.
+		out["rerun_job_id"] = s.queueFolderRerun(ctx, in.ReleaseFolder)
+	}
+	return writeJSON(w, http.StatusOK, out)
 }
 
 // bulkRefs reads the episode numbers of one release name and shifts them.

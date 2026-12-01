@@ -16,4 +16,8 @@ w.Shutdown(ctx)     // stop leasing, wait for running jobs until ctx is done
 - **Shutdown.** `Shutdown` stops leasing and waits for running jobs. When its context ends first, the remaining handlers are cancelled and nothing is written for them: they keep their lease, it expires, and the next start queues them again. Handlers must therefore be safe to run twice.
 - **Scheduler.** `Scheduler` enqueues recurring work and keeps no state: a schedule is due when the newest job with its dedupe key was created at least `Every` ago, or when there is none; a queued or running job with the key suppresses it. `Plan` is called on every tick (default 30 s), so a changed setting applies without a restart.
 
-Not done: priorities, per-kind concurrency limits, a dead-letter view beyond `state = 'failed'`, pruning of finished jobs.
+A job queued with a start delay (`run_after` in the future) is picked up by the poll (default every second) once it is due; nothing needs to wake the worker for it.
+
+Finished jobs are pruned by the `prune` job of `internal/app`, on the retention settings. The scheduler reads the newest job of each schedule's dedupe key, so that job is never pruned.
+
+Not done: priorities, per-kind concurrency limits, a dead-letter view beyond `state = 'failed'`.

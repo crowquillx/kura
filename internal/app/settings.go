@@ -8,6 +8,7 @@ import (
 	"sort"
 
 	"github.com/crowquillx/kura/internal/fsmeta"
+	"github.com/crowquillx/kura/internal/identify"
 	"github.com/crowquillx/kura/internal/importer"
 	"github.com/crowquillx/kura/internal/library"
 	"github.com/crowquillx/kura/internal/mediaserver"
@@ -21,6 +22,8 @@ const (
 	SettingPublishAuto      = "publish.auto"
 	SettingMetricsPublic    = "metrics.public"
 	SettingAllowPrivate     = "network.allow_private"
+	SettingRetentionJobs    = "retention.jobs_days"
+	SettingRetentionEvents  = "retention.events_days"
 )
 
 // SettingDef describes one typed setting.
@@ -38,6 +41,8 @@ type SettingDef struct {
 var SettingDefs = []SettingDef{
 	{Key: importer.SettingAutoThreshold, Type: "number", Default: 0.70, Min: 0.01, Max: 1,
 		Description: "Lowest confidence applied without review."},
+	{Key: importer.SettingMinBytesPerEpisode, Type: "int", Default: identify.DefaultMinBytesPerEpisode, Min: 0, Max: 1 << 40,
+		Description: "Size floor in bytes per claimed regular episode. A file that claims more than three regular episodes and is smaller than this per episode goes to review (implausible_range). 0 turns the check off."},
 	{Key: importer.SettingPathMap, Type: "path_map", Default: []fsmeta.Mapping{},
 		Description: "Translation of link targets from the namespace they were written in to Kura's."},
 	{Key: library.SettingMissingGraceHours, Type: "number", Default: 72.0, Min: 0.01, Max: 87600,
@@ -52,6 +57,10 @@ var SettingDefs = []SettingDef{
 		Description: "Serve /api/v1/metrics without authentication."},
 	{Key: SettingAllowPrivate, Type: "bool", Default: true,
 		Description: "Allow outbound requests to private and loopback addresses. Link-local addresses are always refused."},
+	{Key: SettingRetentionJobs, Type: "int", Default: 30, Min: 0, Max: 36500,
+		Description: "Days a finished job is kept. 0 keeps every job."},
+	{Key: SettingRetentionEvents, Type: "int", Default: 90, Min: 0, Max: 36500,
+		Description: "Days an event is kept. 0 keeps every event. Events younger than one hour, and events a connected stream has not been sent yet, are never deleted."},
 }
 
 func settingDef(key string) (SettingDef, bool) {

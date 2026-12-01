@@ -259,3 +259,72 @@ SELECT id, rel_path, state FROM media_assets WHERE storage_root_id = ? ORDER BY 
 
 -- name: DeleteSetting :exec
 DELETE FROM settings WHERE key = ?;
+
+-- name: MaxEventID :one
+SELECT CAST(COALESCE(MAX(id), 0) AS INTEGER) FROM events;
+
+-- name: ListAssetSourcesOfAsset :many
+SELECT id, link_path, present FROM asset_sources WHERE asset_id = ? ORDER BY id;
+
+-- name: ListOpenSourceFindings :many
+SELECT * FROM asset_source_findings WHERE resolved_at IS NULL ORDER BY id;
+
+-- name: InsertSourceFinding :one
+INSERT INTO asset_source_findings (asset_source_id, asset_id, kind, claimed, actual, detected_at)
+VALUES (?, ?, ?, ?, ?, ?)
+RETURNING id;
+
+-- name: ResolveSourceFinding :exec
+UPDATE asset_source_findings SET resolved_at = ? WHERE id = ? AND resolved_at IS NULL;
+
+-- name: CountOpenSourceFindings :many
+SELECT kind, COUNT(*) AS n FROM asset_source_findings WHERE resolved_at IS NULL GROUP BY kind ORDER BY kind;
+
+-- name: ListAllMatchRules :many
+SELECT * FROM match_rules ORDER BY id;
+
+-- name: GetMatchRule :one
+SELECT * FROM match_rules WHERE id = ?;
+
+-- name: DeleteMatchRule :execrows
+DELETE FROM match_rules WHERE id = ?;
+
+-- name: GetAnime :one
+SELECT * FROM anime WHERE id = ?;
+
+-- name: GetAnimeByAID :one
+SELECT * FROM anime WHERE anidb_aid = ?;
+
+-- name: ListProvisionalAnime :many
+SELECT * FROM anime WHERE provisional = 1 AND anidb_aid IS NULL ORDER BY id;
+
+-- name: InsertProvisionalAnime :one
+INSERT INTO anime (anidb_aid, provisional, type, main_title, year, episode_count, created_at, updated_at)
+VALUES (NULL, 1, ?, ?, ?, ?, ?, ?)
+RETURNING id;
+
+-- name: PromoteAnime :execrows
+UPDATE anime SET anidb_aid = ?, provisional = 0, type = ?, main_title = ?, year = ?, updated_at = ?
+WHERE id = ? AND anidb_aid IS NULL AND provisional = 1;
+
+-- name: ListEpisodesOfAnime :many
+SELECT id, kind, number, anidb_eid FROM episodes WHERE anime_id = ? ORDER BY kind, number;
+
+-- name: SetEpisodeEID :exec
+UPDATE episodes SET anidb_eid = ? WHERE id = ?;
+
+-- name: RekeyPublishedLinks :execrows
+UPDATE published_links SET key = CAST(sqlc.arg(new_prefix) AS TEXT) || substr(key, length(CAST(sqlc.arg(old_prefix) AS TEXT)) + 1)
+WHERE substr(key, 1, length(CAST(sqlc.arg(old_prefix) AS TEXT))) = CAST(sqlc.arg(old_prefix) AS TEXT);
+
+-- name: SetEventsPruneMark :exec
+UPDATE events_retention SET prune_before_id = ?, updated_at = ? WHERE id = 1 AND prune_before_id < ?;
+
+-- name: GetEventsPruneMark :one
+SELECT prune_before_id FROM events_retention WHERE id = 1;
+
+-- name: DeleteEventsBelow :execrows
+DELETE FROM events WHERE id < ?;
+
+-- name: LastEventIDBefore :one
+SELECT CAST(COALESCE(MAX(id), 0) AS INTEGER) FROM events WHERE ts < ?;

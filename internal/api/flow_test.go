@@ -60,7 +60,7 @@ func TestEndToEnd(t *testing.T) {
 
 	// CSRF: a session request that changes state needs the browser's word
 	// that it is same-origin.
-	root := M{"name": "tanime", "kind": "library", "path": libRoot, "media_path": "/media/library"}
+	root := M{"name": "reference", "kind": "library", "path": libRoot, "media_path": "/media/library"}
 	for name, opt := range map[string]reqOpt{
 		"cross-site":       withHeader("Sec-Fetch-Site", "cross-site"),
 		"same-site":        withHeader("Sec-Fetch-Site", "same-site"),
@@ -336,7 +336,7 @@ func TestEndToEnd(t *testing.T) {
 	// Metrics state the zero-read guarantee as numbers.
 	metrics := h.want(h.do("GET", "/metrics", nil), 200)
 	for _, line := range []string{"kura_media_content_opens_total 0\n", "kura_media_content_bytes_read_total 0\n", "Always 0 by construction",
-		`kura_fsmeta_ops_total{root="tanime",op="readdir"}`, `kura_jobs{kind="scan_root",state="succeeded"} 2`, `kura_outbound_requests_total{integration="silo",outcome="ok"}`,
+		`kura_fsmeta_ops_total{root="reference",op="readdir"}`, `kura_jobs{kind="scan_root",state="succeeded"} 2`, `kura_outbound_requests_total{integration="silo",outcome="ok"}`,
 		`kura_identifications{status="confirmed",tier="inferred"} 1`, `kura_http_requests_total{method="GET",route="GET /api/v1/dashboard",code="200"} 1`} {
 		if !strings.Contains(string(metrics.Raw), line) {
 			t.Errorf("metrics lack %q", line)

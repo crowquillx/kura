@@ -206,8 +206,10 @@ func TestRetryBackoffAndMaxAttempts(t *testing.T) {
 		t.Errorf("flaky: %+v", j)
 	}
 	mu.Lock()
-	// Waits of 10 ms then 20 ms: the second gap is no shorter than the base.
-	if len(times) != 3 || times[1].Sub(times[0]) < 10*time.Millisecond || times[2].Sub(times[1]) < 20*time.Millisecond {
+	// Waits of 10 ms then 20 ms. run_after is stored with millisecond
+	// precision, so a gap may read up to 2 ms short of the nominal wait.
+	const slack = 2 * time.Millisecond
+	if len(times) != 3 || times[1].Sub(times[0]) < 10*time.Millisecond-slack || times[2].Sub(times[1]) < 20*time.Millisecond-slack {
 		t.Errorf("backoff gaps: %v %v", times[1].Sub(times[0]), times[2].Sub(times[1]))
 	}
 	mu.Unlock()

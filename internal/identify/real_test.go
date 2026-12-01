@@ -18,7 +18,7 @@ func localDir(t *testing.T) string {
 	if dir == "" {
 		dir = filepath.Join("..", "..", "local")
 	}
-	for _, f := range []string{"anime-list-master.xml", "animap.json", "tanime-debrid-links.tsv"} {
+	for _, f := range []string{"anime-list-master.xml", "animap.json", "library-links.tsv"} {
 		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
 			t.Skipf("local data not present (%s)", f)
 		}
@@ -51,11 +51,13 @@ func loadReal(t *testing.T, dir string) (*mapping.Index, *TitleIndex) {
 }
 
 // TestRealLibrary identifies every asset of the private manifest and checks
-// that the links Sonarr got wrong are queued for review with both candidates.
+// the links Sonarr got wrong: a wrong link next to a right one is a source
+// finding on an applied claim; a wrong link on its own is queued for review
+// with both candidates.
 func TestRealLibrary(t *testing.T) {
 	dir := localDir(t)
 	ix, titles := loadReal(t, dir)
-	f, err := os.Open(filepath.Join(dir, "tanime-debrid-links.tsv"))
+	f, err := os.Open(filepath.Join(dir, "library-links.tsv"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +77,8 @@ func TestRealLibrary(t *testing.T) {
 	}
 	counts := map[string]int{}
 	reasons := map[string][]string{}
-	wrong := 0
+	wrong, findings, lone := 0, 0, 0
+	conf := map[float64]int{}
 	for _, target := range order {
 		rel := strings.TrimPrefix(target, "/mnt/remote/decypharr/__all__/")
 		in := Input{Release: parse.ParsePath(rel), HasRelease: true, ReleaseFolder: filepath.Dir(rel)}
@@ -84,6 +87,13 @@ func TestRealLibrary(t *testing.T) {
 		}
 		res := Identify(in, ix, titles, Options{})
 		counts[res.Status+"/"+string(res.Tier)]++
+		if res.Status == StatusAuto {
+			conf[res.Confidence]++
+		}
+		findings += len(res.SourceFindings)
+		if (len(res.SourceFindings) > 0) != (res.Reason == ReasonSourceLinkConflict) {
+			t.Errorf("findings and reason disagree: %s %q %+v", res.Status, res.Reason, res.SourceFindings)
+		}
 		if res.Status == StatusReview {
 			reasons[res.Reason] = append(reasons[res.Reason], res.Summary)
 		}
@@ -93,14 +103,26 @@ func TestRealLibrary(t *testing.T) {
 				lp := parse.ParsePath(l)
 				if len(lp.AltEpisodes) > 0 && len(in.Release.Episodes) > 0 && lp.AltEpisodes[0].Start != in.Release.Episodes[0].Start {
 					wrong++
-					if res.Status != StatusReview || res.Reason != ReasonPositionalConflict || len(res.Candidates) < 2 {
-						t.Errorf("wrong link not caught: %s -> %s: %s %s", l, rel, res.Status, res.Summary)
+					named := false
+					for _, f := range res.SourceFindings {
+						named = named || (f.Link == l && f.Kind == FindingWrongLink && len(f.Claims) == 1 && f.Claims[0].Number == lp.AltEpisodes[0].Start &&
+							len(f.Is) == 1 && f.Is[0].Number == in.Release.Episodes[0].Start)
+					}
+					switch {
+					case len(byTarget[target]) == 1:
+						// Only the wrong link exists: the release name is the lone dissenter.
+						lone++
+						if res.Status != StatusReview || res.Reason != ReasonPositionalConflict || len(res.Candidates) < 2 {
+							t.Errorf("lone wrong link not queued: %s -> %s: %s %s", l, rel, res.Status, res.Summary)
+						}
+					case res.Status != StatusAuto || res.Confidence != ConfLinkConflict || !named:
+						t.Errorf("wrong link next to a right one not reported as a finding: %s -> %s: %s %s %+v", l, rel, res.Status, res.Summary, res.SourceFindings)
 					}
 				}
 			}
 		}
 	}
-	t.Logf("assets %d, by status/tier %v, wrong JySzE links caught %d", len(order), counts, wrong)
+	t.Logf("assets %d, by status/tier %v, auto by confidence %v, wrong JySzE links caught %d (%d alone, %d as findings)", len(order), counts, conf, wrong, lone, findings)
 	var rs []string
 	for r := range reasons {
 		rs = append(rs, r)
@@ -114,7 +136,10 @@ func TestRealLibrary(t *testing.T) {
 			}
 		}
 	}
-	if wrong != 17 {
-		t.Errorf("expected 17 wrong JySzE links, found %d", wrong)
+	if wrong != 17 || lone != 4 || findings != 13 {
+		t.Errorf("expected 17 wrong JySzE links (4 alone, 13 findings), found %d (%d, %d)", wrong, lone, findings)
+	}
+	if conf[0.95] != 1096 || conf[0.90] != 13 || counts["review/weak"] != 5 || len(reasons[ReasonPositionalConflict]) != 4 || len(reasons[ReasonAmbiguousAnime]) != 1 {
+		t.Errorf("counts changed: auto by confidence %v, by status %v", conf, counts)
 	}
 }

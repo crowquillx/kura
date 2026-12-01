@@ -147,6 +147,38 @@ func (q *Queries) CountIdentificationsByStatusTier(ctx context.Context) ([]Count
 	return items, nil
 }
 
+const countOpenSourceFindings = `-- name: CountOpenSourceFindings :many
+SELECT kind, COUNT(*) AS n FROM asset_source_findings WHERE resolved_at IS NULL GROUP BY kind ORDER BY kind
+`
+
+type CountOpenSourceFindingsRow struct {
+	Kind string
+	N    int64
+}
+
+func (q *Queries) CountOpenSourceFindings(ctx context.Context) ([]CountOpenSourceFindingsRow, error) {
+	rows, err := q.query(ctx, q.countOpenSourceFindingsStmt, countOpenSourceFindings)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountOpenSourceFindingsRow{}
+	for rows.Next() {
+		var i CountOpenSourceFindingsRow
+		if err := rows.Scan(&i.Kind, &i.N); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countReviewReasons = `-- name: CountReviewReasons :many
 SELECT reason, COUNT(*) AS n FROM identifications WHERE current = 1 AND status = 'review' GROUP BY reason ORDER BY n DESC, reason
 `
@@ -188,12 +220,36 @@ func (q *Queries) DeleteAssetEpisodes(ctx context.Context, assetID int64) error 
 	return err
 }
 
+const deleteEventsBelow = `-- name: DeleteEventsBelow :execrows
+DELETE FROM events WHERE id < ?
+`
+
+func (q *Queries) DeleteEventsBelow(ctx context.Context, id int64) (int64, error) {
+	result, err := q.exec(ctx, q.deleteEventsBelowStmt, deleteEventsBelow, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const deleteMappingOverride = `-- name: DeleteMappingOverride :execrows
 DELETE FROM mapping_overrides WHERE id = ?
 `
 
 func (q *Queries) DeleteMappingOverride(ctx context.Context, id int64) (int64, error) {
 	result, err := q.exec(ctx, q.deleteMappingOverrideStmt, deleteMappingOverride, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const deleteMatchRule = `-- name: DeleteMatchRule :execrows
+DELETE FROM match_rules WHERE id = ?
+`
+
+func (q *Queries) DeleteMatchRule(ctx context.Context, id int64) (int64, error) {
+	result, err := q.exec(ctx, q.deleteMatchRuleStmt, deleteMatchRule, id)
 	if err != nil {
 		return 0, err
 	}
@@ -240,6 +296,50 @@ func (q *Queries) GetActiveDatasetImport(ctx context.Context, source string) (Da
 		&i.Status,
 		&i.RejectReason,
 		&i.ActivatedAt,
+	)
+	return i, err
+}
+
+const getAnime = `-- name: GetAnime :one
+SELECT id, anidb_aid, provisional, type, main_title, year, folder_name, created_at, updated_at, episode_count FROM anime WHERE id = ?
+`
+
+func (q *Queries) GetAnime(ctx context.Context, id int64) (Anime, error) {
+	row := q.queryRow(ctx, q.getAnimeStmt, getAnime, id)
+	var i Anime
+	err := row.Scan(
+		&i.ID,
+		&i.AnidbAid,
+		&i.Provisional,
+		&i.Type,
+		&i.MainTitle,
+		&i.Year,
+		&i.FolderName,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.EpisodeCount,
+	)
+	return i, err
+}
+
+const getAnimeByAID = `-- name: GetAnimeByAID :one
+SELECT id, anidb_aid, provisional, type, main_title, year, folder_name, created_at, updated_at, episode_count FROM anime WHERE anidb_aid = ?
+`
+
+func (q *Queries) GetAnimeByAID(ctx context.Context, anidbAid sql.NullInt64) (Anime, error) {
+	row := q.queryRow(ctx, q.getAnimeByAIDStmt, getAnimeByAID, anidbAid)
+	var i Anime
+	err := row.Scan(
+		&i.ID,
+		&i.AnidbAid,
+		&i.Provisional,
+		&i.Type,
+		&i.MainTitle,
+		&i.Year,
+		&i.FolderName,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.EpisodeCount,
 	)
 	return i, err
 }
@@ -294,6 +394,17 @@ func (q *Queries) GetCurrentIdentification(ctx context.Context, assetID int64) (
 	return i, err
 }
 
+const getEventsPruneMark = `-- name: GetEventsPruneMark :one
+SELECT prune_before_id FROM events_retention WHERE id = 1
+`
+
+func (q *Queries) GetEventsPruneMark(ctx context.Context) (int64, error) {
+	row := q.queryRow(ctx, q.getEventsPruneMarkStmt, getEventsPruneMark)
+	var prune_before_id int64
+	err := row.Scan(&prune_before_id)
+	return prune_before_id, err
+}
+
 const getIdentification = `-- name: GetIdentification :one
 SELECT id, asset_id, status, tier, confidence, manual, content_verified, reason, summary, result_hash, "current", created_at, decided_at, superseded_by FROM identifications WHERE id = ?
 `
@@ -316,6 +427,27 @@ func (q *Queries) GetIdentification(ctx context.Context, id int64) (Identificati
 		&i.CreatedAt,
 		&i.DecidedAt,
 		&i.SupersededBy,
+	)
+	return i, err
+}
+
+const getMatchRule = `-- name: GetMatchRule :one
+SELECT id, scope_kind, scope_value, "action", anidb_aid, episode_offset, note, enabled, created_at FROM match_rules WHERE id = ?
+`
+
+func (q *Queries) GetMatchRule(ctx context.Context, id int64) (MatchRule, error) {
+	row := q.queryRow(ctx, q.getMatchRuleStmt, getMatchRule, id)
+	var i MatchRule
+	err := row.Scan(
+		&i.ID,
+		&i.ScopeKind,
+		&i.ScopeValue,
+		&i.Action,
+		&i.AnidbAid,
+		&i.EpisodeOffset,
+		&i.Note,
+		&i.Enabled,
+		&i.CreatedAt,
 	)
 	return i, err
 }
@@ -759,6 +891,64 @@ func (q *Queries) InsertMappingOverride(ctx context.Context, arg InsertMappingOv
 	return id, err
 }
 
+const insertProvisionalAnime = `-- name: InsertProvisionalAnime :one
+INSERT INTO anime (anidb_aid, provisional, type, main_title, year, episode_count, created_at, updated_at)
+VALUES (NULL, 1, ?, ?, ?, ?, ?, ?)
+RETURNING id
+`
+
+type InsertProvisionalAnimeParams struct {
+	Type         string
+	MainTitle    string
+	Year         sql.NullInt64
+	EpisodeCount sql.NullInt64
+	CreatedAt    string
+	UpdatedAt    string
+}
+
+func (q *Queries) InsertProvisionalAnime(ctx context.Context, arg InsertProvisionalAnimeParams) (int64, error) {
+	row := q.queryRow(ctx, q.insertProvisionalAnimeStmt, insertProvisionalAnime,
+		arg.Type,
+		arg.MainTitle,
+		arg.Year,
+		arg.EpisodeCount,
+		arg.CreatedAt,
+		arg.UpdatedAt,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const insertSourceFinding = `-- name: InsertSourceFinding :one
+INSERT INTO asset_source_findings (asset_source_id, asset_id, kind, claimed, actual, detected_at)
+VALUES (?, ?, ?, ?, ?, ?)
+RETURNING id
+`
+
+type InsertSourceFindingParams struct {
+	AssetSourceID int64
+	AssetID       int64
+	Kind          string
+	Claimed       string
+	Actual        string
+	DetectedAt    string
+}
+
+func (q *Queries) InsertSourceFinding(ctx context.Context, arg InsertSourceFindingParams) (int64, error) {
+	row := q.queryRow(ctx, q.insertSourceFindingStmt, insertSourceFinding,
+		arg.AssetSourceID,
+		arg.AssetID,
+		arg.Kind,
+		arg.Claimed,
+		arg.Actual,
+		arg.DetectedAt,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
 const insertStorageRoot = `-- name: InsertStorageRoot :one
 INSERT INTO storage_roots (name, kind, path, media_path, managed, sentinel, allow_same_device, created_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -790,6 +980,17 @@ func (q *Queries) InsertStorageRoot(ctx context.Context, arg InsertStorageRootPa
 	var id int64
 	err := row.Scan(&id)
 	return id, err
+}
+
+const lastEventIDBefore = `-- name: LastEventIDBefore :one
+SELECT CAST(COALESCE(MAX(id), 0) AS INTEGER) FROM events WHERE ts < ?
+`
+
+func (q *Queries) LastEventIDBefore(ctx context.Context, ts string) (int64, error) {
+	row := q.queryRow(ctx, q.lastEventIDBeforeStmt, lastEventIDBefore, ts)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const listActiveDatasetImports = `-- name: ListActiveDatasetImports :many
@@ -870,8 +1071,45 @@ func (q *Queries) ListAllMappingOverrides(ctx context.Context) ([]MappingOverrid
 	return items, nil
 }
 
+const listAllMatchRules = `-- name: ListAllMatchRules :many
+SELECT id, scope_kind, scope_value, "action", anidb_aid, episode_offset, note, enabled, created_at FROM match_rules ORDER BY id
+`
+
+func (q *Queries) ListAllMatchRules(ctx context.Context) ([]MatchRule, error) {
+	rows, err := q.query(ctx, q.listAllMatchRulesStmt, listAllMatchRules)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MatchRule{}
+	for rows.Next() {
+		var i MatchRule
+		if err := rows.Scan(
+			&i.ID,
+			&i.ScopeKind,
+			&i.ScopeValue,
+			&i.Action,
+			&i.AnidbAid,
+			&i.EpisodeOffset,
+			&i.Note,
+			&i.Enabled,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAnime = `-- name: ListAnime :many
-SELECT id, anidb_aid, provisional, type, main_title, year, folder_name, created_at, updated_at FROM anime ORDER BY id
+SELECT id, anidb_aid, provisional, type, main_title, year, folder_name, created_at, updated_at, episode_count FROM anime ORDER BY id
 `
 
 func (q *Queries) ListAnime(ctx context.Context) ([]Anime, error) {
@@ -893,6 +1131,7 @@ func (q *Queries) ListAnime(ctx context.Context) ([]Anime, error) {
 			&i.FolderName,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.EpisodeCount,
 		); err != nil {
 			return nil, err
 		}
@@ -1056,6 +1295,39 @@ func (q *Queries) ListAssetSourcesFull(ctx context.Context, assetID int64) ([]As
 			&i.FirstSeenAt,
 			&i.LastSeenAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAssetSourcesOfAsset = `-- name: ListAssetSourcesOfAsset :many
+SELECT id, link_path, present FROM asset_sources WHERE asset_id = ? ORDER BY id
+`
+
+type ListAssetSourcesOfAssetRow struct {
+	ID       int64
+	LinkPath string
+	Present  int64
+}
+
+func (q *Queries) ListAssetSourcesOfAsset(ctx context.Context, assetID int64) ([]ListAssetSourcesOfAssetRow, error) {
+	rows, err := q.query(ctx, q.listAssetSourcesOfAssetStmt, listAssetSourcesOfAsset, assetID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAssetSourcesOfAssetRow{}
+	for rows.Next() {
+		var i ListAssetSourcesOfAssetRow
+		if err := rows.Scan(&i.ID, &i.LinkPath, &i.Present); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1274,6 +1546,45 @@ func (q *Queries) ListEpisodes(ctx context.Context) ([]ListEpisodesRow, error) {
 	return items, nil
 }
 
+const listEpisodesOfAnime = `-- name: ListEpisodesOfAnime :many
+SELECT id, kind, number, anidb_eid FROM episodes WHERE anime_id = ? ORDER BY kind, number
+`
+
+type ListEpisodesOfAnimeRow struct {
+	ID       int64
+	Kind     string
+	Number   int64
+	AnidbEid sql.NullInt64
+}
+
+func (q *Queries) ListEpisodesOfAnime(ctx context.Context, animeID int64) ([]ListEpisodesOfAnimeRow, error) {
+	rows, err := q.query(ctx, q.listEpisodesOfAnimeStmt, listEpisodesOfAnime, animeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListEpisodesOfAnimeRow{}
+	for rows.Next() {
+		var i ListEpisodesOfAnimeRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.Number,
+			&i.AnidbEid,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listEventsAfter = `-- name: ListEventsAfter :many
 SELECT id, ts, kind, payload FROM events WHERE id > ? ORDER BY id LIMIT ?
 `
@@ -1409,6 +1720,80 @@ func (q *Queries) ListMatchRules(ctx context.Context) ([]MatchRule, error) {
 			&i.Note,
 			&i.Enabled,
 			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOpenSourceFindings = `-- name: ListOpenSourceFindings :many
+SELECT id, asset_source_id, asset_id, kind, claimed, actual, detected_at, resolved_at FROM asset_source_findings WHERE resolved_at IS NULL ORDER BY id
+`
+
+func (q *Queries) ListOpenSourceFindings(ctx context.Context) ([]AssetSourceFinding, error) {
+	rows, err := q.query(ctx, q.listOpenSourceFindingsStmt, listOpenSourceFindings)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AssetSourceFinding{}
+	for rows.Next() {
+		var i AssetSourceFinding
+		if err := rows.Scan(
+			&i.ID,
+			&i.AssetSourceID,
+			&i.AssetID,
+			&i.Kind,
+			&i.Claimed,
+			&i.Actual,
+			&i.DetectedAt,
+			&i.ResolvedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProvisionalAnime = `-- name: ListProvisionalAnime :many
+SELECT id, anidb_aid, provisional, type, main_title, year, folder_name, created_at, updated_at, episode_count FROM anime WHERE provisional = 1 AND anidb_aid IS NULL ORDER BY id
+`
+
+func (q *Queries) ListProvisionalAnime(ctx context.Context) ([]Anime, error) {
+	rows, err := q.query(ctx, q.listProvisionalAnimeStmt, listProvisionalAnime)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Anime{}
+	for rows.Next() {
+		var i Anime
+		if err := rows.Scan(
+			&i.ID,
+			&i.AnidbAid,
+			&i.Provisional,
+			&i.Type,
+			&i.MainTitle,
+			&i.Year,
+			&i.FolderName,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.EpisodeCount,
 		); err != nil {
 			return nil, err
 		}
@@ -1637,6 +2022,46 @@ func (q *Queries) MaxEpisodeNumbers(ctx context.Context) ([]MaxEpisodeNumbersRow
 	return items, nil
 }
 
+const maxEventID = `-- name: MaxEventID :one
+SELECT CAST(COALESCE(MAX(id), 0) AS INTEGER) FROM events
+`
+
+func (q *Queries) MaxEventID(ctx context.Context) (int64, error) {
+	row := q.queryRow(ctx, q.maxEventIDStmt, maxEventID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const promoteAnime = `-- name: PromoteAnime :execrows
+UPDATE anime SET anidb_aid = ?, provisional = 0, type = ?, main_title = ?, year = ?, updated_at = ?
+WHERE id = ? AND anidb_aid IS NULL AND provisional = 1
+`
+
+type PromoteAnimeParams struct {
+	AnidbAid  sql.NullInt64
+	Type      string
+	MainTitle string
+	Year      sql.NullInt64
+	UpdatedAt string
+	ID        int64
+}
+
+func (q *Queries) PromoteAnime(ctx context.Context, arg PromoteAnimeParams) (int64, error) {
+	result, err := q.exec(ctx, q.promoteAnimeStmt, promoteAnime,
+		arg.AnidbAid,
+		arg.Type,
+		arg.MainTitle,
+		arg.Year,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const rejectDatasetImport = `-- name: RejectDatasetImport :exec
 UPDATE dataset_imports SET status = 'rejected', reject_reason = ?, row_counts = ? WHERE id = ? AND status = 'staged'
 `
@@ -1649,6 +2074,38 @@ type RejectDatasetImportParams struct {
 
 func (q *Queries) RejectDatasetImport(ctx context.Context, arg RejectDatasetImportParams) error {
 	_, err := q.exec(ctx, q.rejectDatasetImportStmt, rejectDatasetImport, arg.RejectReason, arg.RowCounts, arg.ID)
+	return err
+}
+
+const rekeyPublishedLinks = `-- name: RekeyPublishedLinks :execrows
+UPDATE published_links SET key = CAST(?1 AS TEXT) || substr(key, length(CAST(?2 AS TEXT)) + 1)
+WHERE substr(key, 1, length(CAST(?2 AS TEXT))) = CAST(?2 AS TEXT)
+`
+
+type RekeyPublishedLinksParams struct {
+	NewPrefix string
+	OldPrefix string
+}
+
+func (q *Queries) RekeyPublishedLinks(ctx context.Context, arg RekeyPublishedLinksParams) (int64, error) {
+	result, err := q.exec(ctx, q.rekeyPublishedLinksStmt, rekeyPublishedLinks, arg.NewPrefix, arg.OldPrefix)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const resolveSourceFinding = `-- name: ResolveSourceFinding :exec
+UPDATE asset_source_findings SET resolved_at = ? WHERE id = ? AND resolved_at IS NULL
+`
+
+type ResolveSourceFindingParams struct {
+	ResolvedAt sql.NullString
+	ID         int64
+}
+
+func (q *Queries) ResolveSourceFinding(ctx context.Context, arg ResolveSourceFindingParams) error {
+	_, err := q.exec(ctx, q.resolveSourceFindingStmt, resolveSourceFinding, arg.ResolvedAt, arg.ID)
 	return err
 }
 
@@ -1697,6 +2154,35 @@ func (q *Queries) SetAssetEpisodePercent(ctx context.Context, arg SetAssetEpisod
 		arg.AssetID,
 		arg.EpisodeID,
 	)
+	return err
+}
+
+const setEpisodeEID = `-- name: SetEpisodeEID :exec
+UPDATE episodes SET anidb_eid = ? WHERE id = ?
+`
+
+type SetEpisodeEIDParams struct {
+	AnidbEid sql.NullInt64
+	ID       int64
+}
+
+func (q *Queries) SetEpisodeEID(ctx context.Context, arg SetEpisodeEIDParams) error {
+	_, err := q.exec(ctx, q.setEpisodeEIDStmt, setEpisodeEID, arg.AnidbEid, arg.ID)
+	return err
+}
+
+const setEventsPruneMark = `-- name: SetEventsPruneMark :exec
+UPDATE events_retention SET prune_before_id = ?, updated_at = ? WHERE id = 1 AND prune_before_id < ?
+`
+
+type SetEventsPruneMarkParams struct {
+	PruneBeforeID   int64
+	UpdatedAt       string
+	PruneBeforeID_2 int64
+}
+
+func (q *Queries) SetEventsPruneMark(ctx context.Context, arg SetEventsPruneMarkParams) error {
+	_, err := q.exec(ctx, q.setEventsPruneMarkStmt, setEventsPruneMark, arg.PruneBeforeID, arg.UpdatedAt, arg.PruneBeforeID_2)
 	return err
 }
 

@@ -132,3 +132,15 @@ const (
 	// TierWeak: a guess. Never applied automatically.
 	TierWeak Tier = "weak"
 )
+
+// EpisodeKeyPrefix is the prefix of the stable key of an anime's published
+// episode links: "ep:<aid>:" for an AniDB anime, and "ep:p<row ID>:" for a
+// provisional anime, which has no AniDB ID yet and is addressed by its row
+// in Kura's database. The library planner builds keys with it; promoting a
+// provisional anime renames its keys from the second form to the first.
+func EpisodeKeyPrefix(aid int, animeRowID int64) string {
+	if aid > 0 {
+		return fmt.Sprintf("ep:%d:", aid)
+	}
+	return fmt.Sprintf("ep:p%d:", animeRowID)
+}

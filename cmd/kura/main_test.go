@@ -66,7 +66,7 @@ func TestSmoke(t *testing.T) {
 	}
 	plain.run(1, "datasets", "import-file", "anime-lists", linksFile) // not XML: rejected
 
-	out := k.run(0, "import", "--root", "tanime", "--library-path", "/library", "--mount-name", "debrid", "--mount-path", "/mnt/remote/debrid", "--mount-sentinel", "__all__")
+	out := k.run(0, "import", "--root", "reference", "--library-path", "/library", "--mount-name", "debrid", "--mount-path", "/mnt/remote/debrid", "--mount-sentinel", "__all__")
 	for _, want := range []string{"4 links", "4 assets (4 new", "auto:3", "review:1", "missing:1", "content_opens=0 content_bytes_read=0", "debrid:healthy"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("import output lacks %q:\n%s", want, out)
@@ -117,7 +117,7 @@ func TestSmoke(t *testing.T) {
 		return r.StateHash
 	}
 	before := hash()
-	if out := k.run(0, "import", "--root", "tanime"); !strings.Contains(out, "events written 0, changed=false") {
+	if out := k.run(0, "import", "--root", "reference"); !strings.Contains(out, "events written 0, changed=false") {
 		t.Errorf("second import:\n%s", out)
 	}
 	if out := k.run(0, "identify", "--rerun"); !strings.Contains(out, "4 unchanged, 0 created") {

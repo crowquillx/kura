@@ -196,7 +196,9 @@ func (e *Engine) Run(ctx context.Context, rootName string, jobID int64) (Report,
 	if err != nil {
 		return rep, err
 	}
-	eventsBefore, err := q.CountEvents(ctx)
+	// The newest event ID, not the row count: retention may delete old
+	// events while a run is in progress.
+	eventsBefore, err := q.MaxEventID(ctx)
 	if err != nil {
 		return rep, err
 	}
@@ -345,7 +347,9 @@ func (e *Engine) Run(ctx context.Context, rootName string, jobID int64) (Report,
 				if err != nil {
 					return err
 				}
-				changed := row.id != existing[key].id
+				// A size that became known, or changed, is new evidence for
+				// the size_plausibility check.
+				changed := row.id != existing[key].id || row.size != existing[key].size
 				for _, src := range oa.sources {
 					seen[src.linkPath] = true
 					obsLinks[row.id] = append(obsLinks[row.id], src.linkPath)
@@ -368,6 +372,9 @@ func (e *Engine) Run(ctx context.Context, rootName string, jobID int64) (Report,
 						changed = true
 						if old.assetID != row.id {
 							reidentify[old.assetID] = true // the link moved away from that asset
+							if err := s.resolveFindingsOfSource(ctx, q, old.assetID, old.id, src.linkPath); err != nil {
+								return err
+							}
 						}
 						if err := e.Store.Emit(ctx, q, "source.changed", map[string]any{"link": src.linkPath, "asset_id": row.id, "previous_asset_id": old.assetID}); err != nil {
 							return err
@@ -409,6 +416,9 @@ func (e *Engine) Run(ctx context.Context, rootName string, jobID int64) (Report,
 					}
 					rep.SourcesGone++
 					reidentify[r.assetID] = true
+					if err := s.resolveFindingsOfSource(ctx, q, r.assetID, r.id, linkPath); err != nil {
+						return err
+					}
 					if err := e.Store.Emit(ctx, q, "source.removed", map[string]any{"link": linkPath, "asset_id": r.assetID}); err != nil {
 						return err
 					}
@@ -467,7 +477,10 @@ func (e *Engine) Run(ctx context.Context, rootName string, jobID int64) (Report,
 	if err != nil {
 		return rep, err
 	}
-	eventsAfter, err := q.CountEvents(ctx)
+	// Event IDs are assigned without gaps, so the difference is the number
+	// written since the run began (by anyone: an event of a request served
+	// in between is counted too).
+	eventsAfter, err := q.MaxEventID(ctx)
 	if err != nil {
 		return rep, err
 	}

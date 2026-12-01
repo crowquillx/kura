@@ -61,6 +61,25 @@ type Config struct {
 	UI fs.FS
 	// Version is reported by /health.
 	Version string
+	// AllowedHosts are the Host header values the server answers to, beyond
+	// the loopback names and the host of BaseURL, which are always
+	// accepted. An entry is a host name or an IP address, without a port;
+	// "*" accepts every host and turns the check off. A request with
+	// another Host is answered 421: this is the defence against DNS
+	// rebinding.
+	AllowedHosts []string
+	// AllowIPHosts accepts every Host that is an IP address literal. A
+	// rebinding attack needs a name the attacker controls, so an address
+	// literal is not a way in; the server sets this when it listens on a
+	// wildcard address and cannot name its own addresses.
+	AllowIPHosts bool
+	// SetupToken, when not empty, must accompany POST /setup unless the
+	// request comes from loopback. It is the one-time token kura serve
+	// prints at start-up while no user exists. Empty means no token is
+	// asked for (the state of a server embedded in a test).
+	SetupToken string
+	// OnSetup, when set, is called once the administrator was created.
+	OnSetup func()
 }
 
 // Server is the HTTP server.
@@ -78,6 +97,7 @@ type Server struct {
 	ui      fs.FS
 	started time.Time
 	streams atomic.Int64 // open event streams
+	hosts   hostPolicy
 }
 
 // Access is who may call a route.
@@ -130,6 +150,9 @@ func New(cfg Config) *Server {
 		s.ui = embeddedUI()
 	}
 	s.hub = newHub(s.app.Store, s.log)
+	s.hosts = newHostPolicy(cfg)
+	// Retention asks the hub how far the slowest connected stream has read.
+	s.app.SetEventFloor(s.hub.floor)
 	s.routes = s.table()
 	for _, rt := range s.routes {
 		s.mux.Handle(rt.Method+" "+Prefix+rt.Path, s.wrap(rt))
@@ -146,8 +169,19 @@ func New(cfg Config) *Server {
 // Routes returns the route table.
 func (s *Server) Routes() []Route { return s.routes }
 
-// Handler returns the root handler.
-func (s *Server) Handler() http.Handler { return s.mux }
+// Handler returns the root handler: the Host check, then the router.
+func (s *Server) Handler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.hosts.allowed(r.Host) {
+			s.observe(w, r, "misdirected", func(http.ResponseWriter, *http.Request) error {
+				return &Error{Status: http.StatusMisdirectedRequest, Code: "misdirected_request",
+					Message: "this server does not answer to that Host; start it with --allowed-host for the name it is reached by"}
+			})
+			return
+		}
+		s.mux.ServeHTTP(w, r)
+	})
+}
 
 // Close ends every event stream and stops the event broadcaster.
 func (s *Server) Close() { s.hub.close() }
@@ -479,6 +513,7 @@ func (s *Server) table() []Route {
 		pub(post, "/setup", s.handleSetup),
 		pub(post, "/auth/login", s.handleLogin),
 		auth(post, "/auth/logout", s.handleLogout),
+		auth(post, "/auth/password", s.handleChangePassword),
 		auth(get, "/auth/me", s.handleMe),
 		auth(get, "/auth/api-keys", s.handleListAPIKeys),
 		auth(post, "/auth/api-keys", s.handleCreateAPIKey),
@@ -488,16 +523,22 @@ func (s *Server) table() []Route {
 		auth(get, "/anime", s.handleListAnime),
 		auth(get, "/anime/{id}", s.handleGetAnime),
 		auth(get, "/anime/{id}/episodes", s.handleAnimeEpisodes),
+		auth(post, "/anime/{id}/promote", s.handlePromoteAnime),
 		auth(get, "/assets", s.handleListAssets),
 		auth(get, "/assets/{id}", s.handleGetAsset),
+		auth(get, "/source-findings", s.handleListSourceFindings),
 
 		auth(get, "/identifications", s.handleListIdentifications),
 		auth(post, "/identifications/bulk", s.handleBulkIdentify),
+		auth(post, "/identifications/rerun", s.handleRerun),
 		auth(get, "/identifications/{id}", s.handleGetIdentification),
 		auth(get, "/identifications/{id}/candidates", s.handleCandidates),
 		auth(post, "/identifications/{id}/confirm", s.handleConfirm),
 		auth(post, "/identifications/{id}/reject", s.handleReject),
 		auth(post, "/identifications/{id}/ignore", s.handleIgnore),
+
+		auth(get, "/match-rules", s.handleListMatchRules),
+		auth(del, "/match-rules/{id}", s.handleDeleteMatchRule),
 
 		auth(get, "/mapping/lookup", s.handleMappingLookup),
 		auth(get, "/mapping/overrides", s.handleListOverrides),

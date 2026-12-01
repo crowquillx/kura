@@ -270,15 +270,18 @@ func TestRequestHandling(t *testing.T) {
 	h.want(h.doWith(&http.Client{}, "GET", "/metrics", nil), 200)
 	h.want(h.doWith(&http.Client{}, "GET", "/settings", nil), 401)
 
-	// The web interface is not built in this tree: a placeholder is served
-	// for every path outside the API.
+	// Every path outside the API gets the web interface's entry page: the
+	// built one when web/dist holds a build, a placeholder that says "not
+	// built" when it does not. Which of the two depends on the tree the test
+	// runs in, so both are accepted.
 	for _, path := range []string{"/", "/library/anything"} {
 		res, err := http.Get(h.ts.URL + path)
 		h.must(err)
 		body := make([]byte, 4096)
 		n, _ := res.Body.Read(body)
 		res.Body.Close()
-		if res.StatusCode != 200 || !strings.Contains(string(body[:n]), "not built") || !strings.Contains(res.Header.Get("Content-Security-Policy"), "frame-ancestors 'none'") {
+		page := string(body[:n])
+		if res.StatusCode != 200 || !(strings.Contains(page, "not built") || strings.Contains(page, `<div id="root">`)) || !strings.Contains(res.Header.Get("Content-Security-Policy"), "frame-ancestors 'none'") {
 			t.Errorf("GET %s: %d %s", path, res.StatusCode, body[:n])
 		}
 	}

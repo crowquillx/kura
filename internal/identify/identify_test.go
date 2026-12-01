@@ -41,7 +41,7 @@ func fixture() (*mapping.Index, *TitleIndex) {
 		Anime: []domain.AnimeRecord{
 			{AID: 1, Type: "TV", Titles: []domain.Title{{Type: "main", Value: "Long Show"}}, Last: map[domain.EpKind]int{"R": 100, "S": 2, "C": 4}, Links: link("100")},
 			{AID: 2, Type: "Movie", Titles: []domain.Title{{Type: "main", Value: "Long Show Requiem"}}, Last: map[domain.EpKind]int{"R": 1}, Links: link("100")},
-			{AID: 3, Type: "TV", Titles: []domain.Title{{Type: "main", Value: "Long Show Gaiden"}}, Last: map[domain.EpKind]int{"R": 3, "S": 5}, Links: link("100")},
+			{AID: 3, Type: "TV", Titles: []domain.Title{{Type: "main", Value: "Long Show Gaiden"}, {Type: "official", Lang: "en", Value: "The Lost Chapter"}}, Last: map[domain.EpKind]int{"R": 3, "S": 5}, Links: link("100")},
 			{AID: 4, Type: "TV", Titles: []domain.Title{{Type: "main", Value: "Short Show (2020)"}}, Last: map[domain.EpKind]int{"R": 12}, Links: link("200")},
 		},
 		Segments: []mapping.EffectiveSegment{
@@ -81,6 +81,20 @@ func refs(aid int, kind domain.EpKind, nums ...int) []domain.EpisodeRef {
 
 const lib = "Long Show (2001) [tvdbid-100]/"
 
+func sized(size int64, release string, links ...string) Input {
+	in := input(release, links...)
+	in.Size = size
+	return in
+}
+
+func seq(from, to int) []int {
+	var out []int
+	for n := from; n <= to; n++ {
+		out = append(out, n)
+	}
+	return out
+}
+
 func TestIdentify(t *testing.T) {
 	ix, titles := fixture()
 	cases := []struct {
@@ -94,6 +108,10 @@ func TestIdentify(t *testing.T) {
 		refs       []domain.EpisodeRef
 		candidates int // minimum number of candidate sets
 		summary    string
+		findings   int
+		// sizeVerdict, when set, is the verdict the size_plausibility
+		// evidence must have; when empty there must be no such evidence.
+		sizeVerdict string
 	}{
 		{
 			name:   "link and release agree",
@@ -116,11 +134,62 @@ func TestIdentify(t *testing.T) {
 			status: StatusReview, tier: domain.TierWeak, reason: ReasonPositionalConflict, candidates: 2, summary: "aid 1 ep 3 per",
 		},
 		{
-			name: "wrong link next to the right link is still review",
+			// One origin (the release name) plus a second, independent origin
+			// (the right link) agree; the only dissenter is a library link.
+			name: "wrong link next to the right link: the identity stands, the link is a finding",
 			in: input("Long.Show.v4.480p-Grp/Long.Show.053.v4.480p.DVD-Grp.mkv",
 				lib+"Season 01/Long Show (2001) - S01E03 - 003 - Title [DVD v4]-Grp.mkv",
 				lib+"Season 02/Long Show (2001) - S02E18 - 053 - Other [DVD v4]-Grp.mkv"),
-			status: StatusReview, tier: domain.TierWeak, reason: ReasonPositionalConflict, candidates: 2, summary: "aid 1 ep 53 per",
+			status: StatusAuto, tier: domain.TierInferred, conf: 0.90, reason: ReasonSourceLinkConflict, refs: refs(1, "R", 53), candidates: 2,
+			summary: "1 other library link(s) point at this file under another episode", findings: 1,
+		},
+		{
+			// Nearest thing the rule must not read: two links agree with each
+			// other and the release name is the dissenter. The file's own
+			// name is in doubt, so a person decides.
+			name: "two links agree against the release name: review",
+			in: input("Long.Show.v4.480p-Grp/Long.Show.053.v4.480p.DVD-Grp.mkv",
+				lib+"Season 01/Long Show (2001) - S01E03 - 003 - Title [DVD v4]-Grp.mkv",
+				"copy/"+lib+"Season 01/Long Show (2001) - S01E03 - 003 - Title [DVD v4]-Grp.mkv"),
+			status: StatusReview, tier: domain.TierWeak, reason: ReasonPositionalConflict, candidates: 2,
+		},
+		{
+			name: "two wrong links next to the right one: two findings",
+			in: input("Long.Show.v4.480p-Grp/Long.Show.053.v4.480p.DVD-Grp.mkv",
+				lib+"Season 01/Long Show (2001) - S01E03 - 003 - Title [DVD v4]-Grp.mkv",
+				lib+"Season 01/Long Show (2001) - S01E09 - 009 - Title [DVD v4]-Grp.mkv",
+				lib+"Season 02/Long Show (2001) - S02E18 - 053 - Other [DVD v4]-Grp.mkv"),
+			status: StatusAuto, tier: domain.TierInferred, conf: 0.90, reason: ReasonSourceLinkConflict, refs: refs(1, "R", 53), findings: 2,
+		},
+		{
+			name: "a 294 MB file that both names call episodes 1-26 is implausible",
+			in: sized(294<<20, "Long.Show.S01E001-E026.480p-Grp.mkv",
+				lib+"Season 01/Long Show (2001) - S01E01-E26 - 001-026 - Title.mkv"),
+			status: StatusReview, tier: domain.TierWeak, reason: ReasonImplausibleRange, summary: "too small to hold that range", sizeVerdict: VerdictConflicts,
+		},
+		{
+			name: "the same names on a 12 GB file are plausible",
+			in: sized(12<<30, "Long.Show.S01E001-E026.480p-Grp.mkv",
+				lib+"Season 01/Long Show (2001) - S01E01-E26 - 001-026 - Title.mkv"),
+			status: StatusAuto, tier: domain.TierInferred, conf: 0.95, refs: refs(1, "R", seq(1, 26)...), sizeVerdict: VerdictNeutral,
+		},
+		{
+			// Three episodes is not "more than three": size is not consulted.
+			name:   "a small three-episode file is not checked",
+			in:     sized(30<<20, "[Grp] Long Show - 01 ~ 03 [720p].mkv", lib+"Season 01/Long Show (2001) - S01E01-E03 - 001-003 - Title.mkv"),
+			status: StatusAuto, tier: domain.TierInferred, conf: 0.95, refs: refs(1, "R", 1, 2, 3),
+		},
+		{
+			name: "the floor is configurable, and a negative floor turns the check off",
+			in: sized(294<<20, "Long.Show.S01E001-E026.480p-Grp.mkv",
+				lib+"Season 01/Long Show (2001) - S01E01-E26 - 001-026 - Title.mkv"),
+			opt:    Options{MinBytesPerEpisode: -1},
+			status: StatusAuto, tier: domain.TierInferred, conf: 0.95, refs: refs(1, "R", seq(1, 26)...),
+		},
+		{
+			name:   "an unknown size is not judged",
+			in:     input("Long.Show.S01E001-E026.480p-Grp.mkv", lib+"Season 01/Long Show (2001) - S01E01-E26 - 001-026 - Title.mkv"),
+			status: StatusAuto, tier: domain.TierInferred, conf: 0.95, refs: refs(1, "R", seq(1, 26)...),
 		},
 		{
 			name:   "multi-episode link and range in the release",
@@ -159,6 +228,20 @@ func TestIdentify(t *testing.T) {
 			status: StatusReview, tier: domain.TierWeak, reason: ReasonAmbiguousAnime, candidates: 2, summary: "[2 3]",
 		},
 		{
+			// The release title is the series title plus a subtitle, and one
+			// candidate anime carries that subtitle as a dataset title.
+			name:   "a candidate's dataset title matches the release subtitle and breaks the tie",
+			in:     input("Long.Show.The.Lost.Chapter.2005.1080p.BluRay-Grp.mkv", lib+"Specials/Long Show (2001) - S00E05 - Feature.mkv"),
+			status: StatusAuto, tier: domain.TierInferred, conf: 0.70, refs: refs(3, "S", 5), summary: "a dataset title of one candidate anime matches",
+		},
+		{
+			// Nearest thing it must not read: a subtitle that no candidate
+			// carries. Word overlap is not a match.
+			name:   "a subtitle no candidate carries leaves the tie",
+			in:     input("Long.Show.Another.Chapter.2005.1080p.BluRay-Grp.mkv", lib+"Specials/Long Show (2001) - S00E05 - Feature.mkv"),
+			status: StatusReview, tier: domain.TierWeak, reason: ReasonAmbiguousAnime, candidates: 2,
+		},
+		{
 			name:   "title match breaks the tie, default mapping lowers confidence below the threshold",
 			in:     input("Long Show Requiem (2005) [1080p]-Grp.mkv", lib+"Specials/Long Show (2001) - S00E05 - Feature.mkv"),
 			status: StatusReview, tier: domain.TierInferred, conf: 0.60, reason: ReasonBelowThreshold, summary: `rated "default"`,
@@ -180,8 +263,13 @@ func TestIdentify(t *testing.T) {
 			status: StatusAuto, tier: domain.TierInferred, conf: 0.70, refs: refs(4, "R", 5),
 		},
 		{
-			name:   "no anime at all",
+			name:   "a title that no dataset anime carries",
 			in:     input("[Grp] Unknown Thing - 05 [1080p].mkv"),
+			status: StatusReview, tier: domain.TierWeak, reason: ReasonUnknownAnime, summary: `"Unknown Thing"`,
+		},
+		{
+			name:   "no title, no tag: nothing names an anime",
+			in:     input("05.mkv"),
 			status: StatusReview, tier: domain.TierWeak, reason: ReasonNoAnime,
 		},
 		{
@@ -231,7 +319,24 @@ func TestIdentify(t *testing.T) {
 			if res.Status != c.status || res.Tier != c.tier {
 				t.Fatalf("status/tier = %s/%s, want %s/%s\nsummary: %s", res.Status, res.Tier, c.status, c.tier, res.Summary)
 			}
-			if c.reason != "" && res.Reason != c.reason {
+			if len(res.SourceFindings) != c.findings {
+				t.Errorf("source findings = %+v, want %d", res.SourceFindings, c.findings)
+			}
+			for _, f := range res.SourceFindings {
+				if f.Kind != FindingWrongLink || len(f.Claims) != 1 || f.Claims[0].Number == 53 || !reflect.DeepEqual(f.Is, res.Refs) || !strings.HasPrefix(f.Link, lib) {
+					t.Errorf("finding: %+v", f)
+				}
+			}
+			sizeVerdict := ""
+			for _, e := range res.Evidence {
+				if e.Kind == KindSizePlausibility {
+					sizeVerdict = e.Verdict
+				}
+			}
+			if sizeVerdict != c.sizeVerdict {
+				t.Errorf("size_plausibility verdict = %q, want %q", sizeVerdict, c.sizeVerdict)
+			}
+			if c.reason != res.Reason && (c.reason != "" || res.Status == StatusAuto) {
 				t.Errorf("reason = %q, want %q\nsummary: %s", res.Reason, c.reason, res.Summary)
 			}
 			if c.conf != 0 && res.Confidence != c.conf {
@@ -310,5 +415,46 @@ func TestTitleIndex(t *testing.T) {
 		if m.Stage != c.stage || !reflect.DeepEqual(m.AIDs, c.aids) {
 			t.Errorf("Lookup(%q) = %q %v, want %q %v", c.title, m.Stage, m.AIDs, c.stage, c.aids)
 		}
+	}
+}
+
+// TestWrongLinkFindingNamesTheLink checks what a finding records, and that
+// the dissenting link's evidence is marked as conflicting while the claim
+// itself is applied.
+func TestWrongLinkFindingNamesTheLink(t *testing.T) {
+	ix, titles := fixture()
+	wrong := lib + "Season 01/Long Show (2001) - S01E03 - 003 - Title [DVD v4]-Grp.mkv"
+	res := Identify(input("Long.Show.v4.480p-Grp/Long.Show.053.v4.480p.DVD-Grp.mkv", wrong,
+		lib+"Season 02/Long Show (2001) - S02E18 - 053 - Other [DVD v4]-Grp.mkv"), ix, titles, Options{})
+	if len(res.SourceFindings) != 1 {
+		t.Fatalf("findings: %+v (%s)", res.SourceFindings, res.Summary)
+	}
+	f := res.SourceFindings[0]
+	if f.Link != wrong || !reflect.DeepEqual(f.Claims, refs(1, "R", 3)) || !reflect.DeepEqual(f.Is, refs(1, "R", 53)) {
+		t.Errorf("finding: %+v", f)
+	}
+	conflicts, supports := 0, 0
+	for _, e := range res.Evidence {
+		if !e.positional {
+			continue
+		}
+		switch {
+		case e.Verdict == VerdictConflicts && e.Provenance == "link:"+wrong:
+			conflicts++
+		case e.Verdict == VerdictSupports:
+			supports++
+		default:
+			t.Errorf("evidence %s %s has verdict %s", e.Kind, e.Provenance, e.Verdict)
+		}
+	}
+	if conflicts != 2 || supports != 3 {
+		t.Errorf("verdicts: %d conflicting, %d supporting; want 2 and 3", conflicts, supports)
+	}
+	// Raising the threshold above 0.90 sends it to review and drops the
+	// finding: a finding exists only next to an applied claim.
+	high := Identify(input("Long.Show.v4.480p-Grp/Long.Show.053.v4.480p.DVD-Grp.mkv", wrong,
+		lib+"Season 02/Long Show (2001) - S02E18 - 053 - Other [DVD v4]-Grp.mkv"), ix, titles, Options{AutoThreshold: 0.95})
+	if high.Status != StatusReview || high.Reason != ReasonBelowThreshold || len(high.SourceFindings) != 0 {
+		t.Errorf("above the threshold: %s %s %+v", high.Status, high.Reason, high.SourceFindings)
 	}
 }

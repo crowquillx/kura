@@ -72,6 +72,8 @@ type harness struct {
 	client *http.Client
 	apiKey string
 	closed bool
+	// setupDone counts calls of Config.OnSetup.
+	setupDone atomic.Int64
 }
 
 type harnessOptions struct {
@@ -80,6 +82,12 @@ type harnessOptions struct {
 	clock   *clock
 	trusted bool
 	noStart bool // do not start the worker
+	// debounce is the delay of media-server notifications (default 30 ms).
+	debounce time.Duration
+	// setupToken, allowedHosts and allowIPHosts go to the server's Config.
+	setupToken   string
+	allowedHosts []string
+	allowIPHosts bool
 }
 
 func newHarness(t *testing.T, o harnessOptions) *harness {
@@ -97,7 +105,10 @@ func newHarness(t *testing.T, o harnessOptions) *harness {
 		h.clock = &clock{}
 	}
 	log := slog.New(slog.NewJSONHandler(h.logs, &slog.HandlerOptions{ReplaceAttr: RedactAttr}))
-	rt, err := app.Open(h.ctx, app.Options{DataDir: h.dir, Log: log, FS: func() (fsmeta.FS, error) { return h.mem, nil }, NotifyDebounce: 30 * time.Millisecond})
+	if o.debounce == 0 {
+		o.debounce = 30 * time.Millisecond
+	}
+	rt, err := app.Open(h.ctx, app.Options{DataDir: h.dir, Log: log, FS: func() (fsmeta.FS, error) { return h.mem, nil }, NotifyDebounce: o.debounce})
 	h.must(err)
 	h.rt = rt
 	rt.Store.Clock = h.clock.Now
@@ -115,7 +126,8 @@ func newHarness(t *testing.T, o harnessOptions) *harness {
 	if !o.noStart {
 		h.must(h.worker.Start(h.ctx))
 	}
-	cfg := Config{App: rt, Log: log, Argon2: Argon2Params{MemoryKiB: 64, Time: 1, Threads: 1}, Heartbeat: 50 * time.Millisecond, StreamWriteTimeout: 300 * time.Millisecond, Version: "test"}
+	cfg := Config{App: rt, Log: log, Argon2: Argon2Params{MemoryKiB: 64, Time: 1, Threads: 1}, Heartbeat: 50 * time.Millisecond, StreamWriteTimeout: 300 * time.Millisecond, Version: "test",
+		SetupToken: o.setupToken, AllowedHosts: o.allowedHosts, AllowIPHosts: o.allowIPHosts, OnSetup: func() { h.setupDone.Add(1) }}
 	if o.trusted {
 		cfg.TrustedProxies = mustPrefixes(t, "127.0.0.0/8", "::1/128")
 	}
@@ -165,9 +177,15 @@ func (h *harness) seed() {
 	h.link(show+"/Season 03/Naruto (2002) - S03E21 - 104 - Run Idate Run! [DVD v4]-JySzE.mkv", release+"/Naruto.104.v4.480p.DVD.Dual-Audio.FLAC2.0.Hi10P.x264-JySzE.mkv", 1104)
 }
 
+func newJar() http.CookieJar {
+	jar, _ := cookiejar.New(nil)
+	return jar
+}
+
 type reqOpt func(*http.Request)
 
 func withHeader(k, v string) reqOpt { return func(r *http.Request) { r.Header.Set(k, v) } }
+func withHost(host string) reqOpt   { return func(r *http.Request) { r.Host = host } }
 func noOrigin() reqOpt              { return func(r *http.Request) { r.Header.Del("Origin") } }
 
 type response struct {
@@ -273,7 +291,7 @@ func (h *harness) runJob(path string, body any) map[string]any {
 
 func (h *harness) addRoots() (libID, mountID float64) {
 	h.t.Helper()
-	lib := h.want(h.do("POST", "/storage/roots", M{"name": "tanime", "kind": "library", "path": libRoot, "media_path": "/media/library"}), 201)
+	lib := h.want(h.do("POST", "/storage/roots", M{"name": "reference", "kind": "library", "path": libRoot, "media_path": "/media/library"}), 201)
 	mnt := h.want(h.do("POST", "/storage/roots", M{"name": "debrid", "kind": "mount", "path": mountRoot, "media_path": "/media/remote", "sentinel": "__all__"}), 201)
 	return lib.Body["id"].(float64), mnt.Body["id"].(float64)
 }

@@ -41,8 +41,11 @@ type Options struct {
 	// it at a local server).
 	ConfigureDatasets func(*datasets.Manager)
 	// NotifyDebounce is the quiet time before changed directories are sent
-	// to the media server (default 5 s).
+	// to the media server (default 5 s). It is the start delay of the
+	// notify job; NotifyMaxWait bounds how long later publishes can push
+	// that start out (default 30 s).
 	NotifyDebounce time.Duration
+	NotifyMaxWait  time.Duration
 	// NewNotifier builds the media-server client; nil means Silo.
 	NewNotifier func(cfg mediaserver.Config, allowPrivate bool, onAttempt func(mediaserver.Attempt)) mediaserver.Notifier
 }
@@ -65,7 +68,9 @@ type App struct {
 	outbound map[[2]string]uint64
 	notified map[int64]map[string]bool // job ID -> directories already accepted
 
-	coalescer *mediaserver.Coalescer
+	// eventFloor, when set, returns the lowest event ID a connected event
+	// stream has not been sent yet; retention never deletes at or above it.
+	eventFloor atomic.Pointer[func() (int64, bool)]
 	// wake, when set, is called after a job was enqueued.
 	wake atomic.Pointer[func()]
 }
@@ -94,16 +99,24 @@ func Open(ctx context.Context, opts Options) (*App, error) {
 	}
 	a := &App{Store: st, Log: opts.Log, DataDir: opts.DataDir, opts: opts, realFS: fsmeta.NewOSFS(fsmeta.OSOptions{}),
 		counters: map[int64]*fsmeta.Counting{}, pubLocks: map[int64]*sync.Mutex{}, outbound: map[[2]string]uint64{}, notified: map[int64]map[string]bool{}}
-	a.coalescer = &mediaserver.Coalescer{Debounce: opts.NotifyDebounce, Flush: a.flushNotifications}
+	if a.opts.NotifyDebounce <= 0 {
+		a.opts.NotifyDebounce = 5 * time.Second
+	}
+	if a.opts.NotifyMaxWait <= 0 {
+		a.opts.NotifyMaxWait = 30 * time.Second
+	}
 	return a, nil
 }
 
-// Close flushes pending media-server notifications into the job queue and
-// closes the database.
+// Close closes the database. Pending media-server notifications are job
+// rows already, so there is nothing to flush.
 func (a *App) Close() error {
-	a.coalescer.Stop()
 	return a.Store.Close()
 }
+
+// SetEventFloor registers the function that reports the oldest resume point
+// among the connected event streams. The HTTP server sets it.
+func (a *App) SetEventFloor(fn func() (int64, bool)) { a.eventFloor.Store(&fn) }
 
 // SetWake registers the function called after a job is enqueued.
 func (a *App) SetWake(fn func()) { a.wake.Store(&fn) }

@@ -2,7 +2,7 @@
 
 Kura identifies a file as one or more AniDB episodes without opening it. This page describes the pipeline, the evidence, what each tier label may claim, the decision rule, review, and the plan for external evidence.
 
-**State.** The parser (`internal/parse`), the mapping resolver (`internal/mapping`) and the schema (`identifications`, `identification_evidence`, `asset_episodes`, `match_rules`) exist. `internal/identify` was being written on 2026-11-30; the constants and names quoted below were read from it that day, before it had tests in the tree. Where this page and that package disagree, the package and its README are right. External indexes and AniDB lookups are planned for Phase 4: the package defines an `ExternalIndex` interface that nothing implements, and nothing here has been run against a live service.
+**State.** The parser (`internal/parse`), the mapping resolver (`internal/mapping`), the identifier (`internal/identify`) and the schema (`identifications`, `identification_evidence`, `asset_episodes`, `match_rules`, `asset_source_findings`) exist and are tested. The constants and names quoted below were checked against the code on 2026-11-30, after the rule changes of that day (origins, source findings, size plausibility, `unknown_anime`). Where this page and that package disagree, the package and its README are right. External indexes and AniDB lookups are planned for Phase 4: the package defines an `ExternalIndex` interface that nothing implements, and nothing here has been run against a live service.
 
 ## Principles
 
@@ -57,21 +57,40 @@ asset (path, size, link target)
 | Title match against dataset titles | `title_match` | No (fixes the anime) | Parser plus index | Phase 1 |
 | Release group, version, resolution, CRC32 in the name | `release_tags` | No | Parser | Phase 1 |
 | A remembered user correction | `match_rule` | Depends on the rule | The user | Phase 1 |
+| Size plausibility: the file size against the number of regular episodes the names claim | `size_plausibility` | No. Neutral or conflicting; never supports a claim | `Stat` (metadata only) | Phase 1 |
 | Exact file size | (input, not a kind) | No (confirms a candidate file record) | `Lstat` | Recorded in Phase 1; used in Phase 4 |
 | Acquisition context: the episodes Kura asked for, the info hash | Not defined yet | Yes | Kura's own record | Phase 3 |
 | AniDB file record for an exact size and an ED2K supplied by an external index | `external_file` | Yes, authoritative | External index plus AniDB | Phase 4, opt-in; nothing implements it |
 | Manual identification | (a claim with `manual = 1`) | Yes, final | The user | Phase 1 |
 
-Two positional kinds are **independent** when neither was derived from the other. The library's `SxxEyy` and the release's own number are independent: one was written by the previous manager, the other by the release group. The `SxxEyy` and the absolute number that the same manager wrote into the same file name are not independent of each other.
+### Origins
 
-### Library numbering against release numbering
+Evidence is grouped by **origin**: one account of the file by one author.
 
-When an existing library is imported, the library's numbering and the release's numbering are two independent accounts of the same file. Kura resolves both to AniDB coordinates and compares them.
+| Origin | What belongs to it |
+|---|---|
+| One library source link | The `SxxEyy` and the absolute number in that link's name. They were written by the same manager into the same name, so they are one account, not two. Each link is its own origin. |
+| The release name | The number, and the kind marker, in the file's own name. One origin. |
+| An external index | Planned. One origin. |
 
-- If they agree, the claim rests on two independent sources.
-- If they disagree, one of them is wrong, and Kura cannot know which. The file goes to review with both readings.
+Two origins are **independent**: a link was named by the previous manager, the release by the release group. An origin *supports* an episode set when every piece of its resolved evidence allows that set.
 
-This is a first-class signal, not an edge case. The lead's first run over a real Sonarr-managed library of about 1,100 files found 17 files that Sonarr had imported under the wrong episode, each visible as a disagreement between the library path and the release name. (Reported by the lead on 2026-11-30; no fixture reproduces it in the repository yet.)
+### Wrong identity and wrong library link
+
+When an existing library is imported, the links and the release name are independent accounts of the same file. Kura resolves each to AniDB coordinates and compares them. Disagreement means one account is wrong. Which one decides the outcome:
+
+| What the origins say | Outcome |
+|---|---|
+| All agree | The claim rests on two independent origins: 0.95. |
+| The release name and at least one link agree on a set; every origin that disagrees is a library link | **A link is wrong, not the identity.** The claim is applied at 0.90 with reason `source_link_conflict`. Each dissenting link is recorded as a **source finding** of kind `wrong_link`: the link, the episodes its name claims, the episodes the file is. |
+| The release name disagrees with the only link, or with links that agree among themselves | **The identity is in doubt.** The file's own name is the dissenter and nothing independent backs either side: review, reason `positional_conflict`, with every reading. |
+| More than one set would qualify under the second row | Review, `positional_conflict`. |
+
+The second row exists because of the reference library. A Sonarr-managed tree of 1,114 files has 17 links that Sonarr created under the wrong episode. For 13 of them the same file is also linked correctly from a second episode slot, and that link agrees with the number in the release name: the file is known, and the only thing wrong is one library link. For the other 4 the wrong link is the only one, so the release name stands alone against it and a person decides. Before 2026-11-30 all 17 went to review.
+
+A source finding is kept in `asset_source_findings` with `detected_at`, and gets `resolved_at` when the link goes away, moves, or the asset's identification no longer carries it. Findings are listed by `GET /api/v1/source-findings`, shown on the asset, counted on the dashboard and in `kura report`. They are a report about the *source library*: Kura never changes that library, and it publishes the file under what it is.
+
+The synthetic fixture for both cases is in the tests of `internal/identify`, `internal/importer` and `internal/api`: file 103 with only a wrong `S01E03` link, and file 104 with a right `S03E21` link and a wrong `S01E04` link.
 
 ## Tiers
 
@@ -96,10 +115,12 @@ For automatic claims in the `inferred` tier:
 
 | Situation | Outcome |
 |---|---|
-| Two or more independent positional evidence kinds agree on the same episodes | `inferred`, confidence 0.95, applied automatically |
-| One positional source only | `inferred`, confidence 0.70 |
-| Any two positional readings disagree | Review. No automatic claim. |
-| A reading resolves to more than one real episode (for example a many-to-one or stacked mapping) | Review, with every candidate shown |
+| Two or more independent origins agree on the same episodes, and none disagrees | `inferred`, confidence 0.95, applied automatically |
+| The release name and at least one library link agree; only library links disagree | `inferred`, confidence 0.90, applied automatically, reason `source_link_conflict`, one source finding per dissenting link |
+| One origin only | `inferred`, confidence 0.70 |
+| Origins disagree in any other way | Review. No automatic claim. |
+| A reading resolves to more than one real episode (for example a many-to-one or stacked mapping) | Review, with every candidate shown, unless a title tie-breaker settles it (below) |
+| More than three regular episodes claimed by a file smaller than `identify.min_bytes_per_episode` per episode | Review, reason `implausible_range` |
 | The mapping range used has dataset confidence `conflict` | Confidence penalty |
 | The mapping range used has dataset confidence `default` | Confidence penalty |
 | No positional evidence | `weak`, review |
@@ -109,10 +130,12 @@ Values in `internal/identify` on 2026-11-30:
 | Constant | Value | Meaning |
 |---|---|---|
 | `ConfAgreed` | 0.95 | Two independent names agree. |
+| `ConfLinkConflict` | 0.90 | The release name and at least one library link agree; only library links dissent. |
 | `ConfSingle` | 0.70 | One name only. |
 | `PenaltyConflict` | 0.15 | Subtracted when the mapping range used has dataset confidence `conflict`. |
 | `PenaltyDefault` | 0.10 | Subtracted when it has dataset confidence `default`. |
 | `DefaultThreshold` | 0.70 | The lowest confidence applied without review. Setting `identify.auto_threshold`. |
+| `DefaultMinBytesPerEpisode` | 15,000,000 | Size floor per claimed regular episode. Setting `identify.min_bytes_per_episode`; 0 turns the check off. Applies only above three claimed regular episodes. |
 | `ConfVerified` | 1.0 | An external AniDB file match (tier `verified`). |
 
 So with the defaults a clean single-source claim is applied at exactly the threshold, and a single-source claim that rests on a `default` or `conflict` mapping falls below it and goes to review with reason `below_threshold`. Raise the threshold to require two agreeing sources for everything.
@@ -121,17 +144,47 @@ A claim sent to review carries one stable reason code, used to group the queue:
 
 | Reason | Meaning |
 |---|---|
-| `positional_conflict` | Two names point at different real episodes. |
+| `positional_conflict` | Names point at different real episodes, and it is not the wrong-library-link case. |
 | `ambiguous_anime` | Candidates in more than one anime, with no tie-breaker. |
 | `ambiguous_episode` | Several readings inside one anime. |
-| `no_anime_candidate` | No ID tag, rule or title match. |
+| `unknown_anime` | The name carries a title, and no dataset anime, ID tag or rule answers to it: usually a show newer than the datasets. A person can confirm it as a provisional anime. |
+| `no_anime_candidate` | No ID tag, rule or title match, and no title in the name either. Before 2026-11-30 this code also covered what is now `unknown_anime`. |
+| `implausible_range` | The names claim more than three regular episodes and the file is too small to hold them. |
 | `no_episode_number` | The anime is known but no name carries a usable number. |
 | `unmapped_numbering` | Numbers were found but resolve to no real episode. |
 | `special_kind` | A creditless, special or OVA-style file would land on a regular TV episode. |
 | `below_threshold` | Confidence is under the automatic threshold. |
 | `rule_ignore` | A match rule says to ignore the file. |
 
+`source_link_conflict` is not a review reason: it is the `reason` of an applied claim, and says that the claim comes with source findings.
+
 Agreement between two `inferred` sources raises confidence. It does not change the tier.
+
+### Size plausibility
+
+Kura reads a file's size from metadata and never its content. The size is used for exactly one judgement: a file that claims more than three regular episodes must be at least `identify.min_bytes_per_episode` (default 15 MB) per claimed episode. A 294 MB file that both its library link and its release name call episodes 1 to 26 is 11 MB per episode; no encode of 26 episodes is that small, so the range in the names is not believed and a person looks at it. Below the limit of three episodes nothing is checked, an unknown size (0) is not judged, and a plausible size adds neutral evidence that supports nothing. Size never chooses between candidates and never raises confidence.
+
+### Title tie-breakers
+
+When several episode sets in different anime remain, two title checks can settle it, in this order:
+
+1. **The title index.** If exactly one set lies inside the anime that the release title matched in the title index (exact, or after trailing year or season wording is removed), it wins.
+2. **The candidates' own titles.** The release title is compared with the dataset titles of the candidate anime only: as it is, and with the series title (the title the library links carry) removed from its front or its end, against each candidate's titles treated the same way. `Show The Lost Chapter` under a `Show` link matches a candidate titled `Show: The Lost Chapter` or `The Lost Chapter`.
+
+Both use only titles the datasets hold, and neither matches on shared words. The one `ambiguous_anime` file of the reference library shows the limit: a film released under its English title and linked as `S00E26`, with two candidate anime. On 2026-11-30 the merged datasets held one title for each candidate, a romanised film title for one and `<series> 2nd Season` for the other. The English title is in neither, so no tie-breaker applies and the file stays in review. An AniDB title source of Kura's own (see "Not done") would settle it; guessing from the word the titles share would not be honest.
+
+### Result on the reference library
+
+Run on 2026-11-30 over the private manifest (1,127 links, 1,114 files), with the datasets of that day. Reproduced by `internal/identify` `TestRealLibrary` (no sizes) and `cmd/kura` `TestRealManifest` (with sizes) when the files are under `local/`.
+
+| | Without sizes | With sizes |
+|---|---|---|
+| Applied at 0.95 | 1,096 | 1,095 |
+| Applied at 0.90 (`source_link_conflict`) | 13 | 13 |
+| Review, `positional_conflict` | 4 | 4 |
+| Review, `ambiguous_anime` | 1 | 1 |
+| Review, `implausible_range` | — | 1 |
+| Source findings, `wrong_link` | 13 | 13 |
 
 A multi-episode file (`S01E01-E02`, `01-02`) is one claim with several `asset_episodes` rows. A range that maps cleanly to consecutive episodes of one anime is not ambiguous. Percent ranges are stored; a position inside an episode is treated as unknown unless a source gave both ends.
 
@@ -142,6 +195,7 @@ A claim with `status = 'review'` carries its evidence rows, including those with
 | User action | Effect |
 |---|---|
 | Confirm a candidate | New current claim, `manual = 1`, `status = 'confirmed'`. |
+| Confirm as a provisional anime | For a show the datasets do not know: an `anime` row with no AniDB ID is created (or reused, by title) and the file is confirmed as its episodes. See below. |
 | Assign another anime or episode | The same, with the user's choice. |
 | Resolve a multi-episode file | One claim with several associations. |
 | Correct an offset for a release | Applies to the selected files; optionally saved as a match rule. |
@@ -151,7 +205,23 @@ A claim with `status = 'review'` carries its evidence rows, including those with
 
 Every decision is a new row; the previous claim is kept with `superseded_by` set. Statuses are `auto`, `review`, `confirmed`, `rejected` and `ignored`.
 
-In Phase 1 the review queue is reachable from the command line first. The web interface for it is a Phase 1 acceptance criterion and does not exist yet.
+A manual decision is final for every automatic run. The identifier's result is written only after the asset's current claim was read again inside the write transaction, so a scan or a re-identification that was already running when the person decided does not overwrite the decision either.
+
+The review queue is reachable through the API (`/api/v1/identifications`) and, for list and confirm, from the command line.
+
+### Re-identification
+
+`POST /api/v1/identifications/rerun` queues the identifier again for a list of assets, for one release folder, or for everything (`kura identify --rerun` does the last from the command line). A result equal to the current one changes nothing; a different one supersedes it. It is queued automatically after a dataset update, after a match rule was remembered or deleted (for that rule's release folder), and by nothing else.
+
+### Provisional identity
+
+A show newer than the datasets has no AniDB coordinates Kura can look up. Its files arrive in review with reason `unknown_anime`.
+
+1. **Confirm.** `POST /identifications/{id}/confirm` with `provisional: {title, type, episode_count?}` instead of AniDB references. Kura creates an `anime` row with `anidb_aid` NULL and `provisional = 1`, or reuses the provisional row with the same normalised title, and links the file to episodes addressed by `(anime row, kind, number)`. Without an episode list, the number in the release name is used. The claim is manual.
+2. **Publish.** The anime is published like any other, in a folder named by its title without an AniDB tag. Its `tvshow.nfo` states no AniDB ID.
+3. **Promote.** When the datasets know the show, `POST /anime/{id}/promote` with `aid` binds the row to the AniDB anime in one transaction: AniDB ID, type, year and titles from the dataset record, AniDB episode IDs where known, and the keys of its published links renamed. Episodes keep kind and number, which become AniDB coordinates, so each must exist in the AniDB anime. The folder name stored at first publish is kept: the tree does not move, and the next publish rewrites the NFO only.
+
+Limits: the row cannot be promoted to an AniDB ID another row already has (merging is not implemented); a match rule cannot name a provisional anime, so `remember` is refused with `provisional` and each file of the show is confirmed on its own; if the AniDB anime has a longer episode count than the person stated and that needs wider zero padding, the link names change at the publish after promotion (each link is moved in place, not removed and recreated).
 
 ## Remembered match rules
 
@@ -168,7 +238,9 @@ A correction can be saved so that future files do not need it again (`match_rule
 | `offset` | Add this number to the parsed episode. |
 | `ignore` | Do not identify or publish these files. |
 
-Rules are applied before the decision rule and are recorded as evidence with provenance `user`, so a claim made through a rule says so. Rules can be disabled without being deleted.
+Rules are applied before the decision rule and are recorded as evidence, so a claim made through a rule says so. The schema lets a rule be disabled without being deleted; no interface does that yet.
+
+A rule is created by confirming with `remember` (one file, or a whole release folder through bulk confirm). The release folder is then re-identified at once, so the rule decides the folder's other files without another step. `GET /api/v1/match-rules` lists rules and `DELETE /api/v1/match-rules/{id}` removes one and re-identifies what it applied to; automatic claims made through the rule go back to what the names alone say, and manual decisions stay.
 
 ## External evidence plan
 
@@ -203,4 +275,6 @@ When the UDP client is built it will use one global queue, cache every successfu
 - No external evidence source is implemented.
 - No AniDB title index of Kura's own. Titles come from the mapping datasets. Whether the AniDB title dump can still be downloaded automatically is unresolved.
 - Franchise-wide absolute numbering across separate AniDB entries (Boruto 1 as 721) is not attempted.
-- Merging a provisional anime into an existing one is not implemented.
+- Merging a provisional anime into an existing one is not implemented: promotion refuses an AniDB ID that another row has.
+- Match rules cannot be edited or disabled through any interface, and cannot name a provisional anime.
+- A source finding can only be resolved by the library changing; a person cannot dismiss one.

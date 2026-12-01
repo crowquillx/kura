@@ -163,18 +163,24 @@ func (a *env) cmdImport(args []string) error {
 	if err != nil {
 		return err
 	}
+	// The command line and the server share one job kind and one dedupe key
+	// per root, so an import here and a scan there cannot overlap.
 	jobID, created, err := e.Enqueue(a.ctx, *root)
 	if err != nil {
 		return err
 	}
+	if !created {
+		return fmt.Errorf("a scan of %q is already queued or running as job %d (by a running server or another import); nothing was done", *root, jobID)
+	}
 	host, _ := os.Hostname()
-	reports, err := e.RunQueued(a.ctx, fmt.Sprintf("cli:%s:%d", host, os.Getpid()))
+	rep, err := e.RunJob(a.ctx, fmt.Sprintf("cli:%s:%d", host, os.Getpid()), jobID)
+	if errors.Is(err, importer.ErrJobTaken) {
+		return fmt.Errorf("job %d for %q was taken by a running server's worker; its result is on the job (kura serve: GET /api/v1/jobs/%d)", jobID, *root, jobID)
+	}
 	if err != nil {
 		return err
 	}
-	if len(reports) == 0 {
-		return fmt.Errorf("import of %q is already running as job %d (created=%v); nothing was done", *root, jobID, created)
-	}
+	reports := []importer.Report{rep}
 	if *asJSON {
 		return a.printJSON(reports)
 	}
@@ -296,17 +302,20 @@ func (a *env) cmdReview(args []string) error {
 
 // reportData is the JSON form of `kura report`.
 type reportData struct {
-	Anime           int64                 `json:"anime"`
-	Episodes        int64                 `json:"episodes"`
-	Sources         int64                 `json:"source_links"`
-	AssetsByState   map[string]int64      `json:"assets_by_state"`
-	Identifications []identCount          `json:"identifications"`
-	ReviewReasons   []reasonCount         `json:"review_reasons"`
-	IO              []db.SumIOCountersRow `json:"io"`
-	IOTotal         ioTotal               `json:"io_total"`
-	Datasets        []db.DatasetImport    `json:"active_datasets"`
-	Events          int64                 `json:"events"`
-	StateHash       string                `json:"state_hash,omitempty"`
+	Anime           int64            `json:"anime"`
+	Episodes        int64            `json:"episodes"`
+	Sources         int64            `json:"source_links"`
+	AssetsByState   map[string]int64 `json:"assets_by_state"`
+	Identifications []identCount     `json:"identifications"`
+	ReviewReasons   []reasonCount    `json:"review_reasons"`
+	// SourceFindings counts the open findings about library links, by kind
+	// ("wrong_link": a link that points at a file under the wrong episode).
+	SourceFindings map[string]int64      `json:"source_findings"`
+	IO             []db.SumIOCountersRow `json:"io"`
+	IOTotal        ioTotal               `json:"io_total"`
+	Datasets       []db.DatasetImport    `json:"active_datasets"`
+	Events         int64                 `json:"events"`
+	StateHash      string                `json:"state_hash,omitempty"`
 }
 
 type identCount struct {
@@ -334,7 +343,7 @@ func (a *env) cmdReport(args []string) error {
 		return err
 	}
 	q, ctx := a.store.Q(), a.ctx
-	rep := reportData{AssetsByState: map[string]int64{}}
+	rep := reportData{AssetsByState: map[string]int64{}, SourceFindings: map[string]int64{}}
 	var err error
 	if *stateHash {
 		dump, err := a.store.Dump(ctx, store.StateTables...)
@@ -377,6 +386,13 @@ func (a *env) cmdReport(args []string) error {
 	for _, r := range reasons {
 		rep.ReviewReasons = append(rep.ReviewReasons, reasonCount{r.Reason, r.N})
 	}
+	findings, err := q.CountOpenSourceFindings(ctx)
+	if err != nil {
+		return err
+	}
+	for _, f := range findings {
+		rep.SourceFindings[f.Kind] = f.N
+	}
 	if rep.IO, err = q.SumIOCounters(ctx); err != nil {
 		return err
 	}
@@ -406,6 +422,9 @@ func (a *env) cmdReport(args []string) error {
 	}
 	for _, r := range rep.ReviewReasons {
 		fmt.Fprintf(w, "review reason %s\t%d\n", r.Reason, r.N)
+	}
+	for _, f := range findings {
+		fmt.Fprintf(w, "source findings %s (open)\t%d\n", f.Kind, f.N)
 	}
 	for _, d := range rep.Datasets {
 		fmt.Fprintf(w, "dataset %s\t%s (%d bytes, fetched %s)\n", d.Source, d.Sha256[:12], d.Size, d.FetchedAt)

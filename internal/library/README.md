@@ -17,7 +17,7 @@ Plans the published tree for a presentation of mode `anidb`. `Plan(Inputs)` is p
 - **One asset per episode**: present before missing, then manual pin, higher resolution, higher release version, larger size, lower asset ID. The others are listed in `Report.Alternates`. A multi-episode file that is the only source of some episode is published even when another file is preferred for the rest; the report notes the overlap.
 - **Credits, trailers, parodies and others** are not published; they are counted in `Report.UnpublishedKinds`.
 - **Outages**: an asset in `mount_unavailable` keeps its link. A `missing` asset keeps it until the grace period (setting `library.missing_grace_hours`, default 72) has passed.
-- **Provisional anime** (no AniDB ID) are not published.
+- **Provisional anime** (no AniDB ID, created by a person for a show the datasets do not know) are published like any other, under `<sanitised title>/` without a tag; when that name is taken, under `<sanitised title> [provisional-<row id>]/`. Their link keys are `ep:p<row id>:<label>` and their `tvshow.nfo` has no `<uniqueid>`. Padding uses the episode count the person gave. When the anime is bound to an AniDB anime (`importer.Engine.PromoteAnime`), the stored `folder_name` is reused and the link keys were renamed in the same transaction, so the next plan rewrites the NFO (which then states the AniDB ID) and nothing else. One exception: if the dataset's episode count needs wider zero padding than the provisional one, the link names change and the publisher moves each link in place.
 
 ## Checked against Silo's source
 

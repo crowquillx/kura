@@ -1,6 +1,6 @@
 # Testing
 
-**State.** Unit, property, fuzz, crash-injection and benchmark tests exist for the foundation packages; database, end-to-end, API, worker and media-server-client tests exist for the layers above them. Frontend, backend-adapter and live integration tests do not exist, because the code or the environment they need does not exist yet. The "Exists" column below is the honest inventory on 2026-11-30.
+**State.** Unit, property, fuzz, crash-injection and benchmark tests exist for the foundation packages; database, end-to-end, API, worker and media-server-client tests exist for the layers above them. Frontend unit and browser end-to-end tests exist in `web/`. Backend-adapter and live integration tests do not exist, because the code or the environment they need does not exist yet. The "Exists" column below is the honest inventory on 2026-11-30.
 
 ## Running
 
@@ -46,7 +46,8 @@ Rules for the standard suite: no network, no paid credentials, no dependence on 
 | Media-server client | Request shape, retries, permanent failures, outbound address guard | Yes, against `httptest`: `internal/mediaserver`. The fake was written from Silo's source, so these tests cannot catch a misreading of it |
 | Adapter contract | Each backend and indexer adapter against recorded or hand-written responses | Planned (Phase 3) |
 | Failure injection | Mount loss, provider outage, slow backend, auth failure, duplicate submit | Partly: mount loss and latency in `MemFS`; the rest planned |
-| Frontend component, browser end-to-end | Interface behaviour | Planned |
+| Frontend unit and component | API client, token highlighter, review keyboard flow, plan preview, theme | Yes: Vitest and Testing Library in `web/src`, 33 tests |
+| Browser end-to-end | The interface against a real server under its CSP | Yes: Playwright in `web/e2e`, headless Chromium only |
 | Performance | 1,000 anime, 25,000 episodes, 50,000 assets | Partly: publishing only |
 | Live Silo | The test plan in [silo-integration.md](silo-integration.md#test-plan-against-a-real-silo) | Not run |
 
@@ -77,6 +78,23 @@ A directive with no reason, or one that excuses nothing, fails the test. Reviewe
 **3. `fsmeta.Counting`.** Wraps any `FS` and counts calls per operation. `ContentOpens` and `ContentBytesRead` are always 0. An import test asserts both, so the guarantee is a number in a test result.
 
 Limits: the lint is syntactic and per package. It does not follow calls into other packages, and does not see `cgo`, `mmap`, raw `syscall.Syscall` or third-party file APIs. A new dependency that does file I/O needs a manual review; that is one reason dependencies need an ADR.
+
+## Web interface tests
+
+```sh
+cd web
+pnpm typecheck && pnpm lint
+pnpm test                                  # Vitest, jsdom
+pnpm exec playwright install chromium      # once
+pnpm e2e                                   # Playwright
+pnpm e2e:screenshots                       # only the screenshot run
+```
+
+`pnpm e2e` builds the interface, builds the Go binary with it embedded into `web/.e2e/kura` (through `go` on `PATH`, or `nix shell nixpkgs#go`), seeds a temporary data directory with the command line in manifest mode, starts `kura serve --no-scheduler` on a free loopback port and drives it: setup, sign-in, dashboard totals compared with `kura report --json`, library, anime detail, the review queue by keyboard, a second tab that must follow through the event stream without a reload, and the publish plan preview. It fails on any Content-Security-Policy violation or page error.
+
+There are two seeds, one Playwright project each. `synthetic` always runs: a few links written by the test against the fixtures in `internal/mapping/testdata`. `real` uses the private manifest and datasets under `local/` and is reported as skipped when they are absent. Expected counts come from `kura report`, not from constants, so the suite follows the identifier; on 2026-11-30 the real seed gave 6 anime and 6 review items (18 before wrong links became findings).
+
+Environment: `KURA_E2E_BIN` tests an existing binary, `KURA_E2E_SKIP_UI_BUILD` reuses `web/dist`, `KURA_E2E_CHROME` names another Chrome executable, `KURA_E2E_LOCAL` points at another private directory. Screenshots (dark and light, 1440 and 390 wide) go to `local/screenshots/`, which Git ignores; the screenshot run also fails when a page scrolls sideways.
 
 ## Fixtures policy
 
@@ -115,7 +133,8 @@ Recorded on 2026-11-30. Re-run before relying on them.
 | Dataset disagreement, real files | 2,051 ranges: 1,923 TVDB episodes, 128 TMDB movies |
 | Publisher crash injection | A crash at every step boundary recovers (reported by the lead) |
 | Publisher benchmark | 50,000 links published in 1.6 s on tmpfs (reported by the lead). tmpfs is not a disk: expect slower on real storage with directory fsync. |
-| First real-library import | About 1,100 files; 17 disagreements between library numbering and release numbering, each a Sonarr mis-import (reported by the lead; not reproducible from the repository) |
+| Reference library, identification (run 2026-11-30, `internal/identify` `TestRealLibrary`, no sizes) | 1,114 files from 1,127 links. 1,109 applied (1,096 at 0.95, 13 at 0.90 with a `wrong_link` finding each); 5 in review (4 `positional_conflict`, 1 `ambiguous_anime`). The 17 links Sonarr created under the wrong episode are the 13 findings plus the 4 conflicts. Needs the private files under `local/`. |
+| Reference library, full flow with sizes (run 2026-11-30, `cmd/kura` `TestRealManifest`) | 1,108 applied (1,095 at 0.95, 13 at 0.90); 6 in review (4 `positional_conflict`, 1 `ambiguous_anime`, 1 `implausible_range`: a 294 MB file named as episodes 1 to 26); 13 open source findings; 1,108 links published in 6 shows; a second import, rerun and publish change nothing. |
 
 ## What still has to be proved
 

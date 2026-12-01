@@ -322,6 +322,51 @@ func (q *Queries) LeaseJob(ctx context.Context, arg LeaseJobParams) (Job, error)
 	return i, err
 }
 
+const leaseJobByID = `-- name: LeaseJobByID :one
+UPDATE jobs SET state = 'running', attempts = attempts + 1, lease_owner = ?1,
+       lease_until = ?2, lease_epoch = lease_epoch + 1, updated_at = ?3
+WHERE id = ?4
+  AND ((state = 'queued' AND run_after <= ?3)
+    OR (state = 'running' AND lease_until < ?3))
+RETURNING id, kind, dedupe_key, payload, state, attempts, max_attempts, run_after, lease_owner, lease_until, lease_epoch, last_error, result, created_at, updated_at, finished_at
+`
+
+type LeaseJobByIDParams struct {
+	Owner      string
+	LeaseUntil sql.NullString
+	Now        string
+	ID         int64
+}
+
+func (q *Queries) LeaseJobByID(ctx context.Context, arg LeaseJobByIDParams) (Job, error) {
+	row := q.queryRow(ctx, q.leaseJobByIDStmt, leaseJobByID,
+		arg.Owner,
+		arg.LeaseUntil,
+		arg.Now,
+		arg.ID,
+	)
+	var i Job
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.DedupeKey,
+		&i.Payload,
+		&i.State,
+		&i.Attempts,
+		&i.MaxAttempts,
+		&i.RunAfter,
+		&i.LeaseOwner,
+		&i.LeaseUntil,
+		&i.LeaseEpoch,
+		&i.LastError,
+		&i.Result,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
 const listQueuedKinds = `-- name: ListQueuedKinds :many
 SELECT DISTINCT kind FROM jobs WHERE state IN ('queued', 'running')
 `
@@ -347,6 +392,30 @@ func (q *Queries) ListQueuedKinds(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const mergeQueuedJobPayload = `-- name: MergeQueuedJobPayload :execrows
+UPDATE jobs SET payload = ?, run_after = ?, updated_at = ? WHERE id = ? AND state = 'queued'
+`
+
+type MergeQueuedJobPayloadParams struct {
+	Payload   string
+	RunAfter  string
+	UpdatedAt string
+	ID        int64
+}
+
+func (q *Queries) MergeQueuedJobPayload(ctx context.Context, arg MergeQueuedJobPayloadParams) (int64, error) {
+	result, err := q.exec(ctx, q.mergeQueuedJobPayloadStmt, mergeQueuedJobPayload,
+		arg.Payload,
+		arg.RunAfter,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const requeueExpiredJobs = `-- name: RequeueExpiredJobs :execrows
@@ -375,6 +444,24 @@ type RetryJobParams struct {
 
 func (q *Queries) RetryJob(ctx context.Context, arg RetryJobParams) (int64, error) {
 	result, err := q.exec(ctx, q.retryJobStmt, retryJob, arg.Now, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const runQueuedJobsNow = `-- name: RunQueuedJobsNow :execrows
+UPDATE jobs SET run_after = ?1, updated_at = ?1
+WHERE kind = ?2 AND state = 'queued' AND run_after > ?1
+`
+
+type RunQueuedJobsNowParams struct {
+	Now  string
+	Kind string
+}
+
+func (q *Queries) RunQueuedJobsNow(ctx context.Context, arg RunQueuedJobsNowParams) (int64, error) {
+	result, err := q.exec(ctx, q.runQueuedJobsNowStmt, runQueuedJobsNow, arg.Now, arg.Kind)
 	if err != nil {
 		return 0, err
 	}

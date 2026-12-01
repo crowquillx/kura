@@ -57,6 +57,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.countJobsByStateStmt, err = db.PrepareContext(ctx, countJobsByState); err != nil {
 		return nil, fmt.Errorf("error preparing query CountJobsByState: %w", err)
 	}
+	if q.countOpenSourceFindingsStmt, err = db.PrepareContext(ctx, countOpenSourceFindings); err != nil {
+		return nil, fmt.Errorf("error preparing query CountOpenSourceFindings: %w", err)
+	}
 	if q.countPublishedEntriesStmt, err = db.PrepareContext(ctx, countPublishedEntries); err != nil {
 		return nil, fmt.Errorf("error preparing query CountPublishedEntries: %w", err)
 	}
@@ -69,11 +72,20 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.deleteAssetEpisodesStmt, err = db.PrepareContext(ctx, deleteAssetEpisodes); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteAssetEpisodes: %w", err)
 	}
+	if q.deleteEventsBelowStmt, err = db.PrepareContext(ctx, deleteEventsBelow); err != nil {
+		return nil, fmt.Errorf("error preparing query DeleteEventsBelow: %w", err)
+	}
 	if q.deleteExpiredSessionsStmt, err = db.PrepareContext(ctx, deleteExpiredSessions); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteExpiredSessions: %w", err)
 	}
 	if q.deleteMappingOverrideStmt, err = db.PrepareContext(ctx, deleteMappingOverride); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteMappingOverride: %w", err)
+	}
+	if q.deleteMatchRuleStmt, err = db.PrepareContext(ctx, deleteMatchRule); err != nil {
+		return nil, fmt.Errorf("error preparing query DeleteMatchRule: %w", err)
+	}
+	if q.deleteOtherSessionsStmt, err = db.PrepareContext(ctx, deleteOtherSessions); err != nil {
+		return nil, fmt.Errorf("error preparing query DeleteOtherSessions: %w", err)
 	}
 	if q.deletePublishedDirStmt, err = db.PrepareContext(ctx, deletePublishedDir); err != nil {
 		return nil, fmt.Errorf("error preparing query DeletePublishedDir: %w", err)
@@ -111,17 +123,29 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.getActiveJobByDedupeKeyStmt, err = db.PrepareContext(ctx, getActiveJobByDedupeKey); err != nil {
 		return nil, fmt.Errorf("error preparing query GetActiveJobByDedupeKey: %w", err)
 	}
+	if q.getAnimeStmt, err = db.PrepareContext(ctx, getAnime); err != nil {
+		return nil, fmt.Errorf("error preparing query GetAnime: %w", err)
+	}
+	if q.getAnimeByAIDStmt, err = db.PrepareContext(ctx, getAnimeByAID); err != nil {
+		return nil, fmt.Errorf("error preparing query GetAnimeByAID: %w", err)
+	}
 	if q.getAssetStmt, err = db.PrepareContext(ctx, getAsset); err != nil {
 		return nil, fmt.Errorf("error preparing query GetAsset: %w", err)
 	}
 	if q.getCurrentIdentificationStmt, err = db.PrepareContext(ctx, getCurrentIdentification); err != nil {
 		return nil, fmt.Errorf("error preparing query GetCurrentIdentification: %w", err)
 	}
+	if q.getEventsPruneMarkStmt, err = db.PrepareContext(ctx, getEventsPruneMark); err != nil {
+		return nil, fmt.Errorf("error preparing query GetEventsPruneMark: %w", err)
+	}
 	if q.getIdentificationStmt, err = db.PrepareContext(ctx, getIdentification); err != nil {
 		return nil, fmt.Errorf("error preparing query GetIdentification: %w", err)
 	}
 	if q.getJobStmt, err = db.PrepareContext(ctx, getJob); err != nil {
 		return nil, fmt.Errorf("error preparing query GetJob: %w", err)
+	}
+	if q.getMatchRuleStmt, err = db.PrepareContext(ctx, getMatchRule); err != nil {
+		return nil, fmt.Errorf("error preparing query GetMatchRule: %w", err)
 	}
 	if q.getPendingJournalOpStmt, err = db.PrepareContext(ctx, getPendingJournalOp); err != nil {
 		return nil, fmt.Errorf("error preparing query GetPendingJournalOp: %w", err)
@@ -204,8 +228,14 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.insertPresentationStmt, err = db.PrepareContext(ctx, insertPresentation); err != nil {
 		return nil, fmt.Errorf("error preparing query InsertPresentation: %w", err)
 	}
+	if q.insertProvisionalAnimeStmt, err = db.PrepareContext(ctx, insertProvisionalAnime); err != nil {
+		return nil, fmt.Errorf("error preparing query InsertProvisionalAnime: %w", err)
+	}
 	if q.insertSessionStmt, err = db.PrepareContext(ctx, insertSession); err != nil {
 		return nil, fmt.Errorf("error preparing query InsertSession: %w", err)
+	}
+	if q.insertSourceFindingStmt, err = db.PrepareContext(ctx, insertSourceFinding); err != nil {
+		return nil, fmt.Errorf("error preparing query InsertSourceFinding: %w", err)
 	}
 	if q.insertStorageRootStmt, err = db.PrepareContext(ctx, insertStorageRoot); err != nil {
 		return nil, fmt.Errorf("error preparing query InsertStorageRoot: %w", err)
@@ -213,11 +243,17 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.insertUserStmt, err = db.PrepareContext(ctx, insertUser); err != nil {
 		return nil, fmt.Errorf("error preparing query InsertUser: %w", err)
 	}
+	if q.lastEventIDBeforeStmt, err = db.PrepareContext(ctx, lastEventIDBefore); err != nil {
+		return nil, fmt.Errorf("error preparing query LastEventIDBefore: %w", err)
+	}
 	if q.latestJobByDedupeKeyStmt, err = db.PrepareContext(ctx, latestJobByDedupeKey); err != nil {
 		return nil, fmt.Errorf("error preparing query LatestJobByDedupeKey: %w", err)
 	}
 	if q.leaseJobStmt, err = db.PrepareContext(ctx, leaseJob); err != nil {
 		return nil, fmt.Errorf("error preparing query LeaseJob: %w", err)
+	}
+	if q.leaseJobByIDStmt, err = db.PrepareContext(ctx, leaseJobByID); err != nil {
+		return nil, fmt.Errorf("error preparing query LeaseJobByID: %w", err)
 	}
 	if q.listAPIKeysStmt, err = db.PrepareContext(ctx, listAPIKeys); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAPIKeys: %w", err)
@@ -227,6 +263,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listAllMappingOverridesStmt, err = db.PrepareContext(ctx, listAllMappingOverrides); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAllMappingOverrides: %w", err)
+	}
+	if q.listAllMatchRulesStmt, err = db.PrepareContext(ctx, listAllMatchRules); err != nil {
+		return nil, fmt.Errorf("error preparing query ListAllMatchRules: %w", err)
 	}
 	if q.listAnimeStmt, err = db.PrepareContext(ctx, listAnime); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAnime: %w", err)
@@ -243,6 +282,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listAssetSourcesFullStmt, err = db.PrepareContext(ctx, listAssetSourcesFull); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAssetSourcesFull: %w", err)
 	}
+	if q.listAssetSourcesOfAssetStmt, err = db.PrepareContext(ctx, listAssetSourcesOfAsset); err != nil {
+		return nil, fmt.Errorf("error preparing query ListAssetSourcesOfAsset: %w", err)
+	}
 	if q.listAssetsStmt, err = db.PrepareContext(ctx, listAssets); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAssets: %w", err)
 	}
@@ -258,6 +300,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listEpisodesStmt, err = db.PrepareContext(ctx, listEpisodes); err != nil {
 		return nil, fmt.Errorf("error preparing query ListEpisodes: %w", err)
 	}
+	if q.listEpisodesOfAnimeStmt, err = db.PrepareContext(ctx, listEpisodesOfAnime); err != nil {
+		return nil, fmt.Errorf("error preparing query ListEpisodesOfAnime: %w", err)
+	}
 	if q.listEventsAfterStmt, err = db.PrepareContext(ctx, listEventsAfter); err != nil {
 		return nil, fmt.Errorf("error preparing query ListEventsAfter: %w", err)
 	}
@@ -270,11 +315,17 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listMatchRulesStmt, err = db.PrepareContext(ctx, listMatchRules); err != nil {
 		return nil, fmt.Errorf("error preparing query ListMatchRules: %w", err)
 	}
+	if q.listOpenSourceFindingsStmt, err = db.PrepareContext(ctx, listOpenSourceFindings); err != nil {
+		return nil, fmt.Errorf("error preparing query ListOpenSourceFindings: %w", err)
+	}
 	if q.listPendingJournalOpsStmt, err = db.PrepareContext(ctx, listPendingJournalOps); err != nil {
 		return nil, fmt.Errorf("error preparing query ListPendingJournalOps: %w", err)
 	}
 	if q.listPresentationsStmt, err = db.PrepareContext(ctx, listPresentations); err != nil {
 		return nil, fmt.Errorf("error preparing query ListPresentations: %w", err)
+	}
+	if q.listProvisionalAnimeStmt, err = db.PrepareContext(ctx, listProvisionalAnime); err != nil {
+		return nil, fmt.Errorf("error preparing query ListProvisionalAnime: %w", err)
 	}
 	if q.listPublishableStmt, err = db.PrepareContext(ctx, listPublishable); err != nil {
 		return nil, fmt.Errorf("error preparing query ListPublishable: %w", err)
@@ -303,11 +354,26 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.maxEpisodeNumbersStmt, err = db.PrepareContext(ctx, maxEpisodeNumbers); err != nil {
 		return nil, fmt.Errorf("error preparing query MaxEpisodeNumbers: %w", err)
 	}
+	if q.maxEventIDStmt, err = db.PrepareContext(ctx, maxEventID); err != nil {
+		return nil, fmt.Errorf("error preparing query MaxEventID: %w", err)
+	}
+	if q.mergeQueuedJobPayloadStmt, err = db.PrepareContext(ctx, mergeQueuedJobPayload); err != nil {
+		return nil, fmt.Errorf("error preparing query MergeQueuedJobPayload: %w", err)
+	}
+	if q.promoteAnimeStmt, err = db.PrepareContext(ctx, promoteAnime); err != nil {
+		return nil, fmt.Errorf("error preparing query PromoteAnime: %w", err)
+	}
 	if q.rejectDatasetImportStmt, err = db.PrepareContext(ctx, rejectDatasetImport); err != nil {
 		return nil, fmt.Errorf("error preparing query RejectDatasetImport: %w", err)
 	}
+	if q.rekeyPublishedLinksStmt, err = db.PrepareContext(ctx, rekeyPublishedLinks); err != nil {
+		return nil, fmt.Errorf("error preparing query RekeyPublishedLinks: %w", err)
+	}
 	if q.requeueExpiredJobsStmt, err = db.PrepareContext(ctx, requeueExpiredJobs); err != nil {
 		return nil, fmt.Errorf("error preparing query RequeueExpiredJobs: %w", err)
+	}
+	if q.resolveSourceFindingStmt, err = db.PrepareContext(ctx, resolveSourceFinding); err != nil {
+		return nil, fmt.Errorf("error preparing query ResolveSourceFinding: %w", err)
 	}
 	if q.retireIdentificationStmt, err = db.PrepareContext(ctx, retireIdentification); err != nil {
 		return nil, fmt.Errorf("error preparing query RetireIdentification: %w", err)
@@ -318,11 +384,20 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.revokeAPIKeyStmt, err = db.PrepareContext(ctx, revokeAPIKey); err != nil {
 		return nil, fmt.Errorf("error preparing query RevokeAPIKey: %w", err)
 	}
+	if q.runQueuedJobsNowStmt, err = db.PrepareContext(ctx, runQueuedJobsNow); err != nil {
+		return nil, fmt.Errorf("error preparing query RunQueuedJobsNow: %w", err)
+	}
 	if q.setAnimeFolderNameStmt, err = db.PrepareContext(ctx, setAnimeFolderName); err != nil {
 		return nil, fmt.Errorf("error preparing query SetAnimeFolderName: %w", err)
 	}
 	if q.setAssetEpisodePercentStmt, err = db.PrepareContext(ctx, setAssetEpisodePercent); err != nil {
 		return nil, fmt.Errorf("error preparing query SetAssetEpisodePercent: %w", err)
+	}
+	if q.setEpisodeEIDStmt, err = db.PrepareContext(ctx, setEpisodeEID); err != nil {
+		return nil, fmt.Errorf("error preparing query SetEpisodeEID: %w", err)
+	}
+	if q.setEventsPruneMarkStmt, err = db.PrepareContext(ctx, setEventsPruneMark); err != nil {
+		return nil, fmt.Errorf("error preparing query SetEventsPruneMark: %w", err)
 	}
 	if q.setIdentificationSupersededStmt, err = db.PrepareContext(ctx, setIdentificationSuperseded); err != nil {
 		return nil, fmt.Errorf("error preparing query SetIdentificationSuperseded: %w", err)
@@ -362,6 +437,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.updateStorageRootFullStmt, err = db.PrepareContext(ctx, updateStorageRootFull); err != nil {
 		return nil, fmt.Errorf("error preparing query UpdateStorageRootFull: %w", err)
+	}
+	if q.updateUserPasswordStmt, err = db.PrepareContext(ctx, updateUserPassword); err != nil {
+		return nil, fmt.Errorf("error preparing query UpdateUserPassword: %w", err)
 	}
 	if q.upsertMatchRuleStmt, err = db.PrepareContext(ctx, upsertMatchRule); err != nil {
 		return nil, fmt.Errorf("error preparing query UpsertMatchRule: %w", err)
@@ -438,6 +516,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing countJobsByStateStmt: %w", cerr)
 		}
 	}
+	if q.countOpenSourceFindingsStmt != nil {
+		if cerr := q.countOpenSourceFindingsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing countOpenSourceFindingsStmt: %w", cerr)
+		}
+	}
 	if q.countPublishedEntriesStmt != nil {
 		if cerr := q.countPublishedEntriesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing countPublishedEntriesStmt: %w", cerr)
@@ -458,6 +541,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing deleteAssetEpisodesStmt: %w", cerr)
 		}
 	}
+	if q.deleteEventsBelowStmt != nil {
+		if cerr := q.deleteEventsBelowStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing deleteEventsBelowStmt: %w", cerr)
+		}
+	}
 	if q.deleteExpiredSessionsStmt != nil {
 		if cerr := q.deleteExpiredSessionsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing deleteExpiredSessionsStmt: %w", cerr)
@@ -466,6 +554,16 @@ func (q *Queries) Close() error {
 	if q.deleteMappingOverrideStmt != nil {
 		if cerr := q.deleteMappingOverrideStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing deleteMappingOverrideStmt: %w", cerr)
+		}
+	}
+	if q.deleteMatchRuleStmt != nil {
+		if cerr := q.deleteMatchRuleStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing deleteMatchRuleStmt: %w", cerr)
+		}
+	}
+	if q.deleteOtherSessionsStmt != nil {
+		if cerr := q.deleteOtherSessionsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing deleteOtherSessionsStmt: %w", cerr)
 		}
 	}
 	if q.deletePublishedDirStmt != nil {
@@ -528,6 +626,16 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing getActiveJobByDedupeKeyStmt: %w", cerr)
 		}
 	}
+	if q.getAnimeStmt != nil {
+		if cerr := q.getAnimeStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getAnimeStmt: %w", cerr)
+		}
+	}
+	if q.getAnimeByAIDStmt != nil {
+		if cerr := q.getAnimeByAIDStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getAnimeByAIDStmt: %w", cerr)
+		}
+	}
 	if q.getAssetStmt != nil {
 		if cerr := q.getAssetStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getAssetStmt: %w", cerr)
@@ -538,6 +646,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing getCurrentIdentificationStmt: %w", cerr)
 		}
 	}
+	if q.getEventsPruneMarkStmt != nil {
+		if cerr := q.getEventsPruneMarkStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getEventsPruneMarkStmt: %w", cerr)
+		}
+	}
 	if q.getIdentificationStmt != nil {
 		if cerr := q.getIdentificationStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getIdentificationStmt: %w", cerr)
@@ -546,6 +659,11 @@ func (q *Queries) Close() error {
 	if q.getJobStmt != nil {
 		if cerr := q.getJobStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getJobStmt: %w", cerr)
+		}
+	}
+	if q.getMatchRuleStmt != nil {
+		if cerr := q.getMatchRuleStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getMatchRuleStmt: %w", cerr)
 		}
 	}
 	if q.getPendingJournalOpStmt != nil {
@@ -683,9 +801,19 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing insertPresentationStmt: %w", cerr)
 		}
 	}
+	if q.insertProvisionalAnimeStmt != nil {
+		if cerr := q.insertProvisionalAnimeStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing insertProvisionalAnimeStmt: %w", cerr)
+		}
+	}
 	if q.insertSessionStmt != nil {
 		if cerr := q.insertSessionStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing insertSessionStmt: %w", cerr)
+		}
+	}
+	if q.insertSourceFindingStmt != nil {
+		if cerr := q.insertSourceFindingStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing insertSourceFindingStmt: %w", cerr)
 		}
 	}
 	if q.insertStorageRootStmt != nil {
@@ -698,6 +826,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing insertUserStmt: %w", cerr)
 		}
 	}
+	if q.lastEventIDBeforeStmt != nil {
+		if cerr := q.lastEventIDBeforeStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing lastEventIDBeforeStmt: %w", cerr)
+		}
+	}
 	if q.latestJobByDedupeKeyStmt != nil {
 		if cerr := q.latestJobByDedupeKeyStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing latestJobByDedupeKeyStmt: %w", cerr)
@@ -706,6 +839,11 @@ func (q *Queries) Close() error {
 	if q.leaseJobStmt != nil {
 		if cerr := q.leaseJobStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing leaseJobStmt: %w", cerr)
+		}
+	}
+	if q.leaseJobByIDStmt != nil {
+		if cerr := q.leaseJobByIDStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing leaseJobByIDStmt: %w", cerr)
 		}
 	}
 	if q.listAPIKeysStmt != nil {
@@ -721,6 +859,11 @@ func (q *Queries) Close() error {
 	if q.listAllMappingOverridesStmt != nil {
 		if cerr := q.listAllMappingOverridesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listAllMappingOverridesStmt: %w", cerr)
+		}
+	}
+	if q.listAllMatchRulesStmt != nil {
+		if cerr := q.listAllMatchRulesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listAllMatchRulesStmt: %w", cerr)
 		}
 	}
 	if q.listAnimeStmt != nil {
@@ -748,6 +891,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listAssetSourcesFullStmt: %w", cerr)
 		}
 	}
+	if q.listAssetSourcesOfAssetStmt != nil {
+		if cerr := q.listAssetSourcesOfAssetStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listAssetSourcesOfAssetStmt: %w", cerr)
+		}
+	}
 	if q.listAssetsStmt != nil {
 		if cerr := q.listAssetsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listAssetsStmt: %w", cerr)
@@ -773,6 +921,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listEpisodesStmt: %w", cerr)
 		}
 	}
+	if q.listEpisodesOfAnimeStmt != nil {
+		if cerr := q.listEpisodesOfAnimeStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listEpisodesOfAnimeStmt: %w", cerr)
+		}
+	}
 	if q.listEventsAfterStmt != nil {
 		if cerr := q.listEventsAfterStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listEventsAfterStmt: %w", cerr)
@@ -793,6 +946,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listMatchRulesStmt: %w", cerr)
 		}
 	}
+	if q.listOpenSourceFindingsStmt != nil {
+		if cerr := q.listOpenSourceFindingsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listOpenSourceFindingsStmt: %w", cerr)
+		}
+	}
 	if q.listPendingJournalOpsStmt != nil {
 		if cerr := q.listPendingJournalOpsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listPendingJournalOpsStmt: %w", cerr)
@@ -801,6 +959,11 @@ func (q *Queries) Close() error {
 	if q.listPresentationsStmt != nil {
 		if cerr := q.listPresentationsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listPresentationsStmt: %w", cerr)
+		}
+	}
+	if q.listProvisionalAnimeStmt != nil {
+		if cerr := q.listProvisionalAnimeStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listProvisionalAnimeStmt: %w", cerr)
 		}
 	}
 	if q.listPublishableStmt != nil {
@@ -848,14 +1011,39 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing maxEpisodeNumbersStmt: %w", cerr)
 		}
 	}
+	if q.maxEventIDStmt != nil {
+		if cerr := q.maxEventIDStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing maxEventIDStmt: %w", cerr)
+		}
+	}
+	if q.mergeQueuedJobPayloadStmt != nil {
+		if cerr := q.mergeQueuedJobPayloadStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing mergeQueuedJobPayloadStmt: %w", cerr)
+		}
+	}
+	if q.promoteAnimeStmt != nil {
+		if cerr := q.promoteAnimeStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing promoteAnimeStmt: %w", cerr)
+		}
+	}
 	if q.rejectDatasetImportStmt != nil {
 		if cerr := q.rejectDatasetImportStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing rejectDatasetImportStmt: %w", cerr)
 		}
 	}
+	if q.rekeyPublishedLinksStmt != nil {
+		if cerr := q.rekeyPublishedLinksStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing rekeyPublishedLinksStmt: %w", cerr)
+		}
+	}
 	if q.requeueExpiredJobsStmt != nil {
 		if cerr := q.requeueExpiredJobsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing requeueExpiredJobsStmt: %w", cerr)
+		}
+	}
+	if q.resolveSourceFindingStmt != nil {
+		if cerr := q.resolveSourceFindingStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing resolveSourceFindingStmt: %w", cerr)
 		}
 	}
 	if q.retireIdentificationStmt != nil {
@@ -873,6 +1061,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing revokeAPIKeyStmt: %w", cerr)
 		}
 	}
+	if q.runQueuedJobsNowStmt != nil {
+		if cerr := q.runQueuedJobsNowStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing runQueuedJobsNowStmt: %w", cerr)
+		}
+	}
 	if q.setAnimeFolderNameStmt != nil {
 		if cerr := q.setAnimeFolderNameStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing setAnimeFolderNameStmt: %w", cerr)
@@ -881,6 +1074,16 @@ func (q *Queries) Close() error {
 	if q.setAssetEpisodePercentStmt != nil {
 		if cerr := q.setAssetEpisodePercentStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing setAssetEpisodePercentStmt: %w", cerr)
+		}
+	}
+	if q.setEpisodeEIDStmt != nil {
+		if cerr := q.setEpisodeEIDStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setEpisodeEIDStmt: %w", cerr)
+		}
+	}
+	if q.setEventsPruneMarkStmt != nil {
+		if cerr := q.setEventsPruneMarkStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setEventsPruneMarkStmt: %w", cerr)
 		}
 	}
 	if q.setIdentificationSupersededStmt != nil {
@@ -946,6 +1149,11 @@ func (q *Queries) Close() error {
 	if q.updateStorageRootFullStmt != nil {
 		if cerr := q.updateStorageRootFullStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing updateStorageRootFullStmt: %w", cerr)
+		}
+	}
+	if q.updateUserPasswordStmt != nil {
+		if cerr := q.updateUserPasswordStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing updateUserPasswordStmt: %w", cerr)
 		}
 	}
 	if q.upsertMatchRuleStmt != nil {
@@ -1023,12 +1231,16 @@ type Queries struct {
 	countEventsStmt                      *sql.Stmt
 	countIdentificationsByStatusTierStmt *sql.Stmt
 	countJobsByStateStmt                 *sql.Stmt
+	countOpenSourceFindingsStmt          *sql.Stmt
 	countPublishedEntriesStmt            *sql.Stmt
 	countReviewReasonsStmt               *sql.Stmt
 	countUsersStmt                       *sql.Stmt
 	deleteAssetEpisodesStmt              *sql.Stmt
+	deleteEventsBelowStmt                *sql.Stmt
 	deleteExpiredSessionsStmt            *sql.Stmt
 	deleteMappingOverrideStmt            *sql.Stmt
+	deleteMatchRuleStmt                  *sql.Stmt
+	deleteOtherSessionsStmt              *sql.Stmt
 	deletePublishedDirStmt               *sql.Stmt
 	deletePublishedFileStmt              *sql.Stmt
 	deletePublishedLinkStmt              *sql.Stmt
@@ -1041,10 +1253,14 @@ type Queries struct {
 	getAPIKeyByHashStmt                  *sql.Stmt
 	getActiveDatasetImportStmt           *sql.Stmt
 	getActiveJobByDedupeKeyStmt          *sql.Stmt
+	getAnimeStmt                         *sql.Stmt
+	getAnimeByAIDStmt                    *sql.Stmt
 	getAssetStmt                         *sql.Stmt
 	getCurrentIdentificationStmt         *sql.Stmt
+	getEventsPruneMarkStmt               *sql.Stmt
 	getIdentificationStmt                *sql.Stmt
 	getJobStmt                           *sql.Stmt
+	getMatchRuleStmt                     *sql.Stmt
 	getPendingJournalOpStmt              *sql.Stmt
 	getPresentationStmt                  *sql.Stmt
 	getPresentationByNameStmt            *sql.Stmt
@@ -1072,30 +1288,39 @@ type Queries struct {
 	insertJournalOpStmt                  *sql.Stmt
 	insertMappingOverrideStmt            *sql.Stmt
 	insertPresentationStmt               *sql.Stmt
+	insertProvisionalAnimeStmt           *sql.Stmt
 	insertSessionStmt                    *sql.Stmt
+	insertSourceFindingStmt              *sql.Stmt
 	insertStorageRootStmt                *sql.Stmt
 	insertUserStmt                       *sql.Stmt
+	lastEventIDBeforeStmt                *sql.Stmt
 	latestJobByDedupeKeyStmt             *sql.Stmt
 	leaseJobStmt                         *sql.Stmt
+	leaseJobByIDStmt                     *sql.Stmt
 	listAPIKeysStmt                      *sql.Stmt
 	listActiveDatasetImportsStmt         *sql.Stmt
 	listAllMappingOverridesStmt          *sql.Stmt
+	listAllMatchRulesStmt                *sql.Stmt
 	listAnimeStmt                        *sql.Stmt
 	listAnimeTitlesStmt                  *sql.Stmt
 	listAssetEpisodesStmt                *sql.Stmt
 	listAssetSourcesStmt                 *sql.Stmt
 	listAssetSourcesFullStmt             *sql.Stmt
+	listAssetSourcesOfAssetStmt          *sql.Stmt
 	listAssetsStmt                       *sql.Stmt
 	listAssetsInRootStmt                 *sql.Stmt
 	listCurrentIdentificationsStmt       *sql.Stmt
 	listDatasetImportsStmt               *sql.Stmt
 	listEpisodesStmt                     *sql.Stmt
+	listEpisodesOfAnimeStmt              *sql.Stmt
 	listEventsAfterStmt                  *sql.Stmt
 	listEvidenceStmt                     *sql.Stmt
 	listMappingOverridesStmt             *sql.Stmt
 	listMatchRulesStmt                   *sql.Stmt
+	listOpenSourceFindingsStmt           *sql.Stmt
 	listPendingJournalOpsStmt            *sql.Stmt
 	listPresentationsStmt                *sql.Stmt
+	listProvisionalAnimeStmt             *sql.Stmt
 	listPublishableStmt                  *sql.Stmt
 	listPublishedDirsStmt                *sql.Stmt
 	listPublishedFilesStmt               *sql.Stmt
@@ -1105,13 +1330,21 @@ type Queries struct {
 	listSettingsStmt                     *sql.Stmt
 	listStorageRootsStmt                 *sql.Stmt
 	maxEpisodeNumbersStmt                *sql.Stmt
+	maxEventIDStmt                       *sql.Stmt
+	mergeQueuedJobPayloadStmt            *sql.Stmt
+	promoteAnimeStmt                     *sql.Stmt
 	rejectDatasetImportStmt              *sql.Stmt
+	rekeyPublishedLinksStmt              *sql.Stmt
 	requeueExpiredJobsStmt               *sql.Stmt
+	resolveSourceFindingStmt             *sql.Stmt
 	retireIdentificationStmt             *sql.Stmt
 	retryJobStmt                         *sql.Stmt
 	revokeAPIKeyStmt                     *sql.Stmt
+	runQueuedJobsNowStmt                 *sql.Stmt
 	setAnimeFolderNameStmt               *sql.Stmt
 	setAssetEpisodePercentStmt           *sql.Stmt
+	setEpisodeEIDStmt                    *sql.Stmt
+	setEventsPruneMarkStmt               *sql.Stmt
 	setIdentificationSupersededStmt      *sql.Stmt
 	setJournalOpJSONStmt                 *sql.Stmt
 	setStorageRootScannedStmt            *sql.Stmt
@@ -1125,6 +1358,7 @@ type Queries struct {
 	updatePresentationStmt               *sql.Stmt
 	updateStorageRootStmt                *sql.Stmt
 	updateStorageRootFullStmt            *sql.Stmt
+	updateUserPasswordStmt               *sql.Stmt
 	upsertMatchRuleStmt                  *sql.Stmt
 	upsertPublishedDirStmt               *sql.Stmt
 	upsertPublishedFileStmt              *sql.Stmt
@@ -1147,12 +1381,16 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		countEventsStmt:                      q.countEventsStmt,
 		countIdentificationsByStatusTierStmt: q.countIdentificationsByStatusTierStmt,
 		countJobsByStateStmt:                 q.countJobsByStateStmt,
+		countOpenSourceFindingsStmt:          q.countOpenSourceFindingsStmt,
 		countPublishedEntriesStmt:            q.countPublishedEntriesStmt,
 		countReviewReasonsStmt:               q.countReviewReasonsStmt,
 		countUsersStmt:                       q.countUsersStmt,
 		deleteAssetEpisodesStmt:              q.deleteAssetEpisodesStmt,
+		deleteEventsBelowStmt:                q.deleteEventsBelowStmt,
 		deleteExpiredSessionsStmt:            q.deleteExpiredSessionsStmt,
 		deleteMappingOverrideStmt:            q.deleteMappingOverrideStmt,
+		deleteMatchRuleStmt:                  q.deleteMatchRuleStmt,
+		deleteOtherSessionsStmt:              q.deleteOtherSessionsStmt,
 		deletePublishedDirStmt:               q.deletePublishedDirStmt,
 		deletePublishedFileStmt:              q.deletePublishedFileStmt,
 		deletePublishedLinkStmt:              q.deletePublishedLinkStmt,
@@ -1165,10 +1403,14 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		getAPIKeyByHashStmt:                  q.getAPIKeyByHashStmt,
 		getActiveDatasetImportStmt:           q.getActiveDatasetImportStmt,
 		getActiveJobByDedupeKeyStmt:          q.getActiveJobByDedupeKeyStmt,
+		getAnimeStmt:                         q.getAnimeStmt,
+		getAnimeByAIDStmt:                    q.getAnimeByAIDStmt,
 		getAssetStmt:                         q.getAssetStmt,
 		getCurrentIdentificationStmt:         q.getCurrentIdentificationStmt,
+		getEventsPruneMarkStmt:               q.getEventsPruneMarkStmt,
 		getIdentificationStmt:                q.getIdentificationStmt,
 		getJobStmt:                           q.getJobStmt,
+		getMatchRuleStmt:                     q.getMatchRuleStmt,
 		getPendingJournalOpStmt:              q.getPendingJournalOpStmt,
 		getPresentationStmt:                  q.getPresentationStmt,
 		getPresentationByNameStmt:            q.getPresentationByNameStmt,
@@ -1196,30 +1438,39 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		insertJournalOpStmt:                  q.insertJournalOpStmt,
 		insertMappingOverrideStmt:            q.insertMappingOverrideStmt,
 		insertPresentationStmt:               q.insertPresentationStmt,
+		insertProvisionalAnimeStmt:           q.insertProvisionalAnimeStmt,
 		insertSessionStmt:                    q.insertSessionStmt,
+		insertSourceFindingStmt:              q.insertSourceFindingStmt,
 		insertStorageRootStmt:                q.insertStorageRootStmt,
 		insertUserStmt:                       q.insertUserStmt,
+		lastEventIDBeforeStmt:                q.lastEventIDBeforeStmt,
 		latestJobByDedupeKeyStmt:             q.latestJobByDedupeKeyStmt,
 		leaseJobStmt:                         q.leaseJobStmt,
+		leaseJobByIDStmt:                     q.leaseJobByIDStmt,
 		listAPIKeysStmt:                      q.listAPIKeysStmt,
 		listActiveDatasetImportsStmt:         q.listActiveDatasetImportsStmt,
 		listAllMappingOverridesStmt:          q.listAllMappingOverridesStmt,
+		listAllMatchRulesStmt:                q.listAllMatchRulesStmt,
 		listAnimeStmt:                        q.listAnimeStmt,
 		listAnimeTitlesStmt:                  q.listAnimeTitlesStmt,
 		listAssetEpisodesStmt:                q.listAssetEpisodesStmt,
 		listAssetSourcesStmt:                 q.listAssetSourcesStmt,
 		listAssetSourcesFullStmt:             q.listAssetSourcesFullStmt,
+		listAssetSourcesOfAssetStmt:          q.listAssetSourcesOfAssetStmt,
 		listAssetsStmt:                       q.listAssetsStmt,
 		listAssetsInRootStmt:                 q.listAssetsInRootStmt,
 		listCurrentIdentificationsStmt:       q.listCurrentIdentificationsStmt,
 		listDatasetImportsStmt:               q.listDatasetImportsStmt,
 		listEpisodesStmt:                     q.listEpisodesStmt,
+		listEpisodesOfAnimeStmt:              q.listEpisodesOfAnimeStmt,
 		listEventsAfterStmt:                  q.listEventsAfterStmt,
 		listEvidenceStmt:                     q.listEvidenceStmt,
 		listMappingOverridesStmt:             q.listMappingOverridesStmt,
 		listMatchRulesStmt:                   q.listMatchRulesStmt,
+		listOpenSourceFindingsStmt:           q.listOpenSourceFindingsStmt,
 		listPendingJournalOpsStmt:            q.listPendingJournalOpsStmt,
 		listPresentationsStmt:                q.listPresentationsStmt,
+		listProvisionalAnimeStmt:             q.listProvisionalAnimeStmt,
 		listPublishableStmt:                  q.listPublishableStmt,
 		listPublishedDirsStmt:                q.listPublishedDirsStmt,
 		listPublishedFilesStmt:               q.listPublishedFilesStmt,
@@ -1229,13 +1480,21 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listSettingsStmt:                     q.listSettingsStmt,
 		listStorageRootsStmt:                 q.listStorageRootsStmt,
 		maxEpisodeNumbersStmt:                q.maxEpisodeNumbersStmt,
+		maxEventIDStmt:                       q.maxEventIDStmt,
+		mergeQueuedJobPayloadStmt:            q.mergeQueuedJobPayloadStmt,
+		promoteAnimeStmt:                     q.promoteAnimeStmt,
 		rejectDatasetImportStmt:              q.rejectDatasetImportStmt,
+		rekeyPublishedLinksStmt:              q.rekeyPublishedLinksStmt,
 		requeueExpiredJobsStmt:               q.requeueExpiredJobsStmt,
+		resolveSourceFindingStmt:             q.resolveSourceFindingStmt,
 		retireIdentificationStmt:             q.retireIdentificationStmt,
 		retryJobStmt:                         q.retryJobStmt,
 		revokeAPIKeyStmt:                     q.revokeAPIKeyStmt,
+		runQueuedJobsNowStmt:                 q.runQueuedJobsNowStmt,
 		setAnimeFolderNameStmt:               q.setAnimeFolderNameStmt,
 		setAssetEpisodePercentStmt:           q.setAssetEpisodePercentStmt,
+		setEpisodeEIDStmt:                    q.setEpisodeEIDStmt,
+		setEventsPruneMarkStmt:               q.setEventsPruneMarkStmt,
 		setIdentificationSupersededStmt:      q.setIdentificationSupersededStmt,
 		setJournalOpJSONStmt:                 q.setJournalOpJSONStmt,
 		setStorageRootScannedStmt:            q.setStorageRootScannedStmt,
@@ -1249,6 +1508,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		updatePresentationStmt:               q.updatePresentationStmt,
 		updateStorageRootStmt:                q.updateStorageRootStmt,
 		updateStorageRootFullStmt:            q.updateStorageRootFullStmt,
+		updateUserPasswordStmt:               q.updateUserPasswordStmt,
 		upsertMatchRuleStmt:                  q.upsertMatchRuleStmt,
 		upsertPublishedDirStmt:               q.upsertPublishedDirStmt,
 		upsertPublishedFileStmt:              q.upsertPublishedFileStmt,

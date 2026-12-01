@@ -42,3 +42,9 @@ UPDATE api_keys SET last_used_at = ? WHERE id = ?;
 
 -- name: RevokeAPIKey :execrows
 UPDATE api_keys SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL;
+
+-- name: UpdateUserPassword :exec
+UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?;
+
+-- name: DeleteOtherSessions :execrows
+DELETE FROM sessions WHERE user_id = ? AND id <> ?;

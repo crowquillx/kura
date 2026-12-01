@@ -1,0 +1,331 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { getRouteApi, Link } from "@tanstack/react-router";
+import { useMemo, useState } from "react";
+import { api, ApiError } from "../api/client";
+import { animeDetailQuery, qk } from "../api/queries";
+import type { Anime, AnimeLink, Episode, EpisodeAsset } from "../api/types";
+import { WhyDrawer } from "../features/why";
+import { basename, bytes, cx, KIND_NAMES, KIND_ORDER, num } from "../lib/format";
+import { Cover } from "../ui/Cover";
+import { IconChevronLeft, IconExternal, IconHelp, IconLink } from "../ui/icons";
+import { Dialog } from "../ui/Dialog";
+import { Badge, Button, Card, ErrorState, Field, Input, NotAvailable, Select, Skeleton, StateBadge } from "../ui/primitives";
+import { toast } from "../ui/Toast";
+import { Completeness } from "./Library";
+
+const route = getRouteApi("/app/anime/$id");
+
+const PROVIDER_NAMES: Record<string, string> = { tvdb: "TheTVDB", tmdb: "TMDB", anilist: "AniList", mal: "MyAnimeList", imdb: "IMDb" };
+
+/** The public page of a provider entry, or null when the shape is unknown. */
+export function providerUrl(l: AnimeLink): string | null {
+  const id = encodeURIComponent(l.external_id);
+  switch (l.provider) {
+    case "tvdb":
+      return `https://www.thetvdb.com/dereferrer/${l.obj_kind === "movie" ? "movie" : "series"}/${id}`;
+    case "tmdb":
+      return `https://www.themoviedb.org/${l.obj_kind === "movie" ? "movie" : "tv"}/${id}`;
+    case "anilist":
+      return `https://anilist.co/anime/${id}`;
+    case "mal":
+      return `https://myanimelist.net/anime/${id}`;
+    case "imdb":
+      return `https://www.imdb.com/title/${id}/`;
+    default:
+      return null;
+  }
+}
+
+function uniqueLinks(links: AnimeLink[]): (AnimeLink & { sources: string[] })[] {
+  const by = new Map<string, AnimeLink & { sources: string[] }>();
+  for (const l of links) {
+    const key = `${l.provider}:${l.obj_kind}:${l.external_id}`;
+    const have = by.get(key);
+    if (have) {
+      if (!have.sources.includes(l.source)) have.sources.push(l.source);
+    } else by.set(key, { ...l, sources: [l.source] });
+  }
+  return [...by.values()].sort((a, b) => a.provider.localeCompare(b.provider) || a.external_id.localeCompare(b.external_id, undefined, { numeric: true }));
+}
+
+function ExternalLink({ href, children }: { href: string; children: React.ReactNode }) {
+  return (
+    <a href={href} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 text-accent underline decoration-accent/40 underline-offset-2 hover:decoration-accent">
+      {children}
+      <IconExternal size={12} />
+      <span className="sr-only">(opens in a new tab)</span>
+    </a>
+  );
+}
+
+function AssetLine({ asset, role, onWhy }: { asset: EpisodeAsset; role: "published" | "alternate" | "asset"; onWhy: (id: number) => void }) {
+  const split = asset.percent_start !== 0 || asset.percent_end !== 100;
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1" data-testid="episode-asset">
+      <span className="min-w-0 basis-full font-mono text-xs text-muted wrap-anywhere sm:basis-auto sm:flex-1" title={asset.rel_path}>
+        {basename(asset.rel_path)}
+      </span>
+      <span className="flex min-w-0 flex-wrap items-center gap-1.5 sm:shrink-0">
+        {role === "alternate" ? <Badge>alternate</Badge> : null}
+        {asset.resolution > 0 ? <Badge>{asset.resolution}p</Badge> : null}
+        {asset.release_version > 1 ? <Badge>v{asset.release_version}</Badge> : null}
+        {split ? (
+          <Badge tone="info" title="This file holds part of the episode">
+            {asset.percent_start}–{asset.percent_end}%
+          </Badge>
+        ) : null}
+        <span className="w-16 text-right text-xs text-muted tnum">{bytes(asset.size)}</span>
+        <StateBadge value={asset.status} />
+        {asset.state !== "available" ? <StateBadge value={asset.state} /> : null}
+        <Button size="sm" variant="ghost" icon={<IconHelp size={14} />} onClick={() => onWhy(asset.asset_id)} aria-label={`Why: ${basename(asset.rel_path)}`}>
+          Why
+        </Button>
+      </span>
+    </div>
+  );
+}
+
+function EpisodeRow({ ep, onWhy }: { ep: Episode; onWhy: (id: number) => void }) {
+  const alternates = new Set(ep.alternates);
+  return (
+    <li className="grid grid-cols-[2.75rem_minmax(0,1fr)] gap-x-3 px-4 py-2.5" data-testid="episode-row" data-available={ep.available}>
+      <div className="pt-0.5">
+        <span className={cx("text-sm font-semibold tnum", ep.available ? "text-fg" : "text-faint")}>{ep.label}</span>
+      </div>
+      <div className="flex min-w-0 flex-col gap-1.5">
+        {ep.title ? <p className="text-sm">{ep.title}</p> : null}
+        {ep.assets.length === 0 ? (
+          <p className="text-sm text-faint">Not in the library</p>
+        ) : (
+          ep.assets.map((a) => <AssetLine key={a.asset_id} asset={a} role={alternates.has(a.asset_id) ? "alternate" : a.published ? "published" : "asset"} onWhy={onWhy} />)
+        )}
+        {ep.published.map((p) => (
+          <p key={`${p.presentation_id}:${p.rel_path}`} className="flex items-start gap-1.5 text-xs text-ok" data-testid="published-path">
+            <IconLink size={12} className="mt-0.5 shrink-0" />
+            <span className="font-mono wrap-anywhere">{p.rel_path}</span>
+          </p>
+        ))}
+      </div>
+    </li>
+  );
+}
+
+/** Binds a provisional anime (created in review for a show the datasets lacked) to an AniDB entry. */
+function PromoteDialog({ anime, onClose }: { anime: Anime; onClose: () => void }) {
+  const client = useQueryClient();
+  const [aid, setAid] = useState("");
+  const promote = useMutation({
+    mutationFn: () => api.post<Anime>("/anime/{id}/promote", { params: { id: anime.id }, body: { aid: Number(aid) } }),
+    onSuccess: (a) => {
+      toast.ok("Bound to AniDB", `${a.title} · AniDB ${a.aid ?? ""}`);
+      void client.invalidateQueries({ queryKey: qk.anime });
+      void client.invalidateQueries({ queryKey: qk.dashboard });
+      onClose();
+    },
+  });
+  const fields = promote.error instanceof ApiError ? promote.error.fields : {};
+  const other = promote.error && Object.keys(fields).length === 0 ? promote.error : null;
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      size="sm"
+      title="Bind to an AniDB entry"
+      description="The anime gets the AniDB ID, type, year and titles. Its episodes keep their numbers, and its published folder stays where it is."
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="primary" busy={promote.isPending} disabled={!/^[1-9]\d*$/.test(aid)} onClick={() => promote.mutate()}>
+            Bind
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3">
+        <Field label="AniDB anime ID" hint="The entry must be in the loaded datasets and not be in the library already." error={fields.aid}>
+          {(a) => <Input {...a} value={aid} onChange={(e) => setAid(e.target.value)} inputMode="numeric" data-autofocus="" />}
+        </Field>
+        {other ? <ErrorState error={other} title="The anime was not bound" /> : null}
+      </div>
+    </Dialog>
+  );
+}
+
+type Show = "all" | "have" | "missing";
+
+export function AnimeDetailPage() {
+  const { id } = route.useParams();
+  const animeId = Number(id);
+  const q = useQuery({ ...animeDetailQuery(animeId), enabled: Number.isInteger(animeId) && animeId > 0 });
+  const [why, setWhy] = useState<number | null>(null);
+  const [show, setShow] = useState<Show>("all");
+  const [promoting, setPromoting] = useState(false);
+
+  const groups = useMemo(() => {
+    const by = new Map<string, Episode[]>();
+    for (const e of q.data?.episodes ?? []) {
+      const list = by.get(e.kind) ?? [];
+      list.push(e);
+      by.set(e.kind, list);
+    }
+    for (const list of by.values()) list.sort((a, b) => a.number - b.number);
+    const order: readonly string[] = KIND_ORDER;
+    return [...by.entries()].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]));
+  }, [q.data]);
+
+  const back = (
+    <Link to="/library" className="mb-4 inline-flex items-center gap-1 rounded-sm text-sm text-muted hover:text-fg">
+      <IconChevronLeft /> Library
+    </Link>
+  );
+
+  if (!Number.isInteger(animeId) || animeId <= 0) return <ErrorState error={new Error("This is not an anime ID.")} />;
+  if (q.isPending) {
+    return (
+      <>
+        {back}
+        <div className="flex gap-5" aria-busy="true">
+          <Skeleton className="aspect-[2/3] w-36 shrink-0" />
+          <div className="flex flex-1 flex-col gap-3">
+            <Skeleton className="h-8 w-2/3" />
+            <Skeleton className="h-4 w-1/3" />
+            <Skeleton className="h-24" />
+          </div>
+        </div>
+      </>
+    );
+  }
+  if (q.isError)
+    return (
+      <>
+        {back}
+        <ErrorState error={q.error} retry={() => void q.refetch()} />
+      </>
+    );
+
+  const a = q.data;
+  const links = uniqueLinks(a.links);
+  const altTitles = a.titles.filter((t) => t.value !== a.title);
+  const anyPublished = a.episodes.some((e) => e.published.length > 0);
+
+  return (
+    <>
+      {back}
+      <header className="mb-6 flex flex-col gap-5 sm:flex-row">
+        <div className="w-28 shrink-0 sm:w-40">
+          <Cover aid={a.aid} id={a.id} title={a.title} />
+        </div>
+        <div className="flex min-w-0 flex-1 flex-col gap-3">
+          <div>
+            <h1 className="text-2xl font-semibold tracking-tight wrap-anywhere">{a.title}</h1>
+            {altTitles.length > 0 ? (
+              <p className="mt-1 text-sm text-muted wrap-anywhere">{altTitles.map((t) => t.value).join(" · ")}</p>
+            ) : null}
+          </div>
+          <p className="flex flex-wrap items-center gap-2 text-sm">
+            {a.aid !== null ? (
+              <ExternalLink href={`https://anidb.net/anime/${a.aid}`}>
+                <span data-testid="anidb-id">AniDB {a.aid}</span>
+              </ExternalLink>
+            ) : (
+              <Badge tone="warn">no AniDB entry</Badge>
+            )}
+            {a.type ? <Badge>{a.type}</Badge> : null}
+            {a.year ? <Badge>{a.year}</Badge> : null}
+            {a.provisional ? <Badge tone="warn">provisional</Badge> : null}
+            {a.review_count > 0 ? (
+              <Link to="/review" className="rounded-sm">
+                <Badge tone="warn">{num(a.review_count)} to review</Badge>
+              </Link>
+            ) : null}
+          </p>
+          <div className="max-w-sm">
+            <Completeness a={a} />
+          </div>
+          {a.provisional ? (
+            <div className="flex flex-wrap items-center gap-3 rounded-md border border-warn/30 bg-warn-soft p-3 text-sm">
+              <p className="min-w-0 flex-1 basis-60">
+                This anime was created by hand because the datasets did not know it
+                {a.episode_count ? <> (stated length: <span className="tnum">{a.episode_count}</span> episodes)</> : null}. It has no AniDB identity yet.
+              </p>
+              <Button onClick={() => setPromoting(true)}>Bind to AniDB</Button>
+            </div>
+          ) : null}
+          {links.length > 0 ? (
+            <ul className="flex flex-wrap gap-x-4 gap-y-1 text-sm" aria-label="Other providers">
+              {links.map((l) => {
+                const url = providerUrl(l);
+                const text = `${PROVIDER_NAMES[l.provider] ?? l.provider} ${l.external_id}`;
+                return (
+                  <li key={`${l.provider}:${l.obj_kind}:${l.external_id}`} title={`${l.obj_kind} · from ${l.sources.join(", ")}`}>
+                    {url ? <ExternalLink href={url}>{text}</ExternalLink> : <span className="text-muted">{text}</span>}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
+          {a.aid !== null ? (
+            <p className="text-sm">
+              <Link to="/mapping" search={{ tab: "conflicts", aid: a.aid }} className="text-muted underline decoration-line-strong underline-offset-2 hover:text-fg">
+                Mapping conflicts for this anime
+              </Link>
+            </p>
+          ) : null}
+        </div>
+      </header>
+
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-lg font-semibold">Episodes</h2>
+        <Select aria-label="Show episodes" className="w-auto" value={show} onChange={(e) => setShow(e.target.value as Show)}>
+          <option value="all">All episodes</option>
+          <option value="have">In the library</option>
+          <option value="missing">Missing</option>
+        </Select>
+      </div>
+
+      <div className="mb-4 flex flex-col gap-2">
+        <NotAvailable>
+          Release group and source are not part of the episode list in the API. They are shown in each file's “Why”
+          panel, read from the release name.
+        </NotAvailable>
+        {!anyPublished ? <p className="text-xs text-faint">No published link yet: nothing of this anime has been published to a presentation.</p> : null}
+      </div>
+
+      {a.episodes.length === 0 ? (
+        <Card>
+          <p className="p-4 text-sm text-muted">The datasets list no episodes for this anime and no file is identified as one.</p>
+        </Card>
+      ) : (
+        <div className="flex flex-col gap-4">
+          {groups.map(([kind, eps]) => {
+            const have = eps.filter((e) => e.available).length;
+            const visible = eps.filter((e) => (show === "all" ? true : show === "have" ? e.available : !e.available));
+            return (
+              <Card key={kind} data-testid={`episode-group-${kind}`}>
+                <div className="flex items-baseline justify-between gap-3 border-b border-line px-4 py-2.5">
+                  <h3 className="text-sm font-semibold">{KIND_NAMES[kind] ?? kind}</h3>
+                  <p className="text-xs text-muted tnum">
+                    {num(have)} of {num(eps.length)} in the library
+                  </p>
+                </div>
+                {visible.length === 0 ? (
+                  <p className="px-4 py-3 text-sm text-faint">None.</p>
+                ) : (
+                  <ol className="divide-y divide-line">
+                    {visible.map((e) => (
+                      <EpisodeRow key={`${e.kind}:${e.number}`} ep={e} onWhy={setWhy} />
+                    ))}
+                  </ol>
+                )}
+              </Card>
+            );
+          })}
+        </div>
+      )}
+      <WhyDrawer assetId={why} onClose={() => setWhy(null)} />
+      {promoting ? <PromoteDialog anime={a} onClose={() => setPromoting(false)} /> : null}
+    </>
+  );
+}

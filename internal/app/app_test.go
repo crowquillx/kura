@@ -177,16 +177,18 @@ func TestSchedules(t *testing.T) {
 	if err := a.UpsertRoot(ctx, "mnt", "mount", "/mnt/x", "", "", false); err != nil {
 		t.Fatal(err)
 	}
-	// Without datasets only the dataset update is scheduled.
+	// Without datasets only retention and the dataset update are scheduled.
 	plan, err := a.Schedules(ctx)
-	if err != nil || len(plan) != 1 || plan[0].Kind != KindDatasetsUpdate || plan[0].Every != 24*time.Hour {
+	if err != nil || len(plan) != 2 || plan[0].Kind != KindPrune || plan[0].Every != PruneInterval || plan[1].Kind != KindDatasetsUpdate || plan[1].Every != 24*time.Hour {
 		t.Fatalf("without datasets: %+v %v", plan, err)
 	}
+	plan = plan[1:]
 	importFixtures(t, a)
 	if err := a.Reload(ctx); err != nil {
 		t.Fatal(err)
 	}
 	plan, _ = a.Schedules(ctx)
+	plan = plan[1:]
 	if len(plan) != 2 || plan[1].Kind != KindScanRoot || plan[1].Every != 15*time.Minute || plan[1].DedupeKey != "scan_root:1" {
 		t.Fatalf("with datasets: %+v", plan)
 	}
@@ -210,7 +212,13 @@ func TestSchedules(t *testing.T) {
 	if _, err := a.SetSettings(ctx, map[string]json.RawMessage{SettingScanInterval: raw(0), SettingDatasetsInterval: raw(0)}); err != nil {
 		t.Fatal(err)
 	}
+	if plan, _ = a.Schedules(ctx); len(plan) != 1 || plan[0].Kind != KindPrune {
+		t.Fatalf("interval 0 must disable scheduling of scans and updates: %+v", plan)
+	}
+	if _, err := a.SetSettings(ctx, map[string]json.RawMessage{SettingRetentionJobs: raw(0), SettingRetentionEvents: raw(0)}); err != nil {
+		t.Fatal(err)
+	}
 	if plan, _ = a.Schedules(ctx); len(plan) != 0 {
-		t.Fatalf("interval 0 must disable scheduling: %+v", plan)
+		t.Fatalf("retention 0 must disable the prune schedule: %+v", plan)
 	}
 }

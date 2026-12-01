@@ -152,7 +152,7 @@ After each publish, Kura has `Result.ChangedDirs`: the smallest set of directori
 What is implemented (`internal/mediaserver`, `internal/app`), all of it tested only against a fake:
 
 - The request is `POST <base URL>/api/v2/scan` with `Authorization: Bearer <admin API key>` and the JSON body `{"path": "<directory>", "library_id": "<id>"}`. `library_id` is optional and is a decimal string. This shape was checked against `docs/scan-api.md` and `internal/apiv2/scan_controls.go` at commit `a78b690f137e`.
-- Directories from a burst of publishes are coalesced: one batch after 5 quiet seconds, at 100 directories, or after 30 seconds. A batch is one job.
+- Directories from a burst of publishes are coalesced per presentation: the changed directories are stored as a `notify_media_server` job row at publish time; the job starts after 5 quiet seconds, and at the latest 30 seconds after the row was created. Later publishes inside that window add to the same row. Because the pending batch is a row and not memory, a crash inside the window loses nothing.
 - A directory that no longer exists is not sent, because Silo answers `400` for a missing path. Its nearest existing ancestor is sent instead. For a removed show folder that ancestor is the library root, which Silo turns into a full library scan.
 - A failed request is tried three times, and the job five times, with backoff. Silo documents the operation as non-retryable; a repeated scan of an unchanged directory costs one `stat` per file, so Kura accepts a possible duplicate.
 - Every request is recorded as an event (`media_server.request`) with the directory, the status and the attempt number.

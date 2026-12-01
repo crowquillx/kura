@@ -75,10 +75,11 @@ func TestServe(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	dataDir := filepath.Join(t.TempDir(), "data")
 	out, errOut := &lockedBuffer{}, &lockedBuffer{}
 	exit := make(chan int, 1)
 	go func() {
-		exit <- run(ctx, []string{"--data-dir", filepath.Join(t.TempDir(), "data"), "--log-format", "json", "serve", "--listen", addr, "--no-scheduler"}, out, errOut)
+		exit <- run(ctx, []string{"--data-dir", dataDir, "--log-format", "json", "serve", "--listen", addr, "--no-scheduler", "--allowed-host", "kura.test"}, out, errOut)
 	}()
 	deadline := time.Now().Add(15 * time.Second)
 	for healthcheck([]string{"--addr", addr}, devnull) != 0 {
@@ -121,8 +122,68 @@ func TestServe(t *testing.T) {
 	if code, _, _ := get("/api/v1/dashboard"); code != 401 {
 		t.Errorf("dashboard without a credential: %d", code)
 	}
-	if code, body, h := get("/"); code != 200 || !strings.Contains(body, "not built") || h.Get("X-Content-Type-Options") != "nosniff" {
-		t.Errorf("placeholder page: %d %s", code, body)
+	// The entry page: the built interface when web/dist holds one, the
+	// placeholder otherwise.
+	if code, body, h := get("/"); code != 200 || !(strings.Contains(body, "not built") || strings.Contains(body, `<div id="root">`)) || h.Get("X-Content-Type-Options") != "nosniff" {
+		t.Errorf("entry page: %d %s", code, body)
+	}
+
+	// Host allow-list: the listen address, loopback names and --allowed-host
+	// are answered; anything else gets 421.
+	withHost := func(host string) int {
+		req, _ := http.NewRequest("GET", "http://"+addr+"/api/v1/health", nil)
+		req.Host = host
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res.StatusCode
+	}
+	for host, want := range map[string]int{"kura.test:8484": 200, "localhost": 200, "rebind.attacker.example": 421, "192.0.2.77": 421} {
+		if got := withHost(host); got != want {
+			t.Errorf("Host %q: %d, want %d", host, got, want)
+		}
+	}
+
+	// No user exists: a one-time setup token is in the log and in a file
+	// only its owner can read.
+	tokenPath := filepath.Join(dataDir, "setup-token")
+	raw, err := os.ReadFile(tokenPath)
+	if err != nil {
+		t.Fatalf("setup token file: %v", err)
+	}
+	token := strings.TrimSpace(string(raw))
+	if info, err := os.Stat(tokenPath); err != nil || info.Mode().Perm() != 0o600 || len(token) < 20 {
+		t.Fatalf("setup token file: mode %v, %d characters, %v", info.Mode().Perm(), len(token), err)
+	}
+	if !strings.Contains(errOut.String(), `"setup_code":"`+token+`"`) {
+		t.Error("the setup token is not in the start-up log")
+	}
+	post := func(body string, headers map[string]string) (int, string) {
+		req, _ := http.NewRequest("POST", "http://"+addr+"/api/v1/setup", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(b)
+	}
+	const creds = `{"username":"owner","password":"a long enough passphrase"}`
+	// As if passed on by a reverse proxy: not from this machine.
+	if code, body := post(creds, map[string]string{"X-Forwarded-For": "203.0.113.9"}); code != 403 || !strings.Contains(body, "setup_token_required") {
+		t.Errorf("remote setup without the token: %d %s", code, body)
+	}
+	if code, body := post(creds, map[string]string{"X-Forwarded-For": "203.0.113.9", "X-Setup-Token": token}); code != 201 {
+		t.Errorf("remote setup with the token: %d %s", code, body)
+	}
+	if _, err := os.Stat(tokenPath); !os.IsNotExist(err) {
+		t.Errorf("the setup token file outlived setup: %v", err)
 	}
 	if code, body, _ := get("/api/v1/openapi.yaml"); code != 200 || !strings.HasPrefix(body, "openapi: 3.1") {
 		t.Errorf("openapi: %d %.40s", code, body)
@@ -148,5 +209,65 @@ func TestServe(t *testing.T) {
 	}
 	if _, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
 		t.Error("the port is still open after shutdown")
+	}
+}
+
+func TestAllowedHosts(t *testing.T) {
+	for _, c := range []struct {
+		listen string
+		extra  []string
+		hosts  string
+		anyIP  bool
+	}{
+		{"127.0.0.1:8484", nil, "127.0.0.1", false},
+		{"192.0.2.10:8484", []string{"kura.example"}, "kura.example,192.0.2.10", false},
+		{"0.0.0.0:8484", []string{"nas"}, "nas", true},
+		{":8484", nil, "", true},
+		{"[::]:8484", nil, "", true},
+		{"[2001:db8::5]:8484", nil, "2001:db8::5", false},
+	} {
+		hosts, anyIP := allowedHosts(c.listen, c.extra)
+		if strings.Join(hosts, ",") != c.hosts || anyIP != c.anyIP {
+			t.Errorf("allowedHosts(%q, %v) = %v, %v; want %q, %v", c.listen, c.extra, hosts, anyIP, c.hosts, c.anyIP)
+		}
+	}
+	var l listFlag
+	_ = l.Set("a, b")
+	_ = l.Set("")
+	_ = l.Set("c")
+	if strings.Join(l, "|") != "a|b|c" {
+		t.Errorf("listFlag: %v", l)
+	}
+}
+
+// TestSetupTokenFile: a fresh token on every start while no user exists, in
+// a file with mode 0600; no token and no file once a user exists.
+func TestSetupTokenFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, setupTokenFile)
+	// A stale file with loose permissions is replaced, not reused.
+	if err := os.WriteFile(path, []byte("stale\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	first, err := prepareSetupToken(dir, 0)
+	if err != nil || len(first) < 20 {
+		t.Fatalf("token %q: %v", first, err)
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("mode: %v %v", info, err)
+	}
+	if raw, _ := os.ReadFile(path); strings.TrimSpace(string(raw)) != first {
+		t.Errorf("file holds %q, want the token", raw)
+	}
+	second, err := prepareSetupToken(dir, 0)
+	if err != nil || second == first {
+		t.Fatalf("the token must change on every start: %q then %q (%v)", first, second, err)
+	}
+	if token, err := prepareSetupToken(dir, 1); err != nil || token != "" {
+		t.Fatalf("with a user: %q %v", token, err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("the file must be removed once a user exists: %v", err)
 	}
 }

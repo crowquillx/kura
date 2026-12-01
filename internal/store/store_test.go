@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -279,12 +280,12 @@ func TestJobLeasingAndFencing(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	s.Clock = func() time.Time { return now }
 
-	id, created, err := s.Enqueue(ctx, "import", "import:root:tanime", map[string]string{"root": "tanime"})
+	id, created, err := s.Enqueue(ctx, "import", "import:root:reference", map[string]string{"root": "reference"})
 	if err != nil || !created {
 		t.Fatalf("enqueue: %v %v", created, err)
 	}
 	// Same dedupe key while the job is not finished: no second job.
-	if id2, created, err := s.Enqueue(ctx, "import", "import:root:tanime", nil); err != nil || created || id2 != id {
+	if id2, created, err := s.Enqueue(ctx, "import", "import:root:reference", nil); err != nil || created || id2 != id {
 		t.Fatalf("dedupe: id %d created %v err %v", id2, created, err)
 	}
 	if l, err := s.LeaseJob(ctx, "other-kind", "w0", time.Minute); err != nil || l != nil {
@@ -332,7 +333,7 @@ func TestJobLeasingAndFencing(t *testing.T) {
 		t.Errorf("completing twice: %v", err)
 	}
 	// A finished job frees the dedupe key.
-	id3, created, err := s.Enqueue(ctx, "import", "import:root:tanime", nil)
+	id3, created, err := s.Enqueue(ctx, "import", "import:root:reference", nil)
 	if err != nil || !created || id3 == id {
 		t.Fatalf("enqueue after completion: %d %v %v", id3, created, err)
 	}
@@ -374,5 +375,189 @@ func TestDumpIsStable(t *testing.T) {
 	b, _ := s.Dump(ctx, StateTables...)
 	if a != b || !strings.Contains(a, "== settings") {
 		t.Error("dump is not stable")
+	}
+}
+
+// TestEventRetention: the event log refuses every change except a prune
+// through the retention mark, and the mark only rises.
+func TestEventRetention(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	s.Clock = func() time.Time { return now }
+	for i := 0; i < 3; i++ {
+		if err := s.Emit(ctx, s.Q(), "old", map[string]int{"n": i}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now = now.Add(48 * time.Hour)
+	for i := 0; i < 3; i++ {
+		if err := s.Emit(ctx, s.Q(), "new", map[string]int{"n": i}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := func() int64 {
+		n, err := s.Q().CountEvents(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for _, stmt := range []string{`DELETE FROM events`, `DELETE FROM events WHERE id = 1`, `UPDATE events SET kind = 'x' WHERE id = 1`, `DELETE FROM events_retention`} {
+		if _, err := s.w.ExecContext(ctx, stmt); err == nil {
+			t.Errorf("%q was allowed", stmt)
+		}
+	}
+	if count() != 6 {
+		t.Fatalf("a refused statement removed events: %d left", count())
+	}
+	// Events older than a day go, except those a stream still needs: with
+	// the floor at ID 3, only IDs 1 and 2 are deleted.
+	deleted, mark, err := s.PruneEvents(ctx, now.Add(-24*time.Hour), 3)
+	if err != nil || deleted != 2 || mark != 3 {
+		t.Fatalf("prune with a floor: deleted %d, mark %d, %v", deleted, mark, err)
+	}
+	// Without the floor the third old event goes too; the new ones stay.
+	deleted, mark, err = s.PruneEvents(ctx, now.Add(-24*time.Hour), 0)
+	if err != nil || deleted != 1 || mark != 4 || count() != 3 {
+		t.Fatalf("prune: deleted %d, mark %d, %d left, %v", deleted, mark, count(), err)
+	}
+	// Nothing more to do: the mark stays.
+	if deleted, mark, err = s.PruneEvents(ctx, now.Add(-24*time.Hour), 0); err != nil || deleted != 0 || mark != 4 {
+		t.Fatalf("second prune: deleted %d, mark %d, %v", deleted, mark, err)
+	}
+	// A retained event is still protected, and the mark cannot go back.
+	if _, err := s.w.ExecContext(ctx, `DELETE FROM events WHERE id = 4`); err == nil {
+		t.Error("a retained event was deleted")
+	}
+	if _, err := s.w.ExecContext(ctx, `UPDATE events_retention SET prune_before_id = 1`); err == nil {
+		t.Error("the retention mark was lowered")
+	}
+	// IDs are never reused: the next event continues after the newest.
+	if err := s.Emit(ctx, s.Q(), "after", nil); err != nil {
+		t.Fatal(err)
+	}
+	if id, _ := s.Q().MaxEventID(ctx); id != 7 {
+		t.Errorf("next event ID %d, want 7", id)
+	}
+}
+
+func TestPruneJobs(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	now := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	s.Clock = func() time.Time { return now }
+	finish := func(kind, key string) int64 {
+		t.Helper()
+		id, created, err := s.Enqueue(ctx, kind, key, struct{}{})
+		if err != nil || !created {
+			t.Fatalf("enqueue %s: %v %v", key, created, err)
+		}
+		l, err := s.LeaseJobByID(ctx, id, "w", time.Minute)
+		if err != nil || l == nil {
+			t.Fatalf("lease %s: %v", key, err)
+		}
+		if err := s.CompleteJob(ctx, l, struct{}{}); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	rootID, err := s.Q().InsertStorageRoot(ctx, db.InsertStorageRootParams{Name: "lib", Kind: "library", Path: "/library", MediaPath: "/library", CreatedAt: s.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldScan := finish("scan_root", "scan_root:1")
+	if err := s.Q().InsertIOCounters(ctx, db.InsertIOCountersParams{StorageRootID: rootID, JobID: NullInt(oldScan), TakenAt: s.Now(), ReaddirCalls: 7}); err != nil {
+		t.Fatal(err)
+	}
+	oldOnce := finish("identify_rerun", "identify_rerun:folder:abc")
+	lastUpdate := finish("datasets_update", "datasets_update")
+	now = now.Add(40 * 24 * time.Hour)
+	newScan := finish("scan_root", "scan_root:1")
+	queued, _, err := s.Enqueue(ctx, "publish", "publish:1", struct{}{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := s.PruneJobs(ctx, now.Add(-30*24*time.Hour), []string{"scan_root:1", "datasets_update"})
+	if err != nil || n != 2 {
+		t.Fatalf("pruned %d jobs, want 2 (%v)", n, err)
+	}
+	for id, want := range map[int64]bool{oldScan: false, oldOnce: false, lastUpdate: true, newScan: true, queued: true} {
+		_, err := s.Q().GetJob(ctx, id)
+		if (err == nil) != want {
+			t.Errorf("job %d: kept=%v, want %v", id, err == nil, want)
+		}
+	}
+	// The counters of a deleted job keep their numbers.
+	io, err := s.Q().SumIOCounters(ctx)
+	if err != nil || len(io) != 1 || io[0].ReaddirCalls != 7 || io[0].Snapshots != 1 {
+		t.Errorf("io counters after the prune: %+v %v", io, err)
+	}
+}
+
+// TestEnqueueMerge: one queued job per key collects what later calls add;
+// a running job cannot be added to, so the next call opens a second slot.
+func TestEnqueueMerge(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	s.Clock = func() time.Time { return now }
+	add := func(dir string) MergeResult {
+		t.Helper()
+		res, err := s.EnqueueMerge(ctx, "notify", "notify:1", 5*time.Second, 30*time.Second, 5, func(existing []byte) (any, error) {
+			var dirs []string
+			if existing != nil {
+				if err := json.Unmarshal(existing, &dirs); err != nil {
+					return nil, err
+				}
+			}
+			return append(dirs, dir), nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	first := add("/a")
+	if !first.Created || first.Merged {
+		t.Fatalf("first: %+v", first)
+	}
+	// Not runnable inside the debounce window.
+	if l, _ := s.LeaseJob(ctx, "notify", "w", time.Minute); l != nil {
+		t.Fatal("the job ran inside its debounce window")
+	}
+	now = now.Add(3 * time.Second)
+	second := add("/b")
+	if second.Created || !second.Merged || second.JobID != first.JobID {
+		t.Fatalf("second: %+v", second)
+	}
+	j, _ := s.Q().GetJob(ctx, first.JobID)
+	if j.Payload != `["/a","/b"]` || j.RunAfter != FormatTime(now.Add(5*time.Second)) || j.MaxAttempts != 5 {
+		t.Fatalf("merged job: %+v", j)
+	}
+	// The debounce is pushed out, but never beyond the maximum wait.
+	now = now.Add(26 * time.Second)
+	add("/c")
+	if j, _ = s.Q().GetJob(ctx, first.JobID); j.RunAfter != FormatTime(time.Date(2026, 11, 30, 12, 0, 30, 0, time.UTC)) {
+		t.Fatalf("run_after %s is beyond created_at + max wait", j.RunAfter)
+	}
+	now = now.Add(2 * time.Second)
+	l, err := s.LeaseJob(ctx, "notify", "w", time.Minute)
+	if err != nil || l == nil || l.Payload != `["/a","/b","/c"]` {
+		t.Fatalf("lease: %+v %v", l, err)
+	}
+	// Running: its payload is taken. A new report opens a second job.
+	third := add("/d")
+	if !third.Created || third.JobID == first.JobID {
+		t.Fatalf("report while running: %+v", third)
+	}
+	if j, _ = s.Q().GetJob(ctx, third.JobID); j.DedupeKey != "notify:1:2" || j.Payload != `["/d"]` {
+		t.Fatalf("second slot: %+v", j)
+	}
+	if n, err := s.RunQueuedNow(ctx, "notify"); err != nil || n != 1 {
+		t.Fatalf("RunQueuedNow: %d %v", n, err)
+	}
+	if l2, _ := s.LeaseJob(ctx, "notify", "w", time.Minute); l2 == nil || l2.JobID != third.JobID {
+		t.Fatalf("the second job did not become runnable: %+v", l2)
 	}
 }

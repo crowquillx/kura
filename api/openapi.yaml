@@ -23,6 +23,10 @@ info:
       browsers send these on their own. API-key requests are exempt.
     - Kura never reads media content. Nothing in this API reports a property of
       a file's bytes.
+    - The server answers only to the Host names it was started for (loopback
+      names, the listen address, the host of `--base-url`, and each
+      `--allowed-host`). Any other `Host` gets `421` with code
+      `misdirected_request`, on every path.
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -89,13 +93,54 @@ paths:
                 properties:
                   needs_setup:
                     type: boolean
+                  token_required:
+                    type: boolean
+                    description: |
+                      True when setup is still needed and this caller would
+                      have to send the setup token with `POST /setup`: the
+                      request did not come from loopback. Always false once
+                      setup is done.
   /setup:
     post:
       tags: [auth]
       summary: Create the administrator. Works only while no user exists.
+      description: |
+        A request that does not come from loopback must carry the one-time
+        setup token that `kura serve` printed in its log at start-up and wrote
+        to `<data dir>/setup-token`: in the body as `setup_token`, or in the
+        `X-Setup-Token` header. A request with a forwarding header
+        (`X-Forwarded-For`, `Forwarded`, `X-Forwarded-Host`, `X-Real-Ip`) from
+        a proxy that is not a configured trusted proxy counts as not from
+        loopback. `GET /setup/status` says whether this caller needs the token.
+
+        The password must have at least 10 characters and must not be the
+        username, the username backwards or repeated, or contain the username
+        (when that has three characters or more).
       security: []
+      parameters:
+        - name: X-Setup-Token
+          in: header
+          required: false
+          schema:
+            type: string
       requestBody:
-        $ref: "#/components/requestBodies/Credentials"
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [username, password]
+              properties:
+                username:
+                  type: string
+                  pattern: "^[A-Za-z0-9._@-]{1,64}$"
+                password:
+                  type: string
+                  minLength: 10
+                setup_token:
+                  type: string
+                  description: Needed only when `token_required` is true.
       responses:
         "201":
           description: The administrator was created. Sign in next.
@@ -106,9 +151,17 @@ paths:
                 properties:
                   user:
                     $ref: "#/components/schemas/User"
+        "403":
+          description: The setup token is missing (`setup_token_required`) or wrong (`setup_token_invalid`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "409":
           $ref: "#/components/responses/Error"
         "422":
+          $ref: "#/components/responses/Error"
+        "429":
           $ref: "#/components/responses/Error"
   /auth/login:
     post:
@@ -152,6 +205,44 @@ paths:
         "204":
           description: Signed out.
         "401":
+          $ref: "#/components/responses/Error"
+  /auth/password:
+    post:
+      tags: [auth]
+      summary: Change the caller's password.
+      description: |
+        Needs the current password. Every other session of the user ends; the
+        session that made the request stays signed in. When the request was
+        authenticated by an API key, every session ends. API keys are not
+        revoked. The new password follows the rules of `POST /setup`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [current_password, new_password]
+              properties:
+                current_password:
+                  type: string
+                new_password:
+                  type: string
+                  minLength: 10
+      responses:
+        "204":
+          description: The password was changed.
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          description: The current password is wrong (`wrong_password`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+        "429":
           $ref: "#/components/responses/Error"
   /auth/me:
     get:
@@ -350,6 +441,51 @@ paths:
                           $ref: "#/components/schemas/EpisodeAvailability"
         "404":
           $ref: "#/components/responses/Error"
+  /anime/{id}/promote:
+    post:
+      tags: [library]
+      summary: Bind a provisional anime to an AniDB anime.
+      description: |
+        In one transaction: the anime gets the AniDB ID, and type, year and
+        titles from the dataset record; its episodes keep their kind and
+        number, which are AniDB coordinates from then on, and get their AniDB
+        episode IDs where the datasets know them; the keys of its published
+        links are renamed. `folder_name` is not changed, so the published tree
+        stays where it is: the next publish rewrites the show's `tvshow.nfo`
+        (which now states the AniDB ID) and nothing else, unless the dataset's
+        episode count needs wider zero padding than the provisional one.
+
+        Refused with `409` when the anime is not provisional
+        (`not_provisional`), when another anime row already has the AniDB ID
+        (`aid_in_use`; merging is not implemented), or when one of its
+        episodes does not exist in the AniDB anime (`episode_out_of_range`).
+      parameters:
+        - $ref: "#/components/parameters/id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [aid]
+              properties:
+                aid:
+                  type: integer
+                  minimum: 1
+      responses:
+        "200":
+          description: The anime after the promotion.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Anime"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
   /assets:
     get:
       tags: [library]
@@ -426,10 +562,67 @@ paths:
                     oneOf:
                       - $ref: "#/components/schemas/Identification"
                       - type: "null"
+                  source_findings:
+                    type: array
+                    description: Findings about this asset's library links, open ones first, resolved ones after.
+                    items:
+                      $ref: "#/components/schemas/SourceFinding"
                   content_read:
                     type: boolean
                     const: false
         "404":
+          $ref: "#/components/responses/Error"
+  /source-findings:
+    get:
+      tags: [library]
+      summary: Findings about library links, such as a link that points at a file under the wrong episode.
+      description: |
+        A finding is not a doubt about a file. It is recorded when the release
+        name and at least one library link agree on what a file is, and another
+        library link to the same file claims a different episode: the asset is
+        identified automatically (reason `source_link_conflict`, confidence
+        0.90) and the dissenting link is listed here with kind `wrong_link`.
+        A finding is resolved, never deleted, when the link goes away or the
+        asset's identification changes. Without `resolved`, both open and
+        resolved findings are listed, open ones first.
+      parameters:
+        - name: root_id
+          in: query
+          description: The library storage root that holds the link.
+          schema:
+            type: integer
+        - name: asset_id
+          in: query
+          schema:
+            type: integer
+        - name: kind
+          in: query
+          schema:
+            type: string
+            enum: [wrong_link]
+        - name: resolved
+          in: query
+          schema:
+            type: boolean
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/offset"
+      responses:
+        "200":
+          description: One page of findings. `open` counts every open finding, whatever the filters.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    properties:
+                      open:
+                        type: integer
+                      items:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/SourceFinding"
+        "422":
           $ref: "#/components/responses/Error"
   /identifications:
     get:
@@ -481,7 +674,9 @@ paths:
         name, plus `offset`. An asset whose name has no usable number is
         skipped and reported. `dry_run` reports the outcome and changes nothing.
         `remember` stores an `assign_anime` rule, and an `offset` rule when the
-        offset is not 0, scoped to the release folder.
+        offset is not 0, scoped to the release folder, and queues a
+        re-identification of that folder; the answer then carries
+        `rerun_job_id`.
       requestBody:
         required: true
         content:
@@ -519,7 +714,62 @@ paths:
             application/json:
               schema:
                 type: object
+                properties:
+                  rerun_job_id:
+                    type: [integer, "null"]
+                    description: Present when a rule was remembered. The job that re-identifies the folder; null when it could not be queued.
         "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /identifications/rerun:
+    post:
+      tags: [review]
+      summary: Queue a re-identification of some assets, of one release folder, or of everything.
+      description: |
+        Send exactly one of `asset_ids`, `release_folder` or `all: true`. The
+        job (`identify_rerun`) recomputes each selected asset and writes only
+        results that differ. A manual decision (confirmed, rejected, ignored)
+        is never replaced. Two requests for the same scope share one job;
+        `created` is then false.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                asset_ids:
+                  type: array
+                  maxItems: 1000
+                  items:
+                    type: integer
+                    minimum: 1
+                release_folder:
+                  type: string
+                  description: The name of one release folder, as `release_folder` of an asset.
+                all:
+                  type: boolean
+      responses:
+        "202":
+          description: The job was queued, or one for the same scope already was.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [job_id, created, scope]
+                properties:
+                  job_id:
+                    type: integer
+                  created:
+                    type: boolean
+                  scope:
+                    type: string
+                    enum: [all, release_folder, assets]
+        "400":
           $ref: "#/components/responses/Error"
         "409":
           $ref: "#/components/responses/Error"
@@ -571,7 +821,18 @@ paths:
       description: |
         The result is a manual identification that later runs never replace.
         `remember` stores an `assign_anime` match rule scoped to the asset's
-        release folder; it takes effect at the next scan or re-identification.
+        release folder and queues a re-identification of that folder, so the
+        rule applies to its other files at once; the answer then carries
+        `rerun_job_id`.
+
+        For a show the datasets do not know (review reason `unknown_anime`),
+        send `provisional` instead of AniDB references: the asset is confirmed
+        as episodes of a provisional anime, which is created with no AniDB ID,
+        or reused when a provisional anime with the same title exists. Episodes
+        then carry `kind` and `number` only. Without `episodes`, the number in
+        the release name is used. `remember` cannot be combined with
+        `provisional`. The answer carries `provisional_anime_id`;
+        `POST /anime/{id}/promote` binds that anime to an AniDB anime later.
       parameters:
         - $ref: "#/components/parameters/id"
       requestBody:
@@ -581,11 +842,10 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [episodes]
+              description: "`episodes` is required unless `provisional` is sent."
               properties:
                 episodes:
                   type: array
-                  minItems: 1
                   maxItems: 200
                   items:
                     $ref: "#/components/schemas/EpisodeInput"
@@ -595,13 +855,39 @@ paths:
                 remember:
                   type: boolean
                   default: false
+                provisional:
+                  type: object
+                  additionalProperties: false
+                  required: [title, type]
+                  properties:
+                    title:
+                      type: string
+                      maxLength: 300
+                    type:
+                      type: string
+                      enum: [TV, Movie, OVA, ONA, Special, Music Video, Other]
+                    episode_count:
+                      type: integer
+                      minimum: 1
+                      description: Number of regular episodes, when known. It fixes the zero padding of published names.
       responses:
         "200":
           description: The new current identification.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Identification"
+                allOf:
+                  - $ref: "#/components/schemas/Identification"
+                  - type: object
+                    properties:
+                      remembered:
+                        type: boolean
+                      rerun_job_id:
+                        type: [integer, "null"]
+                        description: Present when `remember` was true. The job that re-identifies the release folder; null when it could not be queued.
+                      provisional_anime_id:
+                        type: integer
+                        description: Present when `provisional` was sent.
         "409":
           $ref: "#/components/responses/Error"
         "422":
@@ -639,6 +925,43 @@ paths:
               schema:
                 $ref: "#/components/schemas/Identification"
         "409":
+          $ref: "#/components/responses/Error"
+  /match-rules:
+    get:
+      tags: [review]
+      summary: Remembered corrections, applied by the identifier before its rule.
+      parameters:
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/offset"
+      responses:
+        "200":
+          description: One page of match rules, oldest first.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/MatchRule"
+  /match-rules/{id}:
+    delete:
+      tags: [review]
+      summary: Delete a match rule.
+      description: |
+        A re-identification of the assets the rule applied to is queued (the
+        release folder for a `release_folder` rule, everything for a
+        `title_group` rule), so automatic claims made through the rule are
+        recomputed. Manual decisions stay.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "204":
+          description: The rule was deleted.
+        "404":
           $ref: "#/components/responses/Error"
   /mapping/lookup:
     get:
@@ -1196,6 +1519,15 @@ paths:
               properties:
                 identify.auto_threshold:
                   type: number
+                identify.min_bytes_per_episode:
+                  type: integer
+                  description: Size floor per claimed regular episode for files that claim more than three. 0 turns the check off.
+                retention.jobs_days:
+                  type: integer
+                  description: Days a finished job is kept. 0 keeps every job.
+                retention.events_days:
+                  type: integer
+                  description: Days an event is kept. 0 keeps every event.
                 import.path_map:
                   type: array
                   items:
@@ -1476,7 +1808,8 @@ components:
     EpisodeInput:
       type: object
       additionalProperties: false
-      required: [aid, number]
+      required: [number]
+      description: "`aid` is required, except in a confirm request with `provisional`, where it must be left out."
       properties:
         aid:
           type: integer
@@ -1588,6 +1921,103 @@ components:
           type: [integer, "null"]
         review_count:
           type: integer
+        episode_count:
+          type: [integer, "null"]
+          description: The number of regular episodes a person stated for a provisional anime; null otherwise.
+    EpisodeRef:
+      type: object
+      required: [aid, kind, number]
+      properties:
+        aid:
+          type: integer
+        kind:
+          $ref: "#/components/schemas/EpisodeKind"
+        number:
+          type: integer
+    SourceFinding:
+      type: object
+      required: [id, kind, asset_id, source_id, link_path, claims, is, detected_at, resolved]
+      properties:
+        id:
+          type: integer
+        kind:
+          type: string
+          enum: [wrong_link]
+        asset_id:
+          type: integer
+        source_id:
+          type: integer
+          description: The `asset_sources` row of the link.
+        storage_root_id:
+          type: integer
+          description: The library storage root that holds the link.
+        storage_root:
+          type: string
+        link_path:
+          type: string
+          description: Path of the link inside its library root.
+        link_target:
+          type: string
+        link_present:
+          type: boolean
+          description: False once the link is gone from the library.
+        claims:
+          type: array
+          description: The episodes the link's own name resolves to. Empty when the name has no single reading.
+          items:
+            $ref: "#/components/schemas/EpisodeRef"
+        claims_label:
+          type: string
+        is:
+          type: array
+          description: The episodes the file is.
+          items:
+            $ref: "#/components/schemas/EpisodeRef"
+        is_label:
+          type: string
+        asset:
+          type: object
+          properties:
+            id:
+              type: integer
+            storage_root_id:
+              type: integer
+            storage_root:
+              type: string
+            rel_path:
+              type: string
+            state:
+              type: string
+        detected_at:
+          type: string
+        resolved_at:
+          type: [string, "null"]
+        resolved:
+          type: boolean
+    MatchRule:
+      type: object
+      required: [id, scope_kind, scope_value, action, enabled, created_at]
+      properties:
+        id:
+          type: integer
+        scope_kind:
+          type: string
+          enum: [release_folder, title_group]
+        scope_value:
+          type: string
+        action:
+          type: string
+          enum: [assign_anime, offset, ignore]
+        aid:
+          type: [integer, "null"]
+        episode_offset:
+          type: integer
+        note:
+          type: string
+        enabled:
+          type: boolean
+        created_at:
+          type: string
     EpisodeAvailability:
       type: object
       properties:
@@ -1904,6 +2334,21 @@ components:
               type: array
               items:
                 type: object
+        source_findings:
+          type: object
+          description: Open findings about library links (see `GET /source-findings`).
+          properties:
+            open:
+              type: integer
+            by_kind:
+              type: array
+              items:
+                type: object
+                properties:
+                  kind:
+                    type: string
+                  count:
+                    type: integer
         missing_episodes:
           type: object
           properties:

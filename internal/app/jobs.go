@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/crowquillx/kura/internal/datasets"
+	"github.com/crowquillx/kura/internal/importer"
 	"github.com/crowquillx/kura/internal/mediaserver"
 	"github.com/crowquillx/kura/internal/publish"
 	"github.com/crowquillx/kura/internal/store"
@@ -19,23 +20,22 @@ import (
 	"github.com/crowquillx/kura/internal/worker"
 )
 
-// Job kinds run by the server's worker. The command line's own "import"
-// kind is leased only by the command line.
+// Job kinds run by the server's worker. The command line's import is a
+// scan_root job with the same dedupe key, which it leases by ID and runs
+// itself.
 const (
-	KindScanRoot       = "scan_root"
+	KindScanRoot       = importer.JobKind
 	KindIdentifyRerun  = "identify_rerun"
 	KindPublish        = "publish"
 	KindDatasetsUpdate = "datasets_update"
 	KindNotify         = "notify_media_server"
+	KindPrune          = "prune"
 )
 
 // JobKinds lists the kinds in a fixed order.
-var JobKinds = []string{KindDatasetsUpdate, KindIdentifyRerun, KindNotify, KindPublish, KindScanRoot}
+var JobKinds = []string{KindDatasetsUpdate, KindIdentifyRerun, KindNotify, KindPrune, KindPublish, KindScanRoot}
 
-type scanPayload struct {
-	RootID int64  `json:"root_id"`
-	Root   string `json:"root"`
-}
+type scanPayload = importer.JobPayload
 
 type publishPayload struct {
 	PresentationID int64 `json:"presentation_id"`
@@ -47,6 +47,8 @@ type datasetsPayload struct {
 }
 
 type notifyPayload struct {
+	// PresentationID is the presentation whose publish queued the job.
+	PresentationID int64 `json:"presentation_id,omitempty"`
 	// Dirs are directories in the media server's namespace.
 	Dirs []string `json:"dirs"`
 }
@@ -65,7 +67,7 @@ func (a *App) EnqueueScan(ctx context.Context, root db.StorageRoot) (int64, bool
 	if root.Kind != "library" {
 		return 0, false, fmt.Errorf("storage root %q is a %s root; only library roots are scanned", root.Name, root.Kind)
 	}
-	return a.enqueue(ctx, KindScanRoot, fmt.Sprintf("%s:%d", KindScanRoot, root.ID), scanPayload{RootID: root.ID, Root: root.Name}, store.EnqueueOptions{})
+	return a.enqueue(ctx, KindScanRoot, importer.DedupeKey(root.ID), scanPayload{RootID: root.ID, Root: root.Name}, store.EnqueueOptions{})
 }
 
 // EnqueuePublish queues a publish of one presentation.
@@ -81,7 +83,35 @@ func (a *App) EnqueueDatasetsUpdate(ctx context.Context, sources []string) (int6
 
 // EnqueueIdentifyRerun queues a re-identification of every asset.
 func (a *App) EnqueueIdentifyRerun(ctx context.Context) (int64, bool, error) {
-	return a.enqueue(ctx, KindIdentifyRerun, KindIdentifyRerun, struct{}{}, store.EnqueueOptions{})
+	return a.EnqueueIdentifyRerunScope(ctx, importer.Scope{})
+}
+
+// RerunDedupeKey is the dedupe key of a re-identification: one key for the
+// whole library, one per release folder, one per set of assets. Two requests
+// for the same scope share a job; requests for different scopes do not block
+// each other.
+func RerunDedupeKey(sc importer.Scope) string {
+	if sc.All() {
+		return KindIdentifyRerun
+	}
+	h := sha256.New()
+	fmt.Fprintf(h, "folder=%s\x00", sc.ReleaseFolder)
+	ids := append([]int64(nil), sc.AssetIDs...)
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	for _, id := range ids {
+		fmt.Fprintf(h, "%d,", id)
+	}
+	what := "assets"
+	if sc.ReleaseFolder != "" {
+		what = "folder"
+	}
+	return fmt.Sprintf("%s:%s:%s", KindIdentifyRerun, what, hex.EncodeToString(h.Sum(nil)[:8]))
+}
+
+// EnqueueIdentifyRerunScope queues a re-identification of the assets a scope
+// selects. Manual decisions are never replaced by it.
+func (a *App) EnqueueIdentifyRerunScope(ctx context.Context, sc importer.Scope) (int64, bool, error) {
+	return a.enqueue(ctx, KindIdentifyRerun, RerunDedupeKey(sc), sc, store.EnqueueOptions{})
 }
 
 // Handlers returns the job handlers, by kind.
@@ -92,6 +122,7 @@ func (a *App) Handlers() map[string]worker.Handler {
 		KindPublish:        a.runPublish,
 		KindDatasetsUpdate: a.runDatasets,
 		KindNotify:         a.runNotify,
+		KindPrune:          a.runPrune,
 	}
 }
 
@@ -139,7 +170,7 @@ func (a *App) runScan(ctx context.Context, j worker.Job) (any, error) {
 			"sources_gone": rep.SourcesGone, "identifications_created": rep.Identify.Created, "by_status": rep.Identify.ByStatus}); err != nil {
 			return nil, err
 		}
-		if err := a.autoPublish(ctx); err != nil {
+		if err := a.AutoPublish(ctx); err != nil {
 			return nil, err
 		}
 	}
@@ -147,26 +178,31 @@ func (a *App) runScan(ctx context.Context, j worker.Job) (any, error) {
 }
 
 func (a *App) runIdentify(ctx context.Context, j worker.Job) (any, error) {
+	var sc importer.Scope
+	if err := decodePayload(j, &sc); err != nil {
+		return nil, err
+	}
 	e, err := a.Engine(ctx)
 	if err != nil {
 		return nil, noData(err)
 	}
-	stats, err := e.Reidentify(ctx)
+	e.Beat = j.Beat
+	stats, err := e.ReidentifyScope(ctx, sc)
 	if err != nil {
 		return nil, err
 	}
 	if stats.Created > 0 {
-		if err := a.autoPublish(ctx); err != nil {
+		if err := a.AutoPublish(ctx); err != nil {
 			return nil, err
 		}
 	}
 	return stats, nil
 }
 
-// autoPublish queues a publish of every presentation when the publish.auto
+// AutoPublish queues a publish of every presentation when the publish.auto
 // setting is on. Every presentation draws on the same identifications, so
 // each one is affected by a change to them.
-func (a *App) autoPublish(ctx context.Context) error {
+func (a *App) AutoPublish(ctx context.Context) error {
 	if !a.SettingBool(ctx, SettingPublishAuto) {
 		return nil
 	}
@@ -214,7 +250,7 @@ func (a *App) runPublish(ctx context.Context, j worker.Job) (any, error) {
 		Drifted: len(out.Plan.Drifted), Foreign: len(out.Plan.Foreign), Recovered: out.Recovered, ChangedDirs: ChangedRel(out.Result),
 		Warnings: out.Result.Warnings, Mounts: out.Mounts}
 	if len(out.Result.ChangedDirs) > 0 {
-		res.Notified = a.NotifyChanged(ctx, a.scanDirs(ctx, pres.RootPath, out.Result))
+		res.Notified = a.NotifyChanged(ctx, pres.ID, a.scanDirs(ctx, pres.RootPath, out.Result))
 	}
 	if res.ChangedDirs == nil {
 		res.ChangedDirs = []string{}
@@ -286,9 +322,17 @@ func (a *App) runDatasets(ctx context.Context, j worker.Job) (any, error) {
 
 // NotifyChanged reports directories of a presentation, in Kura's namespace,
 // to the media server. They are translated to the server's namespace and
-// handed to the coalescer, which queues one notify job per burst. It returns
-// the translated directories, or nil when no media server is enabled.
-func (a *App) NotifyChanged(ctx context.Context, dirs []string) []string {
+// stored at once as a notify job that starts after the debounce time. A
+// later publish of the same presentation inside that time adds its
+// directories to the same job row and pushes the start out, up to
+// NotifyMaxWait after the row was created. Nothing is held in memory, so a
+// crash inside the debounce window loses nothing: the row is still there at
+// the next start. A directory whose ancestor is in the same batch is
+// dropped, because a scan of the ancestor covers it.
+//
+// It returns the translated directories, or nil when no media server is
+// enabled.
+func (a *App) NotifyChanged(ctx context.Context, presentationID int64, dirs []string) []string {
 	cfg, err := a.MediaServer(ctx)
 	if err != nil {
 		a.Log.Error("read media-server settings", "error", err)
@@ -302,23 +346,43 @@ func (a *App) NotifyChanged(ctx context.Context, dirs []string) []string {
 		mapped = append(mapped, cfg.MapPath(d))
 	}
 	sort.Strings(mapped)
-	a.coalescer.Add(mapped...)
+	key := fmt.Sprintf("%s:%d", KindNotify, presentationID)
+	res, err := a.Store.EnqueueMerge(ctx, KindNotify, key, a.opts.NotifyDebounce, a.opts.NotifyMaxWait, 5, func(existing []byte) (any, error) {
+		p := notifyPayload{PresentationID: presentationID}
+		if existing != nil {
+			if err := json.Unmarshal(existing, &p); err != nil {
+				return nil, fmt.Errorf("pending notify payload: %w", err)
+			}
+		}
+		set := map[string]struct{}{}
+		for _, d := range append(p.Dirs, mapped...) {
+			set[d] = struct{}{}
+		}
+		p.Dirs = mediaserver.Minimal(set)
+		return p, nil
+	})
+	if err != nil {
+		// The publish itself succeeded; the media server's own periodic
+		// scan is the repair path.
+		a.Log.Error("queue media-server notification", "dirs", len(mapped), "error", err)
+		return mapped
+	}
+	if res.Created {
+		a.wakeWorker()
+	}
 	return mapped
 }
 
-// FlushNotifications queues whatever the coalescer is holding, without
+// FlushNotifications makes every pending notify job runnable now, without
 // waiting for the debounce.
-func (a *App) FlushNotifications() { a.coalescer.FlushNow() }
-
-// flushNotifications is the coalescer's sink: one durable job per batch.
-func (a *App) flushNotifications(dirs []string) {
+func (a *App) FlushNotifications() {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	sum := sha256.Sum256([]byte(strings.Join(dirs, "\x00")))
-	key := KindNotify + ":" + hex.EncodeToString(sum[:8])
-	if _, _, err := a.enqueue(ctx, KindNotify, key, notifyPayload{Dirs: dirs}, store.EnqueueOptions{MaxAttempts: 5}); err != nil {
-		a.Log.Error("queue media-server notification", "dirs", len(dirs), "error", err)
+	if _, err := a.Store.RunQueuedNow(ctx, KindNotify); err != nil {
+		a.Log.Error("flush media-server notifications", "error", err)
+		return
 	}
+	a.wakeWorker()
 }
 
 // NotifyJobResult is the stored result of a notify job.
@@ -413,11 +477,91 @@ func (a *App) forgetNotified(jobID int64) {
 	a.mu.Unlock()
 }
 
+// PruneInterval is how often retention runs.
+const PruneInterval = 24 * time.Hour
+
+// EventResumeWindow is the youngest age at which an event may be deleted,
+// whatever the retention setting says: a client of the event stream that
+// lost its connection can always resume from anything it saw in the last
+// hour.
+const EventResumeWindow = time.Hour
+
+// PruneJobResult is the stored result of a prune job.
+type PruneJobResult struct {
+	store.PruneResult
+	JobsDays   int64 `json:"retention_jobs_days"`
+	EventsDays int64 `json:"retention_events_days"`
+	// HeldByStream is true when a connected event stream's resume point
+	// kept events that were otherwise old enough to delete.
+	HeldByStream bool `json:"held_by_event_stream"`
+}
+
+// runPrune applies retention: finished jobs older than retention.jobs_days
+// and events older than retention.events_days are deleted. 0 keeps
+// everything.
+//
+// Events have two more guards. Nothing younger than EventResumeWindow is
+// deleted, and nothing at or above the resume point of the slowest connected
+// event stream: a stream reads the table with its own cursor, and a row
+// deleted ahead of that cursor would be a gap the client cannot see. A
+// client that is not connected has no cursor here; when it reconnects with a
+// Last-Event-ID older than the retained log it receives what is left, from
+// the oldest retained event on.
+func (a *App) runPrune(ctx context.Context, _ worker.Job) (any, error) {
+	res := PruneJobResult{JobsDays: a.SettingInt(ctx, SettingRetentionJobs), EventsDays: a.SettingInt(ctx, SettingRetentionEvents)}
+	now := a.Store.Clock()
+	if res.JobsDays > 0 {
+		// The newest job of each recurring key stays: the scheduler reads it
+		// to decide when the work is next due.
+		keep := []string{KindPrune}
+		if plan, err := a.Schedules(ctx); err == nil {
+			for _, sc := range plan {
+				keep = append(keep, sc.DedupeKey)
+			}
+		}
+		n, err := a.Store.PruneJobs(ctx, now.Add(-time.Duration(res.JobsDays)*24*time.Hour), keep)
+		if err != nil {
+			return nil, fmt.Errorf("prune jobs: %w", err)
+		}
+		res.Jobs = n
+	}
+	if res.EventsDays > 0 {
+		age := time.Duration(res.EventsDays) * 24 * time.Hour
+		if age < EventResumeWindow {
+			age = EventResumeWindow
+		}
+		var floor int64
+		if fn := a.eventFloor.Load(); fn != nil {
+			if id, ok := (*fn)(); ok {
+				floor = id
+			}
+		}
+		deleted, mark, err := a.Store.PruneEvents(ctx, now.Add(-age), floor)
+		if err != nil {
+			return nil, fmt.Errorf("prune events: %w", err)
+		}
+		res.Events, res.EventsBefore = deleted, mark
+		if floor > 0 {
+			if last, err := a.Store.Q().LastEventIDBefore(ctx, store.FormatTime(now.Add(-age))); err == nil && last >= floor {
+				res.HeldByStream = true
+			}
+		}
+	}
+	if res.Jobs+res.Events > 0 {
+		a.Log.Info("retention", "jobs_deleted", res.Jobs, "events_deleted", res.Events)
+	}
+	return res, nil
+}
+
 // Schedules returns the recurring jobs that apply now: a dataset update per
-// interval and one scan per library root per interval. Scans are not
-// scheduled while no dataset is loaded, because they could only fail.
+// interval, one scan per library root per interval, and retention once a
+// day while a retention setting is on. Scans are not scheduled while no
+// dataset is loaded, because they could only fail.
 func (a *App) Schedules(ctx context.Context) ([]worker.Schedule, error) {
 	var out []worker.Schedule
+	if a.SettingInt(ctx, SettingRetentionJobs) > 0 || a.SettingInt(ctx, SettingRetentionEvents) > 0 {
+		out = append(out, worker.Schedule{Kind: KindPrune, DedupeKey: KindPrune, Payload: struct{}{}, Every: PruneInterval})
+	}
 	if h := a.SettingInt(ctx, SettingDatasetsInterval); h > 0 {
 		out = append(out, worker.Schedule{Kind: KindDatasetsUpdate, DedupeKey: KindDatasetsUpdate, Payload: datasetsPayload{}, Every: time.Duration(h) * time.Hour})
 	}
@@ -434,7 +578,7 @@ func (a *App) Schedules(ctx context.Context) ([]worker.Schedule, error) {
 	}
 	for _, r := range roots {
 		if r.Kind == "library" {
-			out = append(out, worker.Schedule{Kind: KindScanRoot, DedupeKey: fmt.Sprintf("%s:%d", KindScanRoot, r.ID),
+			out = append(out, worker.Schedule{Kind: KindScanRoot, DedupeKey: importer.DedupeKey(r.ID),
 				Payload: scanPayload{RootID: r.ID, Root: r.Name}, Every: time.Duration(m) * time.Minute})
 		}
 	}

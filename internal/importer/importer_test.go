@@ -3,6 +3,8 @@ package importer
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -79,7 +81,7 @@ func newEnv(t *testing.T) *env {
 	v := &env{t: t, ctx: ctx, mem: fsmeta.NewMemFS(), st: st, now: time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)}
 	st.Clock = func() time.Time { return v.now }
 	for _, r := range []db.InsertStorageRootParams{
-		{Name: "tanime", Kind: "library", Path: libRoot, MediaPath: "/media/library", CreatedAt: st.Now()},
+		{Name: "reference", Kind: "library", Path: libRoot, MediaPath: "/media/library", CreatedAt: st.Now()},
 		{Name: "debrid", Kind: "mount", Path: mountRoot, MediaPath: "/media/remote", Sentinel: "__all__", CreatedAt: st.Now()},
 	} {
 		if _, err := st.Q().InsertStorageRoot(ctx, r); err != nil {
@@ -110,7 +112,7 @@ func (v *env) link(linkRel, target string, size int64) {
 
 func (v *env) run() Report {
 	v.t.Helper()
-	rep, err := v.e.Run(v.ctx, "tanime", 0)
+	rep, err := v.e.Run(v.ctx, "reference", 0)
 	v.must(err)
 	if got := v.mem.Violations(); len(got) != 0 {
 		v.t.Fatalf("content access: %v", got)
@@ -164,9 +166,10 @@ func (v *env) asset(relSuffix string) assetView {
 	return assetView{}
 }
 
-// seed creates: a correct link (ep 1), the wrong link (S01E03 -> file 103),
-// a file linked from two episodes (S01E04 and S03E21 -> file 104), a regular
-// file in the library, and entries that are not media.
+// seed creates: a correct link (ep 1), a wrong link on its own (S01E03 ->
+// file 103), a file linked from two episodes of which one is wrong (S01E04
+// and S03E21 -> file 104), a regular file in the library, and entries that
+// are not media.
 func (v *env) seed() {
 	v.link(show+"/Season 01/Naruto (2002) - S01E01 - 001 - Enter Naruto Uzumaki! [DVD v4][FLAC 2.0][JA+EN][10bit][x264]-JySzE.mkv", release+"/Naruto.001.v4.480p.DVD.Dual-Audio.FLAC2.0.Hi10P.x264-JySzE.mkv", 1001)
 	v.link(show+"/Season 01/Naruto (2002) - S01E03 - 003 - Sasuke and Sakura Friends or Foes [DVD v4][FLAC 2.0][JA+EN][10bit][x264]-JySzE.mkv", release+"/Naruto.103.v4.480p.DVD.Dual-Audio.FLAC2.0.Hi10P.x264-JySzE.mkv", 1103)
@@ -184,7 +187,7 @@ func TestImportIdentifiesAndIsIdempotent(t *testing.T) {
 	if rep.Links != 4 || rep.LocalFiles != 1 || rep.Assets != 4 || rep.AssetsNew != 4 || rep.SourcesNew != 5 || rep.SkippedEntries != 2 {
 		t.Fatalf("report: %+v", rep)
 	}
-	if rep.Identify.ByStatus["auto"] != 2 || rep.Identify.ByStatus["review"] != 2 {
+	if rep.Identify.ByStatus["auto"] != 3 || rep.Identify.ByStatus["review"] != 1 {
 		t.Fatalf("identify: %+v", rep.Identify)
 	}
 	for name, s := range rep.IO {
@@ -192,7 +195,7 @@ func TestImportIdentifiesAndIsIdempotent(t *testing.T) {
 			t.Errorf("%s: content counters %d/%d", name, s.ContentOpens, s.ContentBytesRead)
 		}
 	}
-	if rep.IO["debrid"].Stat.Calls != 3+3 || rep.IO["tanime"].Readlink.Calls != 4 {
+	if rep.IO["debrid"].Stat.Calls != 3+3 || rep.IO["reference"].Readlink.Calls != 4 {
 		t.Errorf("io: one stat per distinct target plus the probe, one readlink per link: %+v", rep.IO)
 	}
 
@@ -204,7 +207,24 @@ func TestImportIdentifiesAndIsIdempotent(t *testing.T) {
 	if !strings.HasPrefix(ok.RelPath, "__all__/") {
 		t.Errorf("rel_path is the content path inside the mount: %q", ok.RelPath)
 	}
-	for _, suffix := range []string{"Naruto.103.v4.480p.DVD.Dual-Audio.FLAC2.0.Hi10P.x264-JySzE.mkv", "Naruto.104.v4.480p.DVD.Dual-Audio.FLAC2.0.Hi10P.x264-JySzE.mkv"} {
+	// File 104 has a right link and a wrong one: the identity stands at
+	// 0.90 and the wrong link is recorded as a finding.
+	linked := v.asset("Naruto.104.v4.480p.DVD.Dual-Audio.FLAC2.0.Hi10P.x264-JySzE.mkv")
+	if linked.Ident.Status != "auto" || linked.Ident.Tier != "inferred" || linked.Ident.Confidence != 0.90 || linked.Ident.Reason != "source_link_conflict" ||
+		strings.Join(linked.Eps, ",") != "104" {
+		t.Errorf("file with a right and a wrong link: %+v eps %v", linked.Ident, linked.Eps)
+	}
+	findings, _ := v.st.Q().ListOpenSourceFindings(v.ctx)
+	if len(findings) != 1 || findings[0].Kind != "wrong_link" || findings[0].AssetID != linked.ID ||
+		findings[0].Claimed != `[{"aid":239,"kind":"R","number":4}]` || findings[0].Actual != `[{"aid":239,"kind":"R","number":104}]` || findings[0].DetectedAt == "" {
+		t.Fatalf("source findings: %+v", findings)
+	}
+	if srcs, _ := v.st.Q().ListAssetSourcesOfAsset(v.ctx, linked.ID); len(srcs) != 2 || srcs[0].ID != findings[0].AssetSourceID || !strings.Contains(srcs[0].LinkPath, "S01E04") {
+		t.Errorf("the finding names the wrong link: %+v", srcs)
+	}
+	// File 103 has only the wrong link: the release name is the lone
+	// dissenter, and a person decides.
+	for _, suffix := range []string{"Naruto.103.v4.480p.DVD.Dual-Audio.FLAC2.0.Hi10P.x264-JySzE.mkv"} {
 		wrong := v.asset(suffix)
 		if wrong.Ident.Status != "review" || wrong.Ident.Tier != "weak" || wrong.Ident.Reason != "positional_conflict" || len(wrong.Eps) != 0 {
 			t.Errorf("%s: %+v eps %v", suffix, wrong.Ident, wrong.Eps)
@@ -226,7 +246,7 @@ func TestImportIdentifiesAndIsIdempotent(t *testing.T) {
 	}
 	eps, _ := v.st.Q().ListEpisodes(v.ctx)
 	anime, _ := v.st.Q().ListAnime(v.ctx)
-	if len(anime) != 1 || anime[0].AnidbAid.Int64 != 239 || anime[0].MainTitle != "Naruto" || anime[0].FolderName.Valid || len(eps) != 2 {
+	if len(anime) != 1 || anime[0].AnidbAid.Int64 != 239 || anime[0].MainTitle != "Naruto" || anime[0].FolderName.Valid || len(eps) != 3 {
 		t.Errorf("anime %+v, episodes %+v", anime, eps)
 	}
 
@@ -322,7 +342,11 @@ func TestDanglingLinkAndRemovedLink(t *testing.T) {
 	}
 
 	// Removing the wrong one of two links leaves the right link and the
-	// release name in agreement; the row of the removed link is kept.
+	// release name in agreement; the row of the removed link is kept, and
+	// the finding about it is resolved, not deleted.
+	if open, _ := v.st.Q().ListOpenSourceFindings(v.ctx); len(open) != 1 {
+		t.Fatalf("open findings before the link is removed: %+v", open)
+	}
 	v.must(v.mem.Remove(libRoot + "/" + show + "/Season 01/Naruto (2002) - S01E04 - 004 - Pass or Fail Survival Test [DVD v4]-JySzE.mkv"))
 	rep = v.run()
 	if rep.SourcesGone != 1 {
@@ -339,12 +363,21 @@ func TestDanglingLinkAndRemovedLink(t *testing.T) {
 		t.Errorf("sources: %d rows, %d gone", len(srcs), gone)
 	}
 	fixed := v.asset("Naruto.104.v4.480p.DVD.Dual-Audio.FLAC2.0.Hi10P.x264-JySzE.mkv")
-	if fixed.Ident.Status != "auto" || strings.Join(fixed.Eps, ",") != "104" {
+	if fixed.Ident.Status != "auto" || fixed.Ident.Confidence != 0.95 || fixed.Ident.Reason != "" || strings.Join(fixed.Eps, ",") != "104" {
 		t.Errorf("after the wrong link is gone: %+v eps %v", fixed.Ident, fixed.Eps)
 	}
 	rows, _ := v.st.Dump(v.ctx, "identifications")
-	if superseded := strings.Count(rows, "positional_conflict"); superseded != 2 {
-		t.Errorf("superseded identifications are kept, not deleted: found %d conflict rows", superseded)
+	if superseded := strings.Count(rows, "source_link_conflict"); superseded != 1 {
+		t.Errorf("superseded identifications are kept, not deleted: found %d rows with the old reason", superseded)
+	}
+	if open, _ := v.st.Q().ListOpenSourceFindings(v.ctx); len(open) != 0 {
+		t.Errorf("the finding outlived its link: %+v", open)
+	}
+	if all, _ := v.st.Dump(v.ctx, "asset_source_findings"); strings.Count(all, "wrong_link") != 1 || !strings.Contains(all, store.FormatTime(v.now)) {
+		t.Errorf("the resolved finding is kept with its resolution time:\n%s", all)
+	}
+	if ev, _ := v.st.Dump(v.ctx, "events"); strings.Count(ev, "source_finding.detected") != 1 || strings.Count(ev, "source_finding.resolved") != 1 {
+		t.Error("finding events: want one detected and one resolved")
 	}
 }
 
@@ -387,32 +420,49 @@ func TestManualDecisionSurvivesRerun(t *testing.T) {
 func TestRunsAsDedupedJob(t *testing.T) {
 	v := newEnv(t)
 	v.seed()
-	id, created, err := v.e.Enqueue(v.ctx, "tanime")
+	id, created, err := v.e.Enqueue(v.ctx, "reference")
 	v.must(err)
-	id2, created2, err := v.e.Enqueue(v.ctx, "tanime")
+	id2, created2, err := v.e.Enqueue(v.ctx, "reference")
 	v.must(err)
 	if !created || created2 || id != id2 {
 		t.Fatalf("dedupe per storage root: %d/%v then %d/%v", id, created, id2, created2)
 	}
-	reports, err := v.e.RunQueued(v.ctx, "test-worker")
+	rep, err := v.e.RunJob(v.ctx, "test-worker", id)
 	v.must(err)
-	if len(reports) != 1 || reports[0].Assets != 4 {
-		t.Fatalf("reports: %+v", reports)
+	if rep.Assets != 4 {
+		t.Fatalf("report: %+v", rep)
 	}
 	job, _ := v.st.Q().GetJob(v.ctx, id)
-	if job.State != "succeeded" || job.Kind != JobKind || job.DedupeKey != "import:root:tanime" || !strings.Contains(job.Result, `"assets":4`) {
+	lib, _ := v.st.Q().GetStorageRootByName(v.ctx, "reference")
+	if job.State != "succeeded" || job.Kind != "scan_root" || job.DedupeKey != fmt.Sprintf("scan_root:%d", lib.ID) || !strings.Contains(job.Result, `"assets":4`) {
 		t.Errorf("job: %+v", job)
 	}
 	io, _ := v.st.Q().SumIOCounters(v.ctx)
 	if len(io) != 2 || io[0].Snapshots != 1 || io[0].ContentOpens != 0 || io[0].ContentBytesRead != 0 || io[0].ReadlinkCalls != 4 {
 		t.Errorf("io counters: %+v", io)
 	}
-	// A failing run is recorded on the job and retried later.
-	if _, _, err := v.e.Enqueue(v.ctx, "no-such-root"); err != nil {
-		t.Fatal(err)
+	// A finished job cannot be run again, and a job another worker holds
+	// cannot be taken: the command line and the server share one job kind
+	// and one dedupe key per root, so they cannot overlap.
+	if _, err := v.e.RunJob(v.ctx, "test-worker", id); !errors.Is(err, ErrJobTaken) {
+		t.Errorf("running a finished job: %v", err)
 	}
-	if _, err := v.e.RunQueued(v.ctx, "test-worker"); err == nil {
-		t.Fatal("import of an unknown root succeeded")
+	held, created, err := v.e.Enqueue(v.ctx, "reference")
+	v.must(err)
+	if !created {
+		t.Fatal("a new scan was not queued after the first finished")
+	}
+	if l, err := v.st.LeaseJob(v.ctx, JobKind, "the-server", time.Minute); err != nil || l == nil || l.JobID != held {
+		t.Fatalf("server lease: %+v %v", l, err)
+	}
+	if again, created, err := v.e.Enqueue(v.ctx, "reference"); err != nil || created || again != held {
+		t.Errorf("a second scan of the root was queued next to a running one: %d %v %v", again, created, err)
+	}
+	if _, err := v.e.RunJob(v.ctx, "test-worker", held); !errors.Is(err, ErrJobTaken) {
+		t.Errorf("the command line ran a job the server holds: %v", err)
+	}
+	if _, _, err := v.e.Enqueue(v.ctx, "no-such-root"); err == nil {
+		t.Fatal("a scan of an unknown root was queued")
 	}
 	jobs, _ := v.st.Q().CountJobsByState(v.ctx)
 	if len(jobs) != 2 {

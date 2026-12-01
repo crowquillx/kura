@@ -319,7 +319,7 @@ func (s *Store) Dump(ctx context.Context, tables ...string) (string, error) {
 // events, byte-for-byte the same. jobs, io_counters and
 // storage_roots.last_scan_at record the runs themselves and are not listed.
 var StateTables = []string{
-	"anime", "anime_titles", "anime_links", "episodes", "media_assets", "asset_sources",
+	"anime", "anime_titles", "anime_links", "episodes", "media_assets", "asset_sources", "asset_source_findings",
 	"identifications", "identification_evidence", "asset_episodes", "match_rules",
 	"mapping_overrides", "dataset_imports", "presentations", "published_links",
 	"published_files", "published_dirs", "publish_journal", "settings", "events",
