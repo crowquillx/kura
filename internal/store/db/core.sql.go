@@ -211,6 +211,17 @@ func (q *Queries) CountReviewReasons(ctx context.Context) ([]CountReviewReasonsR
 	return items, nil
 }
 
+const countUnreferencedAssets = `-- name: CountUnreferencedAssets :one
+SELECT COUNT(*) FROM media_assets WHERE unreferenced = 1 AND state = 'available'
+`
+
+func (q *Queries) CountUnreferencedAssets(ctx context.Context) (int64, error) {
+	row := q.queryRow(ctx, q.countUnreferencedAssetsStmt, countUnreferencedAssets)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const deleteAssetEpisodes = `-- name: DeleteAssetEpisodes :exec
 DELETE FROM asset_episodes WHERE asset_id = ?
 `
@@ -345,7 +356,7 @@ func (q *Queries) GetAnimeByAID(ctx context.Context, anidbAid sql.NullInt64) (An
 }
 
 const getAsset = `-- name: GetAsset :one
-SELECT id, storage_root_id, rel_path, size, mtime, state, first_seen_at, last_seen_at, missing_since, "release", resolution, release_version, info_hash, acquisition_id, quality_score, ident_hints FROM media_assets WHERE id = ?
+SELECT id, storage_root_id, rel_path, size, mtime, state, first_seen_at, last_seen_at, missing_since, "release", resolution, release_version, info_hash, acquisition_id, quality_score, ident_hints, unreferenced FROM media_assets WHERE id = ?
 `
 
 func (q *Queries) GetAsset(ctx context.Context, id int64) (MediaAsset, error) {
@@ -368,6 +379,7 @@ func (q *Queries) GetAsset(ctx context.Context, id int64) (MediaAsset, error) {
 		&i.AcquisitionID,
 		&i.QualityScore,
 		&i.IdentHints,
+		&i.Unreferenced,
 	)
 	return i, err
 }
@@ -1346,7 +1358,7 @@ func (q *Queries) ListAssetSourcesOfAsset(ctx context.Context, assetID int64) ([
 }
 
 const listAssets = `-- name: ListAssets :many
-SELECT id, storage_root_id, rel_path, size, mtime, state, missing_since, ident_hints FROM media_assets ORDER BY id
+SELECT id, storage_root_id, rel_path, size, mtime, state, missing_since, ident_hints, acquisition_id, unreferenced FROM media_assets ORDER BY id
 `
 
 type ListAssetsRow struct {
@@ -1358,6 +1370,8 @@ type ListAssetsRow struct {
 	State         string
 	MissingSince  sql.NullString
 	IdentHints    string
+	AcquisitionID sql.NullInt64
+	Unreferenced  int64
 }
 
 func (q *Queries) ListAssets(ctx context.Context) ([]ListAssetsRow, error) {
@@ -1378,6 +1392,8 @@ func (q *Queries) ListAssets(ctx context.Context) ([]ListAssetsRow, error) {
 			&i.State,
 			&i.MissingSince,
 			&i.IdentHints,
+			&i.AcquisitionID,
+			&i.Unreferenced,
 		); err != nil {
 			return nil, err
 		}
@@ -1816,7 +1832,7 @@ func (q *Queries) ListProvisionalAnime(ctx context.Context) ([]Anime, error) {
 
 const listPublishable = `-- name: ListPublishable :many
 SELECT a.id AS asset_id, a.storage_root_id, a.rel_path, a.size, a.state, a.missing_since, a.resolution, a.release_version,
-       a.quality_score, i.manual, e.anime_id, e.kind, e.number
+       a.quality_score, a.unreferenced, i.manual, e.anime_id, e.kind, e.number
 FROM asset_episodes ae
 JOIN media_assets a ON a.id = ae.asset_id
 JOIN identifications i ON i.id = ae.identification_id
@@ -1835,6 +1851,7 @@ type ListPublishableRow struct {
 	Resolution     int64
 	ReleaseVersion int64
 	QualityScore   sql.NullInt64
+	Unreferenced   int64
 	Manual         int64
 	AnimeID        int64
 	Kind           string
@@ -1860,6 +1877,7 @@ func (q *Queries) ListPublishable(ctx context.Context) ([]ListPublishableRow, er
 			&i.Resolution,
 			&i.ReleaseVersion,
 			&i.QualityScore,
+			&i.Unreferenced,
 			&i.Manual,
 			&i.AnimeID,
 			&i.Kind,
@@ -2315,7 +2333,7 @@ func (q *Queries) TouchDatasetImport(ctx context.Context, arg TouchDatasetImport
 }
 
 const updateAssetObserved = `-- name: UpdateAssetObserved :exec
-UPDATE media_assets SET size = ?, mtime = ?, state = ?, missing_since = ?, last_seen_at = ? WHERE id = ?
+UPDATE media_assets SET size = ?, mtime = ?, state = ?, missing_since = ?, unreferenced = ?, last_seen_at = ? WHERE id = ?
 `
 
 type UpdateAssetObservedParams struct {
@@ -2323,6 +2341,7 @@ type UpdateAssetObservedParams struct {
 	Mtime        sql.NullString
 	State        string
 	MissingSince sql.NullString
+	Unreferenced int64
 	LastSeenAt   string
 	ID           int64
 }
@@ -2333,6 +2352,7 @@ func (q *Queries) UpdateAssetObserved(ctx context.Context, arg UpdateAssetObserv
 		arg.Mtime,
 		arg.State,
 		arg.MissingSince,
+		arg.Unreferenced,
 		arg.LastSeenAt,
 		arg.ID,
 	)

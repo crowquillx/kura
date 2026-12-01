@@ -532,7 +532,7 @@ func (s *Server) handleListAssets(w http.ResponseWriter, r *http.Request) error 
 		return err
 	}
 	rows, err := rd.QueryContext(ctx, `SELECT a.id, a.storage_root_id, r.name, a.rel_path, a.size, a.state, a.first_seen_at, a.last_seen_at, a.missing_since,
-		a.resolution, a.release_version, i.id, i.status, i.tier, i.confidence, i.reason, i.manual`+from+cond+
+		a.resolution, a.release_version, a.unreferenced, i.id, i.status, i.tier, i.confidence, i.reason, i.manual`+from+cond+
 		` ORDER BY `+col+` `+dir+`, a.id LIMIT ? OFFSET ?`, append(args, p.Limit, p.Offset)...)
 	if err != nil {
 		return err
@@ -542,16 +542,17 @@ func (s *Server) handleListAssets(w http.ResponseWriter, r *http.Request) error 
 	for rows.Next() {
 		var (
 			id, rootID, size, res, ver  int64
+			unref                       bool
 			root, rel, state, first, ls string
 			missing, status, tier, why  sql.NullString
 			identID, manual             sql.NullInt64
 			conf                        sql.NullFloat64
 		)
-		if err := rows.Scan(&id, &rootID, &root, &rel, &size, &state, &first, &ls, &missing, &res, &ver, &identID, &status, &tier, &conf, &why, &manual); err != nil {
+		if err := rows.Scan(&id, &rootID, &root, &rel, &size, &state, &first, &ls, &missing, &res, &ver, &unref, &identID, &status, &tier, &conf, &why, &manual); err != nil {
 			return err
 		}
 		item := M{"id": id, "storage_root_id": rootID, "storage_root": root, "rel_path": rel, "size": size, "state": state, "first_seen_at": first,
-			"last_seen_at": ls, "missing_since": nullStr(missing), "resolution": res, "release_version": ver, "identification": nil}
+			"last_seen_at": ls, "missing_since": nullStr(missing), "resolution": res, "release_version": ver, "unreferenced": unref, "identification": nil}
 		if identID.Valid {
 			item["identification"] = M{"id": identID.Int64, "status": status.String, "tier": tier.String, "tier_label": tierLabel(tier.String), "confidence": conf.Float64,
 				"reason": why.String, "manual": manual.Int64 != 0}
@@ -601,7 +602,7 @@ func (s *Server) handleGetAsset(w http.ResponseWriter, r *http.Request) error {
 	out := M{"id": a.ID, "storage_root_id": a.StorageRootID, "storage_root": root.Name, "storage_root_kind": root.Kind, "rel_path": a.RelPath,
 		"path": path.Join(root.Path, a.RelPath), "media_path": importer.MediaPath(root, a.RelPath), "size": a.Size, "mtime": nullStr(a.Mtime), "state": a.State,
 		"first_seen_at": a.FirstSeenAt, "last_seen_at": a.LastSeenAt, "missing_since": nullStr(a.MissingSince), "resolution": a.Resolution,
-		"release_version": a.ReleaseVersion, "release_folder": importer.ReleaseFolder(root, a.RelPath), "sources": sources,
+		"release_version": a.ReleaseVersion, "unreferenced": a.Unreferenced != 0, "release_folder": importer.ReleaseFolder(root, a.RelPath), "sources": sources,
 		"release": parsedDTO(importer.ReleaseName(root, a.RelPath)), "identification": nil,
 		// Kura reads names and sizes only. This is stated here so that no
 		// client presents the asset as inspected.

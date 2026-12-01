@@ -766,6 +766,13 @@ paths:
                     type: string
                   size:
                     type: integer
+                  unreferenced:
+                    type: boolean
+                    description: |
+                      No library link points at the asset any more and Kura did
+                      not acquire it: the external manager stopped using the
+                      file. A scan looks at such an asset directly, and the
+                      planner prefers a referenced asset over it.
                   release_folder:
                     type: string
                   sources:

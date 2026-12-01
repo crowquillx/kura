@@ -181,7 +181,7 @@ func (q *Queries) GetAcquisition(ctx context.Context, id int64) (Acquisition, er
 }
 
 const getAssetByPath = `-- name: GetAssetByPath :one
-SELECT id, storage_root_id, rel_path, size, mtime, state, first_seen_at, last_seen_at, missing_since, "release", resolution, release_version, info_hash, acquisition_id, quality_score, ident_hints FROM media_assets WHERE storage_root_id = ? AND rel_path = ?
+SELECT id, storage_root_id, rel_path, size, mtime, state, first_seen_at, last_seen_at, missing_since, "release", resolution, release_version, info_hash, acquisition_id, quality_score, ident_hints, unreferenced FROM media_assets WHERE storage_root_id = ? AND rel_path = ?
 `
 
 type GetAssetByPathParams struct {
@@ -209,6 +209,7 @@ func (q *Queries) GetAssetByPath(ctx context.Context, arg GetAssetByPathParams) 
 		&i.AcquisitionID,
 		&i.QualityScore,
 		&i.IdentHints,
+		&i.Unreferenced,
 	)
 	return i, err
 }
@@ -1055,7 +1056,7 @@ func (q *Queries) ListAssetHints(ctx context.Context) ([]ListAssetHintsRow, erro
 }
 
 const listAssetsOfAcquisition = `-- name: ListAssetsOfAcquisition :many
-SELECT id, storage_root_id, rel_path, size, mtime, state, first_seen_at, last_seen_at, missing_since, "release", resolution, release_version, info_hash, acquisition_id, quality_score, ident_hints FROM media_assets WHERE acquisition_id = ? ORDER BY id
+SELECT id, storage_root_id, rel_path, size, mtime, state, first_seen_at, last_seen_at, missing_since, "release", resolution, release_version, info_hash, acquisition_id, quality_score, ident_hints, unreferenced FROM media_assets WHERE acquisition_id = ? ORDER BY id
 `
 
 func (q *Queries) ListAssetsOfAcquisition(ctx context.Context, acquisitionID sql.NullInt64) ([]MediaAsset, error) {
@@ -1084,6 +1085,7 @@ func (q *Queries) ListAssetsOfAcquisition(ctx context.Context, acquisitionID sql
 			&i.AcquisitionID,
 			&i.QualityScore,
 			&i.IdentHints,
+			&i.Unreferenced,
 		); err != nil {
 			return nil, err
 		}
@@ -1651,7 +1653,7 @@ func (q *Queries) SetAcquisitionMissingChecks(ctx context.Context, arg SetAcquis
 }
 
 const setAssetAcquired = `-- name: SetAssetAcquired :exec
-UPDATE media_assets SET info_hash = ?, acquisition_id = ?, quality_score = ?, ident_hints = ? WHERE id = ?
+UPDATE media_assets SET info_hash = ?, acquisition_id = ?, quality_score = ?, ident_hints = ?, unreferenced = 0 WHERE id = ?
 `
 
 type SetAssetAcquiredParams struct {

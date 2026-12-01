@@ -29,7 +29,7 @@ This file is the hand-over between sessions. It is updated in the same commit as
 | `internal/mapping` | Anime-Lists and Animap parsers, merge with authority and conflicts, resolver | Fixtures, fuzz, round trip, optional real-file test |
 | `internal/fsmeta` | `FS`, `OSFS`, `Counting`, `PathMap`, `MountProbe`, `MemFS`, `AssertNoContentReads` | Unit |
 | `internal/publish` | Plan, apply, journal, recover for the symlink library | Unit, crash injection, benchmark |
-| `internal/store` | SQLite (WAL), migrations 0001 to 0009 (a migration may ask for foreign-key enforcement to be off while it rebuilds a table), sqlc queries, publish journal, fenced job leases, accounts, source findings, retention of jobs and events, mergeable delayed jobs | Unit |
+| `internal/store` | SQLite (WAL), migrations 0001 to 0010 (a migration may ask for foreign-key enforcement to be off while it rebuilds a table), sqlc queries, publish journal, fenced job leases, accounts, source findings, retention of jobs and events, mergeable delayed jobs | Unit |
 | `internal/datasets` | Download, raw store by SHA-256, validation, `dataset_imports`, load | Unit |
 | `internal/identify` | Evidence grouped by origin and the decision rule; source findings; size plausibility | Table-driven; optional real-data test with pinned counts |
 | `internal/importer` | Walk a library through `fsmeta`, record assets, claims and source findings; confirm, reject, ignore; scoped re-identification; provisional anime and their promotion | Unit on `MemFS`; a synthetic performance test |
@@ -207,6 +207,17 @@ What is not done, or doubtful. Each is also in the README of its package.
 - Altmount and NZBDav have no dialect and no fake; only the plain SABnzbd dialect would reach them.
 - The Phase 4 items AniList sync, franchise monitoring and storage fallback are not started. The AniDB UDP lookup was added later the same day (see above), on fakes only.
 - ADR 0010 said Phase 3 would not start before Phase 1 was complete, and this file said so too. Phase 1's open items (CI, sidecars, the performance run) are still open.
+
+### Vanished files behind replaced links, fixed on 2026-12-01
+
+Seen on a live library: two content files disappeared from the mount and the external manager pointed the two episodes at other releases. After many scans Kura still reported every asset `available`, the plan listed two alternates and no operation, and Kura's two links pointed at the vanished files.
+
+- **Cause 1, `internal/importer`.** A scan statted only the targets of the library's present links. The source row of a retargeted link moves to the new asset, so the old asset had no row left, was never looked at again and stayed `available`. Reproduced on `MemFS` before the change (`TestReplacedEpisodes`, case "old files vanished").
+- **Cause 2, `internal/library`.** Both assets being `available`, the preference fell through to the release heuristics and the lower asset ID, where the older file can win; and a `missing` asset kept its link for the whole grace period even when a replacement was there.
+- **Fix.** After a complete walk, one `Stat` per asset on a healthy mount that has no library link left (not for acquisitions, which keep their two-observation rule): gone is `missing` on that single observation, as for a link target; present stays `available`; both are marked `media_assets.unreferenced` (migration `0010`). The preference is now manual pin, `available`, referenced, then the old criteria. A `missing` asset whose episodes an `available` asset covers is not published (`missing_replaced`). The rules are in [remote-storage.md](remote-storage.md), "Assets of an imported library".
+- **Tests.** `internal/importer` `TestReplacedEpisodes` (import, publish, two targets vanish, links retargeted, scan: two `retarget_link` for the same paths, no removal, old assets `missing`; the same with the old files still there; the same with the mount down, where nothing changes until it is back; a second scan writes nothing and makes the same counted calls), `TestUnreferencedAssetComesBack`; `internal/library` `TestReferenceAndReplacement`, `TestMissingMultiEpisodeIsKeptForWhatOnlyItCovers`. `cmd/kura` `TestRealManifest` gives the same counts as before. `go test ./... -race`, `go vet ./...` and `gofmt -l` are clean.
+- **Not validated live.** The fix was tested on `MemFS` only; the live library has not been scanned with it.
+- **Weaknesses left.** A deleted regular file inside a library root keeps its `available` state. An unreferenced asset is statted on every scan for as long as its row exists. The order change means an `available` asset now beats a `mount_unavailable` one for the same episode, so an outage of one mount retargets links to a copy on another.
 
 ### Back-end gaps closed on 2026-11-30
 

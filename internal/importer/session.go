@@ -52,6 +52,8 @@ type assetRow struct {
 	missing string
 	// hints is the stored ident_hints JSON of an acquired asset.
 	hints string
+	// unref says that no library link points at the asset any more.
+	unref bool
 }
 
 // session holds what one run needs in memory: the rows it compares against

@@ -188,6 +188,7 @@ func (a *env) cmdImport(args []string) error {
 		fmt.Fprintf(a.out, "import %s: %d links, %d local files, %d assets (%d new, %d changed), sources %d new / %d changed / %d gone\n",
 			r.Root, r.Links, r.LocalFiles, r.Assets, r.AssetsNew, r.AssetsChanged, r.SourcesNew, r.SourcesChanged, r.SourcesGone)
 		fmt.Fprintf(a.out, "  observed states: %v; mounts: %v\n", r.ByState, r.Mounts)
+		fmt.Fprintf(a.out, "  assets without a library link: %d checked, %d gone\n", r.Unreferenced, r.UnreferencedMissing)
 		fmt.Fprintf(a.out, "  identifications: %d considered, %d created %v, %d unchanged, %d superseded, %d manual kept\n",
 			r.Identify.Considered, r.Identify.Created, r.Identify.ByStatus, r.Identify.Unchanged, r.Identify.Superseded, r.Identify.ManualKept)
 		fmt.Fprintf(a.out, "  skipped entries %d, unmapped targets %d, targets not files %d, walk errors %d\n",
@@ -302,12 +303,15 @@ func (a *env) cmdReview(args []string) error {
 
 // reportData is the JSON form of `kura report`.
 type reportData struct {
-	Anime           int64            `json:"anime"`
-	Episodes        int64            `json:"episodes"`
-	Sources         int64            `json:"source_links"`
-	AssetsByState   map[string]int64 `json:"assets_by_state"`
-	Identifications []identCount     `json:"identifications"`
-	ReviewReasons   []reasonCount    `json:"review_reasons"`
+	Anime         int64            `json:"anime"`
+	Episodes      int64            `json:"episodes"`
+	Sources       int64            `json:"source_links"`
+	AssetsByState map[string]int64 `json:"assets_by_state"`
+	// Unreferenced counts the available assets no library link points at
+	// any more: files the external manager stopped using.
+	Unreferenced    int64         `json:"assets_unreferenced"`
+	Identifications []identCount  `json:"identifications"`
+	ReviewReasons   []reasonCount `json:"review_reasons"`
 	// SourceFindings counts the open findings about library links, by kind
 	// ("wrong_link": a link that points at a file under the wrong episode).
 	SourceFindings map[string]int64      `json:"source_findings"`
@@ -372,6 +376,9 @@ func (a *env) cmdReport(args []string) error {
 	for _, s := range states {
 		rep.AssetsByState[s.State] = s.N
 	}
+	if rep.Unreferenced, err = q.CountUnreferencedAssets(ctx); err != nil {
+		return err
+	}
 	idents, err := q.CountIdentificationsByStatusTier(ctx)
 	if err != nil {
 		return err
@@ -417,6 +424,7 @@ func (a *env) cmdReport(args []string) error {
 	for _, k := range keys {
 		fmt.Fprintf(w, "assets %s\t%d\n", k, rep.AssetsByState[k])
 	}
+	fmt.Fprintf(w, "assets available, unreferenced\t%d\n", rep.Unreferenced)
 	for _, i := range rep.Identifications {
 		fmt.Fprintf(w, "identifications %s/%s\t%d\n", i.Status, i.Tier, i.N)
 	}

@@ -4,8 +4,15 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 
 ## [Unreleased]
 
+### Fixed
+
+- **A file that vanished after its library link was replaced is now noticed, and Kura's link moves to the replacement.** A scan used to look only at files a library link pointed at. When a file disappeared from the mount and the external manager pointed the episode's link at another release, the old file stayed `available` for ever and Kura's own link kept pointing at it. A scan now also checks, with one metadata call each, every file on a healthy mount that no library link points at any more: gone becomes `missing`, still there stays `available` and is marked `unreferenced`. Nothing of this runs while the mount's probe is not healthy.
+- The link of a missing file is kept for `library.missing_grace_hours` only while no available file covers the episode. When one does, the link is retargeted at once (same path).
+
 ### Changed
 
+- Which file an episode's link points at, when several cover it: a manual pin first, then an available file before one in any other state, then a file the external library still links before an unreferenced one, then quality score, resolution, version, size as before. A file the external manager replaced therefore no longer wins on its release name.
+- Additive fields: `unreferenced` on an asset (`GET /api/v1/assets`, `GET /api/v1/assets/{id}`), `missing_replaced` in the publish preview, `assets_unreferenced` in `kura report --json`, `unreferenced_checked` and `unreferenced_missing` in an import report. Migration `0010` adds `media_assets.unreferenced`.
 - **A new presentation is laid out by franchise.** `POST /api/v1/presentations` without `mode`, and `kura publish --root` for a presentation that does not exist yet, now create a presentation in mode `franchise`: one show per franchise named `<title> (<year>)`, one season per AniDB anime in the order of first airing, file names `<that anime's title> - SxxEyy [AniDB Anime=N] [AniDB Episode=L]`, and the specials, credits, trailers and other extras of every member in `Season 00`. It follows the layout of a Shoko-based Silo library. Pass `mode: "anidb"` (or `--mode anidb`) for the earlier layout, one show per AniDB anime. An existing presentation keeps its mode.
 - `tvshow.nfo` also carries `<sorttitle>`, and genres, studio and rating when a source has them.
 - `POST /api/v1/anime/{id}/refresh-metadata` also queues a refresh from AniList and ani.zip, and is accepted when either is enabled even without an AniDB client. Its answer gained `sources` and, when an AniDB job was queued, `anidb_job_id`.

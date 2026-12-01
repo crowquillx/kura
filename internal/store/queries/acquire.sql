@@ -171,7 +171,7 @@ SELECT * FROM backend_audit ORDER BY id DESC LIMIT ?;
 SELECT * FROM media_assets WHERE acquisition_id = ? ORDER BY id;
 
 -- name: SetAssetAcquired :exec
-UPDATE media_assets SET info_hash = ?, acquisition_id = ?, quality_score = ?, ident_hints = ? WHERE id = ?;
+UPDATE media_assets SET info_hash = ?, acquisition_id = ?, quality_score = ?, ident_hints = ?, unreferenced = 0 WHERE id = ?;
 
 -- name: SetAssetQualityScore :exec
 UPDATE media_assets SET quality_score = ? WHERE id = ?;

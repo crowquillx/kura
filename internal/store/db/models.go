@@ -431,6 +431,7 @@ type MediaAsset struct {
 	AcquisitionID  sql.NullInt64
 	QualityScore   sql.NullInt64
 	IdentHints     string
+	Unreferenced   int64
 }
 
 type MetadataImage struct {

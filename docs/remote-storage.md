@@ -97,6 +97,21 @@ Planned, except where noted.
 
 The schema already separates the cases: `media_assets.state` is `available`, `missing`, `mount_unavailable` or `retired`, and `missing_since` is set exactly when the state is `missing`.
 
+### Assets of an imported library (exists since 2026-12-01)
+
+A scan of a library root reaches a content file through the library's links: one `Stat` per distinct link target, and a target that is gone on a `healthy` mount is `missing` on that one observation. That alone misses a file whose link was removed or pointed at another file, which is what an external manager does when it replaces an episode. So after a complete walk the scan also looks at every asset that
+
+- lies in a mount root whose probe was `healthy` in this run,
+- was not reached through a link in this run and has no present link in any library root,
+- is not retired and does not belong to an acquisition (those follow the two-observation rule above),
+- and has no recorded link that belongs only to another library root (that root's scan looks at it; the row of a link that was pointed elsewhere moves with the link, so an asset left with no row at all is looked at by every library scan).
+
+Each gets one `Stat` through `fsmeta`, counted in `io_counters` like every other call. Gone: `missing` with `missing_since`, on that single observation. The reason for one observation and not two: it is the rule the walk already applies to a link target, the probe is healthy, and with no link left nothing else would look again. Present: it stays `available`. In both cases `media_assets.unreferenced` is set to 1; it goes back to 0 when a link to the asset is seen again or an acquisition takes it. A row that already says what was seen is not written, so an unchanged tree still produces no event. With walk errors, or a mount that is not `healthy`, none of this runs.
+
+What the planner does with it (`internal/library`): for an episode several assets cover, the order is manual pin, `available` before any other state, referenced before unreferenced (only for a storage root with `managed = 0`), then quality score, resolution, version, size, asset ID. The missing-link grace period (`library.missing_grace_hours`, default 72) holds a link to a `missing` asset only while no `available` asset covers every episode of that file; when one does, the link is retargeted at once and the plan counts it in `missing_replaced`.
+
+Not covered: a regular file inside a library root (local media) that is deleted keeps its `available` state; its source row is marked gone, nothing else.
+
 ## Lifecycle states
 
 Specification section 10 lists eleven states. Since 2026-11-30 they are implemented as the lifecycle of an **acquisition** (`acquisitions.state`), with two more: `not_cached` and `failed`. The asset keeps its own, smaller state (`media_assets.state`: `available`, `missing`, `mount_unavailable`, `retired`). The full description, with the transitions and what causes them, is in [acquisition.md](acquisition.md#lifecycle). Everything here is tested against fakes and nothing against a live backend.

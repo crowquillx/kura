@@ -566,7 +566,7 @@ func (s *Server) handlePlan(w http.ResponseWriter, r *http.Request) error {
 		"conflicts_total": len(out.Plan.Conflicts), "conflicts": issues(conflicts),
 		"drifted_total": len(out.Plan.Drifted), "drifted": issues(drifted),
 		"alternates_total": len(lib.Alternates), "alternates": alternates,
-		"unpublished_kinds": lib.UnpublishedKinds, "missing_kept": lib.MissingKept, "missing_expired": lib.MissingExpired,
+		"unpublished_kinds": lib.UnpublishedKinds, "missing_kept": lib.MissingKept, "missing_expired": lib.MissingExpired, "missing_replaced": lib.MissingReplaced,
 		"mount_unavailable_kept": lib.MountUnavailableKept, "provisional_anime_skipped": lib.Provisional, "notes": notes,
 		"mounts": out.Mounts,
 		// Mode "franchise": what this plan would assign, and what a person

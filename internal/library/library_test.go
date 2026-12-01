@@ -2,6 +2,7 @@ package library
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -403,5 +404,78 @@ func TestQualityScoreOutranksTheHeuristics(t *testing.T) {
 				t.Errorf("alternates %+v", rep.Alternates)
 			}
 		})
+	}
+}
+
+// TestReferenceAndReplacement covers what the planner does with an asset
+// the external manager stopped using and with a missing asset that another
+// one can replace.
+func TestReferenceAndReplacement(t *testing.T) {
+	const old, repl = "/media/remote/old.v4.mkv", "/media/remote/new.mkv"
+	// The old asset wins every release criterion and has the lower ID.
+	oldItem := Item{AssetID: 1, AnimeID: 1, Kind: "R", Number: 5, Target: old, State: "available", Resolution: 1080, Version: 4, Size: 900, Score: 50, HasScore: true}
+	newItem := Item{AssetID: 2, AnimeID: 1, Kind: "R", Number: 5, Target: repl, State: "available", Resolution: 480, Size: 100, Score: 10, HasScore: true}
+	cases := []struct {
+		name            string
+		edit            func(o, n *Item)
+		want            string
+		alternates      int
+		kept, replaced  int
+		unavailableKept int
+	}{
+		{name: "both referenced: the release decides", edit: func(o, n *Item) {}, want: old, alternates: 1},
+		{name: "unreferenced loses to referenced", edit: func(o, n *Item) { o.Unreferenced = true }, want: repl, alternates: 1},
+		{name: "both unreferenced: the release decides", edit: func(o, n *Item) { o.Unreferenced, n.Unreferenced = true, true }, want: old, alternates: 1},
+		{name: "a manual pin outranks the reference", edit: func(o, n *Item) { o.Unreferenced, o.Manual = true, true }, want: old, alternates: 1},
+		{name: "available unreferenced before unavailable referenced", edit: func(o, n *Item) { o.Unreferenced, n.State = true, "mount_unavailable" }, want: old, alternates: 1},
+		{name: "available before mount_unavailable", edit: func(o, n *Item) { o.State = "mount_unavailable" }, want: repl, alternates: 1},
+		{name: "missing inside the grace period is replaced at once", edit: func(o, n *Item) { o.State, o.MissingSince = "missing", now.Add(-time.Minute) }, want: repl, replaced: 1},
+		{name: "a pinned missing asset is replaced too", edit: func(o, n *Item) { o.State, o.MissingSince, o.Manual = "missing", now.Add(-time.Minute), true }, want: repl, replaced: 1},
+		{name: "missing with no available alternate keeps its link", edit: func(o, n *Item) {
+			o.State, o.MissingSince, n.State, n.Resolution = "missing", now.Add(-time.Minute), "mount_unavailable", 1080
+			n.Version, n.Size, n.HasScore = 4, 900, false
+		}, want: old, alternates: 1, kept: 1},
+		{name: "missing alone keeps its link for the grace period", edit: func(o, n *Item) {
+			o.State, o.MissingSince, n.Number = "missing", now.Add(-time.Minute), 6
+		}, want: old, kept: 1},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			o, n := oldItem, newItem
+			c.edit(&o, &n)
+			for _, items := range [][]Item{{o, n}, {n, o}} {
+				des, rep := Plan(Inputs{Now: now, Anime: []Anime{naruto()}, Items: items})
+				got := paths(des)["Naruto [anidb-239]/Season 01/Naruto - S01E005.mkv"]
+				if got != c.want {
+					t.Errorf("episode 5 points at %s, want %s", got, c.want)
+				}
+				alts := 0
+				for _, a := range rep.Alternates {
+					alts += len(a.Alternates)
+				}
+				if alts != c.alternates || rep.MissingKept != c.kept || rep.MissingReplaced != c.replaced {
+					t.Errorf("alternates %d, missing kept %d, missing replaced %d: %+v", alts, rep.MissingKept, rep.MissingReplaced, rep)
+				}
+			}
+		})
+	}
+}
+
+// TestMissingMultiEpisodeIsKeptForWhatOnlyItCovers: a missing file of two
+// episodes is replaced only when available assets cover both.
+func TestMissingMultiEpisodeIsKeptForWhatOnlyItCovers(t *testing.T) {
+	double := func(n int) Item {
+		return Item{AssetID: 1, AnimeID: 1, Kind: "R", Number: n, Target: "/media/remote/double.mkv", State: "missing", MissingSince: now.Add(-time.Minute)}
+	}
+	single := func(id int64, n int) Item {
+		return Item{AssetID: id, AnimeID: 1, Kind: "R", Number: n, Target: fmt.Sprintf("/media/remote/%d.mkv", n), State: "available"}
+	}
+	des, rep := Plan(Inputs{Now: now, Anime: []Anime{naruto()}, Items: []Item{double(1), double(2), single(2, 1)}})
+	if got := paths(des); len(got) != 2 || got["Naruto [anidb-239]/Season 01/Naruto - S01E001-E002.mkv"] == "" || rep.MissingReplaced != 0 || rep.MissingKept != 1 {
+		t.Errorf("episode 2 has no other file: %v %+v", got, rep)
+	}
+	des, rep = Plan(Inputs{Now: now, Anime: []Anime{naruto()}, Items: []Item{double(1), double(2), single(2, 1), single(3, 2)}})
+	if got := paths(des); len(got) != 2 || got["Naruto [anidb-239]/Season 01/Naruto - S01E001-E002.mkv"] != "" || rep.MissingReplaced != 1 || rep.MissingKept != 0 {
+		t.Errorf("both episodes are covered: %v %+v", got, rep)
 	}
 }

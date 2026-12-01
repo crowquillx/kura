@@ -67,6 +67,10 @@ type Item struct {
 	// HasScore is false for an asset that was never scored.
 	Score    int64
 	HasScore bool
+	// Unreferenced: no link of an external library points at the asset any
+	// more and Kura did not acquire it, so the manager of that library has
+	// stopped using the file.
+	Unreferenced bool
 }
 
 // The presentation modes.
@@ -120,8 +124,11 @@ type Report struct {
 	// MissingKept: links kept for missing assets inside the grace period.
 	// MissingExpired: assets dropped because the grace period passed.
 	// MountUnavailableKept: links kept while their mount is down.
-	MissingKept          int `json:"missing_kept"`
-	MissingExpired       int `json:"missing_expired"`
+	MissingKept    int `json:"missing_kept"`
+	MissingExpired int `json:"missing_expired"`
+	// MissingReplaced: missing assets inside the grace period that are not
+	// published because available assets cover all their episodes.
+	MissingReplaced      int `json:"missing_replaced"`
 	MountUnavailableKept int `json:"mount_unavailable_kept"`
 	// Provisional counts items skipped because their anime row is unknown
 	// to the planner. Provisional anime are published since 2026-11-30 and
@@ -213,19 +220,27 @@ type unit struct {
 	numbers []int
 }
 
-// better reports whether a is preferred over b: a present asset before a
-// missing one, then a manual pin, then the higher quality score when both
-// assets have one, then the older heuristics: higher resolution, higher
-// release version, larger size, lower asset ID. The score outranks the
-// heuristics because it is the profile's own judgement of the release; an
-// asset that was never scored is compared by the heuristics alone.
+// better reports whether a is preferred over b: a manual pin, then an
+// available asset before one in any other state, then an asset a library
+// link still points at before an unreferenced one, then the higher quality
+// score when both assets have one, then the older heuristics: higher
+// resolution, higher release version, larger size, lower asset ID. The
+// score outranks the heuristics because it is the profile's own judgement
+// of the release; an asset that was never scored is compared by the
+// heuristics alone.
+//
+// An unreferenced asset is a file the external manager replaced: whatever
+// its release looks like, the manager's current choice wins. (A missing
+// asset that an available one can replace never gets here: Plan drops it.)
 func better(a, b *unit) bool {
-	am, bm := a.item.State == "missing", b.item.State == "missing"
+	aa, ba := a.item.State == "available", b.item.State == "available"
 	switch {
-	case am != bm:
-		return !am
 	case a.item.Manual != b.item.Manual:
 		return a.item.Manual
+	case aa != ba:
+		return aa
+	case a.item.Unreferenced != b.item.Unreferenced:
+		return !a.item.Unreferenced
 	case a.item.HasScore && b.item.HasScore && a.item.Score != b.item.Score:
 		return a.item.Score > b.item.Score
 	case a.item.Resolution != b.item.Resolution:
@@ -416,7 +431,10 @@ func emit(a *Anime, pl place, sel selection, des *publish.Desired, rep *Report, 
 // Link names carry no release details, so replacing an asset with a better
 // one retargets the same path. One asset is published per episode; the rest
 // are reported as alternates. An asset on an unavailable mount keeps its
-// link, and a missing asset keeps it until the grace period has passed.
+// link. A missing asset keeps it until the grace period has passed, but only
+// while no available asset covers its episodes: the grace period exists to
+// ride out a file that may come back, not to hold a dangling link when a
+// replacement is there.
 func Plan(in Inputs) (publish.Desired, Report) {
 	grace := in.MissingGrace
 	if grace == 0 {
@@ -462,6 +480,37 @@ func Plan(in Inputs) (publish.Desired, Report) {
 		u.numbers = append(u.numbers, it.Number)
 	}
 	rep.MissingExpired = len(expired)
+
+	// A missing asset whose every episode an available asset covers is not
+	// published, grace period or not.
+	type ek struct {
+		anime int64
+		kind  domain.EpKind
+		n     int
+	}
+	covered := map[ek]bool{}
+	for k, u := range units {
+		if u.item.State == "available" {
+			for _, n := range u.numbers {
+				covered[ek{k.anime, u.kind, n}] = true
+			}
+		}
+	}
+	for id, us := range perAnime {
+		kept := us[:0]
+		for _, u := range us {
+			replaced := u.item.State == "missing"
+			for _, n := range u.numbers {
+				replaced = replaced && covered[ek{id, u.kind, n}]
+			}
+			if replaced {
+				rep.MissingReplaced++
+				continue
+			}
+			kept = append(kept, u)
+		}
+		perAnime[id] = kept
+	}
 
 	ids := make([]int64, 0, len(perAnime))
 	for id := range perAnime {

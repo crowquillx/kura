@@ -185,7 +185,10 @@ func Load(ctx context.Context, st *store.Store, last func(aid int) map[domain.Ep
 		it := Item{AssetID: r.AssetID, AnimeID: r.AnimeID, Kind: domain.EpKind(r.Kind), Number: int(r.Number),
 			Target: path.Join(roots[r.StorageRootID].MediaPath, r.RelPath), State: r.State,
 			Resolution: int(r.Resolution), Version: int(r.ReleaseVersion), Size: r.Size, Manual: r.Manual != 0,
-			Score: r.QualityScore.Int64, HasScore: r.QualityScore.Valid}
+			Score: r.QualityScore.Int64, HasScore: r.QualityScore.Valid,
+			// A root Kura manages has no external manager whose links
+			// could say anything about an asset.
+			Unreferenced: r.Unreferenced != 0 && roots[r.StorageRootID].Managed == 0}
 		if r.MissingSince.Valid {
 			if t, err := store.ParseTime(r.MissingSince.String); err == nil {
 				it.MissingSince = t

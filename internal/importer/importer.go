@@ -79,11 +79,16 @@ type Report struct {
 	SourcesNew     int                      `json:"sources_new"`
 	SourcesChanged int                      `json:"sources_changed"`
 	SourcesGone    int                      `json:"sources_gone"`
-	ByState        map[string]int           `json:"observed_by_state"`
-	Identify       IdentifyStats            `json:"identify"`
-	Events         int64                    `json:"events_written"`
-	Duration       time.Duration            `json:"duration_ns"`
-	IO             map[string]fsmeta.Stats  `json:"io"`
+	// Unreferenced counts the assets on a healthy mount that no library
+	// link points at any more and that this run therefore looked at
+	// directly; UnreferencedMissing is how many of them are gone.
+	Unreferenced        int                     `json:"unreferenced_checked"`
+	UnreferencedMissing int                     `json:"unreferenced_missing"`
+	ByState             map[string]int          `json:"observed_by_state"`
+	Identify            IdentifyStats           `json:"identify"`
+	Events              int64                   `json:"events_written"`
+	Duration            time.Duration           `json:"duration_ns"`
+	IO                  map[string]fsmeta.Stats `json:"io"`
 }
 
 // Changed reports whether the run wrote anything about the library.
@@ -97,13 +102,16 @@ type observedSource struct {
 }
 
 type observedAsset struct {
-	rootID  int64
-	rel     string
-	state   string
-	size    int64
-	mtime   string
-	stated  bool // size and mtime were read
-	sources []observedSource
+	rootID int64
+	rel    string
+	state  string
+	size   int64
+	mtime  string
+	stated bool // size and mtime were read
+	// unreferenced: seen by the sweep of assets without a library link,
+	// not through a link.
+	unreferenced bool
+	sources      []observedSource
 }
 
 type sourceRow struct {
@@ -310,7 +318,8 @@ func (e *Engine) Run(ctx context.Context, rootName string, jobID int64) (Report,
 		return rep, err
 	}
 	for _, a := range assets {
-		row := assetRow{id: a.ID, rootID: a.StorageRootID, rel: a.RelPath, size: a.Size, mtime: a.Mtime.String, state: a.State, missing: a.MissingSince.String, hints: a.IdentHints}
+		row := assetRow{id: a.ID, rootID: a.StorageRootID, rel: a.RelPath, size: a.Size, mtime: a.Mtime.String, state: a.State, missing: a.MissingSince.String,
+			hints: a.IdentHints, unref: a.Unreferenced != 0}
 		existing[fmt.Sprintf("%d\x00%s", a.StorageRootID, a.RelPath)] = row
 		byID[a.ID] = row
 	}
@@ -448,6 +457,17 @@ func (e *Engine) Run(ctx context.Context, rootName string, jobID int64) (Report,
 		}
 	}
 
+	// Assets no link led to. The walk above stats only what a library link
+	// points at, so an asset whose last link was removed or pointed at
+	// another file would otherwise never be looked at again and stay
+	// available for ever. Like the links that are gone, only a complete walk
+	// may conclude that an asset has none.
+	if len(rep.WalkErrors) == 0 {
+		if err := e.sweepUnreferenced(ctx, s, lib, assets, observed, health, fsOf, &rep); err != nil {
+			return rep, err
+		}
+	}
+
 	// Run records.
 	now := e.Store.Now()
 	err = e.Store.Tx(ctx, func(q *db.Queries) error {
@@ -488,10 +508,126 @@ func (e *Engine) Run(ctx context.Context, rootName string, jobID int64) (Report,
 	return rep, nil
 }
 
+// sweepUnreferenced looks at every asset on a healthy mount that the walk of
+// lib did not reach and that no library link points at: one Stat each. A
+// file that is gone becomes missing, on this one observation: the mount's
+// probe is healthy, which is the rule the walk applies to a link target,
+// and with no link left nothing else would ever look again. A file that is
+// there stays available. Either way the asset is marked unreferenced, which
+// the planner reads. Nothing is written for an asset whose row already says
+// what was seen.
+//
+// Left alone: an asset of an acquisition (the acquisition engine's health
+// check owns it and asks for two observations), a retired asset, an asset
+// that still has a link in any library root, an asset whose only recorded
+// links belong to another library root (that root's scan looks at it), and
+// everything on a mount that is not healthy.
+func (e *Engine) sweepUnreferenced(ctx context.Context, s *session, lib db.StorageRoot, assets []db.ListAssetsRow, observed map[string]*observedAsset,
+	health map[int64]fsmeta.Health, fsOf func(int64) *fsmeta.Counting, rep *Report) error {
+	// Read again: the walk moved and marked source rows.
+	srcRows, err := e.Store.Q().ListAssetSources(ctx)
+	if err != nil {
+		return err
+	}
+	live, here, elsewhere := map[int64]bool{}, map[int64]bool{}, map[int64]bool{}
+	for _, r := range srcRows {
+		if r.Present != 0 {
+			live[r.AssetID] = true
+		}
+		if r.StorageRootID == lib.ID {
+			here[r.AssetID] = true
+		} else {
+			elsewhere[r.AssetID] = true
+		}
+	}
+	type seen struct {
+		old assetRow
+		oa  observedAsset
+	}
+	var found []seen
+	stats := 0
+	for _, a := range assets {
+		root := s.roots[a.StorageRootID]
+		switch {
+		case root.Kind != "mount" || !health[root.ID].OK():
+			continue
+		case a.State == StateRetired || a.AcquisitionID.Valid || live[a.ID]:
+			continue
+		case elsewhere[a.ID] && !here[a.ID]:
+			continue
+		case observed[fmt.Sprintf("%d\x00%s", a.StorageRootID, a.RelPath)] != nil:
+			continue
+		}
+		if stats++; stats%batchSize == 1 {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if e.Beat != nil {
+				if err := e.Beat(ctx); err != nil {
+					return err
+				}
+			}
+		}
+		oa := observedAsset{rootID: a.StorageRootID, rel: a.RelPath, unreferenced: true}
+		info, err := fsOf(root.ID).Stat(ctx, path.Join(root.Path, a.RelPath))
+		switch {
+		case err == nil && info.Type == fsmeta.TypeFile:
+			oa.state, oa.size, oa.mtime, oa.stated = StateAvailable, info.Size, store.FormatTime(info.ModTime), true
+		case errors.Is(err, fs.ErrNotExist):
+			oa.state = StateMissing
+			rep.UnreferencedMissing++
+		default:
+			// A timeout, an I/O error or a directory in the file's place
+			// says nothing about the file.
+			continue
+		}
+		rep.Unreferenced++
+		old := assetRow{id: a.ID, rootID: a.StorageRootID, rel: a.RelPath, size: a.Size, mtime: a.Mtime.String, state: a.State,
+			missing: a.MissingSince.String, hints: a.IdentHints, unref: a.Unreferenced != 0}
+		if e.observe(old, &oa, "") != old {
+			found = append(found, seen{old: old, oa: oa})
+		}
+	}
+	if len(found) == 0 {
+		return nil
+	}
+	return e.Store.Tx(ctx, func(q *db.Queries) error {
+		for i := range found {
+			if _, err := e.applyAsset(ctx, q, s, found[i].old, &found[i].oa, rep); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// observe returns the row of a known asset after an observation. An
+// unhealthy mount never downgrades an asset: an available asset becomes
+// mount_unavailable and keeps its size, and a missing one stays missing so
+// its grace period keeps running.
+func (e *Engine) observe(old assetRow, oa *observedAsset, now string) assetRow {
+	next := old
+	switch oa.state {
+	case StateAvailable:
+		next.state, next.size, next.mtime, next.missing = StateAvailable, oa.size, oa.mtime, ""
+	case StateMissing:
+		if old.state != StateMissing {
+			next.state, next.missing = StateMissing, now
+		}
+	case StateMountUnavailable:
+		if old.state == StateAvailable {
+			next.state = StateMountUnavailable
+		}
+	}
+	next.unref = oa.unreferenced
+	if old.state == StateRetired {
+		next = old // a retired asset is brought back only by a person
+	}
+	return next
+}
+
 // applyAsset inserts a new asset or updates what was observed about a known
-// one. An unhealthy mount never downgrades an asset: an available asset
-// becomes mount_unavailable and keeps its size, and a missing one stays
-// missing so its grace period keeps running.
+// one (observe); it writes only when the row differs.
 func (e *Engine) applyAsset(ctx context.Context, q *db.Queries, s *session, old assetRow, oa *observedAsset, rep *Report) (assetRow, error) {
 	now := e.Store.Now()
 	if old.id == 0 {
@@ -514,31 +650,17 @@ func (e *Engine) applyAsset(ctx context.Context, q *db.Queries, s *session, old 
 		row := assetRow{id: id, rootID: oa.rootID, rel: oa.rel, size: oa.size, mtime: oa.mtime, state: oa.state, missing: missing}
 		return row, e.Store.Emit(ctx, q, "asset.discovered", map[string]any{"asset_id": id, "root": s.roots[oa.rootID].Name, "rel_path": oa.rel, "state": oa.state, "size": oa.size})
 	}
-	next := old
-	switch oa.state {
-	case StateAvailable:
-		next.state, next.size, next.mtime, next.missing = StateAvailable, oa.size, oa.mtime, ""
-	case StateMissing:
-		if old.state != StateMissing {
-			next.state, next.missing = StateMissing, now
-		}
-	case StateMountUnavailable:
-		if old.state == StateAvailable {
-			next.state = StateMountUnavailable
-		}
-	}
-	if old.state == StateRetired {
-		next = old // a retired asset is brought back only by a person
-	}
+	next := e.observe(old, oa, now)
 	if next == old {
 		return old, nil
 	}
 	if err := q.UpdateAssetObserved(ctx, db.UpdateAssetObservedParams{Size: next.size, Mtime: store.NullString(next.mtime), State: next.state,
-		MissingSince: store.NullString(next.missing), LastSeenAt: now, ID: old.id}); err != nil {
+		MissingSince: store.NullString(next.missing), Unreferenced: store.Bool(next.unref), LastSeenAt: now, ID: old.id}); err != nil {
 		return old, err
 	}
 	rep.AssetsChanged++
-	return next, e.Store.Emit(ctx, q, "asset.changed", map[string]any{"asset_id": old.id, "from": old.state, "to": next.state, "size": next.size})
+	return next, e.Store.Emit(ctx, q, "asset.changed", map[string]any{"asset_id": old.id, "from": old.state, "to": next.state, "size": next.size,
+		"unreferenced": next.unref})
 }
 
 // MediaPath returns the path of an asset in the media server's namespace.

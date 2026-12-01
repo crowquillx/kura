@@ -103,8 +103,8 @@ func (a *env) printPublish(verb string, pres db.Presentation, res app.PublishOut
 	}
 	fmt.Fprintf(a.out, "%s %s -> %s (mode %s, dry-run=%v)\n", verb, pres.Name, pres.RootPath, pres.Mode, dryRun)
 	fmt.Fprintf(a.out, "  desired: %d shows, %d links, %d sidecars; new folder names %d\n", lrep.Shows, lrep.Links, lrep.Sidecars, len(lrep.NewFolderNames)+len(lrep.NewShows))
-	fmt.Fprintf(a.out, "  alternates %d, unpublished_kinds %v, missing kept %d, missing expired %d, mount-unavailable kept %d, notes %d\n",
-		len(lrep.Alternates), lrep.UnpublishedKinds, lrep.MissingKept, lrep.MissingExpired, lrep.MountUnavailableKept, len(lrep.Notes))
+	fmt.Fprintf(a.out, "  alternates %d, unpublished_kinds %v, missing kept %d, missing replaced %d, missing expired %d, mount-unavailable kept %d, notes %d\n",
+		len(lrep.Alternates), lrep.UnpublishedKinds, lrep.MissingKept, lrep.MissingReplaced, lrep.MissingExpired, lrep.MountUnavailableKept, len(lrep.Notes))
 	kinds := make([]string, 0, len(out.Ops))
 	for k := range out.Ops {
 		kinds = append(kinds, k)
