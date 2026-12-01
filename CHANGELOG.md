@@ -6,6 +6,16 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 
 ### Added
 
+- AniDB integration, **off until you register a client at AniDB** and enter it under `PUT /api/v1/settings/anidb` (see `docs/anidb.md`). Nothing in it has been run against AniDB.
+  - Anime and episode metadata from AniDB's HTTP API: titles in every language, description, dates, relations, episode titles and air dates. Fetched for library anime in the background within strict limits: four seconds between requests, 100 a day, the same anime never twice within a day.
+  - Sidecar files for the media server from that metadata: a fuller `tvshow.nfo`, `season.nfo`, and one `.nfo` per published episode. A metadata refresh rewrites these files only and never moves a link. The title language is chosen with `metadata.title_language_order` (default English, then romanised, then Japanese).
+  - Posters as `poster.<ext>`, behind `metadata.anidb_images`, off by default.
+  - The `verified` identification tier: when an index supplied an ED2K hash for a file of exactly this size and AniDB has a file record for it, the file is identified by that record and labelled "hash from index". Kura still reads no file. If the record contradicts what the names said, the file goes to review with reason `anidb_disagrees`. A manual decision is never replaced.
+  - Releases named by an English or alternative title now resolve once the anime's metadata was fetched, and searches use those titles too.
+  - `GET /api/v1/anime/{id}/related` and a derived franchise ID per anime, with a manual override. Nothing is shown by franchise yet.
+  - `GET /api/v1/anidb/status`, `POST /api/v1/settings/anidb/test`, `POST /api/v1/anime/{id}/refresh-metadata`, and `kura anidb status|test|fetch`.
+  - If AniDB answers with a ban, Kura stops that channel for 24 hours and says so in the status, the health check and the metrics.
+
 - Research reports on Silo, AniDB identification, mappings and parsing, acquisition and storage, and prior art (`docs/research/`).
 - `internal/domain`: AniDB episode coordinates, mapping segments and identification tiers.
 - `internal/parse`: a deterministic release-name and path parser with a golden corpus of 346 cases and a fuzz test.
@@ -57,6 +67,9 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 
 ### Changed
 
+- The evidence kind of an AniDB file record is `anidb_file` (it was named `external_file` in code, and nothing ever stored one).
+- `/api/v1/health` reports the state of the AniDB integration under `anidb`. A back-off there does not make the server unhealthy.
+
 - The command line now builds on `internal/app`, which the server shares. Its commands and output are unchanged.
 - `--data-dir` takes its default from `KURA_DATA_DIR` when that is set.
 - Files whose only doubt was one wrong library link are no longer in the review queue; they are identified and the link is listed as a source finding.
@@ -69,6 +82,9 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 - A search result or an acquired file whose title matches several anime is placed in the one the search was for; a file that SeaDex or the index lists by exact name and size is identified with higher confidence (0.90, or 0.80 from the search alone, against 0.70 from one name).
 
 ### Security
+
+- The database files (`kura.db`, `-wal`, `-shm`) are set to mode 0600 at every start. They hold credentials in clear, now including the AniDB password.
+- The AniDB password is write-only in the API and never logged. It is sent to AniDB unencrypted, as the UDP API does by default: use a password you use nowhere else.
 
 - New dependency `golang.org/x/crypto` (BSD-3-Clause) for argon2id (ADR 0011).
 - No TLS listener: use a reverse proxy for anything beyond loopback.

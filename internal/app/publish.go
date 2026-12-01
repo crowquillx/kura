@@ -88,6 +88,28 @@ func (a *App) pubLock(presID int64) *sync.Mutex {
 	return a.pubLocks[presID]
 }
 
+// libraryInputs loads what the library planner reads: the database, the
+// episode counts of the datasets and the cached posters.
+func (a *App) libraryInputs(ctx context.Context) (library.Inputs, error) {
+	// Episode counts from the datasets fix the zero padding; without
+	// datasets the counts in the database are used.
+	var last func(int) map[domain.EpKind]int
+	if data, _, err := a.Data(ctx); err == nil {
+		last = func(aid int) map[domain.EpKind]int {
+			rec, _ := data.Index.Anime(aid)
+			return rec.Last
+		}
+	} else if !errors.Is(err, datasets.ErrNoActive) {
+		return library.Inputs{}, err
+	}
+	in, err := library.Load(ctx, a.Store, last)
+	if err != nil {
+		return in, err
+	}
+	a.addPosters(ctx, &in)
+	return in, nil
+}
+
 // Publish plans the tree of a presentation and, unless DryRun is set,
 // recovers the journal, stores new folder names and applies the plan. One
 // apply runs per presentation at a time.
@@ -98,18 +120,7 @@ func (a *App) Publish(ctx context.Context, pres db.Presentation, opts PublishOpt
 		l.Lock()
 		defer l.Unlock()
 	}
-	// Episode counts from the datasets fix the zero padding; without
-	// datasets the counts in the database are used.
-	var last func(int) map[domain.EpKind]int
-	if data, _, err := a.Data(ctx); err == nil {
-		last = func(aid int) map[domain.EpKind]int {
-			rec, _ := data.Index.Anime(aid)
-			return rec.Last
-		}
-	} else if !errors.Is(err, datasets.ErrNoActive) {
-		return out, err
-	}
-	in, err := library.Load(ctx, a.Store, last)
+	in, err := a.libraryInputs(ctx)
 	if err != nil {
 		return out, err
 	}

@@ -5,7 +5,10 @@ Plans the published tree for a presentation of mode `anidb`. `Plan(Inputs)` is p
 ```
 <sanitised main title> [anidb-<aid>]/
     tvshow.nfo
-    Season 01/<title> - S01E<NN>.<ext>          regular episodes
+    poster.<ext>                                only with metadata.anidb_images on
+    Season 01/season.nfo                        once AniDB metadata was fetched
+    Season 01/<title> - S01E<NN>.<ext>          regular episodes (symlink)
+    Season 01/<title> - S01E<NN>.nfo            once AniDB metadata was fetched
     Season 00/<title> - S00E<NN>.<ext>          specials
 ```
 
@@ -26,3 +29,28 @@ Read at `silo-server` commit `a78b690f137e`.
 - `internal/naming/episode.go`: `labeledEpisodeRe` reads `S01E<digits>`; `parseEpisodeNumber` accepts up to five digits (`maxEpisodeNumberDigits`), so three- and four-digit episode numbers parse. `nextEpisodeInRange` reads `-E<n>` directly after the first number as the end of a range, so `S01E01-E02` is episodes 1 to 2. `TestPlanShape` applies the same pattern to every generated name.
 - `internal/metadata/nfo`: `tvshow.nfo` is decoded into `<title>`, `<originaltitle>`, `<year>` and `<uniqueid>`. `uniqueIDKey` keeps only tmdb, tvdb and imdb types, so `<uniqueid type="anidb">` is ignored by Silo. The sidecar carries no tvdb, tmdb or imdb ID, because Silo merges shows across libraries on those.
 - `internal/naming/filename.go`: `folderTagRe` strips only tmdb, tvdb and imdb folder tags. `[anidb-N]` stays part of the folder name Silo sees; the title in `tvshow.nfo` is what it shows.
+
+## Sidecars from AniDB metadata
+
+Added on 2026-11-30. `Anime.Meta` holds what AniDB's HTTP API said about the anime (`LoadMeta` reads it from `anidb_anime`, `anidb_titles`, `anidb_episodes` and `anidb_episode_titles`); it is nil until the metadata was fetched, and the tree is then exactly what it was before this feature. **Metadata changes sidecar files only**: no link name, link target or folder name is derived from it (`TestMetadataChangesSidecarsOnly`; `internal/app` `TestMetadataReplanIsWriteOnly` shows the same on the real publisher). Every sidecar is a regular file written through the publisher.
+
+| File | Content | When |
+|---|---|---|
+| `tvshow.nfo` | `<title>` by `metadata.title_language_order` (default `en, x-jat, ja`; the official title in the first language that has one, else the main title), `<originaltitle>` (Japanese official title), `<plot>`, `<year>`, `<premiered>`, `<status>`, up to 12 `<tag>`, `<uniqueid type="anidb">` | Always; the metadata fields once fetched |
+| `Season NN/season.nfo` | `<seasonnumber>`; `<title>Specials</title>` for season 0; `<premiered>` for season 1 | With metadata, for each season that has a link |
+| `<link base name>.nfo` | `<title>`, `<season>`, `<episode>`, `<aired>`, `<plot>`, `<runtime>` (minutes), `<uniqueid type="anidb">` with the AniDB episode ID | With metadata for that episode. A file of several episodes gets the first one's |
+| `poster.<ext>` | The anime's picture from Kura's image cache | Only with `metadata.anidb_images` on and the image cached |
+
+No `tvdb`, `tmdb` or `imdb` ID is written anywhere. Tags are written as `<tag>`, not `<genre>`: AniDB's tags are not genres, and mapping them needs a curated list Kura does not have. AniDB's inline links in a description (`http://anidb.net/ch123 [Name]`) become the name.
+
+### Element and file names, checked against Silo's source
+
+Read at `silo-server` commit `a78b690f137e`. **Not validated against a running Silo.**
+
+- `internal/metadata/nfo/lookup.go`: `tvshowNFOName = "tvshow.nfo"`; an NFO must be a regular file (a symlinked leaf is skipped) of at most 4 MiB (`maxNFOBytes`).
+- `internal/metadata/nfo/series_depth.go`: `parseSeasonSidecar` reads `season.nfo` in the season directory; `findEpisodeSidecars` reads `mediaBasename(mediaPath)+".nfo"` beside the episode file, and `checkEpisodeSidecar` prefers the file name's numbers over the NFO's, so Kura writes the same numbers as the link name. Only the first `<episodedetails>` block of a file is used.
+- `internal/metadata/nfo/nfo.go`: `nfoCommon` and `nfoTVShow` give `<title>`, `<originaltitle>`, `<year>`, `<plot>`, `<premiered>`, `<status>`, `<genre>`, `<tag>`, `<uniqueid>`; `nfoSeason` gives `<title>`, `<seasonname>`, `<plot>`, `<seasonnumber>`, `<premiered>`; `nfoEpisode` gives `<title>`, `<season>`, `<episode>`, `<plot>`, `<aired>`, `<runtime>`, `<uniqueid>`. `firstDate` keeps a date only in the form `YYYY-MM-DD`, so Kura leaves a partial date out. `parseRuntimeMinutes` reads a plain number as minutes.
+- `internal/metadata/showstatus/showstatus.go`: `Normalize` knows `continuing`, `ended` and `upcoming`, which are the three words Kura writes.
+- `internal/metadata/nfo/images.go`: `itemArtworkNames` lists `poster` first for a series poster, with extensions `.jpg`, `.jpeg`, `.png`, `.webp`, `.tbn`, `.gif`; `usableSource` rejects a symlink, an empty file and one over `metadata.MaxArtworkSourceBytes` (25 MiB). Kura's cap is 4 MiB.
+
+`TestSidecarsUseTheNamesSiloReads` decodes every sidecar with structs that repeat those element names.

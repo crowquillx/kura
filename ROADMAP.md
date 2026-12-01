@@ -54,7 +54,7 @@ All plugin work stays within the metadata-only boundary (ADR 0008).
 Acceptance criteria:
 
 - [ ] The naming contract in [docs/silo-integration.md](docs/silo-integration.md) is tested against a running Silo: shows, specials, films and multi-episode files appear as intended.
-- [ ] Sidecar `tvshow.nfo`, `season.nfo`, episode `.nfo` and images are written as regular files, and Silo displays AniDB titles, episode titles and artwork from them.
+- [ ] Sidecar `tvshow.nfo`, `season.nfo`, episode `.nfo` and images are written as regular files, and Silo displays AniDB titles, episode titles and artwork from them. (Written since 2026-11-30 once AniDB metadata was fetched, with element and file names checked against Silo's source; the poster is optional and off by default. Not shown to a running Silo yet, and the metadata source has never run against AniDB.)
 - [ ] Kura calls `POST /api/v2/scan` with the smallest set of changed directories after each publish. Requests are queued, retried and not sent while a mount is unhealthy. (Implemented in `internal/mediaserver` and tested against a fake; the box stays open until it has run against a real Silo.)
 - [ ] A release upgrade that retargets a link keeps the Silo file row, episode and watch state. Tested live.
 - [ ] Mount outage test: with the remote mount down, a Silo scan does not remove items. Tested live.
@@ -94,7 +94,8 @@ Acceptance criteria:
 - [x] Batch planning by episode coverage: a batch is not taken to obtain one missing episode unless the profile says so. (Greedy set cover with a cost per needlessly covered episode.)
 - [ ] AniList authentication and list sync, with a stated source of truth per field and outbound changes separately switchable.
 - [ ] Franchise monitoring, storage fallback and automatic recovery of unavailable media.
-- [ ] External identification evidence: the index lookup by info hash and AniDB UDP `FILE`, each behind an explicit setting. See [docs/identification.md](docs/identification.md). (The index lookup exists behind `index.animetosho.enabled`, as manifest evidence only, fake only. No AniDB lookup, so nothing is `verified`.)
+- [ ] External identification evidence: the index lookup by info hash and AniDB UDP `FILE`, each behind an explicit setting. See [docs/identification.md](docs/identification.md). (Both exist: the index behind `index.animetosho.enabled`, the AniDB lookup behind the AniDB settings, which need a client the operator registers. Fakes only: the box stays open until both have run against the live services. The heuristic tier `matched` is not started.)
+- [ ] AniDB metadata for sidecars and titles, within AniDB's rules (ADR 0014). (Built on fakes: HTTP API client, stored metadata, `season.nfo` and episode `.nfo`, optional posters, richer titles, relations and a derived franchise ID. Never run against AniDB. See [docs/anidb.md](docs/anidb.md).)
 
 ## Phase 5: production hardening
 

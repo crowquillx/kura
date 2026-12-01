@@ -2,13 +2,13 @@
 
 Decides which AniDB episodes `(aid, kind, number)` a file is, from names alone. `Identify(Input, *mapping.Index, *TitleIndex, Options) Result` is a pure function: no I/O, no clock, the same input always gives the same `Result` and the same `Result.Hash()`.
 
-Kura never reads file content, so nothing here is "verified" unless an external index supplies a hash (see `ExternalIndex`). CRC32 values in file names are recorded and never checked.
+Kura never reads file content, so nothing here is "verified" unless an AniDB file record matched the exact size and a hash an external index supplied (see `ExternalIndex` and "AniDB file records" below). CRC32 values in file names are recorded and never checked.
 
 ## Inputs
 
 - `Sources`: every library link that leads to the asset, each with `parse.ParsePath` of its library-relative path. One asset can have several links.
 - `Release`: the parse of the content path (release folder and file name). `HasRelease` is false for a regular file in the library, whose only name is the library name.
-- `Rules`: remembered corrections (`match_rules`). `External`: an AniDB file record found by the caller through an `ExternalIndex`.
+- `Rules`: remembered corrections (`match_rules`). `External`: an AniDB file record found by the caller for the file's exact size and an ED2K an index supplied, with the episodes it covers and their percentages.
 - `Size`: the file size from metadata, 0 when unknown. It is used by `size_plausibility` and by nothing else.
 
 ## Evidence producers
@@ -25,7 +25,7 @@ Each returns `Evidence{Kind, Provenance, Verdict, Weight, Detail, Readings}`. A 
 | `release_numbering` | release | the number in the release name | with `SxxEyy`: `FromProvider`. Otherwise both readings: AniDB-relative regular episode N of each candidate anime, and series-absolute N through `FromAbsolute`; also `FromProvider` when a season was written some other way. With an `EpisodeKind` (NCOP, SP, OVA, Movie, PV, …) the number is read as that AniDB kind (`C`, `S`, `T`, `O`), plus regular episode N of a candidate anime whose type is not TV for OVA, ONA and Movie |
 | `release_tags` | — | CRC32, version and group in the name | none; always `neutral` |
 | `size_plausibility` | — | `Input.Size` against the number of regular episodes the chosen set claims | none; `neutral` or `conflicts`, never `supports` |
-| `external_file` | — | `Input.External` | the episodes of the AniDB file record |
+| `anidb_file` | — | `Input.External` | the episodes of the AniDB file record. Detail carries `label: "hash from index"` and `content_verified: false`. (Called `external_file` before 2026-11-30; nothing ever stored a row of that kind.) |
 
 A reading is kept only when every episode in it is real: the number is at most the anime's known episode count (`AnimeRecord.Last`). An anime without counts is accepted for mapping lookups and, for the AniDB-relative reading, only when it is pinned. A range or multi-episode name gives one reading with several episodes. A fractional number (`11.5`) or a range of more than 100 numbers gives no reading.
 
@@ -34,7 +34,7 @@ Details of the title index: titles are compared after `parse.NormalizeTitle`. A 
 ## Decision rule
 
 1. A matching `ignore` rule gives status `ignored`.
-2. `Input.External` with episodes gives `auto`, tier `verified`, confidence 1.00. This is the only way to reach `verified`.
+2. `Input.External` with episodes is combined with what the names alone give (`withAniDBFile`): `auto`, tier `verified`, confidence 1.00 when the names gave no automatic claim or the same episodes; `review` with reason `anidb_disagrees` and both readings as candidates when the names gave an automatic claim for other episodes. This is the only way to reach `verified`. The steps below describe the names alone.
 3. No positional evidence: `review`. Reason `unknown_anime` when the name carries a title and no dataset anime, tag or rule answers to it (typically a show newer than the datasets; a person can confirm it as a provisional anime); `no_anime_candidate` when the name has no title either; `no_episode_number` when an anime is known and no number is.
 4. Positional evidence exists but none has a reading: `review`, reason `unmapped_numbering`.
 5. **Consensus**: the episode sets that every positional evidence with readings allows (the intersection of their readings).
@@ -86,6 +86,25 @@ Added on 2026-11-30 for acquired files and for search results. `Input.Context` i
 
 `Options.MaxRange` lifts the 100-episode limit of one name; `internal/indexer` sets 2,000 for release titles.
 
-`ExternalIndex` is implemented by `internal/extindex` for the file list only. `AniDBFile` is not implemented anywhere, so `Input.External` is never set outside tests and tier `verified` is never produced.
-
 Tests: `TestHints`, `TestManifestEvidenceRecordsTheHash`.
+
+## AniDB file records
+
+Added on 2026-11-30. `ExternalIndex` is implemented by `internal/extindex`: the file list by info hash, and `AniDBFile` through the AniDB UDP client that `internal/app` hands it. Not validated against AniDB.
+
+`Input.External` is an `ExternalMatch`: the file ID, the ED2K and size it was found by, the episodes (`Refs`, and `Episodes` with AniDB's percentage per episode), the deprecated flag, the version and the group. The caller sets it only for a hash that an index listed for a file of exactly this size. `Identify` first decides from the names alone, then:
+
+| The names alone gave | Outcome |
+|---|---|
+| a review (any reason) | `auto`, `verified`, the record's episodes |
+| an automatic claim for the same episodes | `auto`, `verified` |
+| an automatic claim for other episodes, or another anime | `review`, reason `anidb_disagrees`, two candidates: the names' and the record's |
+| `ignored` by a match rule | unchanged: the rule is a person's instruction |
+
+A manual decision never reaches `Identify`: the importer does not identify an asset a person decided.
+
+`Result.Coverage` holds, per episode, the part of it the file covers. AniDB gives a percentage and no position, so a partial file is recorded from 0 to the percentage. The summary and the evidence detail say "hash from index" (`LabelHashFromIndex`); a deprecated record is noted in both.
+
+`NewTitleIndexWith(records, extra)` adds AniDB's own titles of an anime (main, official, synonym; not short) to the dataset titles.
+
+Tests: `TestAniDBFileRecord`, `TestRicherTitles`.

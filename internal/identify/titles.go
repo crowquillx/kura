@@ -35,16 +35,35 @@ func StripWording(norm string) (out string, ok bool) {
 
 // NewTitleIndex indexes every title of every record.
 func NewTitleIndex(records []domain.AnimeRecord) *TitleIndex {
+	return NewTitleIndexWith(records, nil)
+}
+
+// NewTitleIndexWith indexes every title of every record and, per anime,
+// the extra titles of a richer source (AniDB's own title list, once the
+// anime's metadata was fetched): the main title, official titles in every
+// language and synonyms. Short titles of the extra source are left out:
+// two or three letters match too much to name an anime by themselves.
+func NewTitleIndexWith(records []domain.AnimeRecord, extra map[int][]domain.Title) *TitleIndex {
 	ix := &TitleIndex{exact: map[string][]int{}, stripped: map[string][]int{}}
+	add := func(aid int, value string) {
+		n := parse.NormalizeTitle(value)
+		if n == "" {
+			return
+		}
+		ix.exact[n] = append(ix.exact[n], aid)
+		if s, ok := StripWording(n); ok {
+			ix.stripped[s] = append(ix.stripped[s], aid)
+		}
+	}
 	for _, r := range records {
 		for _, t := range r.Titles {
-			n := parse.NormalizeTitle(t.Value)
-			if n == "" {
-				continue
-			}
-			ix.exact[n] = append(ix.exact[n], r.AID)
-			if s, ok := StripWording(n); ok {
-				ix.stripped[s] = append(ix.stripped[s], r.AID)
+			add(r.AID, t.Value)
+		}
+	}
+	for aid, titles := range extra {
+		for _, t := range titles {
+			if t.Type != "short" {
+				add(aid, t.Value)
 			}
 		}
 	}

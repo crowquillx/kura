@@ -280,7 +280,11 @@ func (e *Engine) Search(ctx context.Context, aid int, wanted []domain.EpisodeRef
 	if err != nil {
 		return SearchResult{}, err
 	}
-	queries := indexer.Plan(aid, indexer.IndexTitles{Index: data.Index}, wanted, data.Index, indexer.PlanOptions{MaxQueries: e.Settings.MaxQueries})
+	var source indexer.TitleSource = indexer.IndexTitles{Index: data.Index}
+	if e.SearchTitles != nil {
+		source = e.SearchTitles(ctx, data)
+	}
+	queries := indexer.Plan(aid, source, wanted, data.Index, indexer.PlanOptions{MaxQueries: e.Settings.MaxQueries})
 	results, failures, err := indexer.Search(ctx, clients, queries, &identify.Context{AID: aid, Wanted: wanted}, data.Index, titles)
 	if err != nil {
 		return SearchResult{}, err

@@ -487,6 +487,150 @@ paths:
           $ref: "#/components/responses/Error"
         "422":
           $ref: "#/components/responses/Error"
+  /anime/{id}/refresh-metadata:
+    post:
+      tags: [library]
+      summary: Queue a refresh of one anime's AniDB metadata.
+      description: |
+        Queues an `anidb_metadata` job for the anime. The job asks the AniDB
+        HTTP API only when the stored answer has reached its re-fetch age:
+        7 days for a finished anime, 1 day for an airing one. `force` lowers
+        that age to 24 hours and no further: Kura never asks AniDB for the
+        same anime twice within a day, whoever asks. The job can also end
+        without a request because the daily budget is used up or a back-off
+        is in force; its result says so in `stopped`.
+
+        When the stored metadata changed, the sidecar files of the anime
+        are rewritten in every presentation (`write_file` operations only;
+        no link is touched) and the changed show directories are reported
+        to the media server.
+
+        Refused with `409` when the anime is provisional
+        (`provisional_anime`) or the AniDB HTTP API is not enabled and
+        configured (`anidb_not_configured`).
+      parameters:
+        - $ref: "#/components/parameters/id"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                force:
+                  type: boolean
+      responses:
+        "202":
+          description: The job.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  job_id:
+                    type: integer
+                  created:
+                    type: boolean
+                    description: False when a refresh of this anime was already queued or running.
+                  aid:
+                    type: integer
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+  /anime/{id}/related:
+    get:
+      tags: [library]
+      summary: The AniDB relations of an anime and its derived franchise.
+      description: |
+        Relations come from the stored AniDB metadata: the ones the anime's
+        own record states (`outgoing`) and the ones other stored records
+        state about it (`incoming`). Empty until metadata was fetched.
+
+        `franchise_id` is the lowest AniDB ID among the anime connected to
+        this one by the relation types in `franchise_relations`, read in
+        both directions, unless a manual override says otherwise. It is
+        groundwork: nothing is presented by franchise yet.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200":
+          description: Relations and franchise.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AnimeRelated"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+  /anime/{id}/franchise:
+    put:
+      tags: [library]
+      summary: Put an anime into a franchise by hand.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [franchise_id]
+              properties:
+                franchise_id:
+                  type: integer
+                  minimum: 1
+                  description: The franchise ID, which is the AniDB ID of one of its anime.
+                note:
+                  type: string
+                  maxLength: 500
+      responses:
+        "200":
+          description: The franchise after the change.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Franchise"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+    delete:
+      tags: [library]
+      summary: Remove the manual franchise override of an anime.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "204":
+          description: Removed, or there was none.
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+  /anidb/status:
+    get:
+      tags: [settings]
+      summary: State of the AniDB integration. Sends nothing to AniDB.
+      description: |
+        Per channel (`http`, `udp`, `images`): the spacing between requests,
+        the daily budget and how much of it is used, the time of the last
+        request, and the back-off in force with its kind (`banned`,
+        `server`, `timeout`, `auth`, `client`). Also the size of the HTTP
+        reply cache, the number of anime whose metadata is due, the file
+        lookups by state, and the request, cache-hit and back-off counters
+        since start-up.
+      responses:
+        "200":
+          description: Status.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AniDBStatus"
   /assets:
     get:
       tags: [library]
@@ -1551,6 +1695,16 @@ paths:
                   type: boolean
                 network.allow_private:
                   type: boolean
+                metadata.title_language_order:
+                  description: Languages of the title written to sidecars, most wanted first. A list, or one comma-separated string.
+                  oneOf:
+                    - type: array
+                      items:
+                        type: string
+                    - type: string
+                metadata.anidb_images:
+                  type: boolean
+                  description: Download posters from AniDB's image host. Off by default.
               additionalProperties: false
       responses:
         "200":
@@ -1625,6 +1779,61 @@ paths:
                     type: string
         "422":
           $ref: "#/components/responses/Error"
+  /settings/anidb:
+    get:
+      tags: [settings]
+      summary: AniDB configuration. The password is never returned.
+      responses:
+        "200":
+          description: Configuration.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AniDBSettings"
+    put:
+      tags: [settings]
+      summary: Change the AniDB configuration.
+      description: |
+        A field that is absent keeps its stored value. `password` is
+        write-only: absent or empty keeps the stored one, `clear_password`
+        removes it. The integration is off until `enabled` is true, and a
+        channel sends nothing until its client name and version are set
+        (and, for UDP, the account). A change of client name, version,
+        user name or password lifts a back-off that came from a refused
+        login or client; it never lifts a ban.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AniDBSettingsInput"
+      responses:
+        "200":
+          description: Configuration after the change.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AniDBSettings"
+        "422":
+          $ref: "#/components/responses/Error"
+  /settings/anidb/test:
+    post:
+      tags: [settings]
+      summary: Test the stored AniDB configuration.
+      description: |
+        Sends a UDP `PING`, a UDP `AUTH` and one HTTP request for a fixed
+        small anime, each through its limiter: the call takes several
+        seconds, counts against the daily budgets, and is refused by a
+        back-off like any other request. A second test within a day is
+        answered from the cache for the HTTP part. A step whose channel is
+        off or unconfigured is `skipped`.
+      responses:
+        "200":
+          description: "The outcome. `ok` false is a completed test that failed, not an API error."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AniDBTestResult"
   /settings/seadex:
     get:
       tags: [acquisition]
@@ -2530,6 +2739,18 @@ components:
                 type: string
         version:
           type: string
+        anidb:
+          type: object
+          description: Whether the AniDB integration is in use and whether a back-off is in force. A back-off does not make the server unhealthy.
+          properties:
+            state:
+              type: string
+              enum: [disabled, not_configured, ok, backoff, unknown]
+            banned:
+              type: boolean
+            backoff_until:
+              type: [string, "null"]
+              format: date-time
     User:
       type: object
       properties:
@@ -2596,6 +2817,9 @@ components:
         tier:
           type: string
           enum: [verified, matched, inferred, weak]
+        tier_label:
+          type: string
+          description: The fixed wording of the tier. For `verified` it is "Verified by AniDB file record (hash from index)".
         confidence:
           type: number
         manual:
@@ -2678,6 +2902,300 @@ components:
         episode_count:
           type: [integer, "null"]
           description: The number of regular episodes a person stated for a provisional anime; null otherwise.
+        preferred_title:
+          type: [string, "null"]
+          description: The title in the first language of `metadata.title_language_order` that has an official one. Null until AniDB metadata was fetched.
+        description:
+          type: [string, "null"]
+        start_date:
+          type: [string, "null"]
+          description: As AniDB writes it, a full date, a year and month, or a year.
+        end_date:
+          type: [string, "null"]
+        picture:
+          type: [string, "null"]
+          description: AniDB's file name of the anime's picture.
+        metadata:
+          type: [object, "null"]
+          description: Provenance of the fields above.
+          properties:
+            source:
+              type: string
+              enum: [anidb-http]
+            fetched_at:
+              type: string
+            type:
+              type: string
+            episode_count:
+              type: integer
+        franchise_id:
+          type: [integer, "null"]
+          description: The derived franchise; the anime's own AniDB ID while no relation ties it to another. Null for a provisional anime.
+    AnimeRelated:
+      type: object
+      properties:
+        aid:
+          type: integer
+        franchise_id:
+          type: integer
+        franchise_members:
+          type: array
+          items:
+            type: integer
+        franchise_override:
+          type: boolean
+        franchise_relations:
+          type: array
+          description: The relation types that tie two anime into one franchise.
+          items:
+            type: string
+        related:
+          type: array
+          items:
+            type: object
+            properties:
+              aid:
+                type: integer
+              type:
+                type: string
+                description: "AniDB's relation in lower case with underscores: sequel, prequel, side_story, parent_story, summary, full_story, alternative_version, alternative_setting, same_setting, character, other."
+              title:
+                type: string
+              direction:
+                type: string
+                enum: [outgoing, incoming]
+              in_franchise:
+                type: boolean
+              anime_id:
+                type: [integer, "null"]
+                description: The library's row of the related anime, null when the library does not hold it.
+    Franchise:
+      type: object
+      properties:
+        aid:
+          type: integer
+        franchise_id:
+          type: integer
+        franchise_members:
+          type: array
+          items:
+            type: integer
+        franchise_override:
+          type: boolean
+    AniDBSettings:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+          description: The switch for everything. Off, nothing leaves Kura for AniDB.
+        http_enabled:
+          type: boolean
+        udp_enabled:
+          type: boolean
+        http_client:
+          type: string
+          description: The client name registered at AniDB for the HTTP API.
+        http_client_version:
+          type: integer
+        udp_client:
+          type: string
+          description: The client name registered at AniDB for the UDP API.
+        udp_client_version:
+          type: integer
+        username:
+          type: string
+        password_set:
+          type: boolean
+        http_daily_budget:
+          type: integer
+        udp_daily_budget:
+          type: integer
+        udp_local_port:
+          type: integer
+          description: 0 lets the operating system choose.
+        udp_keepalive:
+          type: boolean
+        metadata_backfill:
+          type: boolean
+        file_lookups:
+          type: boolean
+        http_configured:
+          type: boolean
+        udp_configured:
+          type: boolean
+        limits:
+          type: object
+          properties:
+            http_daily_budget_max:
+              type: integer
+            udp_daily_budget_max:
+              type: integer
+    AniDBSettingsInput:
+      type: object
+      additionalProperties: false
+      properties:
+        enabled:
+          type: boolean
+        http_enabled:
+          type: boolean
+        udp_enabled:
+          type: boolean
+        http_client:
+          type: string
+          pattern: "^[A-Za-z0-9]{0,32}$"
+        http_client_version:
+          type: integer
+          minimum: 0
+          maximum: 9999
+        udp_client:
+          type: string
+          pattern: "^[A-Za-z0-9]{0,32}$"
+        udp_client_version:
+          type: integer
+          minimum: 0
+          maximum: 9999
+        username:
+          type: string
+          maxLength: 64
+        password:
+          type: string
+          maxLength: 256
+          writeOnly: true
+        clear_password:
+          type: boolean
+        http_daily_budget:
+          type: integer
+          minimum: 1
+          maximum: 200
+        udp_daily_budget:
+          type: integer
+          minimum: 1
+          maximum: 2000
+        udp_local_port:
+          type: integer
+          description: 0, or a port from 1025 to 65535.
+        udp_keepalive:
+          type: boolean
+        metadata_backfill:
+          type: boolean
+        file_lookups:
+          type: boolean
+    AniDBLimiter:
+      type: object
+      properties:
+        channel:
+          type: string
+          enum: [http, udp, images]
+        min_interval_seconds:
+          type: number
+        daily_budget:
+          type: integer
+        used_today:
+          type: integer
+        day:
+          type: string
+        last_request_at:
+          type: [string, "null"]
+        next_allowed_at:
+          type: [string, "null"]
+        backoff_until:
+          type: [string, "null"]
+        backoff_kind:
+          type: string
+          enum: [banned, server, timeout, auth, client]
+        backoff_reason:
+          type: string
+        banned:
+          type: boolean
+    AniDBCount:
+      type: object
+      properties:
+        channel:
+          type: string
+        label:
+          type: string
+        n:
+          type: integer
+    AniDBStatus:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+        http_configured:
+          type: boolean
+        udp_configured:
+          type: boolean
+        images_enabled:
+          type: boolean
+        state:
+          type: string
+          enum: [disabled, not_configured, ok, backoff]
+        banned:
+          type: boolean
+        http:
+          $ref: "#/components/schemas/AniDBLimiter"
+        udp:
+          $ref: "#/components/schemas/AniDBLimiter"
+        images:
+          $ref: "#/components/schemas/AniDBLimiter"
+        udp_session:
+          type: boolean
+        cache:
+          type: object
+          properties:
+            entries:
+              type: integer
+            bytes:
+              type: integer
+        metadata:
+          type: object
+          properties:
+            anime:
+              type: integer
+            due:
+              type: integer
+        file_lookups:
+          type: object
+          description: "Lookups by state (`pending`, `found`, `not_found`, `no_record`) and `due`."
+          additionalProperties:
+            type: integer
+        queue_length:
+          type: integer
+        requests:
+          type: array
+          items:
+            $ref: "#/components/schemas/AniDBCount"
+        cache_hits:
+          type: array
+          items:
+            $ref: "#/components/schemas/AniDBCount"
+        backoffs:
+          type: array
+          items:
+            $ref: "#/components/schemas/AniDBCount"
+    AniDBTestStep:
+      type: object
+      properties:
+        outcome:
+          type: string
+          enum: [ok, skipped, failed]
+        detail:
+          type: string
+    AniDBTestResult:
+      type: object
+      properties:
+        ok:
+          type: boolean
+        udp_ping:
+          $ref: "#/components/schemas/AniDBTestStep"
+        udp_auth:
+          $ref: "#/components/schemas/AniDBTestStep"
+        http:
+          $ref: "#/components/schemas/AniDBTestStep"
+        http_aid:
+          type: integer
+        status:
+          $ref: "#/components/schemas/AniDBStatus"
     EpisodeRef:
       type: object
       required: [aid, kind, number]
@@ -2783,6 +3301,25 @@ components:
           type: integer
         label:
           type: string
+        anidb_eid:
+          type: [integer, "null"]
+        title:
+          type: [string, "null"]
+          description: The English title when AniDB has one, else the preferred title.
+        preferred_title:
+          type: [string, "null"]
+          description: The episode title by `metadata.title_language_order`. Null until AniDB metadata was fetched.
+        titles:
+          type: object
+          description: Episode titles by language.
+          additionalProperties:
+            type: string
+        air_date:
+          type: [string, "null"]
+        length_minutes:
+          type: [integer, "null"]
+        summary:
+          type: [string, "null"]
         available:
           type: boolean
         assets:
@@ -2923,7 +3460,7 @@ components:
           type: integer
         kind:
           type: string
-          description: scan_root, identify_rerun, publish, datasets_update, notify_media_server, or import (run by the command line).
+          description: scan_root, identify_rerun, publish, datasets_update, notify_media_server, prune, the acquisition kinds, anidb_metadata, anidb_file_lookups, anidb_keepalive, or import (run by the command line).
         dedupe_key:
           type: string
         payload:

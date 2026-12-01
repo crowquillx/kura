@@ -262,6 +262,9 @@ func (a *App) extIndex(ctx context.Context) *extindex.Client {
 	defer st.mu.Unlock()
 	if st.extindex == nil || st.extURL != stamp {
 		st.extindex, st.extURL = extindex.New(base, allow), stamp
+		// The index supplies the ED2K; the AniDB file record for it comes
+		// through Kura's UDP client and its limiter.
+		st.extindex.AniDB = a.AniDBFile
 		if a.opts.TuneExtIndex != nil {
 			a.opts.TuneExtIndex(st.extindex)
 		}
@@ -294,6 +297,7 @@ func (a *App) AcquireEngine(ctx context.Context) (*acquire.Engine, error) {
 	if tune != nil {
 		tune(&e.Settings)
 	}
+	e.SearchTitles = a.SearchTitles
 	e.Indexers = func(ctx context.Context) ([]*indexer.Client, error) {
 		clients, _, err := a.indexerClients(ctx)
 		return clients, err

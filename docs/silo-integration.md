@@ -137,11 +137,30 @@ The `[AniDB Anime=<aid>]` token is the form an existing third-party Silo plugin 
 
 **[not validated live]**
 
-**First choice: sidecars.** Kura writes `tvshow.nfo`, `season.nfo` and per-episode `.nfo` files with titles, plots, air dates, genres, studios and cast, and writes `poster`, `fanart`, `seasonNN-poster` and `<basename>-thumb` images. This is Silo's built-in first tier. It needs no plugin and no Silo credentials, and artwork is copied from disk.
+**First choice: sidecars.** This is Silo's built-in first tier. It needs no plugin and no Silo credentials, and artwork is copied from disk.
+
+What Kura writes since 2026-11-30, all as regular files through the publisher (`internal/library`, whose README cites the Silo source for every element and file name):
+
+| File | Content | Source |
+|---|---|---|
+| `tvshow.nfo` | Title by `metadata.title_language_order`, original title, plot, year, premiere date, status, tags, `<uniqueid type="anidb">` and no other ID | AniDB HTTP API, once fetched; before that the title, year and ID only |
+| `Season NN/season.nfo` | Season number; "Specials" for season 0; the premiere date for season 1 | Same |
+| `<link base name>.nfo` | Episode title, season and episode as in the link name, air date, plot, runtime, `<uniqueid type="anidb">` with the AniDB episode ID | Same, per episode that has metadata |
+| `poster.<ext>` | The anime's picture | AniDB's image host; **off by default** (`metadata.anidb_images`), because the terms for automated downloads are unknown |
+
+Not written: `fanart`, `seasonNN-poster`, `<basename>-thumb`, genres, studios, cast. AniDB's HTTP reply has no artwork beyond one picture, its tags are not genres, and Kura does not read creators or characters.
+
+Three rules hold for metadata:
+
+- **Metadata never moves a link.** Folder and link names are fixed without it; a re-plan after a metadata change holds `write_file` operations only (`internal/app` `TestMetadataReplanIsWriteOnly`).
+- **A refresh rewrites and reports.** When stored metadata changed, Kura rewrites the sidecars of that show, in show folders that are already published, and queues a scan of the show directory at the media server. Whether Silo re-reads a changed `.nfo` on a scan is open question S2.
+- **Without AniDB configured nothing changes**: the tree holds the one `tvshow.nfo` per show it always held.
+
+Operator steps for AniDB are in [anidb.md](anidb.md).
 
 **Fallback: a metadata plugin.** If NFO proves too limited (title aliases, rating sources, person photos), a `metadata_provider.v1` plugin can serve AniDB titles, episodes and artwork from Kura's API. It would read the `[AniDB Anime=<aid>]` token from the `_filepath` hint that Silo passes in `Search`, as an existing plugin does. Its artwork URLs would have to be publicly reachable, because Silo's image cache refuses private addresses. This stays inside the boundary: it returns metadata and touches no file.
 
-Where the metadata comes from is a separate question. AniDB is the authority for titles and episode lists; access needs a registered client. See [identification.md](identification.md#external-evidence-plan).
+Where the metadata comes from: AniDB is the authority for titles and episode lists, and Kura reads it through AniDB's HTTP API with a client the operator registers ([anidb.md](anidb.md)). That client has never been run against AniDB.
 
 ## Targeted scans
 

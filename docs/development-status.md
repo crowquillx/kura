@@ -4,7 +4,9 @@ Last updated: 2026-11-30.
 
 This file is the hand-over between sessions. It is updated in the same commit as any behaviour change. If you are starting cold, read [AGENTS.md](../AGENTS.md), then this file, then go to "Next steps for a cold start" at the bottom.
 
-**Summary of the acquisition session (2026-11-30, latest).** The acquisition engine of Phase 3 and the scoring core of Phase 4 were added at the owner's request, before Phase 1 was finished: indexer clients and search planning, an anime-native quality model, SeaDex, download backends, the acquisition lifecycle, post-acquisition import with upgrades, monitoring, RSS sync, the optional external index, and 45 API routes. All of it is tested against `httptest` fakes written from the research documents. **None of it has been run against a live Prowlarr, indexer, Decypharr, qBittorrent, SABnzbd, SeaDex or index.** The web interface has had screens for it since later the same day (see "Web interface" at the end). See "Acquisition engine added on 2026-11-30" below.
+**Summary of the AniDB session (2026-11-30, latest).** AniDB integration and episode metadata were added: `internal/anidb` (HTTP and UDP clients behind one persisted limiter per channel), the `verified` tier through `FILE size+ed2k`, stored anime and episode metadata, richer titles for identification and search, `season.nfo`, episode `.nfo` and optional poster sidecars, relations and a derived franchise ID, eight API routes and `kura anidb`. **None of it has been run against AniDB, and no test contacts AniDB.** Both clients are off until an operator registers a client at AniDB ([anidb.md](anidb.md)); without that, Kura behaves as before. Parts of the protocol are not in the research document and were written from recollection; `internal/anidb/README.md` lists them. See "AniDB integration added on 2026-11-30" below. `web/` was not touched.
+
+**Summary of the acquisition session (2026-11-30).** The acquisition engine of Phase 3 and the scoring core of Phase 4 were added at the owner's request, before Phase 1 was finished: indexer clients and search planning, an anime-native quality model, SeaDex, download backends, the acquisition lifecycle, post-acquisition import with upgrades, monitoring, RSS sync, the optional external index, and 45 API routes. All of it is tested against `httptest` fakes written from the research documents. **None of it has been run against a live Prowlarr, indexer, Decypharr, qBittorrent, SABnzbd, SeaDex or index.** The web interface has had screens for it since later the same day (see "Web interface" at the end). See "Acquisition engine added on 2026-11-30" below.
 
 **Summary.** Pre-alpha. Phase 0 is done except CI. Phase 1 has a working slice from the command line and, since 2026-11-30, an HTTP server: `kura serve` runs the REST API, an event stream, a job worker and a scheduler, and after a publish it sends scan requests to Silo. A later session on 2026-11-30 closed a list of back-end gaps (see "Back-end gaps closed on 2026-11-30"). A first version of the web interface exists under `web/` (see "Web interface" at the end); the server serves whatever `web/dist` holds at build time (a placeholder page when it holds nothing). **Nothing has been tested against a running Silo**; the Silo client is tested against a fake written from Silo's source.
 
@@ -25,7 +27,7 @@ This file is the hand-over between sessions. It is updated in the same commit as
 | `internal/mapping` | Anime-Lists and Animap parsers, merge with authority and conflicts, resolver | Fixtures, fuzz, round trip, optional real-file test |
 | `internal/fsmeta` | `FS`, `OSFS`, `Counting`, `PathMap`, `MountProbe`, `MemFS`, `AssertNoContentReads` | Unit |
 | `internal/publish` | Plan, apply, journal, recover for the symlink library | Unit, crash injection, benchmark |
-| `internal/store` | SQLite (WAL), migrations 0001 to 0007, sqlc queries, publish journal, fenced job leases, accounts, source findings, retention of jobs and events, mergeable delayed jobs | Unit |
+| `internal/store` | SQLite (WAL), migrations 0001 to 0008, sqlc queries, publish journal, fenced job leases, accounts, source findings, retention of jobs and events, mergeable delayed jobs | Unit |
 | `internal/datasets` | Download, raw store by SHA-256, validation, `dataset_imports`, load | Unit |
 | `internal/identify` | Evidence grouped by origin and the decision rule; source findings; size plausibility | Table-driven; optional real-data test with pinned counts |
 | `internal/importer` | Walk a library through `fsmeta`, record assets, claims and source findings; confirm, reject, ignore; scoped re-identification; provisional anime and their promotion | Unit on `MemFS`; a synthetic performance test |
@@ -40,17 +42,18 @@ This file is the hand-over between sessions. It is updated in the same commit as
 | `internal/quality` | Profile document, typed rejections, banded scoring, comparison with the library, batch optimiser | Table-driven; pure |
 | `internal/indexer` | Prowlarr JSON, Torznab and Newznab clients; search planning; resolution to AniDB coordinates | Against fakes. Not validated live |
 | `internal/seadex` | SeaDex client; marks by info hash or exact file list; manifest evidence | Against a fake. Not validated live |
-| `internal/extindex` | AnimeTosho-successor client by info hash; manifest evidence only; off by default | Against a fake. Not validated live |
+| `internal/extindex` | AnimeTosho-successor client by info hash; manifest evidence; `AniDBFile` through a lookup the application installs; off by default | Against a fake. Not validated live |
+| `internal/anidb` | AniDB HTTP API client (`request=anime`), UDP API client (`AUTH`, `LOGOUT`, `PING`, `FILE`, `EPISODE`, minimal `ANIME`), the persisted limiter, the poster downloader. Disabled until configured | Protocol tables, limiter on a fake clock, both clients against in-process fakes, fuzz seeds. **Never run against AniDB** |
 | `internal/monitor` | Monitor modes and the wanted set | Table-driven; pure |
 | `internal/acquire` | Backend adapters (Decypharr torrent and usenet, qBittorrent, SABnzbd, manual), lifecycle state machine, import pipeline, reference counting, audit, health | Adapters against a fake here; the engine end to end in `internal/app` and `internal/api`. Not validated live |
-| `internal/testfakes` | Fakes of Prowlarr, Torznab, Decypharr (qBittorrent, SABnzbd and REST), SeaDex and the index; a synthetic dataset | Used by the tests above |
+| `internal/testfakes` | Fakes of Prowlarr, Torznab, Decypharr (qBittorrent, SABnzbd and REST), SeaDex, the index, the AniDB UDP API (a loopback socket) and the AniDB HTTP API; a fake clock; a synthetic dataset | Used by the tests above |
 
 ### Tooling and documents
 
 - `flake.nix` dev shell; `Makefile` that works without Go on `PATH`.
 - README, AGENTS, ROADMAP, CHANGELOG, CONTRIBUTING and the documents under `docs/`.
 - `Dockerfile` (distroless, non-root, health check through `kura healthcheck`), `compose.yaml` example, `.dockerignore`. Built and started once on 2026-11-30, `linux/amd64` only: the image is 26.5 MB. Multi-architecture builds have not been run.
-- `api/openapi.yaml`: hand-written OpenAPI 3.1 for the 105 routes, kept in step with the route table by a test (methods and paths only).
+- `api/openapi.yaml`: hand-written OpenAPI 3.1 for the 113 routes, kept in step with the route table by a test (methods and paths only).
 
 ## Current work
 
@@ -67,6 +70,45 @@ What the HTTP server session of 2026-11-30 added, and did not add:
 | Silo scan client with coalescing, retries and an outbound address guard | Any run against a real Silo; sidecars beyond `tvshow.nfo`; any plugin |
 | Review through the API: confirm (with a remembered rule, or as a provisional anime), reject, ignore, bulk by release folder, candidate search; list and delete match rules; scoped re-identification; source findings | A way to edit or disable a match rule; a way to dismiss a source finding |
 | Docker image and Compose example | Multi-architecture images, published images, CI |
+
+### AniDB integration added on 2026-11-30
+
+Read [anidb.md](anidb.md) for what an operator does, [ADR 0014](adr/0014-anidb-politeness-in-code.md) for the rules, and `internal/anidb/README.md` for what is second-hand. The API rule was the same as before: routes and optional fields were added, nothing existing was renamed or changed in meaning. `web/` was not touched; the additions the interface needs are listed in `internal/api/README.md`, "AniDB routes".
+
+| Area | What exists | Tests |
+|---|---|---|
+| HTTP API client | `request=anime` with `client`, `clientver`, `protover=1`; gzip; titles by language and type, type, episode count, dates, description, picture name, ratings, relations, tags with weights, the episode list (ID, kind and number from the prefixed episode number, length, air date, titles by language, summary) | `internal/anidb` `TestHTTPAnimeParse`, `TestParseAnimeLeavesOutWhatItCannotRead`, `TestHTTPGzipWithoutHeaderAndBadBodies`, `FuzzParseAnime` |
+| HTTP politeness | SQL cache (`anidb_http_cache`); 7 days for a finished anime, 1 day for an airing one, never under 24 h whatever the caller or the setting; 4 s between requests; daily budget (100); a ban reply or HTTP 500 stops the channel for 24 h, persisted; one switch for everything | `TestHTTPCacheAges`, `TestHTTPSpacingAndBudget`, `TestHTTPBanStopsAllTraffic`, `TestHTTPNotFoundAndRefusal`, `TestHTTPDisabledUntilConfigured` |
+| UDP API client | One socket and local port, one session, tags on every packet, `enc=UTF8`, no compression; `FILE` by size and ED2K with explicit masks; `EPISODE`; `ANIME` minimal; every documented 5xx and 6xx code | `TestUDPFileLookup`, `TestUDPSessionRules`, `TestUDPBanStopsAllTraffic`, `TestUDPServerErrorsBackOffExponentially`, `TestUDPSilenceAndStaleReplies`, `TestUDPRefusalsAreNotRetried`, `TestUDPKeepAliveIsOffByDefault`, `TestUDPBlockedAddress`, `TestUDPDailyBudget`, `TestUDPInputIsValidatedBeforeAnythingIsSent`, `TestUDPDisabledUntilConfigured` |
+| Protocol encoding | Request escaping, reply unescaping, reply parsing, mask building and decoding, the file record with its state bits and "other episodes", the episode record, episode numbers | `TestEncodeValue`, `TestDecodeField`, `TestBuildCommand`, `TestParseReply`, `TestMasks`, `TestDecodeFile`, `TestDecodeEpisode`, `TestParseEpNo`, `FuzzParseReply` |
+| Limiter | Spacing, budget per UTC day, back-off kinds, a ban that nothing lifts but time, state persisted and re-read, refusal when the state cannot be stored | `TestLimiterSpacing`, `TestLimiterDailyBudget`, `TestLimiterBan`, `TestLimiterFailureBackoffDoubles`, `TestLimiterSurvivesRestart`, `TestLimiterRefusesWhenStateCannotBeStored` |
+| Verified tier | `anidb_file_lookups`; the job `anidb_file_lookups`; episode IDs to coordinates; `anidb_file` evidence; "hash from index" in summary, evidence and `tier_label`; percentages into `asset_episodes`; deprecated noted; `anidb_disagrees`; a manual decision never asked about and never replaced; misses on a schedule that ends | `internal/app` `TestVerifiedTier`, `TestAniDBDisagreesWithAutoClaim`, `TestManualDecisionIsNeverReplaced`, `TestRecordReplacesAGuessAndMapsOtherEpisodes`, `TestNotFoundBackoffEnds`, `TestBanStopsLookups`; `internal/identify` `TestAniDBFileRecord` |
+| Metadata store | `anidb_anime`, `anidb_titles`, `anidb_relations`, `anidb_episodes`, `anidb_episode_titles`, with `source` and `fetched_at`; `episodes.anidb_eid` and titles filled; the job `anidb_metadata` (library anime first, oldest fetch first, monitored anime after) | `TestMetadataFlow`, `TestBackfillOrderAndBudget` |
+| Titles | `metadata.title_language_order`; AniDB titles in the title index and in the search planner | `internal/identify` `TestRicherTitles`; `internal/indexer` `TestPlanWithRicherTitles`; `TestMetadataFlow` |
+| Sidecars | `tvshow.nfo` with plot, premiere date, status and tags; `season.nfo`; one `.nfo` per published link whose episode has metadata; `poster.<ext>` behind `metadata.anidb_images` (off) | `internal/library` `TestSidecarsUseTheNamesSiloReads`, `TestMetadataChangesSidecarsOnly`, `TestStatusFollowsTheDates`, `TestPreferredTitle`, `TestCleanDescription`; `internal/app` `TestMetadataReplanIsWriteOnly`, `TestPosterIsOffByDefault` |
+| Refresh | A changed refresh rewrites sidecars with `write_file` operations only, inside show folders already published, and queues a media-server scan of the show directory | `TestMetadataFlow`, `TestMetadataReplanIsWriteOnly` |
+| Franchise | Relations stored; franchise ID as the lowest AniDB ID of the connected component; `franchise_overrides` | `TestFranchise` |
+| Settings and API | `GET`/`PUT /settings/anidb`, `POST /settings/anidb/test`, `GET /anidb/status`, `POST /anime/{id}/refresh-metadata`, `GET /anime/{id}/related`, `PUT`/`DELETE /anime/{id}/franchise`; optional fields on anime, episodes, identifications and health; metrics | `internal/api` `TestAniDBThroughTheAPI`, `TestAniDBRoutesNeedAnAnimeWithAnID`; `internal/app` `TestAniDBSettings`, `TestAniDBDisabledUntilConfigured` |
+| Command line | `kura anidb status`, `kura anidb test`, `kura anidb fetch --aid N [--force]` | None of their own; they call the functions above |
+
+What is not done, or doubtful:
+
+- **Never run against AniDB.** Not the HTTP client, not the UDP client, not the image host. Kura has no registered client. The first run of a registered client is where the items below get settled.
+- **Protocol details from recollection.** The research document holds the `FILE` forms and masks, the `EPISODE` reply, the rate rules and the HTTP episode list. It does not hold the `AUTH`, `LOGOUT` and `PING` replies, the `tag` parameter, the escaping, the "other episodes" syntax, the session timeout, the `ANIME` mask, the server addresses, or any element of the HTTP document outside the episode list. Those were written from recollection of the documentation; `internal/anidb/README.md` lists each one, and `docs/research.md` has it as question I13.
+- The fakes were written by the same hand from the same sources as the clients, apart from the mask tables, which the UDP fake holds in its own copy. A shared misreading passes every test.
+- AniDB's answer to "may a client look up files with a hash it did not compute?" has not been asked for (I1).
+- The ED2K variant question (I8) is open: for a size that is a multiple of 9,728,000 bytes the index's hash and AniDB's may differ, and such a file would then never verify.
+- The UDP password goes over the network in clear; `ENCRYPT` is not implemented. `comp=1` and `nat=1` are not implemented either.
+- The session is not persisted: each process that uses the UDP API logs in. The command line beside a running server logs in a second time. Two processes share the persisted limiter state but are not serialised against each other.
+- The worker has no priorities. The AniDB jobs are "low priority" only in that each does a small batch and ends; a lookup batch can still hold one of the two worker slots for about a minute.
+- Image download is off by default and its terms are unknown (I12). No fanart, season posters or episode thumbnails; no genres, studios or cast.
+- Episode `.nfo` and `season.nfo` files exist only for anime whose metadata was fetched; without AniDB configured the tree is what it was.
+- A metadata refresh writes sidecars only into show folders that are already published; anything else waits for the next full publish.
+- The reference library's `ambiguous_anime` file was not re-run with fetched titles.
+- A `verified` claim is never re-checked, and a lookup whose files were all decided by a person stays `pending`.
+- Tier `matched` is not started. The title dump is not used.
+- Relations are read in one direction per record, so a franchise is complete only once every member's metadata was fetched. AniList relations are not read.
+- `kura.db` and its `-wal` and `-shm` files are set to mode 0600 at every start. This is new behaviour for an existing deployment: another user that read the database file before (a backup job, for example) no longer can.
 
 ### Acquisition engine added on 2026-11-30
 
@@ -105,7 +147,7 @@ What is not done, or doubtful. Each is also in the README of its package.
 - An acquisition that waits for its backend is looked at about once a minute (the scheduler's tick is 30 s).
 - The interactive search result is in memory and is lost at a restart.
 - Altmount and NZBDav have no dialect and no fake; only the plain SABnzbd dialect would reach them.
-- The Phase 4 items AniList sync, franchise monitoring, storage fallback and the AniDB UDP lookup are not started.
+- The Phase 4 items AniList sync, franchise monitoring and storage fallback are not started. The AniDB UDP lookup was added later the same day (see above), on fakes only.
 - ADR 0010 said Phase 3 would not start before Phase 1 was complete, and this file said so too. Phase 1's open items (CI, sidecars, the performance run) are still open.
 
 ### Back-end gaps closed on 2026-11-30
@@ -148,7 +190,7 @@ Statuses below marked "not re-checked" were not examined in the 2026-11-30 serve
 6. A mapping override and a manual identification survive a dataset refresh: manual identifications survive a re-identification (tested); the override case is **not re-checked**.
 7. Reject a bad dataset import and keep the last good one: implemented in `internal/datasets`; **not re-checked**.
 8. Review queue: list by reason, show evidence, confirm, reject, ignore, bulk confirm and save a match rule are **done through the API**, and so are listing and deleting match rules and re-running identification for a scope. The command line has list and confirm only.
-9. Sidecar writing beyond `tvshow.nfo`, and a source for the metadata. Blocked on question I4.
+9. Sidecar writing beyond `tvshow.nfo`, and a source for the metadata: **done on fakes** since 2026-11-30 (`season.nfo`, episode `.nfo`, an optional poster, from AniDB's HTTP API). It needs an operator-registered AniDB client and has not been run against AniDB or checked in a running Silo.
 10. CI: build, vet, test, race, the content-read lint. **Not done.**
 11. REST API with OpenAPI, SSE from the `events` table, authentication: **done**. Request bodies are validated by hand in each handler, not against the OpenAPI schema.
 12. Web interface: **a first version exists** since 2026-11-30 under `web/`; see "Web interface" at the end of this document for what it covers, what was verified and what the API does not yet give it. The API it needs exists; the routes and fields added on 2026-11-30 are listed in `internal/api/README.md`.
@@ -158,7 +200,7 @@ Smaller follow-ups from the server work, in rough order of value:
 
 - Run the server against a real library, read-only, and against a disposable Silo. The Host allow-list, the setup token and the CSRF rule have met no browser and no real reverse proxy yet.
 - More than one user, API-key scopes (the Silo plugin key must be separate from an administrator's), a common-password list.
-- A title source of Kura's own (AniDB titles, question I4), which would settle ties that the dataset titles cannot.
+- Run the AniDB clients once with a registered client, and correct what differs (question I13). Until then every AniDB feature is tested on fakes only.
 - Edit and disable match rules; a provisional form of `remember` and of bulk confirm; merge of a provisional anime into an existing row.
 - Persist which directories a notify job already got accepted, so a retry after a restart does not resend the batch.
 
@@ -263,7 +305,7 @@ The list under "Acquisition engine added on 2026-11-30" is the list. The ones mo
 
 ### Project-wide
 
-- The ED2K-from-index path that the `verified` tier depends on is unimplemented and untested against any live service.
+- The ED2K-from-index path that the `verified` tier depends on exists since 2026-11-30 and is untested against any live service: not the index, not AniDB.
 - The season 0 number ranges for non-regular AniDB kinds are a proposal, not validated in Silo.
 - A provisional anime that turns out to be an existing entry cannot be merged yet: promotion refuses an AniDB ID that another row has.
 - Publishing a provisional anime is an exception to "one show folder per AniDB anime" that [data-model.md](data-model.md#provisional-identities) already described ("a provisional identity never blocks import or publishing"); ADR 0006 does not mention it. If the rule in AGENTS.md is read strictly, this needs a line there or an ADR.
@@ -275,12 +317,12 @@ The full list, with owners, is in [research.md](research.md#unresolved-questions
 
 | Question | Why it matters |
 |---|---|
-| Where do AniDB titles, episode titles and air dates come from for sidecars? (I4, I5) | The title dump may not be downloadable automatically, AniDB needs a registered client, and the unofficial mirrors have no terms. Phase 1 can publish with dataset titles only. |
+| Where do AniDB titles, episode titles and air dates come from for sidecars? (I4, I5) Since 2026-11-30: AniDB's HTTP API, per anime, with a client the operator registers. The questions about the title dump and the licence stand. | The title dump may not be downloadable automatically, AniDB needs a registered client, and the unofficial mirrors have no terms. Phase 1 can publish with dataset titles only. |
 | Does an NFO-only show with no provider ID reach a stable state in Silo? (S1) | The whole metadata plan assumes it does. |
 | Should the one AniDB entry that matches TVDB season 1 carry a TVDB tag? (S4) | It would give deterministic Silo IDs and request presence for those shows, at the risk of merges. |
 | How does Silo present a film as a one-episode show, multi-episode files and large season 0 numbers? (S9, S11) | Decides the naming contract. |
 | Will upstream accept a "defer probe" flag, and do unprobed rows display correctly? (S8) | Without it, Silo reads part of every new file. |
-| Will AniDB register a hashless client? (I1) | Without it, the `verified` tier needs an unofficial mirror or does not exist. |
+| Will AniDB register a hashless client? (I1) | Without it, the `verified` tier needs an unofficial mirror or does not exist. The client is built; the question has not been asked. |
 | A source for franchise-wide absolute numbering (M4) | Needed to place releases numbered across sequels. |
 | Release identity on usenet (A10) | Needed for deduplication, blocklisting and reference counting. |
 | Reference-counting schema and crash safety | Decision made (ADR 0010); design not written. |
@@ -330,18 +372,20 @@ Things Kura cannot fix from its side.
 | Duplicate grabs (`TestDuplicateGrabPrevention`) | Four concurrent searches of one monitor, an RSS sync and a direct grab create nothing while an acquisition is in flight | Run on 2026-11-30 |
 | Reference library after the identify change (`TestRealLibrary`, `TestRealManifest`) | Unchanged counts | Run on 2026-11-30 with the private files |
 | API end to end (`internal/api` `TestEndToEnd`) | Setup, login, CSRF, roots, scan, dashboard, review with both candidates, confirm with a remembered rule, rule applied on the next scan, plan, publish, links on disk, Silo fake called with exactly the changed directories, second publish a no-op with no notification, zero content access on `MemFS` | Run on 2026-11-30 |
-| Auth (`TestEveryRouteNeedsAuth`, `TestLoginRateLimit`, `TestSessionExpiryAndLogout`, `TestAPIKeys`) | 100 non-public routes (55 before the acquisition session) refuse a missing, bad or forged credential; rate limit, idle and absolute expiry, key revocation behave as documented | Run on 2026-11-30 |
+| Auth (`TestEveryRouteNeedsAuth`, `TestLoginRateLimit`, `TestSessionExpiryAndLogout`, `TestAPIKeys`) | 108 non-public routes (100 before the AniDB session, 55 before the acquisition session) refuse a missing, bad or forged credential; rate limit, idle and absolute expiry, key revocation behave as documented | Run on 2026-11-30 |
 | SSE (`TestEventStream`, `TestSlowStreamIsDropped`) | Delivery, heartbeat, resume after `Last-Event-ID`, an unread stream is dropped | Run on 2026-11-30 |
 | Worker (`internal/worker`) | Lease expiry and takeover, stale completion rejected, backoff, permanent failure, cancel, graceful and overdue shutdown, scheduler dedupe | Run on 2026-11-30 |
 | Restart recovery (`TestRestartRecovery`) | Crash between journal begin and commit, restart, journal settled, next publish converges with no operation left | Run on 2026-11-30 |
-| OpenAPI parity (`TestOpenAPIMatchesRoutes`) | 105 routes, 105 documented operations (60 before the acquisition session), every `$ref` resolves | Run on 2026-11-30 |
+| OpenAPI parity (`TestOpenAPIMatchesRoutes`) | 113 routes, 113 documented operations (105 before the AniDB session, 60 before the acquisition session), every `$ref` resolves | Run on 2026-11-30 after the AniDB session |
+| AniDB on fakes (`internal/anidb`, and `internal/app`, `internal/api`, `internal/identify`, `internal/library`, `internal/indexer` as listed under "AniDB integration added on 2026-11-30") | Pass. The limiter tests run on a fake clock: six requests take exactly 20 fake seconds; a ban stops a channel for 24 fake hours across a restart of the clients | Run on 2026-11-30 |
+| `gofmt -l`, `go vet ./...`, `go test ./...`, `go test ./... -race` after the AniDB session | Clean; pass, 24 packages with tests | Run on 2026-11-30 |
 | Source findings, rules and rerun, accounts, retention, durable notifications, provisional anime | See the table under "Back-end gaps closed on 2026-11-30" | Run on 2026-11-30 |
 | Docker image | Builds; container reports healthy; answers `/api/v1/health`; exits 0 on `SIGTERM`; 26.5 MB; `linux/amd64` only | Built and run once on 2026-11-30 |
 | CLI against a real FUSE mount, read-only (static binary, state in a scratch directory, nothing published) | 2,284 links walked (the reference anime library plus about 1,160 non-anime links under the same parent), 2,271 files, 1.32 s. Anime results equal the manifest run: 1,108 applied, 6 in review, 13 `wrong_link` findings. Every non-anime file was refused as `unknown_anime`. 244 `readdir`, 2,284 `readlink`, 2,274 `stat`; zero content opens, zero bytes read; no errors or timeouts; mount probe healthy | Run by the lead on 2026-12-01 UTC |
 | `kura serve` deployed beside a real stack (container, read-only view of the mount, its own library folder) | Running; import and publish as in the row above: 1,108 links in 6 shows, 6 `tvshow.nfo` files | Deployed by the lead on 2026-12-01 UTC |
 | Live Silo scan of the published tree (series library, provider chain `nfo` only at all three levels, trickplay, intro detection and chapter thumbnails off) | Full scan of 1,108 links in 5 min 58 s. 1,108 file rows, all probed (`probe_source=local`), all attached to episodes, none missing. Six shows with `local-` (path-hash) IDs, each in this library only: no merge with the TVDB-tagged library that holds the same files. Three-digit episode names parsed (1–500). `PATCH` of the library's `paths` starts a full scan by itself. Creating a library starts a scan at once, so the chain was set while the library pointed at an empty folder | Run by the lead on 2026-12-01 UTC with an admin API key from the host; Kura's own Silo client was not used |
 | Playback, watch state across a retarget, mount-down behaviour, bytes read per probe in Silo | Not run | — |
-| Anything against a live Silo, Decypharr, Prowlarr, indexer, SeaDex, AniDB or index | Not run | — |
+| Anything against a live Decypharr, Prowlarr, indexer, SeaDex, AniDB (HTTP, UDP or image host) or index | Not run | — |
 
 ## Next steps for a cold start
 
@@ -363,6 +407,8 @@ Do these in order. Do not skip step 1.
 8. **Update this file, `CHANGELOG.md` and the boxes in `ROADMAP.md`** in the same commit as the change.
 
 The Silo scan client is Phase 2 work that was built early, at the owner's request. It does not make Phase 2 started in the sense of the roadmap: nothing in it is validated live.
+
+For a cold start on AniDB: read [anidb.md](anidb.md), ADR 0014 and `internal/anidb/README.md`; run `go test ./internal/anidb ./internal/app -run 'AniDB|Verified|Metadata|Limiter|UDP|HTTP' -v`; and before changing a client, find out what a registered client actually sees. Do not point a test at AniDB.
 
 The acquisition engine is Phase 3 work, with the scoring core of Phase 4, also built early at the owner's request. The same holds: nothing in it is validated live, and Phase 1 is not complete. For a cold start on acquisition:
 

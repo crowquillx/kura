@@ -31,7 +31,10 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) error {
 	if sources == nil {
 		sources = []string{}
 	}
-	return writeJSON(w, code, M{"status": status, "db": dbState, "datasets": M{"loaded": ds.Loaded, "sources": sources}, "version": s.cfg.Version})
+	// AniDB being in back-off, a ban included, does not make Kura
+	// unhealthy: everything else works. It is reported, not signalled.
+	return writeJSON(w, code, M{"status": status, "db": dbState, "datasets": M{"loaded": ds.Loaded, "sources": sources}, "version": s.cfg.Version,
+		"anidb": s.app.AniDBHealth(ctx)})
 }
 
 func datasetImportDTO(d db.DatasetImport) M {

@@ -63,7 +63,7 @@ func candidatesOf(evidence []db.IdentificationEvidence) []candidate {
 }
 
 func identDTO(i db.Identification) M {
-	return M{"id": i.ID, "asset_id": i.AssetID, "status": i.Status, "tier": i.Tier, "confidence": i.Confidence, "manual": i.Manual != 0,
+	return M{"id": i.ID, "asset_id": i.AssetID, "status": i.Status, "tier": i.Tier, "tier_label": tierLabel(i.Tier), "confidence": i.Confidence, "manual": i.Manual != 0,
 		"content_verified": i.ContentVerified != 0, "reason": i.Reason, "summary": i.Summary, "current": i.Current != 0,
 		"created_at": i.CreatedAt, "decided_at": nullStr(i.DecidedAt), "superseded_by": nullInt(i.SupersededBy)}
 }
@@ -160,7 +160,8 @@ func (s *Server) handleListIdentifications(w http.ResponseWriter, r *http.Reques
 			return err
 		}
 		root := db.StorageRoot{ID: rootID, Name: rootName, Kind: rootKind, Sentinel: sentinel}
-		items = append(items, M{"id": id, "asset_id": assetID, "status": status, "tier": tier, "confidence": conf, "manual": manual != 0, "reason": reason,
+		items = append(items, M{"id": id, "asset_id": assetID, "status": status, "tier": tier, "tier_label": tierLabel(tier), "content_verified": false,
+			"confidence": conf, "manual": manual != 0, "reason": reason,
 			"summary": summary, "created_at": created, "decided_at": nullStr(decided),
 			"asset": M{"id": assetID, "storage_root_id": rootID, "storage_root": rootName, "rel_path": rel, "state": st, "size": size,
 				"release_folder": importer.ReleaseFolder(root, rel)},

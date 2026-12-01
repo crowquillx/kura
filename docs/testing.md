@@ -51,6 +51,15 @@ Rules for the standard suite: no network, no paid credentials, no dependence on 
 | Performance | 1,000 anime, 25,000 episodes, 50,000 assets | Partly: publishing only |
 | Live Silo | The test plan in [silo-integration.md](silo-integration.md#test-plan-against-a-real-silo) | Not run |
 
+## AniDB is never contacted by a test
+
+AniDB bans clients that ask too fast or ask twice, and a test suite does both. So:
+
+- No test opens a connection to AniDB, in any package, in any mode. There is no "live" build tag for it and no optional local test.
+- `internal/testfakes` has `AniDBUDP`, a server on a loopback UDP socket, and `AniDBHTTP`, an `httptest` server, both written from `docs/research/anidb-identification.md` and, where that document says nothing, from the same recollection of AniDB's documentation as the client (`internal/anidb/README.md` lists which). The UDP fake keeps its own copy of the `FILE` mask tables, so a wrong bit in the client's copy fails a test; for everything else a shared misreading passes.
+- The rules are proved on `testfakes.FakeClock`, whose `Sleep` advances it and returns: six requests take exactly twenty fake seconds, a budget of three refuses the fourth request until the UTC day turns, and a ban reply stops a channel for twenty-four fake hours across a rebuild of the clients, during which the fakes count zero further packets or requests.
+- A change to an AniDB client is checked against these fakes and, when someone has a registered client, by hand against AniDB with `kura anidb status` and `kura anidb test`. What differs is recorded in `docs/research.md` and then in the fake.
+
 ## The content-read lint
 
 Kura's central promise is that it never reads media content. Three mechanisms test it.

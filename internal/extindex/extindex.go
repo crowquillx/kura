@@ -6,9 +6,11 @@
 // (docs/research/anidb-identification.md, section 2.4). Kura uses the list
 // only as manifest evidence: an exact name-and-size correspondence between
 // a backend's file and the index's raises the confidence of an
-// identification, and the ED2K is recorded for a later AniDB lookup. It
-// never produces tier "verified": that needs an AniDB file record, and the
-// AniDB lookup is not implemented, so AniDBFile always fails.
+// identification, and the ED2K is recorded for a later AniDB lookup. The
+// file list alone never produces tier "verified": that needs an AniDB file
+// record. AniDBFile asks for one through the function the application
+// installs (the AniDB UDP client); while there is none it fails with
+// ErrAniDBLookupUnavailable.
 //
 // The successor has one operator and no published terms. Nothing here has
 // been run against it; the tests use a fake written from the research
@@ -35,9 +37,15 @@ import (
 // DefaultBaseURL is the successor's feed host named in the research.
 const DefaultBaseURL = "https://feed.animetosho.net"
 
-// ErrAniDBLookupNotImplemented is what AniDBFile returns: Kura has no AniDB
-// client, so an ED2K from the index cannot be turned into a file record.
-var ErrAniDBLookupNotImplemented = errors.New("extindex: the AniDB file lookup is not implemented")
+// ErrAniDBLookupUnavailable is what AniDBFile returns while no AniDB lookup
+// is installed: an ED2K from the index cannot be turned into a file record.
+var ErrAniDBLookupUnavailable = errors.New("extindex: no AniDB file lookup is available")
+
+// AniDBLookup returns the AniDB file record for an ED2K and an exact size,
+// or nil when AniDB has none. internal/app supplies it, built on the UDP
+// client of internal/anidb with its limiter; this package never talks to
+// AniDB itself.
+type AniDBLookup func(ctx context.Context, ed2k string, size int64) (*identify.ExternalMatch, error)
 
 // ErrUnavailable reports that the index could not be read.
 var ErrUnavailable = errors.New("extindex: unavailable")
@@ -65,6 +73,8 @@ type Client struct {
 	http *netguard.Client
 	ttl  time.Duration
 	now  func() time.Time
+	// AniDB, when set, performs AniDBFile.
+	AniDB AniDBLookup
 
 	mu    sync.Mutex
 	cache map[string]cached
@@ -163,9 +173,18 @@ func (c *Client) FilesByInfoHash(ctx context.Context, infoHash string) ([]identi
 	return t.Files, nil
 }
 
-// AniDBFile is not implemented; see ErrAniDBLookupNotImplemented.
-func (c *Client) AniDBFile(context.Context, string, int64) (*identify.ExternalMatch, error) {
-	return nil, ErrAniDBLookupNotImplemented
+// AniDBFile returns the AniDB file record for an ED2K the index supplied
+// and the file's exact size, or nil when AniDB has none. A hit is what
+// gives tier "verified"; the hash is the index's, so the claim is labelled
+// "hash from index" and content_verified stays false.
+func (c *Client) AniDBFile(ctx context.Context, ed2k string, size int64) (*identify.ExternalMatch, error) {
+	if c.AniDB == nil {
+		return nil, ErrAniDBLookupUnavailable
+	}
+	if size <= 0 || len(strings.TrimSpace(ed2k)) != 32 {
+		return nil, errors.New("extindex: an AniDB file lookup needs an ED2K hash and the exact size")
+	}
+	return c.AniDB(ctx, strings.ToUpper(strings.TrimSpace(ed2k)), size)
 }
 
 // Manifest returns the manifest evidence for one backend file: the index's

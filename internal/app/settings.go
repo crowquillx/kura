@@ -31,7 +31,7 @@ const (
 // SettingDef describes one typed setting.
 type SettingDef struct {
 	Key         string  `json:"key"`
-	Type        string  `json:"type"` // "bool", "int", "number", "url", "path_map"
+	Type        string  `json:"type"` // "bool", "int", "number", "url", "path_map", "lang_list"
 	Default     any     `json:"default"`
 	Description string  `json:"description"`
 	Min, Max    float64 `json:"-"`
@@ -111,6 +111,34 @@ func (d SettingDef) normalise(raw json.RawMessage) (any, error) {
 			return nil, err
 		}
 		return strings.TrimRight(v, "/"), nil
+	case "lang_list":
+		// A list of language codes, or the same as one comma-separated
+		// string.
+		var v []string
+		if err := json.Unmarshal(raw, &v); err != nil {
+			var one string
+			if err := json.Unmarshal(raw, &one); err != nil {
+				return nil, errors.New("must be a list of language codes, such as [\"en\", \"x-jat\", \"ja\"]")
+			}
+			v = strings.Split(one, ",")
+		}
+		out := []string{}
+		seen := map[string]bool{}
+		for _, l := range v {
+			l = strings.ToLower(strings.TrimSpace(l))
+			if l == "" || seen[l] {
+				continue
+			}
+			if len(l) > 16 || strings.Trim(l, "abcdefghijklmnopqrstuvwxyz0123456789-") != "" {
+				return nil, fmt.Errorf("%q is not a language code", l)
+			}
+			seen[l] = true
+			out = append(out, l)
+		}
+		if len(out) == 0 || len(out) > 16 {
+			return nil, errors.New("must name between 1 and 16 languages")
+		}
+		return out, nil
 	case "path_map":
 		var v []fsmeta.Mapping
 		if err := json.Unmarshal(raw, &v); err != nil {

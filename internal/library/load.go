@@ -2,8 +2,10 @@ package library
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"path"
+	"strings"
 	"time"
 
 	"github.com/crowquillx/kura/internal/domain"
@@ -13,6 +15,95 @@ import (
 
 // SettingMissingGraceHours is the settings key of the grace period.
 const SettingMissingGraceHours = "library.missing_grace_hours"
+
+// SettingTitleOrder is the settings key of the title language preference:
+// a JSON list of language codes, DefaultTitleOrder when unset.
+const SettingTitleOrder = "metadata.title_language_order"
+
+// TitleOrder reads the title language preference.
+func TitleOrder(ctx context.Context, st *store.Store) ([]string, error) {
+	var order []string
+	found, err := st.Setting(ctx, SettingTitleOrder, &order)
+	if err != nil {
+		return nil, fmt.Errorf("setting %s: %w", SettingTitleOrder, err)
+	}
+	if !found || len(order) == 0 {
+		return append([]string(nil), DefaultTitleOrder...), nil
+	}
+	return order, nil
+}
+
+// LoadMeta reads the stored AniDB metadata of every anime, by AniDB ID,
+// with titles chosen by the language preference. Posters are not read
+// here: the caller adds them from its image cache.
+func LoadMeta(ctx context.Context, st *store.Store) (map[int]*Meta, error) {
+	order, err := TitleOrder(ctx, st)
+	if err != nil {
+		return nil, err
+	}
+	q := st.Q()
+	rows, err := q.ListAniDBAnime(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := map[int]*Meta{}
+	if len(rows) == 0 {
+		return out, nil
+	}
+	titles := map[int][]domain.Title{}
+	trs, err := q.ListAniDBTitles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range trs {
+		titles[int(t.Aid)] = append(titles[int(t.Aid)], domain.Title{Lang: t.Lang, Type: t.Type, Value: t.Value})
+	}
+	epTitles := map[int64]map[string]string{}
+	ets, err := q.ListAniDBEpisodeTitles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range ets {
+		if epTitles[t.Eid] == nil {
+			epTitles[t.Eid] = map[string]string{}
+		}
+		// Several titles in one language: the first in stored order.
+		if epTitles[t.Eid][t.Lang] == "" {
+			epTitles[t.Eid][t.Lang] = t.Value
+		}
+	}
+	for _, r := range rows {
+		m := &Meta{Plot: CleanDescription(r.Description), StartDate: r.StartDate, EndDate: r.EndDate, Episodes: map[EpisodeKey]EpisodeMeta{}}
+		ts := titles[int(r.Aid)]
+		m.Title = PreferredTitle(ts, order, "")
+		m.OriginalTitle = PreferredTitle(ts, []string{"ja"}, "")
+		var tags []struct {
+			Name   string `json:"name"`
+			Weight int    `json:"weight"`
+		}
+		_ = json.Unmarshal([]byte(r.Tags), &tags)
+		for _, t := range tags {
+			// Weight 0 marks AniDB's bookkeeping tags.
+			if t.Weight > 0 && strings.TrimSpace(t.Name) != "" {
+				m.Tags = append(m.Tags, t.Name)
+			}
+		}
+		out[int(r.Aid)] = m
+	}
+	eps, err := q.ListAniDBEpisodes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range eps {
+		m := out[int(e.Aid)]
+		if m == nil {
+			continue
+		}
+		m.Episodes[EpisodeKey{domain.EpKind(e.Kind), int(e.Number)}] = EpisodeMeta{EID: int(e.Eid), Title: PreferredEpisodeTitle(epTitles[e.Eid], order),
+			AirDate: e.AirDate, Plot: CleanDescription(e.Summary), Runtime: int(e.LengthMinutes)}
+	}
+	return out, nil
+}
 
 // Load reads the planner's inputs from the database. last, when not nil,
 // supplies the highest known episode numbers of an AniDB anime from the
@@ -59,9 +150,16 @@ func Load(ctx context.Context, st *store.Store, last func(aid int) map[domain.Ep
 	if err != nil {
 		return in, err
 	}
+	meta, err := LoadMeta(ctx, st)
+	if err != nil {
+		return in, err
+	}
 	for _, a := range anime {
 		row := Anime{ID: a.ID, AID: int(a.AnidbAid.Int64), Title: a.MainTitle, OriginalTitle: original[a.ID],
 			Year: int(a.Year.Int64), FolderName: a.FolderName.String, Last: map[domain.EpKind]int{}}
+		if a.AnidbAid.Valid {
+			row.Meta = meta[row.AID]
+		}
 		for k, n := range seen[a.ID] {
 			row.Last[k] = n
 		}

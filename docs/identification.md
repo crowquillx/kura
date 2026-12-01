@@ -2,7 +2,7 @@
 
 Kura identifies a file as one or more AniDB episodes without opening it. This page describes the pipeline, the evidence, what each tier label may claim, the decision rule, review, and the plan for external evidence.
 
-**State.** The parser (`internal/parse`), the mapping resolver (`internal/mapping`), the identifier (`internal/identify`) and the schema (`identifications`, `identification_evidence`, `asset_episodes`, `match_rules`, `asset_source_findings`) exist and are tested. The constants and names quoted below were checked against the code on 2026-11-30, after the rule changes of that day (origins, source findings, size plausibility, `unknown_anime`). Where this page and that package disagree, the package and its README are right. External indexes and AniDB lookups are planned for Phase 4: the package defines an `ExternalIndex` interface that nothing implements, and nothing here has been run against a live service.
+**State.** The parser (`internal/parse`), the mapping resolver (`internal/mapping`), the identifier (`internal/identify`) and the schema (`identifications`, `identification_evidence`, `asset_episodes`, `match_rules`, `asset_source_findings`) exist and are tested. The constants and names quoted below were checked against the code on 2026-11-30, after the rule changes of that day (origins, source findings, size plausibility, `unknown_anime`). Where this page and that package disagree, the package and its README are right. The external index and the AniDB file lookup exist since 2026-11-30 (`internal/extindex`, `internal/anidb`, the `anidb_file_lookups` job of `internal/app`), so tier `verified` can be produced. **Neither has been run against a live service**: both are tested against fakes, and the AniDB clients are off until an operator registers a client at AniDB ([anidb.md](anidb.md)).
 
 ## Principles
 
@@ -61,7 +61,7 @@ asset (path, size, link target)
 | Exact file size | (input, not a kind) | No (confirms a candidate file record) | `Lstat` | Recorded in Phase 1; used in Phase 4 |
 | Search context: the anime a search was for | `search_context` | No. It names an anime, never an episode | Kura's own record of the search | Exists |
 | Manifest match: a catalogue's file list holds a file of this exact base name and byte length | `manifest_match` | No. It names the catalogue's anime | SeaDex; the AnimeTosho-successor index (opt-in) | Exists; tested against fakes only |
-| AniDB file record for an exact size and an ED2K supplied by an external index | `external_file` | Yes, authoritative | External index plus AniDB | Phase 4, opt-in; nothing implements it |
+| AniDB file record for an exact size and an ED2K supplied by an external index | `anidb_file` | Yes, authoritative | External index plus AniDB UDP `FILE` | Exists, opt-in; tested against fakes only. Shown with the label "hash from index" |
 | Manual identification | (a claim with `manual = 1`) | Yes, final | The user | Phase 1 |
 
 ### Origins
@@ -72,7 +72,7 @@ Evidence is grouped by **origin**: one account of the file by one author.
 |---|---|
 | One library source link | The `SxxEyy` and the absolute number in that link's name. They were written by the same manager into the same name, so they are one account, not two. Each link is its own origin. |
 | The release name | The number, and the kind marker, in the file's own name. One origin. |
-| An external index | Planned. One origin. |
+| An AniDB file record | Not an origin among the others: it is applied after the names were weighed. See "The verified tier" below. |
 
 Two origins are **independent**: a link was named by the previous manager, the release by the release group. An origin *supports* an episode set when every piece of its resolved evidence allows that set.
 
@@ -106,7 +106,7 @@ The synthetic fixture for both cases is in the tests of `internal/identify`, `in
 
 What `verified` rests on: Kura grabbed torrent H; the index lists file F in H with exact size S and ED2K E; AniDB has a record for (S, E). The assumption is that the backend serves the bytes of H for that path, and Kura never checks it. (`research/anidb-identification.md`, section 4.1)
 
-In Phase 1 every automatic claim is `inferred` at best, because no external evidence source is connected. `verified` and `matched` become reachable in Phase 4.
+Without AniDB configured every automatic claim is `inferred` at best. `verified` is reachable since 2026-11-30 (below); `matched` is not: nothing looks for a candidate record by anime, group and episode.
 
 The research report subdivides these tiers (1a to 1c, 2a to 2c, 3a to 3d) in its "Recommended identification pipeline". Kura keeps four tiers and records the finer distinction as evidence provenance.
 
@@ -137,7 +137,7 @@ Values in `internal/identify` on 2026-11-30:
 | `PenaltyDefault` | 0.10 | Subtracted when it has dataset confidence `default`. |
 | `DefaultThreshold` | 0.70 | The lowest confidence applied without review. Setting `identify.auto_threshold`. |
 | `DefaultMinBytesPerEpisode` | 15,000,000 | Size floor per claimed regular episode. Setting `identify.min_bytes_per_episode`; 0 turns the check off. Applies only above three claimed regular episodes. |
-| `ConfVerified` | 1.0 | An external AniDB file match (tier `verified`). |
+| `ConfVerified` | 1.0 | An AniDB file record matched the exact size and an ED2K from an index (tier `verified`). |
 
 So with the defaults a clean single-source claim is applied at exactly the threshold, and a single-source claim that rests on a `default` or `conflict` mapping falls below it and goes to review with reason `below_threshold`. Raise the threshold to require two agreeing sources for everything.
 
@@ -156,6 +156,7 @@ A claim sent to review carries one stable reason code, used to group the queue:
 | `special_kind` | A creditless, special or OVA-style file would land on a regular TV episode. |
 | `below_threshold` | Confidence is under the automatic threshold. |
 | `rule_ignore` | A match rule says to ignore the file. |
+| `anidb_disagrees` | The names gave an automatic claim, and an AniDB file record for the file's exact size and index-supplied hash names other episodes. Both are shown as candidates. |
 
 `source_link_conflict` is not a review reason: it is the `reason` of an applied claim, and says that the claim comes with source findings.
 
@@ -172,7 +173,7 @@ When several episode sets in different anime remain, two title checks can settle
 1. **The title index.** If exactly one set lies inside the anime that the release title matched in the title index (exact, or after trailing year or season wording is removed), it wins.
 2. **The candidates' own titles.** The release title is compared with the dataset titles of the candidate anime only: as it is, and with the series title (the title the library links carry) removed from its front or its end, against each candidate's titles treated the same way. `Show The Lost Chapter` under a `Show` link matches a candidate titled `Show: The Lost Chapter` or `The Lost Chapter`.
 
-Both use only titles the datasets hold, and neither matches on shared words. The one `ambiguous_anime` file of the reference library shows the limit: a film released under its English title and linked as `S00E26`, with two candidate anime. On 2026-11-30 the merged datasets held one title for each candidate, a romanised film title for one and `<series> 2nd Season` for the other. The English title is in neither, so no tie-breaker applies and the file stays in review. An AniDB title source of Kura's own (see "Not done") would settle it; guessing from the word the titles share would not be honest.
+Both use only titles the datasets hold, and neither matches on shared words. The one `ambiguous_anime` file of the reference library shows the limit: a film released under its English title and linked as `S00E26`, with two candidate anime. On 2026-11-30 the merged datasets held one title for each candidate, a romanised film title for one and `<series> 2nd Season` for the other. The English title is in neither, so no tie-breaker applies and the file stays in review. Since 2026-11-30 the title index also holds AniDB's own titles of every anime whose metadata Kura has fetched, so the first check can settle such a case once the candidate anime's metadata is stored; the second check still reads dataset titles only. This was not re-run on the reference library, whose anime have no fetched metadata. Guessing from the word the titles share would not be honest.
 
 ### Result on the reference library
 
@@ -187,7 +188,7 @@ Run on 2026-11-30 over the private manifest (1,127 links, 1,114 files), with the
 | Review, `implausible_range` | — | 1 |
 | Source findings, `wrong_link` | 13 | 13 |
 
-A multi-episode file (`S01E01-E02`, `01-02`) is one claim with several `asset_episodes` rows. A range that maps cleanly to consecutive episodes of one anime is not ambiguous. Percent ranges are stored; a position inside an episode is treated as unknown unless a source gave both ends.
+A multi-episode file (`S01E01-E02`, `01-02`) is one claim with several `asset_episodes` rows. A range that maps cleanly to consecutive episodes of one anime is not ambiguous. Percent ranges are stored; a position inside an episode is treated as unknown unless a source gave both ends. For a `verified` claim the rows come from AniDB's "other episodes" list: one row per episode, 0 to 100 for a whole episode and 0 to N for one the record says the file covers N percent of.
 
 ## Review workflow
 
@@ -264,17 +265,40 @@ The hints are stored with the asset (`media_assets.ident_hints`), so a later re-
 
 The same code resolves a search result before anything is downloaded: `indexer.Resolve` runs the identifier on the release title with the search context. Its two additions are in `internal/indexer/README.md`: a range of up to 2,000 episodes is allowed for a release title (a file is limited to 100), and a batch whose title names no episode is assumed to hold every regular episode of its one candidate anime, at confidence 0.50, marked as assumed.
 
+### The verified tier
+
+Implemented on 2026-11-30. **Tested end to end on fakes; never run against AniDB or the index.**
+
+1. **The hash.** A catalogue's file list (the AnimeTosho-successor index, by info hash) names a file of exactly this base name and byte length and gives its ED2K. The manifest entry is stored with the asset (`media_assets.ident_hints`).
+2. **The queue.** The job `anidb_file_lookups` (every 5 minutes while the UDP client is configured) creates one row in `anidb_file_lookups` per `(ED2K, exact size)` pair. A pair that belongs only to files a person identified by hand is not queued: the answer could change nothing.
+3. **The lookup.** Up to 10 due rows per run are asked with UDP `FILE size=…&ed2k=…`, through the limiter: four seconds per packet, a daily budget, a stop on a ban. The job is small and ends, so it never holds a worker slot for long; the worker has no priorities, and this is what keeps the lookups behind other work.
+4. **The record.** A hit is stored for good and never asked again: file ID, anime, episode, group, state bits (CRC ok, version, censored), size, hashes, quality, source, languages, length, "other episodes", the deprecated flag. The episode IDs are turned into coordinates from stored metadata, the library's rows, the datasets or the record's own episode number; one `EPISODE` packet is spent on an ID none of them knows.
+5. **A miss** is asked again after 1 hour, 6 hours, 1 day, 3 days and 1 week, then marked `no_record` and never asked again.
+6. **The claim.** The affected assets are identified again. The identifier decides from the names first and then applies the record:
+
+| The names alone gave | Outcome |
+|---|---|
+| a review, for any reason (a lower-tier guess) | `verified`, the record's episodes |
+| an automatic claim for the same episodes | `verified` |
+| an automatic claim for other episodes or another anime | review, reason `anidb_disagrees`, both readings shown as candidates |
+| ignored by a match rule | unchanged |
+| a person's decision | never touched: such an asset is not identified at all |
+
+A `verified` claim says "hash from index" in its summary, in the `anidb_file` evidence (`label`, with `content_verified: false`), and in the API's `tier_label`. `content_verified` stays false in the schema: Kura read nothing. A deprecated file record still verifies, and the summary and the evidence say that AniDB marks it deprecated.
+
+Why a disagreement goes to review instead of letting AniDB win: the research says "AniDB wins and the change is logged" (section 6). Kura sends the case to a person because the chain has a link Kura cannot check (the index's word that this hash belongs to this file of this torrent), and because an applied claim may already be published. When the names gave nothing to contradict, AniDB does win.
+
 ### The external index is manifest evidence, not verification
 
 `internal/extindex` implements `identify.ExternalIndex` for the AnimeTosho-successor JSON API by info hash. It is off by default (`index.animetosho.enabled`), and it has not been run against the live service.
 
 What it returns is a file list: name, exact size, ED2K, CRC32. Kura uses it for one thing: when the backend's file and the index's file have the same base name and the same byte length, that is a `manifest_match`. It raises confidence to 0.90, and the ED2K and CRC32 are written into the evidence (`ed2k_from_index`) for a later AniDB lookup.
 
-**It does not produce tier `verified`, and cannot.** `verified` means an AniDB file record matched the exact size and an ED2K; that needs an AniDB lookup, and `AniDBFile` is not implemented (it returns `ErrAniDBLookupNotImplemented`). The index's own `anidb_aid` is the index's claim about the torrent and is used only as the anime of the manifest match. Nothing in Kura compares an ED2K or a CRC32 with anything.
+**By itself it does not produce tier `verified`.** `verified` means an AniDB file record matched the exact size and an ED2K; the index supplies the ED2K and the AniDB lookup above does the rest. `extindex.Client.AniDBFile` is that lookup behind the `identify.ExternalIndex` interface; it fails with a typed error while AniDB is off or unconfigured. The index's own `anidb_aid` is the index's claim about the torrent and is used only as the anime of the manifest match. Nothing in Kura compares an ED2K or a CRC32 with file content.
 
 ## External evidence plan
 
-Step 1 below exists as manifest evidence only (see above). Steps 2 and 3 are planned for Phase 4. Each source is behind its own setting. The order is fixed:
+Steps 1 and 2 exist (see above); step 3 is not started. Each source is behind its own setting. The order is fixed:
 
 1. **Index lookup by info hash.** The successor to AnimeTosho serves a JSON API: `show=torrent&btih=<hash>` returns each file's name, exact size and ED2K. Kura joins files on name and size. Hashes for a completed torrent never change and are cached permanently.
 2. **AniDB UDP `FILE` by `size + ed2k`.** Returns the authoritative file record: `fid`, `aid`, `eid`, other episodes with percentages, version, group. A hit makes the claim `verified` and replaces anything inferred. A disagreement with the earlier claim is logged.
@@ -287,9 +311,9 @@ A provisional claim is made first from the release name, and the stronger source
 | Source | Caveat |
 |---|---|
 | AnimeTosho successor | **No published terms, no documented rate limits, one operator, closed software.** Off by default; the user enables it. Its own `anidb_aid` and `anidb_eid` are title-parse guesses and count only as `inferred` evidence. It skips most torrents over about 25 GB. Treat it as replaceable. |
-| AniDB UDP API | **Needs a registered Kura client**, which does not exist yet, and the user's own AniDB account. One packet every 2 seconds in bursts, one every 4 seconds sustained; a 12-file batch takes about 48 seconds. Clients that exceed limits or re-ask for known data can be banned. Kura must never reuse another project's client name. Whether AniDB accepts lookups with hashes the user did not compute has not been asked. |
+| AniDB UDP API | **Needs a client the operator registers** (Kura ships none) and the operator's own AniDB account. One packet every 2 seconds in bursts, one every 4 seconds sustained; a 12-file batch takes about 48 seconds. Clients that exceed limits or re-ask for known data can be banned. Kura must never reuse another project's client name. Whether AniDB accepts lookups with hashes the user did not compute has not been asked. |
 | `files.ani.zip` | **Unofficial mirror** of AniDB file records. Its client author calls it "semi-private"; no terms were found. It was used in the research to check two samples without calling AniDB. It is not in the planned path. If it is ever offered, it is off by default and labelled "via mirror". |
-| The UDP `FILE size+ed2k` call itself | Not made during research. The mask proposed for a hashless client is derived from the documentation and untested. |
+| The UDP `FILE size+ed2k` call itself | Not made during research, and not made since: Kura's client has only met a fake. Its masks (`fmask=77F8C0E000`, `amask=00008040`) are built from the documented table and untested. Parts of the protocol are not in the research at all; `internal/anidb/README.md` lists them. |
 | ED2K variants | Files whose size is an exact multiple of 9,728,000 bytes have two historical ED2K variants. Which one the index stores and AniDB expects is unchecked. |
 | Usenet | Only NZBs that the index itself posted link back to its per-file hashes. Other NZBs fall back to name and size. |
 | Coverage | Two samples were checked. The share of releases with index hashes and AniDB records is unknown. |
@@ -298,13 +322,16 @@ Sources and details: `research/anidb-identification.md`, sections 1.5, 2.5 to 2.
 
 ### AniDB client conduct
 
-When the UDP client is built it will use one global queue, cache every successful lookup permanently, re-ask about unknown files on a backoff measured in hours and days, and stop entirely on a ban reply or on silence. (`research/anidb-identification.md`, "AniDB client conduct")
+The UDP client uses one global queue with four seconds between packets, keeps every successful lookup for good, re-asks about unknown files on a schedule measured in hours and days that ends, and stops entirely on a ban reply (24 hours) or on silence (10 minutes, doubling). The rules are in code and cannot be overridden by a caller: [ADR 0014](adr/0014-anidb-politeness-in-code.md). (`research/anidb-identification.md`, "AniDB client conduct")
 
 ## Not done
 
-- The external index is implemented as manifest evidence only, opt-in and untested live. No AniDB lookup exists, so nothing is ever `verified`.
+- The external index and the AniDB lookup are opt-in and untested live. Until an operator has registered a client at AniDB and both have run for real, `verified` is a tier Kura can produce only in its tests.
+- Tier `matched` (a candidate record from `FILE aid+gid+epno` confirmed by size and file-name CRC32) is not started.
+- A `verified` claim is not withdrawn when AniDB later deprecates or removes the record: a found record is never asked for again.
+- A lookup whose only files were later decided by a person stays `pending` and is counted as due without ever being asked.
 - The search context and the manifest evidence are not shown in the review interface yet; they are in the stored evidence.
-- No AniDB title index of Kura's own. Titles come from the mapping datasets. Whether the AniDB title dump can still be downloaded automatically is unresolved.
+- No AniDB title dump. Titles come from the mapping datasets and, for anime whose metadata was fetched through the HTTP API, from AniDB's own title list (main, official and synonym titles in every language; short titles are left out). An anime Kura has never fetched is still known by its dataset titles only. Whether the title dump can be downloaded automatically is unresolved.
 - Franchise-wide absolute numbering across separate AniDB entries (Boruto 1 as 721) is not attempted.
 - Merging a provisional anime into an existing one is not implemented: promotion refuses an AniDB ID that another row has.
 - Match rules cannot be edited or disabled through any interface, and cannot name a provisional anime.

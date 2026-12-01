@@ -34,6 +34,9 @@ Commands:
   review confirm --asset N --episode AID:LABEL[,AID:LABEL...]
   publish --presentation NAME        plan and apply the published tree
   report                             counts and I/O counters
+  anidb status                       limiters, budgets, back-off, cache and queues of the AniDB integration
+  anidb test                         one UDP PING, one UDP AUTH and one HTTP request, through the limiters
+  anidb fetch --aid N [--force]      fetch and store the metadata of one anime, within the AniDB rules
   serve                              run the HTTP server, the job worker and the scheduler
   healthcheck                        exit 0 when a running server answers /api/v1/health
 
@@ -99,6 +102,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		"review":   a.cmdReview,
 		"publish":  a.cmdPublish,
 		"report":   a.cmdReport,
+		"anidb":    a.cmdAniDB,
 		"serve":    a.cmdServe,
 	}
 	cmd, ok := cmds[rest[0]]

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"strconv"
 	"strings"
 
 	"github.com/crowquillx/kura/internal/domain"
@@ -69,6 +70,17 @@ type session struct {
 	parsed map[string]parse.Result
 	// findings holds the open source findings per asset.
 	findings map[int64][]openFinding
+	// anidb holds the AniDB file records found for an exact size and an
+	// ED2K an index supplied, by ExternalKey. They are looked up by a job
+	// of the application (anidb_file_lookups); the importer only reads
+	// them.
+	anidb map[string]*identify.ExternalMatch
+}
+
+// ExternalKey is the key of an AniDB file lookup: the ED2K in upper case
+// and the exact size.
+func ExternalKey(ed2k string, size int64) string {
+	return strings.ToUpper(strings.TrimSpace(ed2k)) + "|" + strconv.FormatInt(size, 10)
 }
 
 // parse returns the parse of a path, computed once per batch.
@@ -158,6 +170,20 @@ func (e *Engine) newSession(ctx context.Context) (*session, error) {
 	for _, ep := range eps {
 		s.rememberEpisode(ep.AnimeID, domain.EpKind(ep.Kind), ep.Number, ep.ID)
 	}
+	found, err := q.ListFoundAniDBFileLookups(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range found {
+		var m identify.ExternalMatch
+		if err := json.Unmarshal([]byte(f.Match), &m); err != nil || len(m.Refs) == 0 || m.Size != f.Size {
+			continue // a record whose episodes could not be resolved names nothing
+		}
+		if s.anidb == nil {
+			s.anidb = map[string]*identify.ExternalMatch{}
+		}
+		s.anidb[ExternalKey(f.Ed2k, f.Size)] = &m
+	}
 	return s, nil
 }
 
@@ -202,6 +228,17 @@ func (s *session) input(a assetRow, links []string) identify.Input {
 	in := identify.Input{Size: a.size, Rules: s.rules}
 	if h := DecodeHints(a.hints); !h.empty() {
 		in.Context, in.Manifest = h.Context, h.Manifest
+		// An AniDB file record counts only for the hash an index listed
+		// for a file of exactly this size.
+		for _, m := range h.Manifest {
+			if m.ED2K == "" || m.Size != a.size || a.size <= 0 {
+				continue
+			}
+			if x := s.anidb[ExternalKey(m.ED2K, m.Size)]; x != nil {
+				in.External = x
+				break
+			}
+		}
 	}
 	for _, l := range links {
 		in.Sources = append(in.Sources, identify.Source{Path: l, Parsed: s.parse(l)})
@@ -323,9 +360,20 @@ func (s *session) persist(ctx context.Context, q *db.Queries, assetID int64, res
 			}
 		}
 		n := int64(len(ids))
+		// AniDB's own percentages, when the claim rests on a file record.
+		cover := map[domain.EpisodeRef]identify.Coverage{}
+		if episodeIDs == nil {
+			for _, c := range res.Coverage {
+				cover[c.Ref] = c
+			}
+		}
 		for i, epID := range ids {
+			start, end := int64(i)*100/n, int64(i+1)*100/n
+			if c, ok := cover[refAt(res.Refs, i)]; ok && c.PercentStart >= 0 && c.PercentStart < c.PercentEnd && c.PercentEnd <= 100 {
+				start, end = int64(c.PercentStart), int64(c.PercentEnd)
+			}
 			if err := q.InsertAssetEpisode(ctx, db.InsertAssetEpisodeParams{AssetID: assetID, EpisodeID: epID, IdentificationID: id,
-				PercentStart: int64(i) * 100 / n, PercentEnd: int64(i+1) * 100 / n}); err != nil {
+				PercentStart: start, PercentEnd: end}); err != nil {
 				return fmt.Errorf("asset %d: link episode: %w", assetID, err)
 			}
 		}
@@ -340,6 +388,13 @@ func (s *session) persist(ctx context.Context, q *db.Queries, assetID int64, res
 		"asset_id": assetID, "identification_id": id, "status": res.Status, "tier": res.Tier,
 		"confidence": res.Confidence, "reason": res.Reason, "manual": manual, "refs": res.Refs,
 	})
+}
+
+func refAt(refs []domain.EpisodeRef, i int) domain.EpisodeRef {
+	if i < len(refs) {
+		return refs[i]
+	}
+	return domain.EpisodeRef{}
 }
 
 // syncFindings makes the open source findings of an asset equal to the ones

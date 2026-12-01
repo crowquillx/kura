@@ -9,6 +9,6 @@ An optional client for the AnimeTosho-successor JSON API, by info hash. Off by d
 `Client` implements `identify.ExternalIndex`:
 
 - `FilesByInfoHash` returns the file list.
-- `AniDBFile` always returns `ErrAniDBLookupNotImplemented`. Kura has no AniDB client.
+- `AniDBFile(ed2k, size)` returns the AniDB file record for a hash the index supplied and the file's exact size, through `Client.AniDB`: a function `internal/app` installs, built on the UDP client of `internal/anidb` and its limiter. This package never talks to AniDB itself. While no function is installed it returns `ErrAniDBLookupUnavailable`; while AniDB is off or unconfigured the function returns `anidb.ErrDisabled` or `anidb.ErrNotConfigured`. Not validated against AniDB.
 
-What the file list is used for: `Torrent.Manifest(name, size)` returns manifest evidence when the index lists a file of exactly that base name and size. That raises the confidence of an identification and records the ED2K for a later AniDB lookup. **It never produces tier `verified`.** `verified` needs an AniDB file record, and nothing obtains one.
+What the file list is used for: `Torrent.Manifest(name, size)` returns manifest evidence when the index lists a file of exactly that base name and size. That raises the confidence of an identification and records the ED2K for the AniDB lookup. **The file list alone never produces tier `verified`.** `verified` needs an AniDB file record for that ED2K and the exact size; the scheduled job `anidb_file_lookups` of `internal/app` asks for it, and the claim is then labelled "hash from index" with `content_verified` false.

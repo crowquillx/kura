@@ -11,6 +11,7 @@ import (
 	"github.com/crowquillx/kura/internal/domain"
 	"github.com/crowquillx/kura/internal/fsmeta"
 	"github.com/crowquillx/kura/internal/identify"
+	"github.com/crowquillx/kura/internal/parse"
 	"github.com/crowquillx/kura/internal/release"
 	"github.com/crowquillx/kura/internal/testfakes"
 )
@@ -280,5 +281,61 @@ func TestSearchResolvesAndFlags(t *testing.T) {
 	unknown.Normalize()
 	if r := Resolve(&unknown, sc, ix, titles); len(r.Coverage) != 0 || r.Reason != identify.ReasonUnknownAnime || r.OffTarget {
 		t.Errorf("unknown title: %+v", r)
+	}
+}
+
+// TestPlanWithRicherTitles: with AniDB's own titles merged in, the planner
+// searches by the official English title as well as the dataset's main
+// title, and a release named by that title resolves.
+func TestPlanWithRicherTitles(t *testing.T) {
+	ix, plain := testfakes.Index()
+	extra := map[int][]domain.Title{testfakes.AIDShiro: {
+		{Lang: "x-jat", Type: "main", Value: "Kura no Shiro"},
+		{Lang: "en", Type: "official", Value: "The Storehouse Castle"},
+		{Lang: "en", Type: "synonym", Value: "Castle of Kura"},
+		{Lang: "ja", Type: "official", Value: "蔵の城"},
+	}}
+	ts := MergedTitles{Base: IndexTitles{Index: ix}, Extra: func(aid int) []domain.Title { return extra[aid] }}
+	wanted := []domain.EpisodeRef{{AID: testfakes.AIDShiro, Kind: domain.KindRegular, Number: 3}}
+	var texts []string
+	for _, q := range Plan(testfakes.AIDShiro, ts, wanted, ix, PlanOptions{MaxQueries: 12}) {
+		texts = append(texts, q.Text)
+	}
+	joined := "|" + strings.Join(texts, "|") + "|"
+	for _, want := range []string{"|The Storehouse Castle|", "|Kura no Shiro 03|"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("queries %v lack %s", texts, want)
+		}
+	}
+	// The dataset's main title is still asked first, and the planner keeps
+	// to two titles: the synonym and the Japanese title are not searched.
+	if texts[0] != "Kura no Shiro" || strings.Contains(joined, "Castle of Kura") || strings.Contains(joined, "蔵") {
+		t.Errorf("queries %v", texts)
+	}
+	// The dataset's main title stays the only main title.
+	mains := 0
+	for _, title := range ts.Titles(testfakes.AIDShiro) {
+		if title.Type == "main" {
+			mains++
+		}
+	}
+	if mains != 1 || len(ts.Titles(testfakes.AIDShiro)) != 4 {
+		t.Errorf("merged titles %+v", ts.Titles(testfakes.AIDShiro))
+	}
+	// A search result under the English title resolves with the richer
+	// title index and not with the dataset one.
+	var records []domain.AnimeRecord
+	for _, aid := range []int{testfakes.AIDShiro, testfakes.AIDShiroZoku, testfakes.AIDNagai} {
+		rec, _ := ix.Anime(aid)
+		records = append(records, rec)
+	}
+	rich := identify.NewTitleIndexWith(records, extra)
+	const title = "[SubsPlease] The Storehouse Castle - 03 (1080p) [ABCD1234].mkv"
+	if res := identify.Identify(identify.Input{Release: parse.Parse(title), HasRelease: true}, ix, plain, identify.Options{}); res.Status != identify.StatusReview {
+		t.Fatalf("resolved without the richer titles: %s", res.Summary)
+	}
+	res := identify.Identify(identify.Input{Release: parse.Parse(title), HasRelease: true}, ix, rich, identify.Options{})
+	if res.Status != identify.StatusAuto || !reflect.DeepEqual(res.Refs, wanted) {
+		t.Errorf("with the richer titles: %s %v (%s)", res.Status, res.Refs, res.Summary)
 	}
 }

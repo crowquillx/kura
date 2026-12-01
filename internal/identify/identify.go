@@ -41,7 +41,12 @@ const (
 	KindTitleMatch       = "title_match"
 	KindReleaseTags      = "release_tags"
 	KindMatchRule        = "match_rule"
-	KindExternalFile     = "external_file"
+	// KindAniDBFile is an AniDB file record that matched the file's exact
+	// size and an ED2K hash an external index supplied. It is positional
+	// and authoritative, and the only evidence that gives tier "verified".
+	// Kura did not read the file: wherever it is shown it carries the label
+	// LabelHashFromIndex.
+	KindAniDBFile = "anidb_file"
 	// KindSizePlausibility compares the file size with the number of regular
 	// episodes the names claim. It is never positional and never supports a
 	// claim: it is neutral, or it conflicts.
@@ -78,6 +83,10 @@ const (
 	ReasonRuleIgnore         = "rule_ignore"
 	ReasonImplausibleRange   = "implausible_range" // the file is too small for the episodes its names claim
 	ReasonUnknownAnime       = "unknown_anime"     // the release has a title, and no dataset anime carries it
+	// ReasonAniDBDisagrees: the names gave an automatic claim, and an AniDB
+	// file record for the file's size and index-supplied hash names other
+	// episodes. Both are shown; a person decides.
+	ReasonAniDBDisagrees = "anidb_disagrees"
 
 	// ReasonSourceLinkConflict is the reason of an automatic claim, not of a
 	// review: the identity is settled, and at least one library link points
@@ -144,23 +153,46 @@ type ExternalFile struct {
 	CRC32 string
 }
 
+// LabelHashFromIndex is the label every "verified" claim is shown with: the
+// hash that matched the AniDB file record came from an external index, not
+// from the file. content_verified stays false.
+const LabelHashFromIndex = "hash from index"
+
+// ExternalEpisode is one episode an AniDB file record covers, with the
+// percentage of the episode the file holds (100 for a whole episode).
+// AniDB states no position inside the episode.
+type ExternalEpisode struct {
+	Ref     domain.EpisodeRef `json:"ref"`
+	EID     int               `json:"eid,omitempty"`
+	Percent int               `json:"percent"`
+}
+
 // ExternalMatch is an AniDB file record found for an exact size and ED2K
 // hash that an external index supplied. Kura did not read the bytes.
 type ExternalMatch struct {
-	Provider string
-	FID      int
-	ED2K     string
-	Size     int64
-	Refs     []domain.EpisodeRef
+	Provider string `json:"provider"`
+	FID      int    `json:"fid"`
+	ED2K     string `json:"ed2k"`
+	Size     int64  `json:"size"`
+	// Refs are the episodes the record covers, the primary one first.
+	Refs []domain.EpisodeRef `json:"refs"`
+	// Episodes holds the same episodes with their percentages; when it is
+	// empty every episode in Refs counts as covered whole.
+	Episodes []ExternalEpisode `json:"episodes,omitempty"`
+	// Deprecated is AniDB's flag for a file record that was replaced.
+	Deprecated bool   `json:"deprecated,omitempty"`
+	Version    int    `json:"version,omitempty"`
+	Group      string `json:"group,omitempty"`
 }
 
 // ExternalIndex is the contract for sources of content hashes that Kura does
 // not compute itself. internal/extindex implements FilesByInfoHash for the
-// AnimeTosho-successor JSON API; its AniDBFile always fails, because the
-// AniDB file lookup is not implemented. The caller performs the lookups
-// (they are I/O). A file list becomes Input.Manifest, which raises
-// confidence and never the tier; only an AniDB file record, passed as
-// Input.External, gives tier "verified".
+// AnimeTosho-successor JSON API, and its AniDBFile through the AniDB UDP
+// client the application hands it (it fails with a typed error while AniDB
+// is not configured). The caller performs the lookups (they are I/O). A
+// file list becomes Input.Manifest, which raises confidence and never the
+// tier; only an AniDB file record, passed as Input.External, gives tier
+// "verified".
 type ExternalIndex interface {
 	// FilesByInfoHash lists the files of a torrent with their hashes.
 	FilesByInfoHash(ctx context.Context, infoHash string) ([]ExternalFile, error)
@@ -287,6 +319,18 @@ type Result struct {
 	// SourceFindings is set only on an automatic claim with reason
 	// source_link_conflict.
 	SourceFindings []SourceFinding `json:"source_findings,omitempty"`
+	// Coverage is set only on a "verified" claim: per episode in Refs, the
+	// percentage of the episode the file covers according to AniDB.
+	Coverage []Coverage `json:"coverage,omitempty"`
+}
+
+// Coverage is the part of one episode a file holds. AniDB gives a
+// percentage and no position, so a partial file is recorded from 0 to that
+// percentage and the position is to be read as unknown.
+type Coverage struct {
+	Ref          domain.EpisodeRef `json:"ref"`
+	PercentStart int               `json:"percent_start"`
+	PercentEnd   int               `json:"percent_end"`
 }
 
 // Hash identifies the decision and its evidence. Two runs that reach the same
@@ -330,6 +374,11 @@ func Identify(in Input, ix *mapping.Index, titles *TitleIndex, opt Options) Resu
 	}
 	if opt.MaxRange <= 0 {
 		opt.MaxRange = maxNumbers
+	}
+	if x := in.External; x != nil && len(x.Refs) > 0 {
+		names := in
+		names.External = nil
+		return withAniDBFile(Identify(names, ix, titles, opt), x)
 	}
 	d := &identifier{in: in, ix: ix, titles: titles, opt: opt, pin: map[int]bool{}, titleAIDs: map[int]bool{}}
 	if res, done := d.rules(); done {

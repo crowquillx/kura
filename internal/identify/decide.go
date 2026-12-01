@@ -81,18 +81,6 @@ func (d *identifier) decide() Result {
 		return strings.Join(parts, "; ")
 	}
 
-	// An AniDB file record for the exact size and hash outranks every name.
-	if x := d.in.External; x != nil && len(x.Refs) > 0 {
-		refs := normRefs(append([]domain.EpisodeRef(nil), x.Refs...))
-		key := refsKey(refs)
-		d.ev = append(d.ev, Evidence{Kind: KindExternalFile, Provenance: x.Provider, Verdict: VerdictSupports, Weight: 1,
-			Detail:   map[string]any{"fid": x.FID, "ed2k": x.ED2K, "size": x.Size, "note": "hash supplied by an external index; Kura did not read the file"},
-			Readings: []Reading{{Via: "anidb_file_record", Refs: refs}}})
-		d.verdicts(key, refs)
-		return Result{Status: StatusAuto, Tier: domain.TierVerified, Confidence: ConfVerified, Refs: refs, Candidates: cands, Evidence: d.ev,
-			Summary: fmt.Sprintf("%s: AniDB file record %d matches the exact size and the ED2K hash from %s", RefsLabel(refs), x.FID, x.Provider)}
-	}
-
 	if len(resolved) == 0 {
 		switch {
 		case len(unresolved) > 0 && len(d.cand) > 0:
@@ -496,7 +484,7 @@ func (d *identifier) verdicts(key string, refs []domain.EpisodeRef) {
 	for i := range d.ev {
 		e := &d.ev[i]
 		switch {
-		case e.Kind == KindExternalFile || e.Kind == KindMatchRule || e.Kind == KindReleaseTags:
+		case e.Kind == KindAniDBFile || e.Kind == KindMatchRule || e.Kind == KindReleaseTags:
 		case e.positional:
 			e.Verdict, e.Weight = VerdictNeutral, 0
 			if len(e.Readings) > 0 {
@@ -703,4 +691,90 @@ func (d *identifier) hintEvidence(refs []domain.EpisodeRef) {
 			Verdict: in(map[int]bool{c.AID: true}), Detail: map[string]any{"aid": c.AID, "wanted": len(c.Wanted),
 				"note": "the anime the search query was for; it names no episode"}})
 	}
+}
+
+// withAniDBFile combines what the names say with an AniDB file record that
+// matched the file's exact size and an ED2K hash supplied by an index.
+//
+//   - The names gave no automatic claim (a review, a guess): the record
+//     replaces it. Tier "verified".
+//   - The names gave an automatic claim for the same episodes: the record
+//     confirms it. Tier "verified".
+//   - The names gave an automatic claim for other episodes: neither is
+//     applied. Review, reason anidb_disagrees, with both shown. The record
+//     is authoritative about the hash, and the hash is the index's word
+//     about the torrent, not Kura's reading of the file: when two sources
+//     that should agree do not, a person looks.
+//   - A match rule said to ignore the file: it stays ignored. The rule is a
+//     person's instruction.
+//
+// A manual decision never reaches this function: the caller does not
+// identify an asset a person decided.
+func withAniDBFile(names Result, x *ExternalMatch) Result {
+	if names.Status == StatusIgnored {
+		return names
+	}
+	refs := normRefs(append([]domain.EpisodeRef(nil), x.Refs...))
+	key := refsKey(refs)
+	pct := map[domain.EpisodeRef]int{}
+	for _, e := range x.Episodes {
+		pct[e.Ref] = e.Percent
+	}
+	var cover []Coverage
+	partial := false
+	for _, r := range refs {
+		end := 100
+		if p, ok := pct[r]; ok && p >= 1 && p < 100 {
+			end, partial = p, true
+		}
+		cover = append(cover, Coverage{Ref: r, PercentStart: 0, PercentEnd: end})
+	}
+	detail := map[string]any{"fid": x.FID, "ed2k": x.ED2K, "size": x.Size, "label": LabelHashFromIndex, "content_verified": false,
+		"note": "the AniDB file record matches this file's exact size and an ED2K hash supplied by an external index; Kura did not read the file"}
+	if x.Deprecated {
+		detail["deprecated"] = true
+		detail["deprecated_note"] = "AniDB marks this file record as deprecated: a newer record replaced it"
+	}
+	if x.Version > 1 {
+		detail["version"] = x.Version
+	}
+	if x.Group != "" {
+		detail["group"] = x.Group
+	}
+	if partial {
+		detail["coverage"] = cover
+		detail["coverage_note"] = "percentages are AniDB's; it gives no position inside the episode"
+	}
+	ev := Evidence{Kind: KindAniDBFile, Provenance: x.Provider, Verdict: VerdictSupports, Weight: 1, Detail: detail,
+		Readings: []Reading{{Via: "anidb_file_record", Refs: refs}}}
+	evidence := append(append([]Evidence(nil), names.Evidence...), ev)
+	last := len(evidence) - 1
+	if names.Status == StatusAuto && refsKey(normRefs(append([]domain.EpisodeRef(nil), names.Refs...))) != key {
+		evidence[last].Verdict, evidence[last].Weight = VerdictConflicts, 0
+		for i := range evidence[:last] {
+			if evidence[i].Verdict == VerdictSupports && len(evidence[i].Readings) > 0 {
+				evidence[i].Verdict = VerdictNeutral
+			}
+		}
+		cands := []Candidate{
+			{Refs: names.Refs, SupportedBy: []string{"the names (" + string(names.Tier) + ")"}},
+			{Refs: refs, SupportedBy: []string{fmt.Sprintf("AniDB file record %d (%s)", x.FID, LabelHashFromIndex)}},
+		}
+		return Result{Status: StatusReview, Tier: domain.TierWeak, Reason: ReasonAniDBDisagrees, Candidates: cands, Evidence: evidence,
+			Summary: fmt.Sprintf("the names say %s; AniDB file record %d, matched by exact size and a hash from %s, says %s",
+				RefsLabel(names.Refs), x.FID, x.Provider, RefsLabel(refs))}
+	}
+	summary := fmt.Sprintf("%s: AniDB file record %d matches the exact size and the ED2K hash from %s (%s; content not read)",
+		RefsLabel(refs), x.FID, x.Provider, LabelHashFromIndex)
+	if x.Deprecated {
+		summary += "; AniDB marks the record as deprecated"
+	}
+	res := Result{Status: StatusAuto, Tier: domain.TierVerified, Confidence: ConfVerified, Refs: refs, Candidates: names.Candidates,
+		Evidence: evidence, Coverage: cover, Summary: summary}
+	if names.Status == StatusAuto {
+		// The names agreed with the record, so what they found about the
+		// library's links (a link that points at the wrong file) stands.
+		res.Reason, res.SourceFindings = names.Reason, names.SourceFindings
+	}
+	return res
 }

@@ -156,6 +156,9 @@ type Engine struct {
 	FS fsmeta.FS
 	// Data returns the mapping index and the title index.
 	Data func(ctx context.Context) (*datasets.Loaded, *identify.TitleIndex, error)
+	// SearchTitles, when set, supplies the titles a search is planned
+	// with instead of the dataset titles alone.
+	SearchTitles func(ctx context.Context, data *datasets.Loaded) indexer.TitleSource
 	// Indexers returns the enabled indexer clients.
 	Indexers func(ctx context.Context) ([]*indexer.Client, error)
 	// SeaDex returns SeaDex's listing of an anime; ok is false when SeaDex

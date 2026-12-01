@@ -17,6 +17,7 @@ One record per significant decision: context, decision, consequences. A record i
 | [0011](0011-argon2id-and-x-crypto.md) | argon2id password hashes; `golang.org/x/crypto` as a dependency | Accepted |
 | [0012](0012-anime-native-quality-model.md) | Anime-native quality model: typed attributes with provenance, banded scoring | Accepted |
 | [0013](0013-not-cached-and-the-uncached-backend.md) | A cache miss is a state; an "uncached" backend instance replaces the second download client | Accepted |
+| [0014](0014-anidb-politeness-in-code.md) | AniDB's rules are enforced in the client, persisted, and not overridable by callers | Accepted |
 
 ## Writing a new record
 

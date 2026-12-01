@@ -96,6 +96,7 @@ make vet
 | [docs/identification.md](docs/identification.md) | Evidence, tiers, the decision rule, review. |
 | [docs/remote-storage.md](docs/remote-storage.md) | Analysis modes, enforcement, mount health, deletion rules. |
 | [docs/silo-integration.md](docs/silo-integration.md) | Verified Silo behaviour and the integration design. |
+| [docs/anidb.md](docs/anidb.md) | What an operator must do at AniDB before the AniDB features can be turned on, and the limits Kura keeps. |
 | [docs/security.md](docs/security.md) | Threats, controls that exist, controls that are planned. |
 | [docs/deployment.md](docs/deployment.md) | Target deployment, mount propagation, path namespaces. |
 | [docs/testing.md](docs/testing.md) | Test taxonomy, the content-read lint, fixture policy. |

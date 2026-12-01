@@ -20,6 +20,7 @@ These are decided. Each has an ADR in [docs/adr/](docs/adr/). Do not reopen one 
 10. **Acquisition.** Decypharr through its qBittorrent-compatible and SABnzbd-compatible APIs with one fixed Kura category. The add is the cache check. Kura reads Decypharr's symlinks with `readlink`, publishes its own, and keeps reference counts itself. (ADR 0010)
 11. **Quality.** A release is typed attributes with provenance (`confirmed`, `declared`, `parsed`, `inferred`); no rule reads a title. Typed rejections, then a banded additive score in which every point belongs to a rule. An inferred or unknown value never satisfies a requirement. (ADR 0012)
 12. **Cache misses and removal.** A `torrent_not_cached` answer is the acquisition state `not_cached`, followed by the next candidate; a backend instance marked `uncached` replaces a second download client. Removal at a backend is off by default (`acquire.remove_replaced`), only for `managed` acquisitions nothing references, always the backend's API, and always audited. (ADR 0013)
+13. **AniDB conduct.** `internal/anidb` is the only package that talks to AniDB, and every request passes its limiter: four seconds between requests, a daily budget, a persistent cache with a 24-hour floor per anime, a persisted 24-hour stop after a ban reply. No caller can override any of it, and nothing retries. Both clients are disabled until an operator registers a client at AniDB. (ADR 0014)
 
 ## Never
 
@@ -27,6 +28,7 @@ These are decided. Each has an ADR in [docs/adr/](docs/adr/). Do not reopen one 
 - Never unlink, `rmdir` or rename anything under a mount root. On Decypharr's mount that deletes content at the provider. Removing content at a backend is an API call or nothing.
 - Never call a backend's `get_config` or `config`: Decypharr answers with provider passwords. Never log, return or put into an event an indexer key, a backend secret, a magnet or a download URL.
 - Never present something tested against a fake as validated against the live service.
+- Never let a test contact AniDB, and never send AniDB anything except through `internal/anidb`'s limiter. Never ship or borrow an AniDB client name.
 - Never run destructive reconciliation when a mount probe is not `healthy`.
 - Never pick automatically between two real episodes. Send the file to review.
 - Never present an external or filename-derived checksum as verified content.
@@ -56,7 +58,8 @@ These are decided. Each has an ADR in [docs/adr/](docs/adr/). Do not reopen one 
 | `internal/quality` | Profiles, evaluation, comparison, batch optimiser. Pure. | Exists |
 | `internal/indexer` | Prowlarr, Torznab and Newznab clients; search planning; resolution to AniDB coordinates. | Exists; not validated live |
 | `internal/seadex` | SeaDex client; marks and manifest evidence. | Exists; not validated live |
-| `internal/extindex` | AnimeTosho-successor client by info hash. Manifest evidence only; off by default. | Exists; not validated live |
+| `internal/extindex` | AnimeTosho-successor client by info hash: manifest evidence, and `AniDBFile` through a lookup the application installs. Off by default. | Exists; not validated live |
+| `internal/anidb` | AniDB HTTP and UDP clients, the limiter, the poster downloader. Disabled until configured. | Exists; never run against AniDB |
 | `internal/monitor` | Monitor modes and the wanted set. Pure. | Exists |
 | `internal/acquire` | Backend adapters, acquisition lifecycle, post-acquisition import, reference counting, audit. | Exists; not validated live |
 | `internal/testfakes` | `httptest` fakes of external services and a synthetic dataset. Imported by tests only. | Exists |
@@ -74,7 +77,7 @@ Checked on 2026-11-30, after the acquisition engine was added. Check the tree.
 An arrow points from a package to the packages that may import it. Nothing imports upward.
 
 ```
-domain  <-  parse, mapping, fsmeta, netguard  <-  publish, identify, release  <-  quality, indexer, seadex, extindex, monitor, importer, library  <-  acquire  <-  app  <-  api, cmd
+domain  <-  parse, mapping, fsmeta, netguard  <-  publish, identify, release  <-  quality, indexer, seadex, extindex, anidb, monitor, importer, library  <-  acquire  <-  app  <-  api, cmd
 ```
 
 - `domain` imports nothing from Kura.
@@ -84,7 +87,7 @@ domain  <-  parse, mapping, fsmeta, netguard  <-  publish, identify, release  <-
 - `netguard` imports nothing from Kura. Every outbound HTTP client is built on it.
 - `mediaserver` and `worker` are infrastructure for `app`: `mediaserver` imports only `netguard`, and `worker` imports only `store`.
 - `release`, `quality` and `monitor` are pure: no database, no network, no clock. `quality` never reads a release title.
-- `acquire` is the only package that calls a download backend, and `indexer`, `seadex` and `extindex` the only ones that call their services. Each has an `httptest` fake in `internal/testfakes`, written from `docs/research/`, and a README that says it is not validated against a live service.
+- `acquire` is the only package that calls a download backend, and `indexer`, `seadex`, `extindex` and `anidb` the only ones that call their services. `anidb` imports only `domain` and `netguard`; it reaches the database through two small interfaces that `app` implements. Each has an `httptest` fake in `internal/testfakes`, written from `docs/research/`, and a README that says it is not validated against a live service.
 - `app` is the only package that wires the others together. `cmd` and `api` build on it.
 - Every API route is declared once, in the table in `internal/api/server.go`, with its access rule, and must also be in `api/openapi.yaml`; a test compares the two.
 

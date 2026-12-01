@@ -26,6 +26,43 @@ func (t IndexTitles) Titles(aid int) []domain.Title {
 	return rec.Titles
 }
 
+// MergedTitles is a TitleSource that adds the titles of a richer source to
+// the dataset ones: AniDB's own title list, for the anime whose metadata
+// Kura has fetched. The base titles come first, so the main title of the
+// datasets stays the first query.
+type MergedTitles struct {
+	Base  TitleSource
+	Extra func(aid int) []domain.Title
+}
+
+// Titles returns the base titles followed by the extra ones it lacks.
+func (m MergedTitles) Titles(aid int) []domain.Title {
+	var out []domain.Title
+	if m.Base != nil {
+		out = append(out, m.Base.Titles(aid)...)
+	}
+	if m.Extra == nil {
+		return out
+	}
+	seen := map[string]bool{}
+	hasMain := false
+	for _, t := range out {
+		seen[strings.ToLower(t.Value)] = true
+		hasMain = hasMain || t.Type == "main"
+	}
+	for _, t := range m.Extra(aid) {
+		if k := strings.ToLower(t.Value); !seen[k] {
+			seen[k] = true
+			// One main title: the richer source's becomes an official one.
+			if t.Type == "main" && hasMain {
+				t.Type = "official"
+			}
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
 // PlanOptions bounds a search plan.
 type PlanOptions struct {
 	// MaxQueries caps the queries of one search (default 8).

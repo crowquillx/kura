@@ -53,6 +53,84 @@ type AcquisitionHistory struct {
 	Detail        string
 }
 
+type AnidbAnime struct {
+	Aid          int64
+	Type         string
+	EpisodeCount int64
+	StartDate    string
+	EndDate      string
+	Description  string
+	Picture      string
+	Restricted   int64
+	Ratings      string
+	Tags         string
+	Source       string
+	FetchedAt    string
+	ContentHash  string
+	ChangedAt    string
+}
+
+type AnidbEpisode struct {
+	Eid           int64
+	Aid           int64
+	Kind          string
+	Number        int64
+	LengthMinutes int64
+	AirDate       string
+	Summary       string
+	Source        string
+	FetchedAt     string
+}
+
+type AnidbEpisodeTitle struct {
+	Eid   int64
+	Lang  string
+	Value string
+}
+
+type AnidbFileLookup struct {
+	Ed2k          string
+	Size          int64
+	State         string
+	Attempts      int64
+	LastAttemptAt sql.NullString
+	NextAttemptAt sql.NullString
+	Fid           sql.NullInt64
+	Deprecated    int64
+	Record        string
+	Match         string
+	CreatedAt     string
+	UpdatedAt     string
+}
+
+type AnidbHttpCache struct {
+	Aid       int64
+	FetchedAt string
+	NotFound  int64
+	Finished  int64
+	Body      []byte
+}
+
+type AnidbRelation struct {
+	Aid        int64
+	RelatedAid int64
+	Type       string
+	Title      string
+}
+
+type AnidbState struct {
+	Channel   string
+	Value     string
+	UpdatedAt string
+}
+
+type AnidbTitle struct {
+	Aid   int64
+	Lang  string
+	Type  string
+	Value string
+}
+
 type Anime struct {
 	ID           int64
 	AnidbAid     sql.NullInt64
@@ -202,6 +280,13 @@ type EventsRetention struct {
 	ID            int64
 	PruneBeforeID int64
 	UpdatedAt     string
+}
+
+type FranchiseOverride struct {
+	Aid         int64
+	FranchiseID int64
+	Note        string
+	CreatedAt   string
 }
 
 type Identification struct {

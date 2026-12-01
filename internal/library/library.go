@@ -6,8 +6,6 @@
 package library
 
 import (
-	"bytes"
-	"encoding/xml"
 	"fmt"
 	"sort"
 	"strconv"
@@ -38,6 +36,10 @@ type Anime struct {
 	// Last is the highest known episode number per kind (datasets and the
 	// episodes table); it fixes the zero padding.
 	Last map[domain.EpKind]int
+	// Meta is the anime's AniDB metadata, nil until it was fetched. It
+	// changes sidecar files only: no link name, link target or folder name
+	// is derived from it.
+	Meta *Meta
 }
 
 // Item is one (asset, episode) pair with a current auto or confirmed
@@ -348,6 +350,7 @@ func Plan(in Inputs) (publish.Desired, Report) {
 		}
 
 		used := map[string]bool{}
+		seasons := map[int]bool{}
 		for _, u := range published {
 			season, _ := seasonOf(u.kind)
 			w := width(a.Last[u.kind])
@@ -381,6 +384,15 @@ func Plan(in Inputs) (publish.Desired, Report) {
 			used[strings.TrimSuffix(rel, ext)] = true
 			des.Links = append(des.Links, publish.Link{RelPath: rel, Target: u.item.Target,
 				Key: domain.EpisodeKeyPrefix(a.AID, a.ID) + episodesLabel(u.kind, nums)})
+			seasons[season] = true
+			// The episode's .nfo sits beside the link under the link's
+			// base name, which is where Silo looks for it. A file that
+			// covers several episodes gets the first one's: Silo reads one
+			// <episodedetails> per file.
+			if em, ok := a.Meta.episode(u.kind, nums[0]); ok {
+				des.Files = append(des.Files, publish.Sidecar{RelPath: strings.TrimSuffix(rel, ext) + ".nfo",
+					Content: EpisodeNFO(season, nums[0], em), Key: fmt.Sprintf("nfo:ep:%d:%s", a.AID, episodesLabel(u.kind, nums[:1]))})
+			}
 			switch u.item.State {
 			case "missing":
 				rep.MissingKept++
@@ -399,7 +411,19 @@ func Plan(in Inputs) (publish.Desired, Report) {
 				rep.ProvisionalShows++
 				nfoKey = fmt.Sprintf("nfo:p%d", a.ID)
 			}
-			des.Files = append(des.Files, publish.Sidecar{RelPath: folder + "/tvshow.nfo", Content: TVShowNFO(*a), Key: nfoKey})
+			des.Files = append(des.Files, publish.Sidecar{RelPath: folder + "/tvshow.nfo", Content: tvShowNFO(*a, in.Now), Key: nfoKey})
+			if a.Meta != nil {
+				for _, season := range []int{0, 1} {
+					if seasons[season] {
+						des.Files = append(des.Files, publish.Sidecar{RelPath: fmt.Sprintf("%s/Season %02d/season.nfo", folder, season),
+							Content: SeasonNFO(season, a.Meta), Key: fmt.Sprintf("nfo:season:%d:%d", a.AID, season)})
+					}
+				}
+				if len(a.Meta.Poster) > 0 && a.Meta.PosterExt != "" {
+					des.Files = append(des.Files, publish.Sidecar{RelPath: folder + "/poster." + a.Meta.PosterExt,
+						Content: a.Meta.Poster, Key: fmt.Sprintf("poster:%d", a.AID)})
+				}
+			}
 		}
 	}
 	sort.Slice(des.Links, func(i, j int) bool { return des.Links[i].RelPath < des.Links[j].RelPath })
@@ -413,37 +437,4 @@ func Plan(in Inputs) (publish.Desired, Report) {
 	})
 	rep.Links, rep.Sidecars = len(des.Links), len(des.Files)
 	return des, rep
-}
-
-// TVShowNFO renders the tvshow.nfo of a show. It carries the title, the
-// original title, the year when known and the AniDB ID, and deliberately no
-// tvdb, tmdb or imdb ID: Silo merges shows across libraries on those, and
-// several AniDB anime share one TVDB series. Silo's reader
-// (internal/metadata/nfo) honours <title>, <originaltitle> and <year>, and
-// keeps only tmdb, tvdb and imdb <uniqueid> types, so the anidb one is
-// ignored there and remains for other tools.
-func TVShowNFO(a Anime) []byte {
-	var b bytes.Buffer
-	el := func(name, value string) {
-		b.WriteString("  <" + name + ">")
-		_ = xml.EscapeText(&b, []byte(value))
-		b.WriteString("</" + name + ">\n")
-	}
-	b.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\n<tvshow>\n")
-	el("title", a.Title)
-	orig := a.OriginalTitle
-	if orig == "" {
-		orig = a.Title
-	}
-	el("originaltitle", orig)
-	if a.Year > 0 {
-		el("year", strconv.Itoa(a.Year))
-	}
-	// A provisional anime has no AniDB ID to state; the element appears
-	// when the anime is bound to one.
-	if a.AID > 0 {
-		fmt.Fprintf(&b, "  <uniqueid type=\"anidb\" default=\"true\">%d</uniqueid>\n", a.AID)
-	}
-	b.WriteString("</tvshow>\n")
-	return b.Bytes()
 }

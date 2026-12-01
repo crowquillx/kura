@@ -8,7 +8,7 @@ Do not expose a pre-alpha build to a network you do not trust. `kura serve` list
 
 | Asset | Why it matters |
 |---|---|
-| Credentials for backends, indexers, the media server and (later) AniDB and AniList | They give access to paid accounts and to an admin API. |
+| Credentials for backends, indexers, the media server, AniDB and (later) AniList | They give access to paid accounts and to an admin API. |
 | The remote mount | A stray `rmdir` or `unlink` there deletes content at the provider. |
 | The published library | The media server trusts it. A wrong link exposes the wrong file. |
 | The database | The source of truth for identity, ownership and overrides. |
@@ -132,6 +132,8 @@ Since 2026-11-30 the acquisition engine holds more secrets. What exists:
 | A release's download URL (`acquisitions.candidates`) | In clear. A Prowlarr download link carries the Prowlarr API key | Never by Kura's API, log or events. It is sent to the backend that fetches it, which is what the link is for. The Go field is tagged `json:"-"`; the acquisition detail lists candidates without it. |
 | A magnet link | With the candidate | Not returned either; the info hash is. |
 
+| The AniDB account password (setting `anidb`, field `password`) | In clear, in the `settings` table: Kura must send it | Never by Kura's API, log or events: the API returns `password_set`. **It is sent to AniDB over UDP in clear** (see "AniDB credentials"). |
+
 - The HTTP client every outbound integration uses (`internal/netguard`) removes the URL from transport errors. Go's client puts the full URL, query included, into its error text, and an indexer's key is in the query.
 - Events carry names and IDs, never a key or a URL. The end-to-end tests search the log and the event log for every secret they configured.
 - The database file is the secret. Its permissions and its backup are the operator's.
@@ -146,6 +148,19 @@ Backend-specific points found in research (`research/acquisition-and-storage.md`
 | With Decypharr's `use_auth` off, every request passes. | The setup guide requires `use_auth` on. |
 | Decypharr's `/api/browse/download` and `/webdav` routes stream content. | Kura never calls them. |
 | `torrents/setCategory` appears to move every queued entry regardless of the hashes given. | Kura never calls it. |
+
+### AniDB credentials
+
+Added on 2026-11-30 with `internal/anidb`. Not validated against AniDB.
+
+- **What is stored.** The AniDB user name and password, and the two registered client names and versions, under the settings key `anidb`. The store has no encryption at rest for any secret, so the password is stored as given, like the indexer keys and backend tokens: **the database file is the secret**. Since 2026-11-30 Kura sets `kura.db` and its `-wal` and `-shm` files to mode 0600 at every start (`internal/app`, `Open`), so other users of the machine cannot read them; the poster cache is created with 0750. That is the whole protection: root, anyone who can become the Kura user, and every backup of the file can read the password. The data directory itself is created with 0755 and is the operator's to restrict.
+- **Write-only.** `PUT /api/v1/settings/anidb` accepts the password; `GET` returns `password_set`. An update without it keeps it; `clear_password` removes it. The key is not part of `GET /api/v1/settings`.
+- **Never logged.** No log line, event or error holds the password or the session key. The UDP client's errors name the command and never its parameters. `TestAniDBThroughTheAPI` and `TestAniDBSettings` search the log and the event log for the password, also in its escaped forms.
+- **Sent in clear.** The UDP API's `AUTH` carries the user name and the password unencrypted, and every later packet carries the session key. The API has an optional encryption (`ENCRYPT`) that Kura does not implement. Anyone on the network path between Kura and AniDB can read them. Use a password that is used nowhere else.
+- **The HTTP API is plain HTTP** (port 9001). It carries the client name and the anime ID, no account detail.
+- **Outbound guard.** The HTTP client and the image client are built on `internal/netguard`; the UDP client checks the resolved address with the same rule before it opens its socket. Redirects are not followed.
+- **Untrusted replies.** A UDP reply is accepted only from the server's address and port and only with the tag of the packet it answers. Replies are size-capped (4 KiB per packet, 16 MiB per HTTP document, 4 MiB per image) and parsed by fuzz-tested code. A picture name from AniDB becomes part of a URL and of a cache path, so only a plain file name with an image extension is accepted; an image is accepted by its content, not by its name or its `Content-Type` alone.
+- **A wrong password is sent once.** A refused login puts the channel into a back-off that a configuration change lifts, so Kura does not hammer AniDB with a bad credential.
 
 ### Outbound requests and SSRF (Phases 2 and 3)
 

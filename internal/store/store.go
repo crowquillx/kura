@@ -317,10 +317,12 @@ func (s *Store) Dump(ctx context.Context, tables ...string) (string, error) {
 // StateTables are the tables that hold Kura's knowledge of the library. A
 // repeated run over an unchanged tree must leave every one of them, and
 // events, byte-for-byte the same. jobs, io_counters and
-// storage_roots.last_scan_at record the runs themselves and are not listed.
+// storage_roots.last_scan_at record the runs themselves and are not listed;
+// neither are anidb_state and anidb_http_cache, which record requests.
 var StateTables = []string{
 	"anime", "anime_titles", "anime_links", "episodes", "media_assets", "asset_sources", "asset_source_findings",
 	"identifications", "identification_evidence", "asset_episodes", "match_rules",
 	"mapping_overrides", "dataset_imports", "presentations", "published_links",
 	"published_files", "published_dirs", "publish_journal", "settings", "events",
+	"anidb_anime", "anidb_titles", "anidb_relations", "anidb_episodes", "anidb_episode_titles", "anidb_file_lookups", "franchise_overrides",
 }

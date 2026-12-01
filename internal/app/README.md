@@ -89,3 +89,28 @@ Limits:
 - The interactive search result is lost at a restart.
 - Outbound requests to backends are not counted in the metrics; indexer, SeaDex and index requests are.
 - `Publish` publishes every presentation, as `AutoPublish` does.
+
+## AniDB
+
+Added on 2026-11-30. `anidb.go` (settings, clients, status, test), `anidb_meta.go` (metadata store, refresh, titles, sidecar-only publish), `anidb_lookup.go` (file lookups), `franchise.go`. **Never run against AniDB.**
+
+- **Settings.** One object under the key `anidb` (`AniDBSettings`, `SetAniDBSettings`): the main switch, the two channel switches, the HTTP and UDP client names and versions, the account, the daily budgets (bounded by `MaxHTTPDailyBudget` and `MaxUDPDailyBudget`), the UDP local port, keep-alive, and the two schedule switches. The password is kept when an update does not send it. Two ordinary settings: `metadata.title_language_order` (type `lang_list`, a list or a comma-separated string) and `metadata.anidb_images`.
+- **Clients.** `anidbClients` builds the HTTP, UDP and image clients from the settings and keeps each until the part of the configuration that concerns it changes; a replaced UDP client is logged out first. Their limiter state and the HTTP reply cache are in SQL (`anidb_state`, `anidb_http_cache`). The limiter clock is the store's clock. `Close` logs out.
+- **Jobs.**
+
+| Kind | Dedupe key | Work | Scheduled |
+|---|---|---|---|
+| `anidb_metadata` | `anidb_metadata`, or `anidb_metadata:<aid>` for one anime | Up to 8 anime: library anime first (never fetched, then oldest fetch), then monitored anime outside the library. Stores metadata, fills `episodes.anidb_eid` and titles, rebuilds the title index, rewrites sidecars and queues the media-server notification | Every 15 minutes while the HTTP client is configured and `metadata_backfill` is on |
+| `anidb_file_lookups` | `anidb_file_lookups` | Creates a lookup per `(ED2K, exact size)` an index supplied for a file no person decided; asks about up to 10 due ones; queues `identify_rerun` for the assets of every hit | Every 5 minutes while the UDP client is configured and `file_lookups` is on |
+| `anidb_keepalive` | `anidb_keepalive` | One `PING` on a quiet session | Every 10 minutes, only with `udp_keepalive` on |
+
+  A job that meets a budget, a back-off or a missing configuration ends without an error and says why in `stopped`; retrying it seconds later could only repeat the refusal. Each is scheduled with one attempt.
+- **`AniDBFile(ed2k, size)`** is the lookup behind `identify.ExternalIndex.AniDBFile`; the index client gets it as `extindex.Client.AniDB`. Episode IDs become coordinates from `anidb_episodes`, `episodes.anidb_eid`, the datasets, or the record's own episode number; one `EPISODE` packet is spent on an ID none of them knows. A record whose episodes could not be resolved yet is stored on its pending lookup, so `FILE` is not sent twice for it.
+- **`PublishMetadata(aids)`** plans each presentation and applies only the `write_file` operations inside the show folders of those anime that are already published (an episode `.nfo` only beside a link that exists), then reports the changed directories with `NotifyChanged`. It never applies a link operation, whatever a full publish would have to do, and it runs whether or not `publish.auto` is on.
+- **Titles.** `Data` returns a title index built from the dataset titles and `anidb_titles`; `RefreshTitles` rebuilds it after a refresh. `SearchTitles` is the search planner's title source.
+- **Franchise.** `FranchiseOf`, `FranchiseIDs`, `Related`, `SetFranchiseOverride`: connected components over `FranchiseRelations`, read in both directions, overrides applied last.
+- **`Open`** sets the database files to mode 0600.
+
+`Options.TuneAniDB` exists for tests: it points the clients at fakes and replaces the limiter clock.
+
+Limits: the session is per process; a lookup whose files were all decided by a person stays `pending` and counts as due; `PublishMetadata` holds the presentation's publish lock while it plans the whole tree.

@@ -205,9 +205,15 @@ func (s *Server) handleListAnime(w http.ResponseWriter, r *http.Request) error {
 		}
 		return less(kept[i], kept[j])
 	})
+	meta, franchises, err := s.animeMetaIndex(ctx)
+	if err != nil {
+		return err
+	}
 	items := []M{}
 	for _, a := range slicePage(kept, p) {
-		items = append(items, a.dto())
+		item := a.dto()
+		addAnimeMeta(item, a.row.AnidbAid.Int64, a.row.AnidbAid.Valid, meta, franchises)
+		items = append(items, item)
 	}
 	return writeJSON(w, http.StatusOK, p.envelope(items, len(kept)))
 }
@@ -314,7 +320,7 @@ func (s *Server) episodeList(ctx context.Context, a animeAgg) ([]M, error) {
 		usable := state.String != "retired" && (status.String == "auto" || status.String == "confirmed")
 		asset := M{"asset_id": assetID.Int64, "storage_root_id": rootID.Int64, "storage_root": root.Name, "rel_path": rel.String, "size": size.Int64,
 			"state": state.String, "resolution": res.Int64, "release_version": ver.Int64, "percent_start": ps.Int64, "percent_end": pe.Int64,
-			"identification_id": identID.Int64, "status": status.String, "tier": tier.String, "confidence": conf.Float64, "manual": manual.Int64 != 0,
+			"identification_id": identID.Int64, "status": status.String, "tier": tier.String, "tier_label": tierLabel(tier.String), "confidence": conf.Float64, "manual": manual.Int64 != 0,
 			"published": len(published[target]) > 0}
 		ep := out[i]
 		ep["assets"] = append(ep["assets"].([]M), asset)
@@ -338,11 +344,26 @@ func (s *Server) episodeList(ctx context.Context, a animeAgg) ([]M, error) {
 			ep["alternates"] = []int64{}
 		}
 	}
+	var epMeta map[[2]any]episodeMeta
+	var titleOrder []string
+	if a.row.AnidbAid.Valid {
+		if epMeta, titleOrder, err = s.episodeMetaIndex(ctx, a.row.AnidbAid.Int64); err != nil {
+			return nil, err
+		}
+	}
 	for n := 1; n <= a.expected && n <= 5000; n++ {
 		if _, ok := index[[2]any{"R", int64(n)}]; !ok {
 			out = append(out, M{"episode_id": nil, "kind": "R", "number": n, "label": fmt.Sprint(n), "anidb_eid": nil, "title": nil,
 				"available": false, "assets": []M{}, "published": []M{}, "alternates": []int64{}})
 		}
+	}
+	for _, ep := range out {
+		n, _ := ep["number"].(int64)
+		if v, ok := ep["number"].(int); ok {
+			n = int64(v)
+		}
+		m, ok := epMeta[[2]any{ep["kind"], n}]
+		addEpisodeMeta(ep, m, ok, titleOrder)
 	}
 	rank := map[string]int{"R": 0, "S": 1, "C": 2, "T": 3, "P": 4, "O": 5}
 	num := func(m M) int64 {
@@ -379,6 +400,11 @@ func (s *Server) handleGetAnime(w http.ResponseWriter, r *http.Request) error {
 	}
 	rd := s.app.Store.ReadDB()
 	out := a.dto()
+	meta, franchises, err := s.animeMetaIndex(ctx)
+	if err != nil {
+		return err
+	}
+	addAnimeMeta(out, a.row.AnidbAid.Int64, a.row.AnidbAid.Valid, meta, franchises)
 	titles := []M{}
 	tr, err := rd.QueryContext(ctx, `SELECT lang, type, value FROM anime_titles WHERE anime_id = ? ORDER BY id`, id)
 	if err != nil {
@@ -527,7 +553,7 @@ func (s *Server) handleListAssets(w http.ResponseWriter, r *http.Request) error 
 		item := M{"id": id, "storage_root_id": rootID, "storage_root": root, "rel_path": rel, "size": size, "state": state, "first_seen_at": first,
 			"last_seen_at": ls, "missing_since": nullStr(missing), "resolution": res, "release_version": ver, "identification": nil}
 		if identID.Valid {
-			item["identification"] = M{"id": identID.Int64, "status": status.String, "tier": tier.String, "confidence": conf.Float64,
+			item["identification"] = M{"id": identID.Int64, "status": status.String, "tier": tier.String, "tier_label": tierLabel(tier.String), "confidence": conf.Float64,
 				"reason": why.String, "manual": manual.Int64 != 0}
 		}
 		items = append(items, item)

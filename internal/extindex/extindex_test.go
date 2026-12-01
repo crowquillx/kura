@@ -36,7 +36,7 @@ func TestManifestEvidenceNeverVerifies(t *testing.T) {
 	if got, err := c.FilesByInfoHash(ctx, strings.Repeat("b", 40)); err != nil || got != nil {
 		t.Errorf("an unknown hash: %v %v", got, err)
 	}
-	if _, err := c.AniDBFile(ctx, files[0].ED2K, files[0].Size); !errors.Is(err, ErrAniDBLookupNotImplemented) {
+	if _, err := c.AniDBFile(ctx, files[0].ED2K, files[0].Size); !errors.Is(err, ErrAniDBLookupUnavailable) {
 		t.Errorf("AniDBFile: %v", err)
 	}
 
@@ -61,8 +61,8 @@ func TestManifestEvidenceNeverVerifies(t *testing.T) {
 		if e.Kind == identify.KindManifestMatch && e.Detail["ed2k_from_index"] == "6B75DB9839C7A3D2B991A56C956DF33C" {
 			recorded = true
 		}
-		if e.Kind == identify.KindExternalFile {
-			t.Error("a manifest produced external_file evidence")
+		if e.Kind == identify.KindAniDBFile {
+			t.Error("a manifest produced anidb_file evidence")
 		}
 	}
 	if !recorded {

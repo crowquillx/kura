@@ -33,7 +33,8 @@ const (
 )
 
 // JobKinds lists the kinds in a fixed order.
-var JobKinds = []string{KindAcquisitionAdvance, KindAcquisitionHealth, KindAcquisitionSweep, KindDatasetsUpdate, KindIdentifyRerun,
+var JobKinds = []string{KindAcquisitionAdvance, KindAcquisitionHealth, KindAcquisitionSweep, KindAniDBFileLookups, KindAniDBKeepAlive, KindAniDBMetadata,
+	KindDatasetsUpdate, KindIdentifyRerun,
 	KindMonitorSearch, KindNotify, KindPrune, KindPublish, KindRSSSync, KindScanRoot}
 
 type scanPayload = importer.JobPayload
@@ -126,6 +127,9 @@ func (a *App) Handlers() map[string]worker.Handler {
 		KindPrune:          a.runPrune,
 	}
 	for k, h := range a.acquireHandlers() {
+		out[k] = h
+	}
+	for k, h := range a.anidbHandlers() {
 		out[k] = h
 	}
 	return out
@@ -570,6 +574,7 @@ func (a *App) Schedules(ctx context.Context) ([]worker.Schedule, error) {
 	if h := a.SettingInt(ctx, SettingDatasetsInterval); h > 0 {
 		out = append(out, worker.Schedule{Kind: KindDatasetsUpdate, DedupeKey: KindDatasetsUpdate, Payload: datasetsPayload{}, Every: time.Duration(h) * time.Hour})
 	}
+	out = append(out, a.anidbSchedules(ctx)...)
 	if more, err := a.acquireSchedules(ctx); err != nil {
 		return out, err
 	} else {

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/crowquillx/kura/internal/anidb"
 )
 
 var latencyBuckets = []float64{0.005, 0.025, 0.1, 0.5, 2.5, 10}
@@ -192,6 +194,44 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) error {
 	head("kura_outbound_requests_total", "counter", "Outbound requests by integration and outcome, since start-up.")
 	for _, k := range okeys {
 		fmt.Fprintf(&b, "kura_outbound_requests_total{integration=\"%s\",outcome=\"%s\"} %d\n", label(k[0]), label(k[1]), out[k])
+	}
+	if ast, err := s.app.AniDBStatus(ctx); err == nil {
+		head("kura_anidb_requests_total", "counter", "Requests sent to AniDB by channel (http, udp, images) and outcome, since start-up.")
+		for _, c := range ast.Requests {
+			fmt.Fprintf(&b, "kura_anidb_requests_total{channel=\"%s\",outcome=\"%s\"} %d\n", label(c.Channel), label(c.Label), c.N)
+		}
+		head("kura_anidb_cache_hits_total", "counter", "AniDB answers served from Kura's cache without a request, by channel, since start-up.")
+		for _, c := range ast.CacheHits {
+			fmt.Fprintf(&b, "kura_anidb_cache_hits_total{channel=\"%s\"} %d\n", label(c.Channel), c.N)
+		}
+		head("kura_anidb_backoffs_total", "counter", "Back-offs entered by channel and kind (banned, server, timeout, auth, client), since start-up.")
+		for _, c := range ast.Backoffs {
+			fmt.Fprintf(&b, "kura_anidb_backoffs_total{channel=\"%s\",kind=\"%s\"} %d\n", label(c.Channel), label(c.Label), c.N)
+		}
+		limiters := []struct {
+			name string
+			st   anidb.LimiterStatus
+		}{{"http", ast.HTTP}, {"images", ast.Images}, {"udp", ast.UDP}}
+		flag := func(v bool) int {
+			if v {
+				return 1
+			}
+			return 0
+		}
+		head("kura_anidb_backoff_active", "gauge", "1 while a channel sends nothing because of a back-off.")
+		for _, l := range limiters {
+			fmt.Fprintf(&b, "kura_anidb_backoff_active{channel=\"%s\"} %d\n", l.name, flag(l.st.BackoffUntil != nil))
+		}
+		head("kura_anidb_banned", "gauge", "1 while a channel is in the back-off that follows a ban reply.")
+		for _, l := range limiters {
+			fmt.Fprintf(&b, "kura_anidb_banned{channel=\"%s\"} %d\n", l.name, flag(l.st.Banned))
+		}
+		head("kura_anidb_budget_used", "gauge", "Requests counted against today's budget, by channel.")
+		for _, l := range limiters {
+			fmt.Fprintf(&b, "kura_anidb_budget_used{channel=\"%s\"} %d\n", l.name, l.st.UsedToday)
+		}
+		head("kura_anidb_queue_length", "gauge", "Anime whose metadata is due plus file lookups that are due.")
+		fmt.Fprintf(&b, "kura_anidb_queue_length %d\n", ast.QueueLength)
 	}
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	_, err = w.Write([]byte(b.String()))

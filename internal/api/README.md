@@ -103,6 +103,34 @@ New event kinds on the stream: `acquisition.transition` (`acquisition_id`, `aid`
 
 Tests: `TestAcquisitionThroughTheAPI` drives all of it over HTTP with the worker running; `TestEveryRouteNeedsAuth` and `TestOpenAPIMatchesRoutes` cover the new routes because they read the route table.
 
+## AniDB routes (added 2026-11-30)
+
+Eight routes, all authenticated, all in `api/openapi.yaml`. The handlers are in `anidb.go`. Nothing in `web/` uses them yet; this section is the list the interface needs. **Nothing behind them has been run against AniDB.**
+
+| Route | What it does |
+|---|---|
+| `GET /settings/anidb` | The AniDB configuration: `enabled`, `http_enabled`, `udp_enabled`, `http_client`, `http_client_version`, `udp_client`, `udp_client_version`, `username`, `password_set`, `http_daily_budget`, `udp_daily_budget`, `udp_local_port`, `udp_keepalive`, `metadata_backfill`, `file_lookups`, and the derived `http_configured`, `udp_configured`, `limits`. Never the password. |
+| `PUT /settings/anidb` | Changes it. A field that is absent keeps its value. `password` is write-only (absent or empty keeps the stored one); `clear_password: true` removes it. Invalid fields answer `422` with one message per field. |
+| `POST /settings/anidb/test` | A UDP `PING`, a UDP `AUTH` and one HTTP request for anime 1, each through its limiter. Answers `{ok, udp_ping, udp_auth, http, http_aid, status}`; each step has `outcome` (`ok`, `skipped`, `failed`) and `detail`. It takes several seconds, counts against the budgets, and is refused by a back-off. `ok: false` is a completed test, not an API error. |
+| `GET /anidb/status` | `state` (`disabled`, `not_configured`, `ok`, `backoff`), `banned`, and per channel (`http`, `udp`, `images`): `min_interval_seconds`, `daily_budget`, `used_today`, `last_request_at`, `next_allowed_at`, `backoff_until`, `backoff_kind`, `backoff_reason`, `banned`. Also `udp_session`, `cache` (`entries`, `bytes`), `metadata` (`anime`, `due`), `file_lookups` (by state, and `due`), `queue_length`, and the counters `requests`, `cache_hits`, `backoffs`. Sends nothing. |
+| `POST /anime/{id}/refresh-metadata` | Queues `anidb_metadata` for the anime; body `{force?: bool}`; `202 {job_id, created, aid}`. `409 provisional_anime` or `409 anidb_not_configured`. The job result holds `refreshed`, `not_found`, `failed`, `stopped` (why it ended early) and `republished_dirs`. |
+| `GET /anime/{id}/related` | `{aid, franchise_id, franchise_members, franchise_override, franchise_relations, related: [{aid, type, title, direction, in_franchise, anime_id}]}`. Empty `related` until the metadata was fetched. |
+| `PUT /anime/{id}/franchise`, `DELETE /anime/{id}/franchise` | Sets (`{franchise_id, note?}`) or removes a manual franchise override. |
+
+Fields added to existing answers, all optional for a client:
+
+- Every anime object (`GET /anime`, `GET /anime/{id}`): `preferred_title`, `description`, `start_date`, `end_date`, `picture`, `metadata` (`{source, fetched_at, type, episode_count}`), all null until metadata was fetched; and `franchise_id`. `title` and `folder_name` are unchanged.
+- Every episode object (`GET /anime/{id}`, `GET /anime/{id}/episodes`): `preferred_title`, `titles` (by language), `air_date`, `length_minutes`, `summary`. `title` and `anidb_eid` are filled from the metadata where they were null.
+- Every identification (`GET /identifications`, `GET /identifications/{id}`, the asset detail, the assets of an episode): `tier_label`, the fixed wording of the tier. For `verified` it is "Verified by AniDB file record (hash from index)". The list also carries `content_verified`, always false.
+- New review reason `anidb_disagrees`: the identification's `candidates` are the names' reading and the AniDB record's.
+- New evidence kind `anidb_file`, with `detail.label` "hash from index", `detail.content_verified` false, `detail.fid`, and `detail.deprecated`, `detail.version`, `detail.group`, `detail.coverage` where they apply.
+- `GET /health`: `anidb` (`{state, banned, backoff_until}`).
+- `GET /settings` and `PATCH /settings`: the keys `metadata.title_language_order` (type `lang_list`) and `metadata.anidb_images`.
+- `GET /metrics`: `kura_anidb_requests_total{channel,outcome}`, `kura_anidb_cache_hits_total{channel}`, `kura_anidb_backoffs_total{channel,kind}`, `kura_anidb_backoff_active{channel}`, `kura_anidb_banned{channel}`, `kura_anidb_budget_used{channel}`, `kura_anidb_queue_length`.
+- Job kinds `anidb_metadata`, `anidb_file_lookups`, `anidb_keepalive`; events `anidb.metadata_stored`, `anidb.file_found`.
+
+Tests: `TestAniDBThroughTheAPI`, `TestAniDBRoutesNeedAnAnimeWithAnID`, and the route, auth and OpenAPI tests, which read the route table.
+
 ## Events
 
 `GET /events/stream` is Server-Sent Events over the `events` table. Each stream has its own cursor and reads the table itself; the in-process broadcaster (`hub`) only tells the streams that the table has grown, on a 500 ms poll and at once after a request that changed state. So an event written by any code path, in any transaction, also by the command line in another process, reaches the stream in ID order.

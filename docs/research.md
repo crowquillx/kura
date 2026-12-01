@@ -210,6 +210,9 @@ Consolidated from the five reports and de-duplicated. "Owner" is the phase that 
 | I9 | Do debrid services ever alter files, so that "file F of torrent H" no longer holds? | AniDB q13 | Phase 4 |
 | I10 | Is PAR2 MD5 extraction practical through a usenet mount? Are BitTorrent v2 roots common? | AniDB q11 | Phase 6 |
 | I11 | Does the legacy AnimeTosho dump keep its AniDB columns? | AniDB q8 | Phase 6 |
+| I12 | **Unresolved.** What are the terms for automated downloads from AniDB's image host, and what is its address? The research names no image host and no terms. Kura's poster download (`metadata.anidb_images`) is off by default for this reason, and the address in `internal/anidb` (`cdn.anidb.net/images/main/`) is from recollection, not from a document. | Found while building `internal/anidb`, 2026-11-30 | Before enabling by default |
+| I13 | **Unresolved.** The parts of the UDP protocol and of the HTTP document format that the research document does not contain: `AUTH`, `LOGOUT` and `PING` replies, the `tag` parameter, the escaping, the "other episodes" syntax, the session timeout, the `ANIME` mask, and every element of the HTTP document except the episode list. `internal/anidb/README.md` lists them one by one. They were written from recollection and are untested. | Found while building `internal/anidb`, 2026-11-30 | First run of a registered client |
+| I14 | **Unresolved.** How long an AniDB ban lasts, for either API. Kura waits 24 hours by its own choice. | AniDB section 1.5 gives another project's waits only | First ban, ideally never |
 
 ### Mappings and metadata
 

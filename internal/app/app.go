@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/crowquillx/kura/internal/anidb"
 	"github.com/crowquillx/kura/internal/datasets"
 	"github.com/crowquillx/kura/internal/extindex"
 	"github.com/crowquillx/kura/internal/fsmeta"
@@ -58,6 +59,9 @@ type Options struct {
 	TuneIndexerClient func(*indexer.Client)
 	TuneSeaDex        func(*seadex.Client)
 	TuneExtIndex      func(*extindex.Client)
+	// TuneAniDB adjusts the AniDB clients as they are built: tests point
+	// them at fakes and replace the limiter clock. Nothing else should.
+	TuneAniDB func(*anidb.HTTPConfig, *anidb.UDPConfig, *anidb.ImagesConfig, *anidb.Deps)
 }
 
 // App is the wired runtime.
@@ -78,6 +82,7 @@ type App struct {
 	outbound map[[2]string]uint64
 	notified map[int64]map[string]bool // job ID -> directories already accepted
 	acquire  *acquireState
+	anidbSt  anidbState
 
 	// eventFloor, when set, returns the lowest event ID a connected event
 	// stream has not been sent yet; retention never deletes at or above it.
@@ -108,6 +113,14 @@ func Open(ctx context.Context, opts Options) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The database holds credentials in clear (indexer keys, backend
+	// tokens, the AniDB password): no other user of the machine gets to
+	// read it. The store has no encryption at rest; this is what there is.
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		if err := os.Chmod(st.Path()+suffix, 0o600); err != nil && !errors.Is(err, os.ErrNotExist) {
+			opts.Log.Warn("could not restrict the database file to its owner", "error", err)
+		}
+	}
 	a := &App{Store: st, Log: opts.Log, DataDir: opts.DataDir, opts: opts, realFS: fsmeta.NewOSFS(fsmeta.OSOptions{}),
 		counters: map[int64]*fsmeta.Counting{}, pubLocks: map[int64]*sync.Mutex{}, outbound: map[[2]string]uint64{}, notified: map[int64]map[string]bool{}}
 	if a.opts.NotifyDebounce <= 0 {
@@ -122,6 +135,7 @@ func Open(ctx context.Context, opts Options) (*App, error) {
 // Close closes the database. Pending media-server notifications are job
 // rows already, so there is nothing to flush.
 func (a *App) Close() error {
+	a.closeAniDB()
 	return a.Store.Close()
 }
 
@@ -167,7 +181,7 @@ func (a *App) reloadLocked(ctx context.Context) error {
 		a.data.Store(next)
 		return err
 	}
-	a.data.Store(&dataState{loaded: loaded, titles: identify.NewTitleIndex(loaded.Effective.Anime), loadedAt: a.Store.Clock()})
+	a.data.Store(&dataState{loaded: loaded, titles: a.titleIndex(ctx, loaded), loadedAt: a.Store.Clock()})
 	return nil
 }
 
