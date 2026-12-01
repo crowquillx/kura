@@ -216,6 +216,126 @@ func TestSmoke(t *testing.T) {
 	if out := k.run(0, "metadata", "status"); !strings.Contains(out, "AniList false, ani.zip false") {
 		t.Errorf("metadata status:\n%s", out)
 	}
+
+	// A reference library another tool owns: a real directory, listed only.
+	// It holds Naruto, which the library above holds too.
+	shoko := filepath.Join(dir, "shoko")
+	if err := os.MkdirAll(filepath.Join(shoko, "Naruto [AniDB Anime=239]", "Season 1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/nowhere/naruto-001.mkv", filepath.Join(shoko, "Naruto [AniDB Anime=239]", "Season 1", "Naruto - 001.mkv")); err != nil {
+		t.Fatal(err)
+	}
+	plain.run(1, "ownership", "scan")
+	if out := plain.run(0, "ownership", "list"); !strings.Contains(out, "0 library anime are owned") {
+		t.Errorf("ownership list before a reference root exists:\n%s", out)
+	}
+	if out := plain.run(0, "import", "--reference-name", "shoko", "--reference-path", shoko); !strings.Contains(out, "1 entries (1 added, 0 removed)") ||
+		!strings.Contains(out, "1 library anime are owned by a reference library (1 new") {
+		t.Errorf("import of a reference root:\n%s", out)
+	}
+	if out := plain.run(0, "ownership", "list", "--entries"); !strings.Contains(out, "same") || !strings.Contains(out, "Naruto [AniDB Anime=239]") ||
+		!strings.Contains(out, "1 library anime are owned by a reference library; 1 reference entries; acquire.owned_elsewhere = refuse") {
+		t.Errorf("ownership list:\n%s", out)
+	}
+	if out := plain.run(0, "ownership", "check", "--aid", "239"); !strings.Contains(out, "owned elsewhere (same)") {
+		t.Errorf("ownership check:\n%s", out)
+	}
+	if out := plain.run(0, "ownership", "check", "--aid", "5"); !strings.Contains(out, "no reference library holds it") {
+		t.Errorf("ownership check of another anime:\n%s", out)
+	}
+	if out := plain.run(0, "ownership", "scan", "--root", "shoko"); !strings.Contains(out, "(0 added, 0 removed)") {
+		t.Errorf("a second reference scan:\n%s", out)
+	}
+	var owned reportData
+	if err := json.Unmarshal([]byte(plain.run(0, "report", "--json")), &owned); err != nil || owned.ReferenceEntries != 1 || owned.OwnershipConflicts != 1 {
+		t.Errorf("report: %d entries, %d conflicts, %v", owned.ReferenceEntries, owned.OwnershipConflicts, err)
+	}
+	// Nothing in the reference library was touched.
+	if target, err := os.Readlink(filepath.Join(shoko, "Naruto [AniDB Anime=239]", "Season 1", "Naruto - 001.mkv")); err != nil || target != "/nowhere/naruto-001.mkv" {
+		t.Errorf("the reference library changed: %q %v", target, err)
+	}
 }
 
 func jsonInt(v int64) string { b, _ := json.Marshal(v); return string(b) }
+
+// TestSettingsCLI: the command line reads and writes the settings the API
+// validates, before any account exists, and never prints a secret.
+func TestSettingsCLI(t *testing.T) {
+	dir := t.TempDir()
+	k := cli{t, []string{"--data-dir", filepath.Join(dir, "data")}}
+	if out := k.run(0, "settings", "get", "scan.interval_minutes"); strings.TrimSpace(out) != "15" {
+		t.Errorf("default: %q", out)
+	}
+	if out := k.run(0, "settings", "set", "scan.interval_minutes", "30"); !strings.Contains(out, "scan.interval_minutes = 30") {
+		t.Errorf("set: %q", out)
+	}
+	for _, bad := range [][]string{
+		{"set", "scan.interval_minutes", "-1"}, {"set", "scan.interval_minutes", "soon"}, {"set", "no.such.setting", "1"},
+		{"set", "acquire.owned_elsewhere", "sometimes"}, {"set", "media_server.nonsense", "1"}, {"set", "media_server.enabled", "true"},
+		{"set", "media_server.api_key", ""}, {"get", "nope"}, {"unset", "media_server.base_url"}, {"frobnicate"}, {"set", "publish.auto"},
+	} {
+		k.run(1, append([]string{"settings"}, bad...)...)
+	}
+	if out := k.run(0, "settings", "get", "scan.interval_minutes"); strings.TrimSpace(out) != "30" {
+		t.Errorf("a refused value changed the setting: %q", out)
+	}
+	// Plain text for an enum, a list as comma-separated text, JSON for the rest.
+	k.run(0, "settings", "set", "acquire.owned_elsewhere", "warn")
+	k.run(0, "settings", "set", "publish.auto", "true")
+	if out := k.run(0, "settings", "set", "import.path_map", `[{"From":"/a","To":"/b"}]`); !strings.Contains(out, `"From":"/a"`) {
+		t.Errorf("path map: %q", out)
+	}
+	if out := k.run(0, "settings", "unset", "acquire.owned_elsewhere"); !strings.Contains(out, `"refuse"`) {
+		t.Errorf("unset: %q", out)
+	}
+
+	// The media server: fields, and a write-only key read from a file.
+	const secret = "silo-key-0123456789abcdef"
+	keyFile := filepath.Join(dir, "key")
+	if err := os.WriteFile(keyFile, []byte(secret+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	k.run(0, "settings", "set", "media_server.base_url", "http://silo.invalid:8096")
+	if out := k.run(0, "settings", "set", "media_server.api_key", "--value-file", keyFile); strings.Contains(out, secret) || !strings.Contains(out, "(set)") {
+		t.Errorf("setting the key printed it: %q", out)
+	}
+	k.run(0, "settings", "set", "media_server.enabled", "true")
+	k.run(0, "settings", "set", "anidb.username", "12345") // a string made of digits stays a string
+	k.run(0, "settings", "set", "anidb.password", "hunter2-hunter2")
+	k.run(0, "settings", "set", "seadex.cache_hours", "12")
+	list := k.run(0, "settings", "list")
+	jsonList := k.run(0, "settings", "list", "--json")
+	one := k.run(0, "settings", "get", "media_server.api_key", "--json")
+	for _, out := range []string{list, jsonList, one, k.run(0, "settings", "get", "anidb.password")} {
+		if strings.Contains(out, secret) || strings.Contains(out, "hunter2") {
+			t.Fatalf("a secret was printed:\n%s", out)
+		}
+	}
+	for _, want := range []string{"media_server.api_key", "(set)", "media_server.enabled", "anidb.password", "seadex.cache_hours", "identify.folder_consensus_min_files", "allow|warn|refuse", "scan.interval_minutes"} {
+		if !strings.Contains(list, want) {
+			t.Errorf("list lacks %q:\n%s", want, list)
+		}
+	}
+	if out := k.run(0, "settings", "get", "anidb.username"); strings.TrimSpace(out) != `"12345"` {
+		t.Errorf("anidb.username: %q", out)
+	}
+	if out := k.run(0, "settings", "list", "--modified"); strings.Contains(out, "retention.jobs_days") || !strings.Contains(out, "publish.auto") {
+		t.Errorf("list --modified:\n%s", out)
+	}
+	// Another field changes; the key stays.
+	k.run(0, "settings", "set", "media_server.library_id", "7")
+	if out := k.run(0, "settings", "get", "media_server.api_key"); strings.TrimSpace(out) != "(set)" {
+		t.Errorf("the key was lost by another change: %q", out)
+	}
+	// Clearing the key also disables the media server.
+	if out := k.run(0, "settings", "unset", "media_server.api_key"); !strings.Contains(out, "(not set)") {
+		t.Errorf("unset key: %q", out)
+	}
+	if out := k.run(0, "settings", "get", "media_server.enabled"); strings.TrimSpace(out) != "false" {
+		t.Errorf("enabled after the key was cleared: %q", out)
+	}
+	if out := k.run(0, "settings", "unset", "anidb.password"); !strings.Contains(out, "(not set)") {
+		t.Errorf("unset password: %q", out)
+	}
+}

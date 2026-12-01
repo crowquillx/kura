@@ -414,6 +414,32 @@ paths:
                           $ref: "#/components/schemas/EpisodeAvailability"
         "404":
           $ref: "#/components/responses/Error"
+  /anime/by-aid/{aid}:
+    get:
+      tags: [library]
+      summary: One anime with its episodes, by its AniDB ID.
+      description: |
+        The same answer as `GET /anime/{id}`, addressed by the AniDB ID that
+        monitors, searches and acquisitions carry. When the library holds no
+        anime with that ID the answer is 404, and `error.details` says what is
+        known anyway: `aid`, `in_library` (false), `known_to_datasets`,
+        `title`, `type`, `owned_elsewhere`.
+      parameters:
+        - name: aid
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        "200":
+          description: The anime.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Anime"
+        "404":
+          $ref: "#/components/responses/Error"
   /anime/{id}/episodes:
     get:
       tags: [library]
@@ -847,6 +873,73 @@ paths:
                           $ref: "#/components/schemas/SourceFinding"
         "422":
           $ref: "#/components/responses/Error"
+  /ownership:
+    get:
+      tags: [library]
+      summary: Is an AniDB anime, or a member of its franchise, in a reference library?
+      description: |
+        A reference library is a storage root of kind `reference`: a library
+        another tool owns, which Kura only lists. The franchise is the one a
+        franchise presentation would lay the anime out in. The anime need not
+        be in Kura's library. The franchise of an anime Kura has no metadata
+        for is known only where the stored record of another anime names it.
+      parameters:
+        - name: aid
+          in: query
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        "200":
+          description: The answer.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OwnershipAnswer"
+        "422":
+          $ref: "#/components/responses/Error"
+  /ownership/conflicts:
+    get:
+      tags: [library]
+      summary: Library anime that a reference library already holds.
+      description: |
+        A review-style list: Kura decides nothing here. A row appears when an
+        anime in Kura's library is, or shares a franchise with, an anime in a
+        reference library (event `ownership.conflict`) and goes away when that
+        stops being true (`ownership.resolved`). The list is refreshed after
+        every scan, re-identification, metadata refresh and import.
+      parameters:
+        - name: relation
+          in: query
+          schema:
+            type: string
+            enum: [same, franchise]
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/offset"
+      responses:
+        "200":
+          description: One page of conflicts. `by_relation` counts every conflict, whatever the filter.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    required: [by_relation, policy]
+                    properties:
+                      by_relation:
+                        type: object
+                        additionalProperties:
+                          type: integer
+                      policy:
+                        $ref: "#/components/schemas/OwnedPolicy"
+                      items:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/OwnershipConflict"
+        "422":
+          $ref: "#/components/responses/Error"
   /identifications:
     get:
       tags: [review]
@@ -870,6 +963,26 @@ paths:
           in: query
           schema:
             type: integer
+        - name: root_id
+          in: query
+          description: The storage root the file is on.
+          schema:
+            type: integer
+        - name: release_folder
+          in: query
+          description: The name of the directory that holds the file inside its mount, as `asset.release_folder` gives it. No slash.
+          schema:
+            type: string
+        - name: cursor
+          in: query
+          description: |
+            `next_cursor` of the page before. With it the page starts after
+            the last item of that page in the list's own order, and `offset`
+            is ignored. Unlike an offset it skips nothing when earlier items
+            leave the list, which is what happens to a review queue while it
+            is worked through; and it has no upper bound.
+          schema:
+            type: string
         - $ref: "#/components/parameters/limit"
         - $ref: "#/components/parameters/offset"
       responses:
@@ -881,7 +994,15 @@ paths:
                 allOf:
                   - $ref: "#/components/schemas/Page"
                   - type: object
+                    required: [review_reasons, next_cursor]
                     properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/Identification"
+                      next_cursor:
+                        type: [string, "null"]
+                        description: Pass it as `cursor` for the next page; null on the last page.
                       review_reasons:
                         type: array
                         items:
@@ -1149,6 +1270,42 @@ paths:
                 $ref: "#/components/schemas/Identification"
         "409":
           $ref: "#/components/responses/Error"
+  /identifications/{id}/reopen:
+    post:
+      tags: [review]
+      summary: Undo a decision by a person.
+      description: |
+        For the current identification of an asset when a person made it
+        (`manual` true, status `confirmed`, `rejected` or `ignored`). The asset
+        goes back to `review` and its episode links are removed; the decision
+        stays in the history, superseded. What the review shows is what the
+        names say now. When they give a review anyway, that review is the
+        identifier's own (`manual` false). When they would give an automatic
+        claim, the asset is held for a person (`manual` true, reason
+        `reopened`, the claim among the candidates) so that the next run does
+        not apply at once what was just taken back. A remembered match rule is
+        not removed by this: delete it with `DELETE /match-rules/{id}`.
+        With `publish.auto` on, a publish is queued. Event `identification.reopened`.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      requestBody:
+        $ref: "#/components/requestBodies/Note"
+      responses:
+        "200":
+          description: The asset's new current identification, with `reopened_identification_id`.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Identification"
+                  - type: object
+                    properties:
+                      reopened_identification_id:
+                        type: integer
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
   /match-rules:
     get:
       tags: [review]
@@ -1277,6 +1434,39 @@ paths:
         "422":
           $ref: "#/components/responses/Error"
   /mapping/overrides/{id}:
+    patch:
+      tags: [mapping]
+      summary: Change a mapping override, or switch it off and on.
+      description: |
+        Any field of `POST /mapping/overrides` may be sent, and `enabled`. A
+        field left out keeps its value. The result is validated as a whole,
+        like a new override. When `aid`, `provider` or `kind` change and no
+        `segments` are sent, the stored segments follow. The index is rebuilt
+        and a re-identification is queued. Event `mapping_override.updated`.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/OverrideInput"
+                - type: object
+                  properties:
+                    enabled:
+                      type: boolean
+      responses:
+        "200":
+          description: The override as stored.
+          content:
+            application/json:
+              schema:
+                type: object
+        "404":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
     delete:
       tags: [mapping]
       summary: Delete a mapping override. The index is rebuilt and a re-identification is queued.
@@ -1399,7 +1589,12 @@ paths:
   /storage/roots/{id}/scan:
     post:
       tags: [storage]
-      summary: Queue a scan of a library root.
+      summary: Queue a scan of a library root, or a listing of a reference root.
+      description: |
+        A library root is imported (job `scan_root`). A reference root is only
+        listed for the AniDB IDs in its file and folder names (job
+        `scan_reference`): no link in it is read and nothing is written to it.
+        A mount answers 409.
       parameters:
         - $ref: "#/components/parameters/id"
       responses:
@@ -1496,6 +1691,42 @@ paths:
         "409":
           $ref: "#/components/responses/Error"
         "422":
+          $ref: "#/components/responses/Error"
+    delete:
+      tags: [presentations]
+      summary: Delete a presentation.
+      description: |
+        A presentation that owns no published link, sidecar or directory is
+        deleted with its stored shows and seasons. One that owns any is
+        refused with 409 `presentation_in_use` (the counts are in
+        `error.details`) unless `unpublish` is true, in the body or as a query
+        parameter: then the links, sidecars and directories Kura created under
+        its root are removed first, through the publisher and its journal.
+        Nothing Kura did not create is touched. An entry the publisher holds
+        back (drift, a target on a mount that is not healthy) stops the
+        delete with 409 `unpublish_incomplete`. The media server is not told.
+      parameters:
+        - $ref: "#/components/parameters/id"
+        - name: unpublish
+          in: query
+          schema:
+            type: boolean
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                unpublish:
+                  type: boolean
+      responses:
+        "204":
+          description: Deleted.
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
           $ref: "#/components/responses/Error"
   /presentations/{id}/plan:
     post:
@@ -1932,6 +2163,20 @@ paths:
         stream starts at the present. A comment line is sent every 20 seconds
         to keep the connection open. A client that does not read fast enough
         is disconnected and resumes by reconnecting.
+
+        Every event is sent twice with the same `id`: once under its kind
+        (`event: scan.completed`) and once as a plain message
+        (`event: message`), whose `data` carries the kind in its `kind`
+        field. A client listens one way or the other: with `onmessage` it
+        needs no list of kinds.
+
+        A change of a job's state (queued, running, succeeded, failed,
+        cancelled, or a new attempt) is announced as `event: job.state`, and
+        as a plain message with `kind: job.state`; the payload is
+        `{job_id, kind, state, attempts, updated_at, has_error}`. These
+        messages are not rows of the event log: they carry no `id`, are not
+        replayed after a reconnect and are not in `GET /events`. After a
+        reconnect, read `GET /jobs` once.
       parameters:
         - name: Last-Event-ID
           in: header
@@ -2726,6 +2971,8 @@ paths:
       summary: "Grab one candidate of an interactive search."
       description: |
         The profile is advisory for a person. A rejected candidate can be grabbed when it can be downloaded and resolves to episodes.
+
+        A candidate with `owned_elsewhere: true` is refused with 409 `owned_elsewhere` while the setting `acquire.owned_elsewhere` is `refuse`, unless `override_owned_elsewhere` is true. The override is recorded in the acquisition's history and as the event `acquisition.owned_elsewhere`.
       requestBody:
         required: true
         content:
@@ -2916,6 +3163,63 @@ paths:
       responses:
         "202":
           $ref: "#/components/responses/Enqueued"
+  /backups:
+    get:
+      tags: [system]
+      summary: List the backups in the data directory, with the schedule.
+      description: |
+        A backup is a tar archive of the database (an online snapshot), the
+        raw dataset files and, optionally, the image cache, ending in a
+        manifest with a SHA-256 per file. Stored secrets are in it as
+        ciphertext; the key file is never in an archive made through the API
+        (`kura backup --with-key` on the command line is the only way).
+      responses:
+        "200":
+          description: The archives, newest first.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackupList"
+    post:
+      tags: [system]
+      summary: Queue a backup into the backups directory.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                with_images:
+                  type: boolean
+                  description: Also archive the image cache.
+      responses:
+        "202":
+          $ref: "#/components/responses/Enqueued"
+        "400":
+          $ref: "#/components/responses/Error"
+  /backups/{name}:
+    get:
+      tags: [system]
+      summary: Download one backup archive.
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^kura-[0-9]{8}T[0-9]{6}Z(-images)?\\.tar$"
+      responses:
+        "200":
+          description: The archive.
+          content:
+            application/x-tar:
+              schema:
+                type: string
+                format: binary
+        "404":
+          $ref: "#/components/responses/Error"
   /metrics:
     get:
       tags: [system]
@@ -3041,7 +3345,7 @@ components:
             message:
               type: string
             details:
-              description: For validation_failed, `{"fields": {name: problem}}`.
+              description: 'For validation_failed, `{"fields": {name: problem}}`. Other codes may carry an object of their own.'
     Page:
       type: object
       required: [items, total, limit, offset]
@@ -3143,7 +3447,30 @@ components:
       enum: [auto, review, confirmed, rejected, ignored]
     Identification:
       type: object
+      required: [id, asset_id, status, tier, tier_label, content_verified, confidence, manual, reason, summary, candidates]
       properties:
+        created_at:
+          type: string
+        decided_at:
+          type: [string, "null"]
+        asset:
+          type: object
+          description: In list items and details. `release_folder` is the value the `release_folder` filter takes.
+          properties:
+            id:
+              type: integer
+            storage_root_id:
+              type: integer
+            storage_root:
+              type: string
+            rel_path:
+              type: string
+            state:
+              type: string
+            size:
+              type: integer
+            release_folder:
+              type: string
         id:
           type: integer
         asset_id:
@@ -3211,7 +3538,10 @@ components:
             type: object
     Anime:
       type: object
+      required: [id, aid, title, type, year, folder_name, provisional, episodes_have, episodes_expected, episodes_missing, review_count, created_at, episode_count, preferred_title, description, start_date, end_date, picture, metadata, franchise_id, poster_url, metadata_sources, owned_elsewhere]
       properties:
+        created_at:
+          type: string
         id:
           type: integer
         aid:
@@ -3275,6 +3605,11 @@ components:
         franchise_id:
           type: [integer, "null"]
           description: The derived franchise; the anime's own AniDB ID while no relation ties it to another. Null for a provisional anime.
+        owned_elsewhere:
+          description: Set when a reference library holds the anime or a member of its franchise; null otherwise.
+          oneOf:
+            - $ref: "#/components/schemas/OwnedElsewhere"
+            - type: "null"
     AnimeRelated:
       type: object
       properties:
@@ -3636,6 +3971,7 @@ components:
           type: string
     EpisodeAvailability:
       type: object
+      required: [kind, number, label, available, assets, published, alternates]
       properties:
         episode_id:
           type: [integer, "null"]
@@ -3689,7 +4025,8 @@ components:
           type: string
         kind:
           type: string
-          enum: [library, mount]
+          enum: [library, mount, reference]
+          description: "`reference` is a library another tool owns. Kura lists it to learn which AniDB anime it holds and never reads its links or writes to it."
         path:
           type: string
         media_path:
@@ -3712,7 +4049,7 @@ components:
           type: string
         kind:
           type: string
-          enum: [library, mount]
+          enum: [library, mount, reference]
         path:
           type: string
           description: The root as Kura sees it.
@@ -3853,7 +4190,16 @@ components:
           type: string
     Plan:
       type: object
+      required: [presentation, dry_run, desired, op_counts, ops_total, ops_sample, removals, remove_fraction, owned_links, foreign_total, foreign_sample, held_total, held_sample, conflicts_total, conflicts, drifted_total, drifted]
       properties:
+        presentation:
+          $ref: "#/components/schemas/Presentation"
+        owned_links:
+          type: integer
+        conflicts_total:
+          type: integer
+        drifted_total:
+          type: integer
         dry_run:
           type: boolean
           const: true
@@ -4013,6 +4359,9 @@ components:
       type: object
       additionalProperties: false
       properties:
+        clear_api_key:
+          type: boolean
+          description: Remove the stored key. Only together with `enabled` false and no new `api_key`; an enabled media server needs a key.
         enabled:
           type: boolean
         kind:
@@ -4160,6 +4509,142 @@ components:
               const: 0
         datasets:
           type: object
+        acquisitions:
+          type: object
+          required: [in_flight, failed, not_cached_24h]
+          properties:
+            in_flight:
+              type: integer
+              description: Acquisitions in a state that is on its way (pending, searching, submitted, processing, not_cached).
+            failed:
+              type: integer
+            not_cached_24h:
+              type: integer
+              description: Transitions to `not_cached` in the last 24 hours, counted from the acquisition history.
+        pending_upgrades:
+          type: integer
+          description: Acquisitions in `replacement_pending`, each waiting for a better release that is on its way.
+        secrets:
+          type: string
+          enum: [ok, locked]
+          description: "`locked`: the secret key file does not fit the database; stored secrets cannot be read until it is back or `kura secrets reset` is run."
+        ownership_conflicts:
+          type: integer
+          description: Library anime that a reference library already holds, itself or through its franchise. See `GET /ownership/conflicts`.
+    BackupList:
+      type: object
+      required: [items, total, schedule_hours, keep, secrets, with_key]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [name, size, modified_at, download_url]
+            properties:
+              name:
+                type: string
+              size:
+                type: integer
+              modified_at:
+                type: string
+              download_url:
+                type: string
+        total:
+          type: integer
+        schedule_hours:
+          type: integer
+          description: The setting `backup.schedule_hours`; 0 means no scheduled backups.
+        keep:
+          type: integer
+          description: The setting `backup.keep`.
+        secrets:
+          type: string
+          enum: [ok, locked]
+          description: "`locked`: the key file does not fit the database, so stored secrets cannot be read."
+        with_key:
+          type: boolean
+          const: false
+    OwnedPolicy:
+      type: string
+      enum: [allow, warn, refuse]
+      description: The setting `acquire.owned_elsewhere`.
+    OwnedElsewhere:
+      type: object
+      description: Where an anime, or its franchise, already lives outside Kura's library.
+      required: [root, root_id, show_folder, season_folder, via_aid, relation]
+      properties:
+        root:
+          type: string
+          description: Name of the reference storage root.
+        root_id:
+          type: integer
+        show_folder:
+          type: string
+        season_folder:
+          type: string
+          description: Empty when the ID was on the show folder or on a file directly in it.
+        via_aid:
+          type: integer
+          description: The AniDB anime found in the reference library.
+        relation:
+          type: string
+          enum: [same, franchise]
+          description: "`same`: the anime itself is there. `franchise`: another member of its franchise is."
+    OwnershipAnswer:
+      type: object
+      required: [aid, owned, owned_elsewhere, policy, franchise_id, franchise_members, entries, reference_entries]
+      properties:
+        aid:
+          type: integer
+        owned:
+          type: boolean
+        owned_elsewhere:
+          oneOf:
+            - $ref: "#/components/schemas/OwnedElsewhere"
+            - type: "null"
+        policy:
+          $ref: "#/components/schemas/OwnedPolicy"
+        franchise_id:
+          type: integer
+        franchise_members:
+          type: array
+          items:
+            type: integer
+        entries:
+          type: array
+          description: Every place the anime itself was seen in a reference root.
+          items:
+            type: object
+            required: [root, root_id, show_folder, season_folder]
+            properties:
+              root:
+                type: string
+              root_id:
+                type: integer
+              show_folder:
+                type: string
+              season_folder:
+                type: string
+        reference_entries:
+          type: integer
+          description: How many entries the reference roots hold in all; 0 means nothing was scanned yet.
+    OwnershipConflict:
+      type: object
+      required: [anime_id, aid, title, owned_elsewhere, detected_at, assets]
+      properties:
+        anime_id:
+          type: integer
+        aid:
+          type: integer
+        title:
+          type: string
+        owned_elsewhere:
+          $ref: "#/components/schemas/OwnedElsewhere"
+        detected_at:
+          type: string
+        assets:
+          type: integer
+          description: Files of the anime in Kura's library that are not retired.
     SeaDexConfig:
       type: object
       additionalProperties: false
@@ -4336,6 +4821,9 @@ components:
           type: boolean
         symlink_tree:
           type: boolean
+        repair_health:
+          type: boolean
+          description: The backend publishes which of its entries it found broken, and Kura reads that list (Decypharr's repair report; not validated against a running Decypharr).
     Backend:
       type: object
       required: [id, name, kind, secret_set, enabled, uncached]
@@ -4768,8 +5256,15 @@ components:
           description: Default is the monitor's profile, or the first profile.
     Candidate:
       type: object
-      required: [key, title, flags, decision, coverage]
+      required: [key, title, protocol, indexer, indexer_id, info_hash, info_url, size, files, seeders, leechers, published_at, attrs, coverage, confidence, resolution, queries, flags, decision, verdict, chosen, owned_elsewhere]
       properties:
+        indexer_id:
+          type: string
+        leechers:
+          type: integer
+        owned_elsewhere:
+          type: boolean
+          description: A reference library holds the anime this release resolves to, or its franchise. Grabbing it needs `override_owned_elsewhere` while `acquire.owned_elsewhere` is `refuse`.
         key:
           type: string
         title:
@@ -4811,7 +5306,7 @@ components:
           type: array
           items:
             type: string
-            enum: [seadex_best, seadex_alt, off_target, blocklisted, in_library, coverage_assumed, low_confidence, no_payload, chosen]
+            enum: [seadex_best, seadex_alt, off_target, blocklisted, in_library, coverage_assumed, low_confidence, no_payload, owned_elsewhere, chosen]
         decision:
           $ref: "#/components/schemas/Decision"
         verdict:
@@ -4867,6 +5362,13 @@ components:
           type: object
         expires_in_seconds:
           type: integer
+        owned_elsewhere:
+          description: Set when a reference library holds the searched anime or a member of its franchise.
+          oneOf:
+            - $ref: "#/components/schemas/OwnedElsewhere"
+            - type: "null"
+        owned_elsewhere_policy:
+          $ref: "#/components/schemas/OwnedPolicy"
     GrabInput:
       type: object
       additionalProperties: false
@@ -4876,6 +5378,9 @@ components:
           type: string
         key:
           type: string
+        override_owned_elsewhere:
+          type: boolean
+          description: Grab although a reference library holds the anime or its franchise. Needed while `acquire.owned_elsewhere` is `refuse`; without it the answer is 409 `owned_elsewhere`.
     AcquisitionCreated:
       type: object
       required: [acquisition_id]
@@ -4905,8 +5410,10 @@ components:
       enum: [pending, searching, submitted, processing, available, not_cached, failed, temporarily_unavailable, mount_unavailable, auth_failure, permanently_removed, replacement_pending, retired]
     Acquisition:
       type: object
-      required: [id, aid, state, ownership, title]
+      required: [id, aid, title, anime_title, monitor_id, profile_id, backend_id, ownership, state, resume_state, import_step, protocol, info_hash, job_id, score, action, content_path, candidate_index, candidates_total, missing_checks, last_error, in_flight, episodes, created_at, updated_at]
       properties:
+        missing_checks:
+          type: integer
         id:
           type: integer
         aid:
@@ -4977,6 +5484,46 @@ components:
           description: Only on the detail route, without download links.
           items:
             type: object
+            required: [index, current, title, indexer, indexer_id, protocol, info_hash, size, score, coverage, decision, outcome]
+            properties:
+              index:
+                type: integer
+              current:
+                type: boolean
+              title:
+                type: string
+              indexer:
+                type: string
+              indexer_id:
+                type: string
+              protocol:
+                type: string
+              info_hash:
+                type: string
+              size:
+                type: integer
+              score:
+                type: integer
+              coverage:
+                type: array
+                items:
+                  $ref: "#/components/schemas/EpisodeRef"
+              decision:
+                $ref: "#/components/schemas/Decision"
+              outcome:
+                description: What became of the candidate, stored with the acquisition; null while the acquisition has not reached it.
+                oneOf:
+                  - type: "null"
+                  - type: object
+                    required: [state, reason, at]
+                    properties:
+                      state:
+                        type: string
+                        enum: [not_cached, rejected, submitted, skipped]
+                      reason:
+                        type: string
+                      at:
+                        type: string
         assets:
           type: array
           description: Only on the detail route.

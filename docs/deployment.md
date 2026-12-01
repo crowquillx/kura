@@ -1,6 +1,6 @@
 # Deployment
 
-**State.** Kura is a command-line program and, since 2026-11-30, a server (`kura serve`). There is a `Dockerfile` and a `compose.yaml` example in the repository. No image is published and there is no release. The image was built and started once, for `linux/amd64`; it has not been run against a real library or a real remote mount. There is no web interface yet: the server answers `/` with a page that says so, and everything is done through the API or the command line. All paths in this document are placeholders.
+**State.** Kura is a command-line program and, since 2026-11-30, a server (`kura serve`) with the web interface embedded. The repository holds a `Dockerfile`, a reference Compose file and an Unraid template ([`deploy/`](../deploy/README.md)), and workflows that build and publish a multi-architecture image and release binaries. **No release has been made and no image has been published** (2026-12-01): the workflows have been linted, not run. The image was built locally for `linux/amd64` and `linux/arm64` and started on `linux/amd64` only. All paths in this document are placeholders.
 
 ## Build from source
 
@@ -93,26 +93,93 @@ Several names: repeat the flag, or separate them with commas (`KURA_ALLOWED_HOST
 
 ## Docker
 
+The install, upgrade and rollback procedure is in [deploy/README.md](../deploy/README.md). This section describes the image.
+
 ```sh
-docker build -t kura:local .
-docker compose up -d          # after editing the paths in compose.yaml
+make image                    # docker build, tagged kura:local, for this machine
+make smoke                    # build, start, wait for health, check / and its headers, stop
+make image-multiarch          # linux/amd64 and linux/arm64, nothing pushed
 ```
 
 | Property | Value |
 |---|---|
 | Base | `gcr.io/distroless/static-debian12:nonroot`: no shell, no package manager |
-| User | UID and GID 65532; override with `user:` to match the owner of the mounted directories |
+| User | UID and GID 65532 by default. Any other pair works when `/data` is a mount that user can write: `user:` in Compose, `--user` with `docker run` |
 | Volume | `/data` |
 | Port | 8484 (`KURA_LISTEN=0.0.0.0:8484` inside the image) |
 | Health check | `kura healthcheck`, which requests `/api/v1/health` over loopback |
-| First-run setup | Needs the setup token, from `docker compose logs` or `<data volume>/setup-token` |
+| First-run setup | Needs the setup token, from `docker logs` or `<data directory>/setup-token` |
 | Host names | IP addresses and `localhost` work as they are; set `KURA_ALLOWED_HOSTS` for any other name |
-| Size | 26.5 MB (`linux/amd64`, measured 2026-11-30) |
-| Web interface | Not included: the build has no Node stage because `web/` has no sources yet |
+| Web interface | Embedded: a Node stage builds `web/` and the Go build embeds the result |
+| Architectures | `linux/amd64`, `linux/arm64` |
+| Size | 30.5 MB unpacked, 7.8 MB compressed (`linux/amd64`, measured 2026-12-01); 7.2 MB compressed for `linux/arm64` |
+| Labels | The OCI set: title, description, source, licences, version; a release adds revision and created |
 
-Checked once on 2026-11-30: the image builds, a container with a read-only root filesystem and all capabilities dropped becomes healthy, answers `/api/v1/health`, and exits 0 on `SIGTERM`. Not checked: any bind mount, `rslave` propagation, a real library, `linux/arm64`. The Dockerfile cross-compiles from `TARGETARCH`, so a multi-architecture build with `docker buildx` is expected to work; it has not been run and is a later task, as is publishing an image.
+### How the image is built
+
+Three stages. The interface is built on the build platform (it is static files). The Go stage also runs on the build platform and cross-compiles from `TARGETOS` and `TARGETARCH`, and the runtime stage has no `RUN` instruction, so a build for both architectures needs no emulation.
+
+The binary is built with `CGO_ENABLED=0 -trimpath -buildvcs=false -ldflags "-s -w -buildid= -X main.version=<VERSION>"`: static, stripped, with no local path, no checkout state and no build ID in it, so the same sources and the same compiler give the same binary. The base images are named by tag, not by digest; a rebuild after a base image moved gives a different image around the same binary.
+
+| Build argument | Meaning |
+|---|---|
+| `VERSION` | What `/api/v1/health` and the start-up log line report. Default `dev`. A release passes the tag without its `v` |
+| `SOURCE_DATE_EPOCH` | BuildKit takes image timestamps from it. A release passes the time of the tagged commit |
+
+**Only the version is in the binary.** `cmd/kura` has one variable for the linker to set, `main.version`. The commit and the build date are image labels (`org.opencontainers.image.revision` and `.created`); the binary cannot report them. To change that, `cmd/kura/serve.go` needs `commit` and `date` variables beside `version`, reported with it, and the Dockerfile two more `-X` flags. `-X` on a name that does not exist is ignored without a message, so the flags are not passed until the variables exist.
+
+The stage `binary` holds only the executable. `docker buildx build --target binary --platform linux/amd64,linux/arm64 --output type=local,dest=out .` writes `out/linux_amd64/kura` and `out/linux_arm64/kura`; the release workflow takes its binaries this way, so a released binary is the one inside the released image.
+
+Checked on 2026-12-01, on `linux/amd64` with Docker 29:
+
+- `docker buildx build --platform linux/amd64,linux/arm64` succeeds without QEMU or binfmt on the machine, and gives a statically linked binary for each architecture. **The `linux/arm64` image was built, never started.**
+- `scripts/smoke.sh` passes as the calling user and as `--user 99:100`, with a bind-mounted `/data`, a read-only root filesystem, all capabilities dropped and a 512 MB limit: healthy, `/api/v1/health` answers with the built version, `/` serves the interface with the Content-Security-Policy header, an unknown `Host` gets 421, `setup-token` has mode 0600, exit 0 on `SIGTERM`.
+- Not checked: a real remote mount, a real library, `rslave` with a mount that appears later.
 
 The image contains CA certificates from the base image and nothing to add more with. A media server behind a private certificate authority is not reachable over HTTPS from this image.
+
+## Releases and published images
+
+Nothing below has run yet. The workflow files pass `actionlint`; the first tag will be the first real run.
+
+| What | Where | Made by |
+|---|---|---|
+| Image `ghcr.io/crowquillx/kura:<version>` and `:latest`, `linux/amd64` and `linux/arm64`, with an SBOM and a provenance attestation | GitHub Container Registry | `.github/workflows/release.yml`, on a tag `v*` |
+| `kura_<version>_linux_amd64.tar.gz`, `kura_<version>_linux_arm64.tar.gz`, `SHA256SUMS` | The GitHub release of the tag | The same workflow |
+| Image `ghcr.io/crowquillx/kura:nightly` from `main` | GitHub Container Registry | `.github/workflows/nightly.yml`, Mondays and on request |
+
+To release version `X.Y.Z`:
+
+1. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [X.Y.Z] - <date>` and start a new empty `## [Unreleased]` above it. The workflow takes the release notes from that section (`scripts/changelog.sh X.Y.Z`) and stops before building anything when it is missing or empty.
+2. Commit, then `git tag vX.Y.Z` and `git push origin vX.Y.Z`.
+3. The workflow runs the whole of CI on the tag, then publishes the image and the binaries, then creates the release. A tag with a hyphen (`v0.3.0-rc.1`) gives a pre-release and leaves `latest` alone.
+
+A release that failed part-way can be repeated from the Actions page (Release → Run workflow → the tag); every step can run twice.
+
+Verifying a download and looking at what is attached to an image:
+
+```sh
+sha256sum -c SHA256SUMS --ignore-missing
+docker buildx imagetools inspect ghcr.io/crowquillx/kura:X.Y.Z                                  # platforms, attestations
+docker buildx imagetools inspect ghcr.io/crowquillx/kura:X.Y.Z --format '{{ json .SBOM }}'
+docker buildx imagetools inspect ghcr.io/crowquillx/kura:X.Y.Z --format '{{ json .Provenance }}'
+```
+
+The SBOM and the provenance are BuildKit attestations stored in the registry beside the image. They are not signed GitHub artifact attestations (`gh attestation verify` finds nothing): GitHub offers those to private repositories only on its Enterprise plan, so the workflow does not ask for them.
+
+### Pulling the image
+
+**The package is private.** A container package published from a workflow is linked to its repository and inherits the repository's visibility, and `crowquillx/kura` is private. An anonymous `docker pull` is refused. A host logs in once:
+
+1. Create a personal access token **(classic)** with the scope `read:packages`, on a GitHub account that can read the repository. The registry does not accept fine-grained tokens.
+2. On the host, as the user that runs Docker:
+
+   ```sh
+   docker login ghcr.io -u <github user name>      # the token is the password
+   docker pull ghcr.io/crowquillx/kura:<version>
+   ```
+
+The login is kept in that user's `~/.docker/config.json`; treat the file as a credential and keep the token out of Compose files and templates. If the repository is made public later, the package stays private until its own visibility is changed under the package's settings. Not exercised: there is no package yet.
 
 ## Target deployment
 
@@ -120,8 +187,8 @@ Two supported forms:
 
 | Form | Contents | State |
 |---|---|---|
-| Single binary | One static Go binary. SQLite through `modernc.org/sqlite`, so no C library is needed. | Exists, without the web interface |
-| Docker Compose | The same binary in an image, running as a non-root user. | Exists for `amd64`, built locally; `arm64` and a published image are planned |
+| Single binary | One static Go binary with the web interface embedded. SQLite through `modernc.org/sqlite`, so no C library is needed. | Exists; release archives are built by the release workflow, which has not run |
+| Docker Compose | The same binary in an image, running as a non-root user. | Exists; the image builds for `amd64` and `arm64` and has run on `amd64`. Not published yet |
 
 No PostgreSQL, Redis, message broker or orchestrator is required.
 
@@ -136,25 +203,26 @@ No PostgreSQL, Redis, message broker or orchestrator is required.
 
 ### Compose file
 
-[`compose.yaml`](../compose.yaml) in the repository root is the example, with comments on each mount. Its paths are placeholders. In outline:
+[`deploy/compose/compose.yaml`](../deploy/compose/compose.yaml) is the reference, with a comment on every setting; its paths come from an `.env` file beside it ([`.env.example`](../deploy/compose/.env.example)). The `compose.yaml` in the repository root only includes it. [`deploy/unraid/kura.xml`](../deploy/unraid/kura.xml) is the same deployment as an Unraid template. In outline:
 
 ```yaml
 services:
   kura:
-    image: kura:local              # built locally; no image is published
-    user: "1000:1000"              # not root
+    image: ghcr.io/crowquillx/kura:latest   # or kura:local, built with `make image`
+    user: "1000:1000"                       # not root; any UID that owns the two directories
     ports:
-      - "127.0.0.1:8484:8484"      # loopback only
+      - "127.0.0.1:8484:8484"               # loopback only
     volumes:
-      - /srv/kura/data:/data
-      - /srv/kura/library:/library
+      - /srv/kura/data:/data                # read-write: the state
+      - /srv/kura/library:/library          # read-write: the only media-side path Kura writes
       - type: bind
         source: /mnt/remote
-        target: /mnt/remote
+        target: /mnt/remote                 # the same path as in the media server
         read_only: true
         bind:
           propagation: rslave
-      - /srv/media/anime:/import/anime:ro
+    mem_limit: 1g
+    read_only: true                         # with tmpfs /tmp, cap_drop ALL, no-new-privileges
     # no privileged mode, no added capabilities, no /dev/fuse
 ```
 
@@ -286,6 +354,51 @@ Phase 1 imports the Sonarr tree read-only and publishes a second, AniDB-ordered 
 
 The last row is only partly solved today. See [silo-integration.md](silo-integration.md#the-probing-gap).
 
+## Configuring without a web account
+
+`kura settings` reads and writes the same typed, validated settings as `GET` and `PATCH /api/v1/settings`, straight in the data directory's database, so a deployment can be configured before the administrator exists:
+
+```sh
+kura --data-dir /data settings list --modified
+kura --data-dir /data settings set scan.interval_minutes 30
+kura --data-dir /data settings set acquire.owned_elsewhere warn
+kura --data-dir /data settings set media_server.base_url http://silo.example:8096
+kura --data-dir /data settings set media_server.api_key --value-file /run/secrets/silo_key   # write-only; never printed
+kura --data-dir /data settings set media_server.enabled true
+kura --data-dir /data settings unset acquire.owned_elsewhere                                  # back to the default
+```
+
+The fields of the media-server, AniDB and SeaDex configurations are `media_server.FIELD`, `anidb.FIELD` and `seadex.FIELD`. A running server reads settings when it uses them, so a change takes effect without a restart. Indexers and download backends are rows, not settings, and are still created through the API.
+
+## A second library that another tool owns
+
+If another tool keeps its own anime library on the same media server (a Shoko-driven symlink tree, for example), tell Kura where it is, so that Kura warns before it holds an anime whose franchise is already there:
+
+```sh
+kura --data-dir /data import --reference-name shoko --reference-path /library/shoko-anime
+kura --data-dir /data ownership list
+```
+
+Mount that directory **read-only** into Kura's container; Kura only lists it. It does not need the mount the links point into. It is listed again every `scan.interval_minutes`. What acquisition then does is the setting `acquire.owned_elsewhere` (`refuse` by default; see [acquisition.md](acquisition.md#anime-another-library-already-holds)).
+
+## The secret key
+
+Kura encrypts the secrets it stores (indexer keys, backend secrets, the media-server key, the AniDB password, download links) with a key file: `secret.key` in the data directory, created at the first start, mode 0600. To keep it apart from the database, set `KURA_SECRET_KEY_FILE` to a path on another volume or in a secret mount. **Keep a copy of this file somewhere a backup of the data directory is not.** Without it, a restored database starts with its secrets locked; `kura secrets status` says so, and `kura secrets reset --yes` clears them for re-entry. Details and limits: [security.md](security.md#secrets-at-rest).
+
 ## Backup and restore
 
-Planned (Phase 5). The database and configuration are the backup. The database now also holds the administrator's password hash, session and API-key hashes, and the media-server API key in clear: protect a copy of it accordingly. After restoring them, `kura publish` rebuilds the library tree; stored folder names make the rebuilt paths identical. Raw dataset files are fetched again by `kura datasets update`.
+```sh
+kura --data-dir /data backup --out /backups/kura.tar               # online; the server may be running
+kura --data-dir /data backup --out /backups/kura-full.tar --with-images --with-key
+kura --data-dir /data restore --from /backups/kura.tar             # the server must be stopped; the directory must be empty
+kura --data-dir /data restore --from /backups/kura.tar --force     # moves the old database aside first
+kura --data-dir /data library rebuild --presentation anime         # on a machine where the published tree does not exist
+```
+
+- An archive is a tar of a consistent database snapshot (`VACUUM INTO`), the dataset files, optionally the image cache, and a manifest with a SHA-256 per file. The key file is in it only with `--with-key`.
+- The server writes one into `<data>/backups` every `backup.schedule_hours` (24; 0 switches it off) and keeps the newest `backup.keep` (7). `POST /api/v1/backups` makes one now, `GET /api/v1/backups` lists them, `GET /api/v1/backups/{name}` downloads one. **`<data>/backups` is on the same volume as the database: copy the archives somewhere else.**
+- A restore verifies every file against the manifest before it puts anything in place, refuses a backup from a newer schema, and runs the migrations forward for an older one.
+- The published tree is not in a backup. `kura library rebuild` re-creates it from the database on an empty root; stored folder names, season numbers and file-name titles make it identical. Artwork needs the image cache: back it up with `--with-images`, or let the image job download it again.
+- Not tested: a restore over a data directory a running server holds open (do not), archives larger than a few megabytes, and any of this in the container image.
+
+The procedure around an upgrade (stop, copy the data directory, pull, recreate) and the rollback are in [deploy/README.md](../deploy/README.md#upgrade).

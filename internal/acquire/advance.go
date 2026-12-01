@@ -145,6 +145,10 @@ func (e *Engine) backendsFor(ctx context.Context, protocol string, uncached bool
 func (e *Engine) failOrNext(ctx context.Context, a db.Acquisition, cands []Candidate, cause string, detail map[string]any) error {
 	next := int(a.CandidateIndex) + 1
 	return e.Store.Tx(ctx, func(q *db.Queries) error {
+		state, reason := outcomeOf(cause, detail)
+		if err := e.setOutcome(ctx, q, &a, int(a.CandidateIndex), state, reason); err != nil {
+			return err
+		}
 		if next >= len(cands) {
 			if err := e.transition(ctx, q, &a, StFailed, cause, detail); err != nil {
 				return err
@@ -228,13 +232,26 @@ func (e *Engine) submitTo(ctx context.Context, a db.Acquisition, c Candidate, ro
 			UncachedTried: store.Bool(uncached), UpdatedAt: e.Store.Now(), ID: a.ID}); err != nil {
 			return err
 		}
+		reason := "backend " + row.Name
+		if uncached {
+			reason += ", as a download: the cache did not hold it"
+		}
+		// The candidate that was submitted is the one the index names now
+		// (the uncached fallback may have gone back to the best one).
+		cur, err := q.GetAcquisition(ctx, a.ID)
+		if err != nil {
+			return err
+		}
+		if err := e.setOutcome(ctx, q, &cur, int(cur.CandidateIndex), OutcomeSubmitted, reason); err != nil {
+			return err
+		}
 		return e.transition(ctx, q, &a, StSubmitted, cause, map[string]any{"backend": row.Name, "adopted": found, "uncached": uncached, "candidate": c.Title})
 	})
 }
 
 // stepSubmit selects the current candidate, picks a backend and submits.
 func (e *Engine) stepSubmit(ctx context.Context, a db.Acquisition) error {
-	cands := decodeCandidates(a.Candidates)
+	cands := e.decodeCandidates(a.Candidates)
 	idx := int(a.CandidateIndex)
 	if idx >= len(cands) {
 		err := e.move(ctx, &a, StFailed, "no_candidate_left", nil)
@@ -299,6 +316,9 @@ func (e *Engine) stepSubmit(ctx context.Context, a db.Acquisition) error {
 			if err := e.block(ctx, q, c, a.ID, "not_cached", "backend "+row.Name, e.Settings.NotCachedBlock); err != nil {
 				return err
 			}
+			if err := e.setOutcome(ctx, q, &a, idx, OutcomeNotCached, "backend "+row.Name+" answered that its cache does not hold it"); err != nil {
+				return err
+			}
 			return e.transition(ctx, q, &a, StNotCached, "torrent_not_cached", map[string]any{"backend": row.Name, "candidate": c.Title})
 		})
 	case errors.Is(err, ErrBlocked), errors.Is(err, ErrInvalidRelease):
@@ -321,7 +341,7 @@ func (e *Engine) stepSubmit(ctx context.Context, a db.Acquisition) error {
 // This replaces a second download client per category: the backend marked
 // "uncached" is the one instance that may start a real download.
 func (e *Engine) stepNotCached(ctx context.Context, a db.Acquisition) error {
-	cands := decodeCandidates(a.Candidates)
+	cands := e.decodeCandidates(a.Candidates)
 	idx := int(a.CandidateIndex)
 	if idx >= len(cands) {
 		err := e.move(ctx, &a, StFailed, "no_candidate_left", nil)
@@ -421,7 +441,7 @@ func (e *Engine) stepPoll(ctx context.Context, a db.Acquisition) (waiting bool, 
 	if err != nil {
 		return false, err
 	}
-	cands := decodeCandidates(a.Candidates)
+	cands := e.decodeCandidates(a.Candidates)
 	var cur Candidate
 	if int(a.CandidateIndex) < len(cands) {
 		cur = cands[a.CandidateIndex]
@@ -511,7 +531,7 @@ func (e *Engine) stepImport(ctx context.Context, a db.Acquisition) (waiting bool
 		if err != nil {
 			return false, err
 		}
-		cands := decodeCandidates(a.Candidates)
+		cands := e.decodeCandidates(a.Candidates)
 		in := importer.AcquiredInput{AcquisitionID: a.ID, InfoHash: a.InfoHash}
 		claims, err := e.Store.Q().ListAcquisitionEpisodes(ctx, a.ID)
 		if err != nil {
@@ -975,7 +995,7 @@ func (e *Engine) Retry(ctx context.Context, id int64) error {
 	if a.State != StFailed {
 		return fmt.Errorf("%w: only a failed acquisition can be retried; it is %s", ErrNotAllowed, a.State)
 	}
-	cands := decodeCandidates(a.Candidates)
+	cands := e.decodeCandidates(a.Candidates)
 	err = e.Store.Tx(ctx, func(q *db.Queries) error {
 		if err := q.ResetAcquisition(ctx, db.ResetAcquisitionParams{UpdatedAt: e.Store.Now(), ID: a.ID}); err != nil {
 			return err
@@ -1004,7 +1024,7 @@ func (e *Engine) Blocklist(ctx context.Context, id int64, reason string) error {
 	if err != nil {
 		return err
 	}
-	cands := decodeCandidates(a.Candidates)
+	cands := e.decodeCandidates(a.Candidates)
 	if int(a.CandidateIndex) >= len(cands) {
 		return fmt.Errorf("%w: it has no release to blocklist", ErrNotAllowed)
 	}

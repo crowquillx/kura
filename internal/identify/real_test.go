@@ -79,6 +79,9 @@ func TestRealLibrary(t *testing.T) {
 	reasons := map[string][]string{}
 	wrong, findings, lone := 0, 0, 0
 	conf := map[float64]int{}
+	// The first-pass results of each release folder, for the consensus.
+	folders := map[string][]Result{}
+	var folderOrder []string
 	for _, target := range order {
 		rel := strings.TrimPrefix(target, "/mnt/remote/decypharr/__all__/")
 		in := Input{Release: parse.ParsePath(rel), HasRelease: true, ReleaseFolder: filepath.Dir(rel)}
@@ -86,6 +89,10 @@ func TestRealLibrary(t *testing.T) {
 			in.Sources = append(in.Sources, Source{Path: l, Parsed: parse.ParsePath(l)})
 		}
 		res := Identify(in, ix, titles, Options{})
+		if _, seen := folders[in.ReleaseFolder]; !seen {
+			folderOrder = append(folderOrder, in.ReleaseFolder)
+		}
+		folders[in.ReleaseFolder] = append(folders[in.ReleaseFolder], res)
 		counts[res.Status+"/"+string(res.Tier)]++
 		if res.Status == StatusAuto {
 			conf[res.Confidence]++
@@ -123,6 +130,31 @@ func TestRealLibrary(t *testing.T) {
 		}
 	}
 	t.Logf("assets %d, by status/tier %v, auto by confidence %v, wrong JySzE links caught %d (%d alone, %d as findings)", len(order), counts, conf, wrong, lone, findings)
+	// The release-folder consensus over the same results: the four files
+	// with only a wrong link are identified by their own names.
+	after, afterReasons, settled := map[string]int{}, map[string]int{}, 0
+	for _, folder := range folderOrder {
+		first := folders[folder]
+		for i, res := range FolderConsensus(folder, first, FolderOptions{}) {
+			after[res.Status]++
+			switch {
+			case res.Status == StatusReview:
+				afterReasons[res.Reason]++
+			case res.Reason == ReasonFolderConsensus:
+				settled++
+				if first[i].Reason != ReasonPositionalConflict || res.Confidence != ConfFolderConsensus || len(res.SourceFindings) != 1 || len(res.Refs) != 1 ||
+					!strings.Contains(folder, "Naruto.v4.480p.DVD") {
+					t.Errorf("folder consensus: %s in %s: %s", first[i].Reason, folder, res.Summary)
+				}
+			case res.Hash() != first[i].Hash():
+				t.Errorf("the consensus changed a result it had no business with: %s", res.Summary)
+			}
+		}
+	}
+	t.Logf("after the folder consensus: %v, review %v, settled by consensus %d", after, afterReasons, settled)
+	if settled != 4 || after[StatusAuto] != 1113 || after[StatusReview] != 1 || afterReasons[ReasonAmbiguousAnime] != 1 {
+		t.Errorf("after the folder consensus: %v, review %v, settled %d", after, afterReasons, settled)
+	}
 	var rs []string
 	for r := range reasons {
 		rs = append(rs, r)

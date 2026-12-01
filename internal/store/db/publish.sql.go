@@ -24,6 +24,48 @@ func (q *Queries) CountPublishedEntries(ctx context.Context, id int64) (int64, e
 	return n, err
 }
 
+const deletePresentation = `-- name: DeletePresentation :execrows
+DELETE FROM presentations WHERE id = ?
+`
+
+func (q *Queries) DeletePresentation(ctx context.Context, id int64) (int64, error) {
+	result, err := q.exec(ctx, q.deletePresentationStmt, deletePresentation, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const deletePresentationSeasonsOf = `-- name: DeletePresentationSeasonsOf :exec
+DELETE FROM presentation_seasons WHERE presentation_id = ?
+`
+
+func (q *Queries) DeletePresentationSeasonsOf(ctx context.Context, presentationID int64) error {
+	_, err := q.exec(ctx, q.deletePresentationSeasonsOfStmt, deletePresentationSeasonsOf, presentationID)
+	return err
+}
+
+const deletePresentationShowsOf = `-- name: DeletePresentationShowsOf :exec
+DELETE FROM presentation_shows WHERE presentation_id = ?
+`
+
+func (q *Queries) DeletePresentationShowsOf(ctx context.Context, presentationID int64) error {
+	_, err := q.exec(ctx, q.deletePresentationShowsOfStmt, deletePresentationShowsOf, presentationID)
+	return err
+}
+
+const deletePublishJournalOf = `-- name: DeletePublishJournalOf :execrows
+DELETE FROM publish_journal WHERE presentation_id = ?
+`
+
+func (q *Queries) DeletePublishJournalOf(ctx context.Context, presentationID int64) (int64, error) {
+	result, err := q.exec(ctx, q.deletePublishJournalOfStmt, deletePublishJournalOf, presentationID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const deletePublishedDir = `-- name: DeletePublishedDir :exec
 DELETE FROM published_dirs WHERE presentation_id = ? AND rel_path = ?
 `
@@ -36,6 +78,18 @@ type DeletePublishedDirParams struct {
 func (q *Queries) DeletePublishedDir(ctx context.Context, arg DeletePublishedDirParams) error {
 	_, err := q.exec(ctx, q.deletePublishedDirStmt, deletePublishedDir, arg.PresentationID, arg.RelPath)
 	return err
+}
+
+const deletePublishedDirsOf = `-- name: DeletePublishedDirsOf :execrows
+DELETE FROM published_dirs WHERE presentation_id = ?
+`
+
+func (q *Queries) DeletePublishedDirsOf(ctx context.Context, presentationID int64) (int64, error) {
+	result, err := q.exec(ctx, q.deletePublishedDirsOfStmt, deletePublishedDirsOf, presentationID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const deletePublishedFile = `-- name: DeletePublishedFile :exec
@@ -52,6 +106,18 @@ func (q *Queries) DeletePublishedFile(ctx context.Context, arg DeletePublishedFi
 	return err
 }
 
+const deletePublishedFilesOf = `-- name: DeletePublishedFilesOf :execrows
+DELETE FROM published_files WHERE presentation_id = ?
+`
+
+func (q *Queries) DeletePublishedFilesOf(ctx context.Context, presentationID int64) (int64, error) {
+	result, err := q.exec(ctx, q.deletePublishedFilesOfStmt, deletePublishedFilesOf, presentationID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const deletePublishedLink = `-- name: DeletePublishedLink :exec
 DELETE FROM published_links WHERE presentation_id = ? AND rel_path = ?
 `
@@ -64,6 +130,18 @@ type DeletePublishedLinkParams struct {
 func (q *Queries) DeletePublishedLink(ctx context.Context, arg DeletePublishedLinkParams) error {
 	_, err := q.exec(ctx, q.deletePublishedLinkStmt, deletePublishedLink, arg.PresentationID, arg.RelPath)
 	return err
+}
+
+const deletePublishedLinksOf = `-- name: DeletePublishedLinksOf :execrows
+DELETE FROM published_links WHERE presentation_id = ?
+`
+
+func (q *Queries) DeletePublishedLinksOf(ctx context.Context, presentationID int64) (int64, error) {
+	result, err := q.exec(ctx, q.deletePublishedLinksOfStmt, deletePublishedLinksOf, presentationID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const finishJournalOp = `-- name: FinishJournalOp :execrows

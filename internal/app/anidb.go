@@ -131,6 +131,7 @@ func (s AniDBSettings) UDPConfigured() bool {
 func (a *App) AniDBSettings(ctx context.Context) (AniDBSettings, error) {
 	cfg := DefaultAniDBSettings()
 	_, err := a.Store.Setting(ctx, SettingKeyAniDB, &cfg)
+	cfg.Password = a.OpenSecret(UseAniDBPassword, cfg.Password)
 	return cfg, err
 }
 
@@ -157,7 +158,11 @@ func (a *App) SetAniDBSettings(ctx context.Context, cfg AniDBSettings, clearPass
 	if bad := cfg.Validate(); len(bad) > 0 {
 		return &ErrInvalidAniDBSettings{Fields: bad}
 	}
-	if err := a.Store.SetSetting(ctx, SettingKeyAniDB, cfg); err != nil {
+	stored := cfg
+	if stored.Password, err = a.SealSecret(UseAniDBPassword, cfg.Password); err != nil {
+		return err
+	}
+	if err := a.Store.SetSetting(ctx, SettingKeyAniDB, stored); err != nil {
 		return err
 	}
 	if err := a.Store.Emit(ctx, a.Store.Q(), "settings.changed", map[string]any{"keys": []string{SettingKeyAniDB}}); err != nil {

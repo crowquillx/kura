@@ -368,4 +368,21 @@ var StateTables = []string{
 	"mapping_overrides", "dataset_imports", "presentations", "published_links",
 	"published_files", "published_dirs", "publish_journal", "settings", "events",
 	"anidb_anime", "anidb_titles", "anidb_relations", "anidb_episodes", "anidb_episode_titles", "anidb_file_lookups", "franchise_overrides",
+	"reference_entries", "ownership_conflicts",
+}
+
+// LatestVersion is the highest schema version this build knows.
+func LatestVersion() (int, error) {
+	files, err := migrationFiles()
+	return len(files), err
+}
+
+// SnapshotInto writes a consistent copy of the whole database to a new file
+// at path with VACUUM INTO. It runs online: readers go on, writers wait for
+// it. The file must not exist.
+func (s *Store) SnapshotInto(ctx context.Context, path string) error {
+	if _, err := s.w.ExecContext(ctx, `VACUUM INTO ?`, path); err != nil {
+		return fmt.Errorf("store: snapshot: %w", err)
+	}
+	return nil
 }

@@ -29,6 +29,11 @@ Commands:
   datasets import-file SOURCE PATH   import a dataset from a local file
   datasets status                    list dataset imports
   import --root NAME                 walk a library root, identify every file
+                                     (--reference-name NAME --reference-path PATH defines a reference library
+                                     another tool owns, lists it, and reports what it already holds)
+  ownership list [--entries]         library anime that a reference library already holds
+  ownership check --aid N            is this anime, or its franchise, in a reference library
+  ownership scan [--root NAME]       list the reference roots again
   identify --rerun                   identify every asset again
   review list                        list identifications waiting for a person
   review confirm --asset N --episode AID:LABEL[,AID:LABEL...]
@@ -44,9 +49,20 @@ Commands:
                                      name a show and its seasons from the metadata again, or as given
   presentation place --presentation NAME --aid N [--show ID | --own-show] [--season N] [--title T]
                                      move an anime to another show, make it its own show, set its season or title
-  metadata refresh [--aid N] [--force] [--thumbs N]
-                                     fetch metadata from AniList and ani.zip for library anime that are due
+  metadata refresh [--aid N] [--force] [--ties] [--thumbs N]
+                                     fetch metadata from AniList and ani.zip for library anime that are due;
+                                     --ties: for the candidates of open ties between anime, then identify those files again
   metadata status                    what is stored, what is due, images waiting
+  settings list | get KEY | set KEY VALUE | unset KEY
+                                     the typed settings the API validates, and the media server, AniDB and
+                                     SeaDex configurations; secrets are write-only (set KEY --value-file -)
+  backup --out FILE [--with-images] [--with-key]
+                                     archive the database (online), the dataset files and optionally the
+                                     image cache and the secret key
+  restore --from FILE [--force]      put a backup into the data directory (which must be empty without --force)
+  library rebuild --presentation NAME
+                                     re-create the published tree from the database on an empty root
+  secrets status | reset --yes       encryption of stored secrets; reset removes what cannot be read
   report                             counts and I/O counters
   anidb status                       limiters, budgets, back-off, cache and queues of the AniDB integration
   anidb test                         one UDP PING, one UDP AUTH and one HTTP request, through the limiters
@@ -124,7 +140,16 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		"anidb":        a.cmdAniDB,
 		"presentation": a.cmdPresentation,
 		"metadata":     a.cmdMetadata,
+		"ownership":    a.cmdOwnership,
+		"settings":     a.cmdSettings,
+		"backup":       a.cmdBackup,
+		"library":      a.cmdLibrary,
+		"secrets":      a.cmdSecrets,
 		"serve":        a.cmdServe,
+	}
+	// restore replaces the database: it runs before anything opens it.
+	if rest[0] == "restore" {
+		return restore(ctx, a.dataDir, rest[1:], out, errOut)
 	}
 	cmd, ok := cmds[rest[0]]
 	if !ok {
@@ -132,7 +157,8 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		gf.Usage()
 		return 2
 	}
-	rt, err := app.Open(ctx, app.Options{DataDir: a.dataDir, Log: a.log, FS: a.filesystem, Metadata: metadataServices()})
+	app.Version = version
+	rt, err := app.Open(ctx, app.Options{DataDir: a.dataDir, Log: a.log, FS: a.filesystem, Metadata: metadataServices(), SecretKeyFile: os.Getenv("KURA_SECRET_KEY_FILE")})
 	if err != nil {
 		fmt.Fprintf(errOut, "kura: %v\n", err)
 		return 1

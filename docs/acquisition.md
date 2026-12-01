@@ -139,6 +139,14 @@ Every `acquire.health_interval_minutes` (60) a reconciliation pass checks import
 - On a healthy root each file is stat'ed. Missing once: `temporarily_unavailable`. Missing again in the next pass: `permanently_removed`, the assets are marked missing, and the monitor wants the episodes again. The published link stays for the grace period of `library.missing_grace_hours`.
 - Present again: back to `available`.
 
+### What the backend says about its own entries
+
+Added on 2026-12-01, **not validated against a running Decypharr**. `docs/research/acquisition-and-storage.md`, "Repair", describes Decypharr's repair worker and ends: Kura "must poll `GET /api/repair/health?status=broken` and act itself". The Decypharr torrent adapter does that as a backend capability (`repair_health`): one GET per reconciliation pass, read-only. Kura never calls a repair, check, fix or clear route.
+
+A broken entry is matched to acquisitions, and through them to assets, by info hash; a report that names files marks only the assets with those file names. An acquisition reported broken becomes `temporarily_unavailable` with cause `backend_reports_broken` while its files still stat: the backend knows before the mount shows it. It returns to `available` (cause `backend_cleared_and_targets_present`) only when the backend no longer lists it and its files are there. A report that could not be read concludes nothing in either direction, and a backend version without the route is not an error. The report never marks an asset missing and never leads to `permanently_removed`: the published link stays while the backend repairs the entry, and nothing is searched again on the strength of a report.
+
+What is assumed: the reply's envelope (a bare list, or an object wrapping one, are both read) and that a broken file carries the info hash of its torrent. The fake is written from the research text alone.
+
 ## Setting up Decypharr for Kura
 
 From the research ([research/acquisition-and-storage.md](research/acquisition-and-storage.md)), untested live:
@@ -151,10 +159,31 @@ From the research ([research/acquisition-and-storage.md](research/acquisition-an
 - Know what `hearsay.publish` and `hearsay.participate` do: by default Decypharr shares cache hits and misses, by content hash, with a public peer network.
 - In Kura: add the mount as a storage root of kind `mount` with sentinel `__all__`; set the backend's `download_dir` to Decypharr's download folder as Kura sees it; if Kura and Decypharr see the mount under different paths, add an `import.path_map` entry.
 
+## Anime another library already holds
+
+Added on 2026-12-01. A storage root of kind `reference` is a library another tool owns (a Shoko-driven symlink tree, for example). Kura lists it, reads the AniDB IDs in its file and folder names (`[AniDB Anime=N]`, `[anidb-N]`, `{anidb-N}`), and never reads a link in it, stats what a link points at, or writes there. An anime is **owned elsewhere** when it, or a member of its franchise, is in a reference root; the franchise is the one a franchise presentation would put it into. The media server would otherwise show the franchise twice.
+
+`acquire.owned_elsewhere` decides what acquisition does about it:
+
+| Value | Monitors and RSS | Interactive search and grab |
+|---|---|---|
+| `refuse` (default) | A scheduled search sends no query and records the reason on the monitor (`last_search.skipped`, event `monitor.skipped`). RSS passes the items over and counts them. | Every candidate is marked `owned_elsewhere`; a grab answers `409 owned_elsewhere` unless it carries `override_owned_elsewhere: true`. The override is in the acquisition's history. |
+| `warn` | Grab, and record it: event `acquisition.owned_elsewhere`. | Candidates are marked; no override is needed. |
+| `allow` | Grab. The event is still written. | Candidates are marked. |
+
+Every grab passes one check (`Engine.Grab`), so no path goes around it. The importer is not a path: what an external manager already placed in the library is imported whatever a reference library holds ("it never refuses to see reality"), and the conflict is raised afterwards: `GET /api/v1/ownership/conflicts`, `ownership_conflicts` on the dashboard, `owned_elsewhere` on every anime object, `kura ownership list`, event `ownership.conflict` when it appears and `ownership.resolved` when it goes.
+
+Limits: the franchise of an anime Kura holds no metadata for is known only where another anime's stored relations, or a manual franchise override, name it; so the first grab of a sequel whose prequel is in the reference library is caught only if one of the two has metadata. `POST /acquisitions` (adopting a folder that is already at a backend) is not held back, for the same reason the importer is not.
+
+## Candidate outcomes
+
+Since 2026-12-01 each candidate stored with an acquisition carries what became of it once the acquisition reached it: `outcome: {state, reason, at}` with state `not_cached`, `rejected`, `submitted` or `skipped`; null while it was not reached. `GET /api/v1/acquisitions/{id}` returns it, so the interface no longer matches history rows to candidates by title. The stored download links of candidates are encrypted (see [security.md](security.md#secrets)).
+
 ## Settings
 
 | Key | Default | Meaning |
 |---|---|---|
+| `acquire.owned_elsewhere` | `refuse` | What to do with an anime a reference library already holds: `allow`, `warn`, `refuse` |
 | `acquire.remove_replaced` | false | Ask the backend to delete replaced, unreferenced, managed content |
 | `acquire.not_cached_block_hours` | 6 | Blocklist time after a cache miss |
 | `acquire.failed_block_hours` | 72 | Blocklist time after a backend failure |
@@ -177,7 +206,7 @@ SeaDex has its own object: `GET` and `PUT /api/v1/settings/seadex` (`enabled`, `
 - No paging of indexer results, no `t=movie`, no custom category discovery.
 - The search uses dataset titles only: the main title and one alternate. A release under a title the datasets lack is not found by title, and resolves to nothing if it is.
 - A batch whose title names no episode is assumed to hold every regular episode of the one candidate anime, at confidence 0.50, and is not grabbed without a person.
-- Backend health (`/api/repair/health`), the completion callback, file selection and Decypharr's library browse are not used.
+- The completion callback, file selection and Decypharr's library browse are not used. Backend health (`/api/repair/health`) is read since 2026-12-01, on a fake only.
 - Backend queue entries are kept (`Forget` is not called after import).
 - No revert of an upgrade, no recycle period, no delay profile.
 - The interactive search result is kept in memory for 15 minutes and is lost at a restart.

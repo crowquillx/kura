@@ -9,11 +9,14 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"time"
 
+	"github.com/crowquillx/kura/internal/acquire"
 	"github.com/crowquillx/kura/internal/domain"
 	"github.com/crowquillx/kura/internal/fsmeta"
 	"github.com/crowquillx/kura/internal/importer"
 	"github.com/crowquillx/kura/internal/parse"
+	"github.com/crowquillx/kura/internal/store"
 	"github.com/crowquillx/kura/internal/store/db"
 )
 
@@ -209,10 +212,15 @@ func (s *Server) handleListAnime(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	owned, err := s.app.OwnershipIndex(ctx)
+	if err != nil {
+		return err
+	}
 	items := []M{}
 	for _, a := range slicePage(kept, p) {
 		item := a.dto()
 		addAnimeMeta(item, a.row.AnidbAid.Int64, a.row.AnidbAid.Valid, meta, franchises)
+		item["owned_elsewhere"] = ownedDTO(owned.Of(int(a.row.AnidbAid.Int64)))
 		items = append(items, item)
 	}
 	return writeJSON(w, http.StatusOK, p.envelope(items, len(kept)))
@@ -393,6 +401,43 @@ func (s *Server) handleGetAnime(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	return s.writeAnime(w, r, id)
+}
+
+// handleGetAnimeByAID is GET /anime/by-aid/{aid}: the same answer as
+// GET /anime/{id}, addressed by the AniDB ID that monitors, searches and
+// acquisitions carry. An anime Kura holds no row for is 404, with what the
+// datasets and the reference libraries know about it in the details.
+func (s *Server) handleGetAnimeByAID(w http.ResponseWriter, r *http.Request) error {
+	aid, err := pathID(r, "aid")
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	row, err := s.app.Store.Q().GetAnimeByAID(ctx, sql.NullInt64{Int64: aid, Valid: true})
+	if errors.Is(err, sql.ErrNoRows) {
+		details := M{"aid": aid, "in_library": false, "known_to_datasets": false, "title": nil, "owned_elsewhere": nil}
+		if data, _, derr := s.app.Data(ctx); derr == nil {
+			if rec, ok := data.Index.Anime(int(aid)); ok {
+				details["known_to_datasets"], details["type"] = true, rec.Type
+				if len(rec.Titles) > 0 {
+					details["title"] = rec.Titles[0].Value
+				}
+			}
+		}
+		if owned, oerr := s.app.OwnedElsewhere(ctx, int(aid)); oerr == nil {
+			details["owned_elsewhere"] = ownedDTO(owned)
+		}
+		return &Error{Status: http.StatusNotFound, Code: "not_found", Message: "the library holds no anime with this AniDB ID", Details: details}
+	}
+	if err != nil {
+		return err
+	}
+	return s.writeAnime(w, r, row.ID)
+}
+
+// writeAnime writes the detail of one anime row.
+func (s *Server) writeAnime(w http.ResponseWriter, r *http.Request, id int64) error {
 	ctx := r.Context()
 	a, err := s.animeByID(ctx, id)
 	if err != nil {
@@ -405,6 +450,11 @@ func (s *Server) handleGetAnime(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	addAnimeMeta(out, a.row.AnidbAid.Int64, a.row.AnidbAid.Valid, meta, franchises)
+	owned, err := s.app.OwnedElsewhere(ctx, int(a.row.AnidbAid.Int64))
+	if err != nil {
+		return err
+	}
+	out["owned_elsewhere"] = ownedDTO(owned)
 	titles := []M{}
 	tr, err := rd.QueryContext(ctx, `SELECT lang, type, value FROM anime_titles WHERE anime_id = ? ORDER BY id`, id)
 	if err != nil {
@@ -777,5 +827,46 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) error {
 	}
 	out["io"] = M{"roots": ioItems, "metadata_calls": metaCalls, "content_opens": opens, "content_bytes_read": bytesRead}
 	out["datasets"] = s.app.DataStatus()
+	// Acquisitions: what is on its way, what gave up, how often the debrid
+	// cache missed in the last 24 hours, and upgrades under way (an
+	// acquisition that waits to be replaced by a better release).
+	acq := M{"in_flight": 0, "failed": 0, "not_cached_24h": 0}
+	var inFlight, failedAcq, pendingUpgrades, notCached int
+	ar, err := rd.QueryContext(ctx, `SELECT state, COUNT(*) FROM acquisitions GROUP BY state`)
+	if err != nil {
+		return err
+	}
+	for ar.Next() {
+		var st string
+		var n int
+		if err := ar.Scan(&st, &n); err != nil {
+			ar.Close()
+			return err
+		}
+		switch {
+		case acquire.InFlight(st):
+			inFlight += n
+		case st == acquire.StFailed:
+			failedAcq += n
+		case st == acquire.StReplacementPending:
+			pendingUpgrades += n
+		}
+	}
+	if err := ar.Close(); err != nil {
+		return err
+	}
+	since := store.FormatTime(s.app.Store.Clock().Add(-24 * time.Hour))
+	if err := rd.QueryRowContext(ctx, `SELECT COUNT(*) FROM acquisition_history WHERE to_state = ? AND ts >= ?`, acquire.StNotCached, since).Scan(&notCached); err != nil {
+		return err
+	}
+	acq["in_flight"], acq["failed"], acq["not_cached_24h"] = inFlight, failedAcq, notCached
+	out["acquisitions"], out["pending_upgrades"] = acq, pendingUpgrades
+	// "locked" when the key file does not fit the database: stored
+	// secrets cannot be read until it is back or they are reset.
+	out["secrets"] = s.app.SecretsStatus().State
+	// Library anime that a reference library already holds.
+	if out["ownership_conflicts"], err = q.CountOwnershipConflicts(ctx); err != nil {
+		return err
+	}
 	return writeJSON(w, http.StatusOK, out)
 }

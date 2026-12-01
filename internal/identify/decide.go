@@ -155,8 +155,10 @@ func (d *identifier) decide() Result {
 			}
 		}
 		if len(byTitle) == 1 {
-			left = byTitle
-			note += "; the title match broke a tie between anime"
+			if why, ok := d.titleTie(byTitle[0], left, refsOf, "index"); ok {
+				left = byTitle
+				note += "; " + why
+			}
 		}
 	}
 	if len(left) > 1 {
@@ -174,8 +176,10 @@ func (d *identifier) decide() Result {
 				}
 			}
 			if len(byTitle) == 1 {
-				left = byTitle
-				note += "; a dataset title of one candidate anime matches the release title and broke the tie between anime"
+				if why, ok := d.titleTie(byTitle[0], left, refsOf, "candidate"); ok {
+					left = byTitle
+					note += "; " + why
+				}
 			}
 		}
 	}
@@ -522,6 +526,76 @@ func refLess(a, b []domain.EpisodeRef) bool {
 	return len(a) < len(b)
 }
 
+// titleTie decides whether a title match on exactly one candidate of a tie
+// between anime breaks the tie, and records it as title_match evidence whose
+// origin is the release name.
+//
+// A year in the release name is supporting evidence only together with the
+// title match: when it is the year of the anime the title names, the
+// evidence says so. It never breaks a tie by itself. When the title names
+// one candidate and the year in the same name is the year of another
+// candidate and not of the named one, the name contradicts itself and the
+// tie stays for a person.
+func (d *identifier) titleTie(winner string, left []string, refsOf map[string][]domain.EpisodeRef, stage string) (string, bool) {
+	rel := d.namedRelease()
+	won := map[int]bool{}
+	for _, a := range aidsOf(refsOf[winner]) {
+		won[a] = true
+	}
+	tie := map[int]bool{}
+	for _, k := range left {
+		for _, a := range aidsOf(refsOf[k]) {
+			tie[a] = true
+		}
+	}
+	prov := "name:" + rel.Raw
+	if d.in.HasRelease {
+		prov = "release:" + rel.Raw
+	}
+	e := Evidence{Kind: KindTitleMatch, Provenance: prov, Verdict: VerdictNeutral, Weight: 0.5, originKey: originRelease,
+		Detail: map[string]any{"title": d.title, "normalised": parse.NormalizeTitle(d.title), "stage": "tie_break", "matched_by": stage,
+			"anime": sortedKeys(won), "tie": sortedKeys(tie)}}
+	why := fmt.Sprintf("the title in the release name matches a title of exactly one candidate anime (%v) and broke the tie between anime %v", sortedKeys(won), sortedKeys(tie))
+	if y := rel.Year; y > 0 {
+		e.Detail["year"] = y
+		own, other, known := true, false, true
+		for a := range tie {
+			ay := d.yearOf(a)
+			switch {
+			case won[a] && ay == 0:
+				known, own = false, false
+			case won[a]:
+				own = own && ay == y
+			case ay == y:
+				other = true
+			}
+		}
+		switch {
+		case own:
+			e.Detail["year_agrees"] = true
+			why += fmt.Sprintf("; the year %d in the release name is that anime's", y)
+		case known && other:
+			e.Detail["year_agrees"] = false
+			e.Detail["year_conflict"] = "the year in the release name is the year of another candidate, not of the anime the title names"
+			d.ev = append(d.ev, e)
+			return "", false
+		default:
+			e.Detail["year_agrees"] = false
+		}
+	}
+	d.ev = append(d.ev, e)
+	return why, true
+}
+
+// yearOf returns the year an anime first aired: the dataset record's, else
+// what a metadata source stored.
+func (d *identifier) yearOf(aid int) int {
+	if rec, ok := d.ix.Anime(aid); ok && rec.Year > 0 {
+		return rec.Year
+	}
+	return d.titles.Year(aid)
+}
+
 // candidateTitles is the title path for a tie between anime that the title
 // index could not settle. It compares the release title with the dataset
 // titles of the candidate anime only, and it also accepts a subtitle: the
@@ -531,9 +605,11 @@ func refLess(a, b []domain.EpisodeRef) bool {
 // link matches a candidate whose dataset title is "Show: The Lost Chapter"
 // or just "The Lost Chapter".
 //
-// It can only use titles the datasets hold. A film known to the datasets by
-// its romanised title alone is not matched by an English release title, and
-// the tie then stays a review. Nothing is guessed from word overlap.
+// It uses the dataset titles and every other title stored for a candidate
+// (TitleIndex.ExtraTitles). A film known by its romanised title alone, for
+// which no metadata was fetched yet, is not matched by an English release
+// title, and the tie then stays a review until the application has fetched
+// the candidates' metadata. Nothing is guessed from word overlap.
 func (d *identifier) candidateTitles(left []string, refsOf map[string][]domain.EpisodeRef) map[int]bool {
 	if d.title == "" {
 		return nil
@@ -587,15 +663,23 @@ func (d *identifier) candidateTitles(left []string, refsOf map[string][]domain.E
 			}
 			seen[aid] = true
 			rec, _ := d.ix.Anime(aid)
+			// The dataset titles, then every other title stored for the
+			// anime (AniDB, AniList, ani.zip: English, romanised, native,
+			// synonyms).
+			var titles []string
 			for _, t := range rec.Titles {
-				n := parse.NormalizeTitle(t.Value)
+				titles = append(titles, t.Value)
+			}
+			titles = append(titles, d.titles.ExtraTitles(aid)...)
+			for _, value := range titles {
+				n := parse.NormalizeTitle(value)
 				if n == "" {
 					continue
 				}
 				for _, f := range forms(n) {
 					if want[f] && !named[aid] {
 						named[aid] = true
-						matched[fmt.Sprint(aid)] = t.Value
+						matched[fmt.Sprint(aid)] = value
 					}
 				}
 			}

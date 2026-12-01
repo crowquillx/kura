@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -24,6 +25,13 @@ const (
 	// SettingMinBytesPerEpisode is the floor of the identifier's
 	// size_plausibility check, in bytes; 0 turns the check off.
 	SettingMinBytesPerEpisode = "identify.min_bytes_per_episode"
+	// SettingFolderMinFiles and SettingFolderMinAgreement tune the
+	// release-folder consensus (identify.FolderConsensus): how many files
+	// of a folder must be identified under one reading of their numbers,
+	// and what share of the files with library links must have a link that
+	// agrees. A file count of 0 turns the rule off.
+	SettingFolderMinFiles     = "identify.folder_consensus_min_files"
+	SettingFolderMinAgreement = "identify.folder_consensus_min_agreement"
 )
 
 // openFinding is a source finding that has not been resolved.
@@ -40,6 +48,20 @@ type currentIdent struct {
 	status string
 	manual bool
 	hash   string
+	reason string
+}
+
+// folderAsset is one file of a release folder with its present links.
+type folderAsset struct {
+	row   assetRow
+	links []string
+}
+
+// deferredAsset is an asset whose decision waits for the end of the run,
+// when every file of its release folder is known.
+type deferredAsset struct {
+	folderAsset
+	first identify.Result
 }
 
 type assetRow struct {
@@ -77,6 +99,21 @@ type session struct {
 	// of the application (anidb_file_lookups); the importer only reads
 	// them.
 	anidb map[string]*identify.ExternalMatch
+
+	// folderOpt tunes the release-folder consensus.
+	folderOpt identify.FolderOptions
+	// folders indexes every asset that is not retired by its release
+	// folder, and assets by ID; both are loaded when first needed and
+	// dropped before the consensus pass, which must see the run's writes.
+	folders     map[string][]folderAsset
+	byAsset     map[int64]folderAsset
+	folderFirst map[string]map[int64]identify.Result
+	// deferFolder is set by a scan and by a re-identification, which end
+	// with consensusPass. deferred holds the positional conflicts of this
+	// run that the pass decides.
+	deferFolder bool
+	deferred    []deferredAsset
+	isDeferred  map[int64]bool
 }
 
 // ExternalKey is the key of an AniDB file lookup: the ED2K in upper case
@@ -142,6 +179,20 @@ func (e *Engine) newSession(ctx context.Context) (*session, error) {
 			s.opt.MinBytesPerEpisode = -1
 		}
 	}
+	s.folderOpt.AutoThreshold = s.opt.AutoThreshold
+	var minFiles float64
+	if found, err := e.Store.Setting(ctx, SettingFolderMinFiles, &minFiles); err != nil {
+		return nil, fmt.Errorf("setting %s: %w", SettingFolderMinFiles, err)
+	} else if found {
+		// As with the size floor: the function reads 0 as "the default",
+		// the setting's 0 means "off".
+		if s.folderOpt.MinFiles = int(minFiles); s.folderOpt.MinFiles <= 0 {
+			s.folderOpt.MinFiles = -1
+		}
+	}
+	if _, err := e.Store.Setting(ctx, SettingFolderMinAgreement, &s.folderOpt.MinAgreement); err != nil {
+		return nil, fmt.Errorf("setting %s: %w", SettingFolderMinAgreement, err)
+	}
 	open, err := q.ListOpenSourceFindings(ctx)
 	if err != nil {
 		return nil, err
@@ -154,7 +205,7 @@ func (e *Engine) newSession(ctx context.Context) (*session, error) {
 		return nil, err
 	}
 	for _, i := range idents {
-		s.idents[i.AssetID] = currentIdent{id: i.ID, status: i.Status, manual: i.Manual != 0, hash: i.ResultHash}
+		s.idents[i.AssetID] = currentIdent{id: i.ID, status: i.Status, manual: i.Manual != 0, hash: i.ResultHash, reason: i.Reason}
 	}
 	anime, err := q.ListAnime(ctx)
 	if err != nil {
@@ -275,12 +326,195 @@ func (s *session) decide(ctx context.Context, q *db.Queries, a assetRow, links [
 		return nil
 	}
 	res := identify.Identify(s.input(a, links), s.e.Data.Index, s.e.Titles, s.opt)
+	if s.folderCandidate(a, res) && !s.deferFolder {
+		// Outside a scan or a re-identification the folder is judged as it
+		// is recorded now.
+		var err error
+		if res, err = s.withFolder(ctx, q, a, res); err != nil {
+			return err
+		}
+	} else if s.folderCandidate(a, res) {
+		// Whether the rest of the release folder settles this conflict can
+		// only be said once every file of the folder is recorded: the
+		// consensus pass at the end of the run decides, and writes once.
+		if !s.isDeferred[a.id] {
+			if s.isDeferred == nil {
+				s.isDeferred = map[int64]bool{}
+			}
+			s.isDeferred[a.id] = true
+			s.deferred = append(s.deferred, deferredAsset{folderAsset: folderAsset{row: a, links: append([]string(nil), links...)}, first: res})
+		}
+		return nil
+	}
 	hash := res.Hash()
 	if has && cur.hash == hash {
 		s.stats.Unchanged++
 		return nil
 	}
 	return s.persist(ctx, q, a.id, res, hash, false, nil)
+}
+
+// folderOn reports whether the release-folder consensus is switched on.
+func (s *session) folderOn() bool { return s.folderOpt.MinFiles >= 0 }
+
+// folderKey names the release folder of an asset: its parent directory in
+// its mount. It is empty for an asset outside a mount and for a file that
+// sits directly in the mount root or its sentinel directory.
+func (s *session) folderKey(a assetRow) string {
+	root := s.roots[a.rootID]
+	if ReleaseFolder(root, a.rel) == "" {
+		return ""
+	}
+	return strconv.FormatInt(a.rootID, 10) + ":" + path.Dir(a.rel)
+}
+
+// folderCandidate reports whether a first-pass result is the kind the
+// release-folder consensus may settle.
+func (s *session) folderCandidate(a assetRow, res identify.Result) bool {
+	return s.folderOn() && res.Status == identify.StatusReview && res.Reason == identify.ReasonPositionalConflict && s.folderKey(a) != ""
+}
+
+// loadFolders reads every asset that is not retired, with its present
+// links, and groups the ones in a release folder.
+func (s *session) loadFolders(ctx context.Context, q *db.Queries) error {
+	if s.folders != nil {
+		return nil
+	}
+	assets, err := q.ListAssets(ctx)
+	if err != nil {
+		return err
+	}
+	srcs, err := q.ListAssetSources(ctx)
+	if err != nil {
+		return err
+	}
+	links := map[int64][]string{}
+	for _, src := range srcs {
+		if src.Present != 0 {
+			links[src.AssetID] = append(links[src.AssetID], src.LinkPath)
+		}
+	}
+	s.folders, s.byAsset, s.folderFirst = map[string][]folderAsset{}, map[int64]folderAsset{}, map[string]map[int64]identify.Result{}
+	for _, a := range assets {
+		if a.State == StateRetired {
+			continue
+		}
+		fa := folderAsset{row: assetRow{id: a.ID, rootID: a.StorageRootID, rel: a.RelPath, size: a.Size, state: a.State, hints: a.IdentHints}, links: links[a.ID]}
+		s.byAsset[a.ID] = fa
+		if k := s.folderKey(fa.row); k != "" {
+			s.folders[k] = append(s.folders[k], fa)
+		}
+	}
+	return nil
+}
+
+// withFolder applies the release-folder consensus to the first-pass result
+// of one asset. The other files of the folder are identified in memory,
+// from their names as recorded; nothing is read from any of them and
+// nothing about them is written.
+func (s *session) withFolder(ctx context.Context, q *db.Queries, a assetRow, first identify.Result) (identify.Result, error) {
+	if !s.folderCandidate(a, first) {
+		return first, nil
+	}
+	if err := s.loadFolders(ctx, q); err != nil {
+		return first, err
+	}
+	key := s.folderKey(a)
+	members := s.folders[key]
+	if s.folderFirst[key] == nil {
+		s.folderFirst[key] = map[int64]identify.Result{}
+	}
+	memo := s.folderFirst[key]
+	results := make([]identify.Result, 0, len(members)+1)
+	at := -1
+	for _, m := range members {
+		if m.row.id == a.id {
+			at = len(results)
+			results = append(results, first)
+			continue
+		}
+		res, ok := memo[m.row.id]
+		if !ok {
+			res = identify.Identify(s.input(m.row, m.links), s.e.Data.Index, s.e.Titles, s.opt)
+			memo[m.row.id] = res
+		}
+		results = append(results, res)
+	}
+	if at < 0 {
+		at = len(results)
+		results = append(results, first)
+	}
+	return identify.FolderConsensus(ReleaseFolder(s.roots[a.rootID], a.rel), results, s.folderOpt)[at], nil
+}
+
+// consensusPass ends an identification run. It decides the positional
+// conflicts the run deferred, and looks again at the ones on record and at
+// the claims that rest on a folder consensus, because both depend on the
+// other files of the folder and those may have changed. A result equal to
+// the current one writes nothing; a manual decision is never replaced.
+func (s *session) consensusPass(ctx context.Context) error {
+	if !s.folderOn() {
+		return nil
+	}
+	// The folder index must show what this run wrote.
+	s.folders, s.byAsset, s.folderFirst = nil, nil, nil
+	var extra []int64
+	for id, cur := range s.idents {
+		if cur.manual || s.isDeferred[id] {
+			continue
+		}
+		if (cur.status == identify.StatusReview && cur.reason == identify.ReasonPositionalConflict) || cur.reason == identify.ReasonFolderConsensus {
+			extra = append(extra, id)
+		}
+	}
+	deferred := s.deferred
+	s.deferred, s.isDeferred = nil, nil
+	if len(deferred) == 0 && len(extra) == 0 {
+		return nil
+	}
+	sort.Slice(extra, func(i, j int) bool { return extra[i] < extra[j] })
+	return s.e.Store.Tx(ctx, func(q *db.Queries) error {
+		for _, d := range deferred {
+			res, err := s.withFolder(ctx, q, d.row, d.first)
+			if err != nil {
+				return err
+			}
+			hash := res.Hash()
+			if cur, has := s.idents[d.row.id]; has && cur.hash == hash {
+				s.stats.Unchanged++
+				continue
+			}
+			if err := s.persist(ctx, q, d.row.id, res, hash, false, nil); err != nil {
+				return err
+			}
+		}
+		if len(extra) == 0 {
+			return nil
+		}
+		if err := s.loadFolders(ctx, q); err != nil {
+			return err
+		}
+		for _, id := range extra {
+			fa, ok := s.byAsset[id]
+			if !ok {
+				continue // retired since
+			}
+			first := identify.Identify(s.input(fa.row, fa.links), s.e.Data.Index, s.e.Titles, s.opt)
+			res, err := s.withFolder(ctx, q, fa.row, first)
+			if err != nil {
+				return err
+			}
+			hash := res.Hash()
+			if s.idents[id].hash == hash {
+				continue
+			}
+			s.stats.Considered++
+			if err := s.persist(ctx, q, id, res, hash, false, nil); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // persist stores a decision as the asset's current identification and
@@ -296,7 +530,7 @@ func (s *session) persist(ctx context.Context, q *db.Queries, assetID int64, res
 	cur, has := currentIdent{}, false
 	switch row, err := q.GetCurrentIdentification(ctx, assetID); {
 	case err == nil:
-		cur, has = currentIdent{id: row.ID, status: row.Status, manual: row.Manual != 0, hash: row.ResultHash}, true
+		cur, has = currentIdent{id: row.ID, status: row.Status, manual: row.Manual != 0, hash: row.ResultHash, reason: row.Reason}, true
 		s.idents[assetID] = cur
 	case errors.Is(err, sql.ErrNoRows):
 		delete(s.idents, assetID)
@@ -383,7 +617,7 @@ func (s *session) persist(ctx context.Context, q *db.Queries, assetID int64, res
 	if err := s.syncFindings(ctx, q, assetID, res.SourceFindings); err != nil {
 		return err
 	}
-	s.idents[assetID] = currentIdent{id: id, status: res.Status, manual: manual, hash: hash}
+	s.idents[assetID] = currentIdent{id: id, status: res.Status, manual: manual, hash: hash, reason: res.Reason}
 	s.stats.Created++
 	s.stats.ByStatus[res.Status]++
 	return s.e.Store.Emit(ctx, q, "identification.decided", map[string]any{
@@ -589,6 +823,7 @@ func (e *Engine) ReidentifyScope(ctx context.Context, sc Scope) (IdentifyStats, 
 	if err != nil {
 		return IdentifyStats{}, err
 	}
+	s.deferFolder = true
 	q := e.Store.Q()
 	assets, err := q.ListAssets(ctx)
 	if err != nil {
@@ -640,6 +875,9 @@ func (e *Engine) ReidentifyScope(ctx context.Context, sc Scope) (IdentifyStats, 
 		if err != nil {
 			return s.stats, err
 		}
+	}
+	if err := s.consensusPass(ctx); err != nil {
+		return s.stats, err
 	}
 	return s.stats, nil
 }
@@ -694,4 +932,95 @@ func (e *Engine) SetStatus(ctx context.Context, assetID int64, status, note stri
 	return e.Store.Tx(ctx, func(q *db.Queries) error {
 		return s.persist(ctx, q, assetID, res, res.Hash(), true, nil)
 	})
+}
+
+// ReasonReopened is the reason of a review a person asked for by undoing a
+// decision, where the names alone would have given an automatic claim.
+const ReasonReopened = "reopened"
+
+// ErrNotADecision reports a reopen of an identification no person decided.
+var ErrNotADecision = errors.New("importer: the identification is not a decision by a person")
+
+// Reopen undoes a person's decision on an asset (confirmed, rejected or
+// ignored): the asset goes back to review and its episode links are
+// removed. The decision itself stays in the history, superseded.
+//
+// What the review shows is what the names say now. When they give a review
+// anyway, that review is stored as the identifier's own, and a later run
+// may settle it like any other. When they would give an automatic claim,
+// the asset is held in review for the person who reopened it (manual, reason
+// "reopened", the claim among its candidates), so that the next run does
+// not apply at once what was just taken back.
+func (e *Engine) Reopen(ctx context.Context, assetID int64, note string) error {
+	s, err := e.newSession(ctx)
+	if err != nil {
+		return err
+	}
+	a, err := e.Store.Q().GetAsset(ctx, assetID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("%w: %d", ErrNoAsset, assetID)
+	} else if err != nil {
+		return err
+	}
+	cur, has := s.idents[assetID]
+	if !has || !cur.manual || cur.status == identify.StatusReview {
+		return ErrNotADecision
+	}
+	srcs, err := e.Store.Q().ListAssetSourcesOfAsset(ctx, assetID)
+	if err != nil {
+		return err
+	}
+	var links []string
+	for _, src := range srcs {
+		if src.Present != 0 {
+			links = append(links, src.LinkPath)
+		}
+	}
+	row := assetRow{id: a.ID, rootID: a.StorageRootID, rel: a.RelPath, size: a.Size, state: a.State, hints: a.IdentHints}
+	return e.Store.Tx(ctx, func(q *db.Queries) error {
+		res := identify.Identify(s.input(row, links), e.Data.Index, e.Titles, s.opt)
+		res, err := s.withFolder(ctx, q, row, res)
+		if err != nil {
+			return err
+		}
+		manual := false
+		if res.Status != identify.StatusReview {
+			// Held for a person: the automatic claim becomes a candidate.
+			was := res
+			res = identify.Result{Status: identify.StatusReview, Tier: domain.TierWeak, Reason: ReasonReopened, Candidates: was.Candidates,
+				Summary:  "reopened by a person; the names alone say: " + was.Summary,
+				Evidence: append(append([]identify.Evidence(nil), was.Evidence...), identify.Evidence{Kind: "manual", Provenance: "user", Verdict: identify.VerdictNeutral, Weight: 1, Detail: map[string]any{"note": note, "action": "reopen", "would_be": was.Status}})}
+			if len(res.Candidates) == 0 && len(was.Refs) > 0 {
+				res.Candidates = []identify.Candidate{{Refs: was.Refs, SupportedBy: []string{"the names (" + was.Reason + ")"}}}
+			}
+			manual = true
+		}
+		// persist replaces a manual decision only for a manual write; the
+		// reopen is the person's own act either way.
+		if err := s.persistReopen(ctx, q, assetID, res, manual); err != nil {
+			return err
+		}
+		return e.Store.Emit(ctx, q, "identification.reopened", map[string]any{"asset_id": assetID, "previous_identification_id": cur.id,
+			"previous_status": cur.status, "held_for_a_person": manual})
+	})
+}
+
+// persistReopen stores the result of a reopen over a manual decision.
+func (s *session) persistReopen(ctx context.Context, q *db.Queries, assetID int64, res identify.Result, manual bool) error {
+	if manual {
+		return s.persist(ctx, q, assetID, res, res.Hash(), true, nil)
+	}
+	// The identifier's own review replaces the decision: written as a
+	// manual write so that persist accepts it, then handed back to the
+	// identifier.
+	if err := s.persist(ctx, q, assetID, res, res.Hash(), true, nil); err != nil {
+		return err
+	}
+	cur := s.idents[assetID]
+	if err := q.SetIdentificationManual(ctx, db.SetIdentificationManualParams{Manual: 0, ID: cur.id}); err != nil {
+		return err
+	}
+	cur.manual = false
+	s.idents[assetID] = cur
+	return nil
 }

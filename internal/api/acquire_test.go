@@ -277,6 +277,28 @@ func TestAcquisitionThroughTheAPI(t *testing.T) {
 	if detail.Body["info_hash"] != hx('a') || detail.Body["ownership"] != "managed" || len(detail.Body["assets"].([]any)) != 1 {
 		t.Fatalf("detail: %s", detail.Raw)
 	}
+	// The schemas the interface reads most say which fields are always
+	// there; the answers must keep that promise.
+	assertRequired(t, "Acquisition", detail.Body)
+	assertRequired(t, "Candidate", cands[relSubs])
+	// Each candidate carries what became of it: the best release missed the
+	// cache, the next one was taken.
+	outcomes := map[string]string{}
+	for _, c := range detail.Body["candidates"].([]any) {
+		m := c.(map[string]any)
+		if o, ok := m["outcome"].(map[string]any); ok {
+			outcomes[m["title"].(string)] = o["state"].(string)
+			if o["reason"] == "" || o["at"] == "" {
+				t.Errorf("outcome of %v: %v", m["title"], o)
+			}
+		}
+	}
+	if outcomes[relErai] != "not_cached" || outcomes[relSubs] != "submitted" || len(outcomes) != 2 {
+		t.Fatalf("candidate outcomes: %v", outcomes)
+	}
+	if d := h.want(h.do("GET", "/dashboard", nil), 200).Body; d["acquisitions"].(map[string]any)["not_cached_24h"] != float64(1) || d["pending_upgrades"] != float64(0) {
+		t.Errorf("dashboard: %v", d["acquisitions"])
+	}
 	links := func() map[string]string {
 		out := map[string]string{}
 		_ = filepath.WalkDir(pubRoot, func(p string, d fs.DirEntry, err error) error {

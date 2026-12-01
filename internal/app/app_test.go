@@ -177,6 +177,10 @@ func TestSchedules(t *testing.T) {
 	if err := a.UpsertRoot(ctx, "mnt", "mount", "/mnt/x", "", "", false); err != nil {
 		t.Fatal(err)
 	}
+	// The scheduled backup has its own test (TestScheduledBackupRetention).
+	if invalid, err := a.SetSettings(ctx, map[string]json.RawMessage{SettingBackupSchedule: json.RawMessage("0")}); err != nil || len(invalid) != 0 {
+		t.Fatal(invalid, err)
+	}
 	// Without datasets only retention and the dataset update are scheduled.
 	plan, err := a.Schedules(ctx)
 	if err != nil || len(plan) != 2 || plan[0].Kind != KindPrune || plan[0].Every != PruneInterval || plan[1].Kind != KindDatasetsUpdate || plan[1].Every != 24*time.Hour {

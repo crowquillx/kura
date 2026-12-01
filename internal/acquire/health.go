@@ -19,6 +19,11 @@ type ReconcileReport struct {
 	TempUnavailable    int `json:"temporarily_unavailable"`
 	PermanentlyRemoved int `json:"permanently_removed"`
 	AuthRestored       int `json:"auth_restored"`
+	// BackendBroken counts acquisitions moved to temporarily_unavailable
+	// because their backend reports them broken; BackendReports the
+	// backends whose health report was read in this pass.
+	BackendBroken  int `json:"backend_reports_broken"`
+	BackendReports int `json:"backend_health_reports"`
 }
 
 // Reconcile compares what Kura believes with what is there, with metadata
@@ -31,6 +36,18 @@ type ReconcileReport struct {
 // that is missing once makes the acquisition temporarily_unavailable; a
 // second consecutive pass that still misses it makes it permanently_removed
 // and marks its assets missing, so the monitor wants the episodes again.
+//
+// A backend that publishes the health of its entries (Decypharr's repair
+// worker) is asked once per pass, with one GET. An acquisition whose info
+// hash it lists as broken becomes temporarily_unavailable with the cause
+// backend_reports_broken while its files are still on the mount, without
+// waiting for a stat to fail: the backend knows before the mount shows it.
+// It returns to available only when the backend no longer lists it and its
+// files are there. A report that could not be read concludes nothing: an
+// available acquisition stays available, and one the backend had reported
+// broken stays where it is. The report never makes an acquisition
+// permanently_removed and never marks an asset missing; only two missing
+// observations on a healthy mount do that.
 //
 // An acquisition in auth_failure returns to the state it was in when its
 // backend answers again. Acquisitions that wait for a replacement are
@@ -67,6 +84,28 @@ func (e *Engine) Reconcile(ctx context.Context) (ReconcileReport, error) {
 			return rep, err
 		}
 		byState[state] = list
+	}
+	// One question per backend that publishes health, for the acquisitions
+	// whose files Kura holds.
+	asked := map[int64]bool{}
+	var backendIDs []int64
+	for _, state := range []string{StAvailable, StTempUnavailable} {
+		for _, a := range byState[state] {
+			if a.ImportStep != "" && a.BackendID.Valid && a.InfoHash != "" && !asked[a.BackendID.Int64] {
+				asked[a.BackendID.Int64] = true
+				backendIDs = append(backendIDs, a.BackendID.Int64)
+			}
+		}
+	}
+	broken := e.pollBroken(ctx, backendIDs)
+	rep.BackendReports = broken.reports
+	// lastCause is why an acquisition is in its present state.
+	lastCause := func(id int64) string {
+		hist, err := q.ListAcquisitionHistory(ctx, id)
+		if err != nil || len(hist) == 0 {
+			return ""
+		}
+		return hist[len(hist)-1].Cause
 	}
 	for _, state := range states {
 		for _, a := range byState[state] {
@@ -142,8 +181,54 @@ func (e *Engine) Reconcile(ctx context.Context) (ReconcileReport, error) {
 						return rep, err
 					}
 				}
+				// Every file is on the mount. What does the backend say?
+				names := make([]string, 0, len(present))
+				for _, as := range present {
+					names = append(names, as.RelPath)
+				}
+				files, isBroken := broken.brokenFor(a.BackendID.Int64, a.InfoHash, names)
+				cause := "targets_present"
+				reported := a.State == StTempUnavailable && lastCause(a.ID) == CauseBackendBroken
+				switch {
+				case isBroken && a.State == StAvailable:
+					detail := map[string]any{"backend_id": a.BackendID.Int64, "broken_files": len(files)}
+					var assetIDs []int64
+					hit := map[string]BrokenFile{}
+					for _, f := range files {
+						hit[path.Base(f.Name)] = f
+					}
+					err := e.Store.Tx(ctx, func(q *db.Queries) error {
+						if err := e.transition(ctx, q, &a, StTempUnavailable, CauseBackendBroken, detail); err != nil {
+							return err
+						}
+						for _, as := range present {
+							f, named := hit[path.Base(as.RelPath)]
+							if len(files) > 0 && !named {
+								continue // the report singles out other files of the entry
+							}
+							assetIDs = append(assetIDs, as.ID)
+							if err := e.Store.Emit(ctx, q, "asset.backend_broken", map[string]any{"asset_id": as.ID, "acquisition_id": a.ID,
+								"backend_id": a.BackendID.Int64, "file": path.Base(as.RelPath), "reason": f.Reason}); err != nil {
+								return err
+							}
+						}
+						return nil
+					})
+					if err != nil && !errors.Is(err, ErrStale) {
+						return rep, err
+					}
+					rep.BackendBroken++
+					rep.TempUnavailable++
+					continue
+				case isBroken:
+					continue // still reported broken: it stays where it is
+				case reported && broken.unknown[a.BackendID.Int64]:
+					continue // the report could not be read: not cleared, as far as Kura knows
+				case reported:
+					cause = CauseBackendCleared
+				}
 				if a.State != StAvailable {
-					if err := e.move(ctx, &a, StAvailable, "targets_present", nil); err != nil && !errors.Is(err, ErrStale) {
+					if err := e.move(ctx, &a, StAvailable, cause, nil); err != nil && !errors.Is(err, ErrStale) {
 						return rep, err
 					}
 					rep.Recovered++

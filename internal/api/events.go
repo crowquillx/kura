@@ -31,7 +31,30 @@ type hub struct {
 	mu   sync.Mutex
 	subs map[*subscriber]struct{}
 	last int64
+
+	// Job-state changes are not rows of the event log (a sweep job a minute
+	// would fill it): the hub watches the jobs table and tells the open
+	// streams. jobSince is the newest updated_at it has seen, jobAtCursor
+	// the changes already announced at exactly that time, jobState the
+	// last announced state of every job that has not ended.
+	jobSince    string
+	jobAtCursor map[string]bool
+	jobState    map[int64]string
 }
+
+// jobChange is one change of a job's state, as a stream announces it.
+type jobChange struct {
+	JobID     int64  `json:"job_id"`
+	Kind      string `json:"kind"`
+	State     string `json:"state"`
+	Attempts  int64  `json:"attempts"`
+	UpdatedAt string `json:"updated_at"`
+	Failed    bool   `json:"has_error"`
+}
+
+// maxPendingJobs bounds the job changes waiting for one stream. They are a
+// convenience signal: a stream that cannot keep up loses the oldest.
+const maxPendingJobs = 256
 
 // subscriber is one open stream. wake holds at most one pending signal:
 // "there is something after your cursor".
@@ -39,11 +62,32 @@ type subscriber struct {
 	wake chan struct{}
 	// cursor is the ID of the last event sent on the stream.
 	cursor atomic.Int64
+
+	mu   sync.Mutex
+	jobs []jobChange
+}
+
+// takeJobs returns and clears the job changes waiting for the stream.
+func (s *subscriber) takeJobs() []jobChange {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := s.jobs
+	s.jobs = nil
+	return out
 }
 
 func newHub(st *store.Store, log *slog.Logger) *hub {
-	h := &hub{st: st, log: log, wake: make(chan struct{}, 1), done: make(chan struct{}), subs: map[*subscriber]struct{}{}}
+	h := &hub{st: st, log: log, wake: make(chan struct{}, 1), done: make(chan struct{}), subs: map[*subscriber]struct{}{},
+		jobAtCursor: map[string]bool{}, jobState: map[int64]string{}}
 	h.last, _ = maxEventID(context.Background(), st)
+	// Job changes are announced from now on; what happened before is in
+	// GET /jobs.
+	_ = st.ReadDB().QueryRowContext(context.Background(), `SELECT COALESCE(MAX(updated_at), '') FROM jobs`).Scan(&h.jobSince)
+	if rows, err := h.jobRows(context.Background()); err == nil {
+		for _, c := range rows {
+			h.jobAtCursor[jobKey(c)] = true
+		}
+	}
 	go h.run()
 	return h
 }
@@ -79,10 +123,21 @@ func (h *hub) run() {
 			h.log.Error("read the head of the event log", "error", err)
 			continue
 		}
+		changes := h.jobChanges(context.Background())
 		h.mu.Lock()
-		if id > h.last {
-			h.last = id
+		if id > h.last || len(changes) > 0 {
+			if id > h.last {
+				h.last = id
+			}
 			for s := range h.subs {
+				if len(changes) > 0 {
+					s.mu.Lock()
+					s.jobs = append(s.jobs, changes...)
+					if over := len(s.jobs) - maxPendingJobs; over > 0 {
+						s.jobs = append([]jobChange(nil), s.jobs[over:]...)
+					}
+					s.mu.Unlock()
+				}
 				select {
 				case s.wake <- struct{}{}:
 				default: // a signal is already waiting
@@ -91,6 +146,68 @@ func (h *hub) run() {
 		}
 		h.mu.Unlock()
 	}
+}
+
+func jobKey(c jobChange) string {
+	return fmt.Sprintf("%d|%s|%d|%s", c.JobID, c.State, c.Attempts, c.UpdatedAt)
+}
+
+// jobRows reads the jobs changed at or after the cursor time.
+func (h *hub) jobRows(ctx context.Context) ([]jobChange, error) {
+	rows, err := h.st.ReadDB().QueryContext(ctx, `SELECT id, kind, state, attempts, updated_at, last_error <> '' FROM jobs
+		WHERE updated_at >= ? ORDER BY updated_at, id LIMIT 1000`, h.jobSince)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []jobChange
+	for rows.Next() {
+		var c jobChange
+		if err := rows.Scan(&c.JobID, &c.Kind, &c.State, &c.Attempts, &c.UpdatedAt, &c.Failed); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// jobChanges returns the jobs whose state or attempt count changed since
+// the last call. A heartbeat moves updated_at and changes neither: it is
+// not announced. Only the run loop calls it.
+func (h *hub) jobChanges(ctx context.Context) []jobChange {
+	rows, err := h.jobRows(ctx)
+	if err != nil {
+		h.log.Error("read job changes for the event streams", "error", err)
+		return nil
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	newest := rows[len(rows)-1].UpdatedAt
+	at := map[string]bool{}
+	var out []jobChange
+	for _, c := range rows {
+		key := jobKey(c)
+		if c.UpdatedAt == newest {
+			at[key] = true
+		}
+		if c.UpdatedAt == h.jobSince && h.jobAtCursor[key] {
+			continue // announced in an earlier pass
+		}
+		state := fmt.Sprintf("%s|%d", c.State, c.Attempts)
+		ended := c.State == "succeeded" || c.State == "failed" || c.State == "cancelled"
+		if h.jobState[c.JobID] == state && !ended {
+			continue // a heartbeat
+		}
+		if ended {
+			delete(h.jobState, c.JobID)
+		} else {
+			h.jobState[c.JobID] = state
+		}
+		out = append(out, c)
+	}
+	h.jobSince, h.jobAtCursor = newest, at
+	return out
 }
 
 // subscribe registers a stream and returns the newest event ID the hub has
@@ -204,7 +321,13 @@ func (s *Server) handleEventStream(w http.ResponseWriter, r *http.Request) error
 	s.streams.Add(1)
 	defer s.streams.Add(-1)
 	if lastID < 0 {
+		// "The present" is the head of the log now, read from the table:
+		// the hub's own view can be one poll behind, and an event written
+		// just before the stream opened is not news to this client.
 		lastID = head
+		if now, err := maxEventID(r.Context(), s.app.Store); err == nil && now > lastID {
+			lastID = now
+		}
 	}
 	sub.cursor.Store(lastID)
 	h := w.Header()
@@ -228,7 +351,21 @@ func (s *Server) handleEventStream(w http.ResponseWriter, r *http.Request) error
 			return err
 		}
 		kind := strings.NewReplacer("\n", " ", "\r", " ").Replace(e.Kind)
-		return write(fmt.Sprintf("id: %d\nevent: %s\ndata: %s\n\n", e.ID, kind, b))
+		// Every event goes out twice: under its kind, for a client that
+		// listens for the kinds it knows, and as a plain "message" with the
+		// kind in the data, for a client that wants every event without a
+		// list of kinds. Both carry the same id; a client uses one of the
+		// two forms.
+		return write(fmt.Sprintf("id: %d\nevent: %s\ndata: %s\n\nid: %d\nevent: message\ndata: %s\n\n", e.ID, kind, b, e.ID, b))
+	}
+	// A job-state change is not a row of the event log: it has no id, is
+	// not replayed after a reconnect, and never moves Last-Event-ID.
+	sendJob := func(c jobChange) error {
+		b, err := json.Marshal(M{"id": nil, "ts": c.UpdatedAt, "kind": "job.state", "payload": c})
+		if err != nil {
+			return err
+		}
+		return write(fmt.Sprintf("event: job.state\ndata: %s\n\nevent: message\ndata: %s\n\n", b, b))
 	}
 	if err := write("retry: 3000\n: connected\n\n"); err != nil {
 		return nil
@@ -253,6 +390,11 @@ func (s *Server) handleEventStream(w http.ResponseWriter, r *http.Request) error
 			}
 			if len(rows) < 500 {
 				break
+			}
+		}
+		for _, c := range sub.takeJobs() {
+			if err := sendJob(c); err != nil {
+				return nil
 			}
 		}
 		select {

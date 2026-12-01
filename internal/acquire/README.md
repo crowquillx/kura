@@ -68,6 +68,35 @@ Restart: a job that was submitted and not recorded is found again with `List(cat
 
 Retiring sets the acquisition and its assets to `retired`. Whether the backend is asked to delete the content is separate: only for a `managed` acquisition, only with `acquire.remove_replaced` on (off by default), always through `Backend.Remove`. The request is written to `backend_audit` in the same transaction as the retirement and the outcome after the call; a request without an outcome is sent again by `Reconcile`.
 
+## Anime a reference library already holds
+
+`Engine.Owned` (set by `internal/app`) answers whether an AniDB anime, or a member of its franchise, is in a reference library; `Settings.OwnedElsewhere` is the policy `allow`, `warn` or `refuse` (the default, also for an empty value). Without `Owned` nothing is owned elsewhere.
+
+- `Judge` marks every candidate whose anime is owned with the flag `owned_elsewhere`, under every policy, and reports the searched anime's finding as `SearchResult.OwnedElsewhere`. Under `refuse` such a candidate is not grabbable for the optimiser, so no automatic path plans it.
+- `Grab` is the one place every grab passes. Under `refuse` it fails with `ErrOwnedElsewhere` unless `GrabInput.OverrideOwned` is set, which only `GrabFound` (a person, from an interactive search) can do. A grab of an owned anime that does go through (an override, or the policies `warn` and `allow`) records the finding in the acquisition's first history row and emits `acquisition.owned_elsewhere`.
+- `RunMonitorSearch` under `refuse` sends no query: it stores the reason on the monitor (`SearchReport.Skipped`, `OwnedElsewhere`) and emits `monitor.skipped`.
+- `RSSSync` under `refuse` passes over the items of such a monitor and counts them (`owned_elsewhere_skipped`).
+- A failure of the ownership check is an error, not "not owned".
+
+Tests: `internal/app` `TestOwnedElsewhereRefuse`, `TestOwnedElsewhereWarnAndAllow`. `AddManual` (adopting a folder that is already at a backend) is not held back: like the importer, it records what is there, and the conflict is raised afterwards.
+
+## Repair awareness (added 2026-12-01)
+
+**Not validated against a running Decypharr.** `BrokenReporter` is an optional interface of a backend: `Broken(ctx)` lists the entries the backend itself found broken. The Decypharr torrent adapter implements it with one `GET /api/repair/health?status=broken` (bearer token) and declares the capability `repair_health`; plain qBittorrent and the SABnzbd-style adapters do not. It is read-only: Kura never calls a repair, check, fix or clear route. The fields read are the `EntryHealth` fields of `docs/research/acquisition-and-storage.md`, "Repair" (`entry_name`, `status`, `broken_files[]` with `file_name`, `info_hash`, `reason`, `size`); the research does not state the envelope of the reply, so a bare list and an object wrapping one under `entries`, `items`, `data`, `health` or `results` are both accepted, and an entry-level `info_hash` is read when present. A `404` means a version without the route and is not an error.
+
+`Reconcile` (the `acquisition_health` job) asks each such backend once per pass and maps broken info hashes to the acquisitions, and through them the assets, that carry that hash. A report that names files marks only the assets with those file names; one that names none marks the entry.
+
+| Before | Report | Files on the mount | After |
+|---|---|---|---|
+| `available` | broken | present | `temporarily_unavailable`, cause `backend_reports_broken`; event `asset.backend_broken` per asset |
+| `temporarily_unavailable` (reported) | still broken | present | unchanged |
+| `temporarily_unavailable` (reported) | cleared | present | `available`, cause `backend_cleared_and_targets_present` |
+| `temporarily_unavailable` (reported) | could not be read | present | unchanged |
+| any | any | missing | the two-observation rule, as before |
+| any | any | mount not healthy | `mount_unavailable`, as before |
+
+The report never marks an asset `missing` and never leads to `permanently_removed`; the asset rows keep their state, so the published link stays while the backend repairs the entry. Nothing is searched again on the strength of a report. `internal/app` `TestBackendReportsBroken`.
+
 ## Not done
 
 - A torrent without an info hash cannot be grabbed. Kura does not download the `.torrent` to compute it.

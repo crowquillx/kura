@@ -204,6 +204,9 @@ func (s *Server) settingsBody(ctx context.Context) (M, error) {
 	items := M{}
 	for _, d := range app.SettingDefs {
 		items[d.Key] = M{"value": values[d.Key], "default": d.Default, "type": d.Type, "description": d.Description}
+		if len(d.Options) > 0 {
+			items[d.Key].(M)["options"] = d.Options
+		}
 	}
 	return M{"settings": items}, nil
 }
@@ -262,6 +265,9 @@ type mediaServerInput struct {
 	APIKey    string                    `json:"api_key"`
 	LibraryID string                    `json:"library_id"`
 	PathMap   []mediaserver.PathMapping `json:"path_map"`
+	// ClearAPIKey removes the stored key. The media server must be
+	// disabled in the same request: an enabled one needs a key.
+	ClearAPIKey bool `json:"clear_api_key"`
 }
 
 func (in mediaServerInput) config() mediaserver.Config {
@@ -276,6 +282,19 @@ func (s *Server) handlePutMediaServer(w http.ResponseWriter, r *http.Request) er
 	}
 	if len(in.APIKey) > 4096 || len(in.BaseURL) > 2048 || len(in.PathMap) > 50 {
 		return errBadRequest("a field is too long")
+	}
+	if in.ClearAPIKey {
+		switch {
+		case in.APIKey != "":
+			return errField("clear_api_key", "cannot be combined with a new key")
+		case in.Enabled:
+			return errField("clear_api_key", "an enabled media server needs a key; disable it in the same request")
+		}
+		// The key first, then the other fields: with no key stored, the
+		// empty key of the request has nothing to keep.
+		if err := s.app.ClearMediaServerKey(r.Context()); err != nil {
+			return err
+		}
 	}
 	if err := s.app.SetMediaServer(r.Context(), in.config()); err != nil {
 		return errInvalid(map[string]string{"media_server": err.Error()})

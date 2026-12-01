@@ -265,7 +265,9 @@ var containers = map[string]bool{
 var idKeys = map[string]string{
 	"tvdb": "tvdb", "tvdbid": "tvdb", "tmdb": "tmdb", "tmdbid": "tmdb",
 	"imdb": "imdb", "imdbid": "imdb", "anidb": "anidb", "anidbid": "anidb",
-	"anilist": "anilist", "anilistid": "anilist", "mal": "mal", "malid": "mal",
+	// "[AniDB Anime=239]": the tag a Shoko-driven library writes on a folder.
+	"anidb anime": "anidb",
+	"anilist":     "anilist", "anilistid": "anilist", "mal": "mal", "malid": "mal",
 	"kitsu": "kitsu", "kitsuid": "kitsu", "tvmaze": "tvmaze", "tvmazeid": "tvmaze",
 	"shoko series": "shoko-series", "shoko episode": "shoko-episode",
 	"shoko file": "shoko-file", "shoko group": "shoko-group",

@@ -132,14 +132,33 @@ func (a *env) cmdImport(args []string) error {
 	mountMedia := fs.String("mount-media-path", "", "the mount as the media server sees it (default: the same path)")
 	sentinel := fs.String("mount-sentinel", "", "path inside the mount that must exist while it is up, e.g. __all__; also left out of release names")
 	notMountpoint := fs.Bool("mount-not-mountpoint", false, "the mount path is a plain directory; skip the device-ID test")
+	refName := fs.String("reference-name", "reference", "name of the reference storage root that --reference-path defines")
+	refPath := fs.String("reference-path", "", "define or update a reference root: a library another tool owns, which Kura only lists to learn which AniDB anime it holds")
 	var maps mapFlag
 	fs.Var(&maps, "map", "translate link targets: `from=to`, repeatable (the namespace links were written in to Kura's)")
 	asJSON := fs.Bool("json", false, "print JSON")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if *root == "" {
+	if *root == "" && *refPath == "" {
 		return errors.New("import needs --root NAME")
+	}
+	if *refPath != "" {
+		// A reference root is listed, never imported: no link in it is
+		// read and nothing in it is statted or written.
+		if err := a.upsertRoot(*refName, importer.RootReference, *refPath, "", "", false); err != nil {
+			return err
+		}
+		res, err := a.scanReference(*refName, *asJSON)
+		if err != nil {
+			return err
+		}
+		if *root == "" {
+			if *asJSON {
+				return a.printJSON(res)
+			}
+			return nil
+		}
 	}
 	if *libPath != "" {
 		if err := a.upsertRoot(*root, "library", *libPath, *libMedia, "", false); err != nil {
@@ -180,10 +199,17 @@ func (a *env) cmdImport(args []string) error {
 	if err != nil {
 		return err
 	}
+	// Whatever the external manager placed was imported; whether a
+	// reference library already holds it is raised now.
+	owned, err := a.app.RefreshOwnership(a.ctx)
+	if err != nil {
+		return err
+	}
 	reports := []importer.Report{rep}
 	if *asJSON {
 		return a.printJSON(reports)
 	}
+	defer a.printOwnership(owned)
 	for _, r := range reports {
 		fmt.Fprintf(a.out, "import %s: %d links, %d local files, %d assets (%d new, %d changed), sources %d new / %d changed / %d gone\n",
 			r.Root, r.Links, r.LocalFiles, r.Assets, r.AssetsNew, r.AssetsChanged, r.SourcesNew, r.SourcesChanged, r.SourcesGone)
@@ -319,7 +345,11 @@ type reportData struct {
 	IOTotal        ioTotal               `json:"io_total"`
 	Datasets       []db.DatasetImport    `json:"active_datasets"`
 	Events         int64                 `json:"events"`
-	StateHash      string                `json:"state_hash,omitempty"`
+	// ReferenceEntries counts the (anime, folder) pairs seen in reference
+	// libraries; OwnershipConflicts the library anime one of them holds.
+	ReferenceEntries   int    `json:"reference_entries"`
+	OwnershipConflicts int64  `json:"ownership_conflicts"`
+	StateHash          string `json:"state_hash,omitempty"`
 }
 
 type identCount struct {
@@ -411,6 +441,14 @@ func (a *env) cmdReport(args []string) error {
 	if rep.Datasets, err = q.ListActiveDatasetImports(ctx); err != nil {
 		return err
 	}
+	refs, err := q.ListReferenceEntries(ctx)
+	if err != nil {
+		return err
+	}
+	rep.ReferenceEntries = len(refs)
+	if rep.OwnershipConflicts, err = q.CountOwnershipConflicts(ctx); err != nil {
+		return err
+	}
 	if *asJSON {
 		return a.printJSON(rep)
 	}
@@ -434,6 +472,7 @@ func (a *env) cmdReport(args []string) error {
 	for _, f := range findings {
 		fmt.Fprintf(w, "source findings %s (open)\t%d\n", f.Kind, f.N)
 	}
+	fmt.Fprintf(w, "reference entries\t%d\nlibrary anime owned elsewhere\t%d\n", rep.ReferenceEntries, rep.OwnershipConflicts)
 	for _, d := range rep.Datasets {
 		fmt.Fprintf(w, "dataset %s\t%s (%d bytes, fetched %s)\n", d.Source, d.Sha256[:12], d.Size, d.FetchedAt)
 	}

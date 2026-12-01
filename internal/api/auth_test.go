@@ -465,6 +465,7 @@ func TestEventStream(t *testing.T) {
 	key := h.want(h.do("POST", "/auth/api-keys", M{"name": "stream"}), 201).Body["key"].(string)
 
 	type message struct{ id, event, data string }
+	generic := make(chan message, 256)
 	open := func(lastID string) (<-chan message, <-chan string, func()) {
 		ctx, cancel := context.WithCancel(context.Background())
 		req, _ := http.NewRequestWithContext(ctx, "GET", h.ts.URL+Prefix+"/events/stream", nil)
@@ -487,7 +488,16 @@ func TestEventStream(t *testing.T) {
 				line := sc.Text()
 				switch {
 				case line == "":
-					if m.id != "" {
+					// The stream sends every event under its kind and
+					// again as a plain "message". This client listens by
+					// kind; the plain copies are collected apart.
+					switch {
+					case m.event == "message":
+						select {
+						case generic <- m:
+						default:
+						}
+					case m.id != "":
 						msgs <- m
 					}
 					m = message{}
@@ -531,6 +541,16 @@ func TestEventStream(t *testing.T) {
 	first := next(msgs)
 	if first.event != "settings.changed" || !strings.Contains(first.data, `"scan.interval_minutes"`) || !strings.Contains(first.data, `"id":`+first.id) {
 		t.Fatalf("first event: %+v", first)
+	}
+	// The same event also arrives as a plain message that names its kind in
+	// the data: a client needs no list of kinds.
+	select {
+	case g := <-generic:
+		if g.id != first.id || g.data != first.data || !strings.Contains(g.data, `"kind":"settings.changed"`) {
+			t.Fatalf("the plain copy of the first event: %+v", g)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no plain message arrived")
 	}
 	// The heartbeat keeps coming while nothing happens (50 ms in tests).
 	deadline := time.After(5 * time.Second)

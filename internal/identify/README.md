@@ -65,7 +65,40 @@ The rule never picks between two real episodes: any disagreement or tie that the
 
 When several episode sets in different anime remain and the title index did not settle it, the release title is compared with the dataset titles of the candidate anime only (`candidateTitles`): the normalised release title, and the same title with the series title removed from its front or its end, against each candidate's titles treated the same way. The series title is the title the library links carry. `Show The Lost Chapter` under a `Show` link therefore matches a candidate whose dataset title is `Show: The Lost Chapter` or `The Lost Chapter`. If exactly one set lies wholly inside the anime named this way, it wins, and a `title_match` evidence row with stage `candidate_subtitle` records the title that matched.
 
-It can only use titles the datasets hold, and it never matches on word overlap. Checked on 2026-11-30 against the real datasets for the one `ambiguous_anime` file of the reference library (a film whose release title is its English title, linked as `S00E26`, candidates aid 16176 and aid 19433): the merged datasets hold one title per candidate, `Eiga Black Clover: Mahoutei no Ken` for 16176 (type Movie, one regular episode) and `Black Clover 2nd Season` for 19433. Neither is the release's English title or subtitle, so the path finds nothing and the file stays in review. That is the intended result: the datasets cannot break this tie honestly.
+It never matches on word overlap. Besides the dataset titles it uses every other title the application has stored for a candidate (`TitleIndex.ExtraTitles`): AniDB's title list, and the English, romanised and native titles and the synonyms of AniList and ani.zip.
+
+### Titles from metadata, and the tie between anime (2026-12-01)
+
+`NewTitleIndexMeta(records, extra, years)` indexes the dataset titles plus, per anime, the extra titles and the year it first aired. The application passes what it has stored for every anime it holds metadata for, in the library or not. Titles of type `short` are left out.
+
+A tie between anime (several episode sets in different anime survive the consensus) is broken when the release title matches a title of exactly one candidate, through the index or through the candidate-title path. `titleTie` records that as a `title_match` evidence row with stage `tie_break`, whose provenance is the release name (`release:<name>`), and which lists the anime named and the anime of the tie.
+
+A year in the release name counts only together with such a title match:
+
+- it is the year of the anime the title names: the evidence says `year_agrees: true`;
+- it is the year of another candidate and not of the named one: the name contradicts itself, the evidence says `year_conflict`, and the tie stays for a person;
+- otherwise it says nothing.
+
+A year alone never breaks a tie (`TestTitleTieBreak`, nine cases). Breaking the tie decides the anime, not the confidence: the claim then gets the confidence its positional evidence gives (one name: 0.70, less the mapping penalty), so it can still end as `below_threshold`.
+
+The one `ambiguous_anime` file of the reference library (a film whose release title is its English title, linked as `S00E26`, candidates aid 16176 and aid 19433) cannot be settled from dataset titles: the merged datasets hold `Eiga Black Clover: Mahoutei no Ken` and `Black Clover 2nd Season`. It needs the film's English title, which only a metadata source has. The application fetches metadata for the candidates of such a tie and identifies the file again (`internal/app`, `ties.go`). The tests of this package have no metadata, so `TestRealLibrary` still counts that file as a review.
+
+## Release-folder consensus (2026-12-01)
+
+`FolderConsensus(folder, results, opt)` is a pure function over the first-pass results of every file of one release folder (the files that share a parent directory in a mount). It settles the file whose single library link contradicts the number in the file's own name, when the rest of the folder shows that the name is right.
+
+A reading of a folder is `(anime, kind, offset)`: the number written in a name, plus the offset, is an episode of that kind of that anime. `Title.103` read as episode 103 has offset 0; a series-absolute number that lands in a later AniDB entry has a negative one. The rule fires for a reading when:
+
+- every file of the folder whose name carries exactly one usable number can be read that way, and no automatically identified file among them was identified as anything else (the folder's files do not disagree among themselves);
+- at least `MinFiles` files (default 8) were identified automatically as exactly that reading of their own number;
+- of the files that have library links, at least `MinAgreement` (default 0.95) have a link that agrees;
+- no other reading satisfies the same.
+
+Then a file that is a `positional_conflict` review, has exactly one library link, and whose link does not allow the reading becomes: status `auto`, tier `inferred`, confidence 0.85 (`ConfFolderConsensus`), reason `folder_consensus`, one `wrong_link` source finding for the link. Evidence kind `folder_consensus` lists `files`, `numbered_files`, `identified`, `with_library_links`, `links_agree`, `links_disagree`, `agreement`, the two floors and the reading. A name that carries a range, a list or a kind marker is never touched, neither is a file with two links, and an auto threshold above 0.85 switches the rule off. Every other result is returned unchanged.
+
+Tests: `TestFolderConsensus` (220 files `Title.NNN.v4…`, 4 with only a wrong link, 3 with a right and a wrong one: 216 identified, 4 settled, counts in the evidence), `TestFolderConsensusDoesNotFire` (eight nearest cases), `TestFolderConsensusOffset`. On the reference library (`TestRealLibrary`): the 4 `positional_conflict` files are settled; 1,113 applied, 1 in review.
+
+Limits: the function needs results straight from `Identify` (it reads the origin of each piece of evidence, which is not stored); a person's manual decision on a sibling is not an input, only what the names say; the confidence is fixed and takes no mapping penalty.
 
 Verdicts are set against the decision: positional evidence `supports` when it has the chosen reading, `conflicts` when it has readings but not that one, `neutral` when it has none; in a `positional_conflict` every positional evidence is `conflicts`. `id_tag` and `title_match` `support` when they name the chosen anime and are `neutral` otherwise; a title match is never a conflict.
 
@@ -73,7 +106,7 @@ Manual decisions are not made here. The importer stores them with `manual=1`, st
 
 ## Tests
 
-`identify_test.go` is table-driven over a small hand-built index; each new rule has a case for what it reads and one for the nearest thing it must not read. `real_test.go` runs when `local/` (or `KURA_LOCAL_DATA`) holds the private manifest and datasets. It checks the 17 wrong links of the reference library (13 next to a right link: applied at 0.90 with a finding each; 4 alone: review) and pins the counts: 1,109 applied (1,096 at 0.95, 13 at 0.90) and 5 in review (4 `positional_conflict`, 1 `ambiguous_anime`). That test passes no sizes; with sizes (`cmd/kura` `TestRealManifest`) one more file goes to review as `implausible_range`.
+`identify_test.go` is table-driven over a small hand-built index; each new rule has a case for what it reads and one for the nearest thing it must not read. `real_test.go` runs when `local/` (or `KURA_LOCAL_DATA`) holds the private manifest and datasets. It checks the 17 wrong links of the reference library (13 next to a right link: applied at 0.90 with a finding each; 4 alone: review) and pins the counts: per file 1,109 applied (1,096 at 0.95, 13 at 0.90) and 5 in review (4 `positional_conflict`, 1 `ambiguous_anime`); after the release-folder consensus 1,113 applied and 1 in review. That test passes no sizes; with sizes (`cmd/kura` `TestRealManifest`) one more file goes to review as `implausible_range`.
 
 ## Hints: search context and manifest evidence
 

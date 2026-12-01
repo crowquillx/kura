@@ -72,6 +72,9 @@ type Capabilities struct {
 	// SymlinkTree: finished jobs appear as a folder of symlinks into a
 	// mount, which Kura reads with readlink.
 	SymlinkTree bool `json:"symlink_tree"`
+	// RepairHealth: the backend publishes which of its entries it found
+	// broken, and Kura reads that list (BrokenReporter).
+	RepairHealth bool `json:"repair_health"`
 }
 
 // Payload is what Kura wants acquired. For a torrent, Magnet or TorrentFile

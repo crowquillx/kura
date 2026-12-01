@@ -447,6 +447,29 @@ func (q *Queries) GetIdentification(ctx context.Context, id int64) (Identificati
 	return i, err
 }
 
+const getMappingOverride = `-- name: GetMappingOverride :one
+SELECT id, "action", anidb_aid, kind, src_start, src_end, provider, segments, reason, enabled, created_at FROM mapping_overrides WHERE id = ?
+`
+
+func (q *Queries) GetMappingOverride(ctx context.Context, id int64) (MappingOverride, error) {
+	row := q.queryRow(ctx, q.getMappingOverrideStmt, getMappingOverride, id)
+	var i MappingOverride
+	err := row.Scan(
+		&i.ID,
+		&i.Action,
+		&i.AnidbAid,
+		&i.Kind,
+		&i.SrcStart,
+		&i.SrcEnd,
+		&i.Provider,
+		&i.Segments,
+		&i.Reason,
+		&i.Enabled,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getMatchRule = `-- name: GetMatchRule :one
 SELECT id, scope_kind, scope_value, "action", anidb_aid, episode_offset, note, enabled, created_at FROM match_rules WHERE id = ?
 `
@@ -2212,6 +2235,20 @@ func (q *Queries) SetEventsPruneMark(ctx context.Context, arg SetEventsPruneMark
 	return err
 }
 
+const setIdentificationManual = `-- name: SetIdentificationManual :exec
+UPDATE identifications SET manual = ? WHERE id = ?
+`
+
+type SetIdentificationManualParams struct {
+	Manual int64
+	ID     int64
+}
+
+func (q *Queries) SetIdentificationManual(ctx context.Context, arg SetIdentificationManualParams) error {
+	_, err := q.exec(ctx, q.setIdentificationManualStmt, setIdentificationManual, arg.Manual, arg.ID)
+	return err
+}
+
 const setIdentificationSuperseded = `-- name: SetIdentificationSuperseded :exec
 UPDATE identifications SET superseded_by = ? WHERE id = ?
 `
@@ -2382,6 +2419,42 @@ func (q *Queries) UpdateAssetSource(ctx context.Context, arg UpdateAssetSourcePa
 		arg.ID,
 	)
 	return err
+}
+
+const updateMappingOverride = `-- name: UpdateMappingOverride :execrows
+UPDATE mapping_overrides SET action = ?, anidb_aid = ?, kind = ?, src_start = ?, src_end = ?, provider = ?, segments = ?, reason = ?, enabled = ? WHERE id = ?
+`
+
+type UpdateMappingOverrideParams struct {
+	Action   string
+	AnidbAid int64
+	Kind     string
+	SrcStart int64
+	SrcEnd   int64
+	Provider string
+	Segments string
+	Reason   string
+	Enabled  int64
+	ID       int64
+}
+
+func (q *Queries) UpdateMappingOverride(ctx context.Context, arg UpdateMappingOverrideParams) (int64, error) {
+	result, err := q.exec(ctx, q.updateMappingOverrideStmt, updateMappingOverride,
+		arg.Action,
+		arg.AnidbAid,
+		arg.Kind,
+		arg.SrcStart,
+		arg.SrcEnd,
+		arg.Provider,
+		arg.Segments,
+		arg.Reason,
+		arg.Enabled,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const updateStorageRoot = `-- name: UpdateStorageRoot :exec

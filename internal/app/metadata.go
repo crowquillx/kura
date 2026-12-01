@@ -877,6 +877,9 @@ type metadataPayload struct {
 	// with its metadata when the sources answer in time, and without it
 	// when they do not.
 	Publish bool `json:"publish,omitempty"`
+	// Reidentify are assets to identify again when the run ends: the files
+	// of a tie between anime whose candidates this run fetched titles for.
+	Reidentify []int64 `json:"reidentify,omitempty"`
 }
 
 // MetadataJobResult is the stored result of a metadata_refresh job.
@@ -915,6 +918,9 @@ func (a *App) runMetadataRefresh(ctx context.Context, j worker.Job) (res any, er
 		return nil, err
 	}
 	out := MetadataJobResult{Refreshed: []SourceRefresh{}, Republished: []string{}}
+	// New relations can put a library anime into a franchise a reference
+	// library holds.
+	defer a.refreshOwnershipLogged(context.WithoutCancel(ctx))
 	if p.Publish {
 		// The publish follows whatever happens here.
 		defer func() {
@@ -969,6 +975,11 @@ func (a *App) runMetadataRefresh(ctx context.Context, j worker.Job) (res any, er
 		if _, _, err := a.enqueue(ctx, KindMetadataImages, KindMetadataImages, struct{}{}, store.EnqueueOptions{MaxAttempts: 1}); err != nil {
 			return nil, err
 		}
+	}
+	// New titles reach identification at once, and the files of a tie this
+	// run was queued for are identified again.
+	if len(changed) > 0 || len(p.Reidentify) > 0 {
+		a.afterTieMetadata(ctx, p.Reidentify)
 	}
 	changed = append(changed, img.AIDs...)
 	if len(changed) > 0 {

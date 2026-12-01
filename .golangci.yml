@@ -1,0 +1,109 @@
+# golangci-lint v2 configuration. Run with `make lint` or scripts/check.sh.
+#
+# The set is deliberately small: linters that find defects, none that would
+# ask for a mass rewrite. Add a linter only together with the fixes it needs.
+# Every exclusion below has its reason beside it; an exclusion without one is
+# a review failure.
+version: "2"
+
+run:
+  timeout: 5m
+  tests: true
+
+linters:
+  default: none
+  enable:
+    - errcheck
+    - govet
+    - staticcheck
+    - ineffassign
+    - unused
+    - gosec
+    - misspell
+  settings:
+    errcheck:
+      exclude-functions:
+        # Limiter.Fail and Limiter.Backoff record the back-off in the
+        # database and return a ready-made *BackoffError for callers that
+        # want one. Callers that report their own typed error ignore it.
+        - (*github.com/crowquillx/kura/internal/anidb.Limiter).Fail
+        - (*github.com/crowquillx/kura/internal/anidb.Limiter).Backoff
+    staticcheck:
+      checks:
+        - all
+        # Style rewrites, not defects (De Morgan, tagged switch).
+        - -QF1001
+        - -QF1002
+        # Naming and comment-form rules would touch most files.
+        - -ST1000
+        - -ST1003
+        - -ST1005
+        - -ST1020
+        - -ST1021
+        - -ST1022
+    gosec:
+      excludes:
+        # Unchecked errors are errcheck's job; one report per call is enough.
+        - G104
+        # Integer conversions between int64, uint64 and int for sizes,
+        # counters and device numbers that are never negative. 18 reports,
+        # none reachable with a value out of range.
+        - G115
+        # Paths come from the operator's configuration and from Kura's own
+        # data directory; opening a file named by a variable is the job.
+        - G304
+        # Every query built by concatenation joins fixed SQL fragments chosen
+        # in code; values travel as placeholders. sqlc covers the rest.
+        - G202
+        # Matches constant names such as apiKeyHeader and StepWriteTemp.
+        - G101
+      config:
+        # The published library, its sidecars and cached artwork are read by
+        # the media server, which usually runs as another user: 0755 and
+        # 0644 are intended. Anything wider is still reported.
+        G301: "0755"
+        G302: "0644"
+        G306: "0644"
+    misspell:
+      # Identifiers follow Go's American spelling, prose is British; the
+      # default (American) dictionary catches plain typos in both.
+      ignore-rules:
+        - adn # a streaming service's release tag
+  exclusions:
+    generated: strict
+    presets:
+      # Close on a handle that was only read, and prints to a stream.
+      - std-error-handling
+    paths:
+      - internal/store/db # sqlc output
+      - web
+    rules:
+      # Tests and the fakes they share handle no untrusted input, and a
+      # failed Close or Fprint in them fails the assertion that follows.
+      - path: (_test\.go|internal/testfakes/)
+        linters:
+          - gosec
+          - errcheck
+      # Kura sends qBittorrent's own SID cookie back to it; the attributes
+      # of a Set-Cookie header do not apply to a request cookie.
+      - path: internal/acquire/qbit\.go
+        text: G124
+      # The session cookie is HttpOnly and SameSite=Lax; Secure follows the
+      # request scheme because Kura also serves plain HTTP on loopback.
+      - path: internal/api/auth\.go
+        text: G124
+      # Image bytes from Kura's own cache, served with a stored image
+      # content type and X-Content-Type-Options: nosniff.
+      - path: internal/api/franchise\.go
+        text: G705
+      # http.ServeFileFS over the embedded interface; fs.FS rejects "..".
+      - path: internal/api/static\.go
+        text: G703
+      # The random suffix of a temporary link name avoids collisions; it is
+      # not a secret.
+      - path: internal/publish/apply\.go
+        text: G404
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

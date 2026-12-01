@@ -98,6 +98,8 @@ type Server struct {
 	started time.Time
 	streams atomic.Int64 // open event streams
 	hosts   hostPolicy
+	// literals are the routes matched before the router (Route.Literal).
+	literals []literalRoute
 }
 
 // Access is who may call a route.
@@ -119,7 +121,14 @@ type Route struct {
 	Path   string
 	Access Access
 	// Stream marks a long-lived response that manages its own deadlines.
-	Stream  bool
+	Stream bool
+	// Literal marks a route whose path has a fixed word where a sibling
+	// route has a wildcard, in a way net/http's router refuses to register
+	// beside it ("/anime/by-aid/{aid}" and "/anime/{id}/episodes" both
+	// match "/anime/by-aid/episodes"). Such a route is matched by hand
+	// before the router: the fixed word wins, and its wildcard takes
+	// exactly one path segment.
+	Literal bool
 	handler func(http.ResponseWriter, *http.Request) error
 }
 
@@ -155,6 +164,10 @@ func New(cfg Config) *Server {
 	s.app.SetEventFloor(s.hub.floor)
 	s.routes = s.table()
 	for _, rt := range s.routes {
+		if rt.Literal {
+			s.literals = append(s.literals, newLiteralRoute(rt, s.wrap(rt)))
+			continue
+		}
 		s.mux.Handle(rt.Method+" "+Prefix+rt.Path, s.wrap(rt))
 	}
 	s.mux.HandleFunc(Prefix+"/", func(w http.ResponseWriter, r *http.Request) {
@@ -179,8 +192,37 @@ func (s *Server) Handler() http.Handler {
 			})
 			return
 		}
+		for _, lr := range s.literals {
+			if lr.serve(w, r) {
+				return
+			}
+		}
 		s.mux.ServeHTTP(w, r)
 	})
+}
+
+// literalRoute matches one Literal route: "<prefix>/<one segment>".
+type literalRoute struct {
+	method, prefix, name string
+	h                    http.Handler
+}
+
+func newLiteralRoute(rt Route, h http.Handler) literalRoute {
+	i := strings.LastIndex(rt.Path, "/{")
+	if i < 0 || !strings.HasSuffix(rt.Path, "}") {
+		panic("api: a literal route ends in one wildcard: " + rt.Path)
+	}
+	return literalRoute{method: rt.Method, prefix: Prefix + rt.Path[:i+1], name: rt.Path[i+2 : len(rt.Path)-1], h: h}
+}
+
+func (lr literalRoute) serve(w http.ResponseWriter, r *http.Request) bool {
+	rest, ok := strings.CutPrefix(r.URL.Path, lr.prefix)
+	if !ok || r.Method != lr.method || rest == "" || strings.Contains(rest, "/") {
+		return false
+	}
+	r.SetPathValue(lr.name, rest)
+	lr.h.ServeHTTP(w, r)
+	return true
 }
 
 // Close ends every event stream and stops the event broadcaster.
@@ -522,6 +564,7 @@ func (s *Server) table() []Route {
 		auth(get, "/dashboard", s.handleDashboard),
 		auth(get, "/anime", s.handleListAnime),
 		auth(get, "/anime/{id}", s.handleGetAnime),
+		{Method: get, Path: "/anime/by-aid/{aid}", Access: Authenticated, Literal: true, handler: s.handleGetAnimeByAID},
 		auth(get, "/anime/{id}/episodes", s.handleAnimeEpisodes),
 		auth(post, "/anime/{id}/promote", s.handlePromoteAnime),
 		auth(post, "/anime/{id}/refresh-metadata", s.handleRefreshMetadata),
@@ -534,6 +577,8 @@ func (s *Server) table() []Route {
 		auth(get, "/assets", s.handleListAssets),
 		auth(get, "/assets/{id}", s.handleGetAsset),
 		auth(get, "/source-findings", s.handleListSourceFindings),
+		auth(get, "/ownership", s.handleOwnership),
+		auth(get, "/ownership/conflicts", s.handleOwnershipConflicts),
 
 		auth(get, "/identifications", s.handleListIdentifications),
 		auth(post, "/identifications/bulk", s.handleBulkIdentify),
@@ -543,6 +588,7 @@ func (s *Server) table() []Route {
 		auth(post, "/identifications/{id}/confirm", s.handleConfirm),
 		auth(post, "/identifications/{id}/reject", s.handleReject),
 		auth(post, "/identifications/{id}/ignore", s.handleIgnore),
+		auth(post, "/identifications/{id}/reopen", s.handleReopen),
 
 		auth(get, "/match-rules", s.handleListMatchRules),
 		auth(del, "/match-rules/{id}", s.handleDeleteMatchRule),
@@ -550,6 +596,7 @@ func (s *Server) table() []Route {
 		auth(get, "/mapping/lookup", s.handleMappingLookup),
 		auth(get, "/mapping/overrides", s.handleListOverrides),
 		auth(post, "/mapping/overrides", s.handleCreateOverride),
+		auth(patch, "/mapping/overrides/{id}", s.handleUpdateOverride),
 		auth(del, "/mapping/overrides/{id}", s.handleDeleteOverride),
 		auth(get, "/mapping/conflicts", s.handleMappingConflicts),
 
@@ -564,6 +611,7 @@ func (s *Server) table() []Route {
 		auth(get, "/presentations", s.handleListPresentations),
 		auth(post, "/presentations", s.handleCreatePresentation),
 		auth(patch, "/presentations/{id}", s.handleUpdatePresentation),
+		auth(del, "/presentations/{id}", s.handleDeletePresentation),
 		auth(post, "/presentations/{id}/plan", s.handlePlan),
 		auth(post, "/presentations/{id}/publish", s.handlePublish),
 		auth(post, "/presentations/{id}/convert", s.handleConvert),
@@ -645,6 +693,10 @@ func (s *Server) table() []Route {
 
 		auth(get, "/rss", s.handleRSSStatus),
 		auth(post, "/rss/sync", s.handleRSSSync),
+
+		auth(get, "/backups", s.handleListBackups),
+		auth(post, "/backups", s.handleCreateBackup),
+		{Method: get, Path: "/backups/{name}", Access: Authenticated, Stream: true, handler: s.handleDownloadBackup},
 
 		{Method: get, Path: "/metrics", Access: MetricsAccess, handler: s.handleMetrics},
 	}

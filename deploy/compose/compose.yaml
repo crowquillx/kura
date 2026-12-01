@@ -1,0 +1,141 @@
+# Kura: reference Compose file.
+#
+# Copy this directory, copy .env.example to .env, set the four paths there,
+# then:  docker compose up -d
+# deploy/README.md has the install, upgrade and rollback steps.
+#
+# Nothing in this file or in .env is a secret. The media-server API key and
+# the other credentials are entered in the interface and stored in the
+# database under the data directory.
+#
+# THE PATH RULE. Kura publishes symlinks, and a symlink stores its target as
+# text. The media server follows the link, so the target must be a path that
+# exists INSIDE THE MEDIA SERVER'S CONTAINER. Either:
+#   (a) mount the remote tree at the same absolute container path in the
+#       backend that creates it, in Kura and in the media server (this file
+#       does that: /mnt/remote on both sides of the mount), or
+#   (b) tell Kura the mapping: each storage root's "media_path" is the path
+#       the media server sees, and the media-server settings take a path_map
+#       entry from Kura's library path to the media server's.
+# (a) needs no configuration and cannot drift. Prefer it.
+
+name: kura
+
+services:
+  kura:
+    # The published image. The package is private, like the repository: log
+    # the host in to ghcr.io first (deploy/README.md, "Pulling the image").
+    # Pin a version (KURA_TAG=0.1.0 in .env) to decide yourself when to
+    # upgrade; "latest" moves with every release. To run a local build
+    # instead, `make image` and set KURA_IMAGE=kura, KURA_TAG=local.
+    image: ${KURA_IMAGE:-ghcr.io/crowquillx/kura}:${KURA_TAG:-latest}
+    container_name: kura
+
+    # The UID and GID that own the data and library directories below. Any
+    # pair works; the image needs no particular one and never needs root.
+    # The media server must be able to read what this user writes.
+    user: "${KURA_UID:-1000}:${KURA_GID:-1000}"
+
+    restart: unless-stopped
+
+    environment:
+      # Inside a container the server listens on every interface; `ports`
+      # below decides who can reach it.
+      KURA_LISTEN: "0.0.0.0:8484"
+      # Where the database and the dataset files live: the /data mount.
+      KURA_DATA_DIR: "/data"
+      # Names the server answers to besides localhost, IP addresses and the
+      # host of KURA_BASE_URL. A request under any other Host header gets
+      # 421 (the defence against DNS rebinding). List the name you type in
+      # the browser, and "kura" if another container reaches it as
+      # http://kura:8484. Empty is fine when you only use an IP address.
+      KURA_ALLOWED_HOSTS: "${KURA_ALLOWED_HOSTS:-}"
+      # Set both when a reverse proxy terminates TLS in front of Kura: the
+      # public origin, and the proxy's address or network (only from there
+      # are X-Forwarded-For and X-Forwarded-Proto believed).
+      KURA_BASE_URL: "${KURA_BASE_URL:-}"
+      KURA_TRUSTED_PROXY: "${KURA_TRUSTED_PROXY:-}"
+
+    ports:
+      # Host address and port : container port. The default binds loopback
+      # only; put a TLS reverse proxy in front for anything beyond the host,
+      # or set KURA_BIND=0.0.0.0 on a network you trust. Kura has no TLS
+      # listener of its own.
+      - "${KURA_BIND:-127.0.0.1}:${KURA_PORT:-8484}:8484"
+
+    volumes:
+      # Data: the SQLite database, raw dataset files, cached images and,
+      # until the administrator exists, the file `setup-token`. Read-write.
+      # This is the directory to back up.
+      - type: bind
+        source: ${KURA_DATA:?set KURA_DATA in .env}
+        target: /data
+
+      # The library folder: the symlink tree and sidecar files Kura
+      # publishes. The ONLY media-side path mounted read-write. It must be
+      # on local disk (never on the remote mount, never on a network share)
+      # and the media server mounts the same host directory.
+      - type: bind
+        source: ${KURA_LIBRARY:?set KURA_LIBRARY in .env}
+        target: ${KURA_LIBRARY_TARGET:-/library}
+
+      # The remote tree: the FUSE mount of the debrid or usenet backend.
+      #
+      # target equals source on purpose: see THE PATH RULE at the top.
+      #
+      # read_only: Kura makes readdir, lstat, stat and readlink calls here
+      # and nothing else. On such a mount an unlink or rmdir can delete
+      # content at the provider, so the mount is read-only as a second
+      # barrier. (Whether the flag also covers mounts that propagate in
+      # later depends on the Docker and kernel versions.)
+      #
+      # propagation: rslave is required. A bind mount is a snapshot of the
+      # host's mount tree at container start. Without rslave, a FUSE mount
+      # that is created or re-created later (the backend restarts) never
+      # appears in this container, which then sees an empty directory: that
+      # looks exactly like every file having been deleted. rslave lets mount
+      # events flow from the host into the container and not back.
+      # The host path must itself be a shared mount, and the container that
+      # creates the FUSE mount binds it rshared. Kura needs neither
+      # /dev/fuse nor any capability.
+      - type: bind
+        source: ${KURA_REMOTE:?set KURA_REMOTE in .env}
+        target: ${KURA_REMOTE_TARGET:-${KURA_REMOTE}}
+        read_only: true
+        bind:
+          propagation: rslave
+
+      # Optional: a library that another program manages, to import from.
+      # Read-only. Remove the comment marks and set KURA_IMPORT in .env.
+      # - type: bind
+      #   source: ${KURA_IMPORT}
+      #   target: /import
+      #   read_only: true
+
+    # Kura holds the mapping datasets in memory (about 150 MB) beside the
+    # SQLite page cache. 1g leaves room for a large library; at the limit
+    # the kernel stops the container and `restart` brings it back.
+    mem_limit: ${KURA_MEMORY:-1g}
+
+    # The image carries this health check already; it is repeated here so
+    # the timings can be changed in one place. The image has no shell and no
+    # curl: the binary asks its own /api/v1/health over loopback.
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/kura", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+
+    # SIGTERM lets running jobs finish (kura serve --shutdown-timeout, 30s
+    # by default); give Docker a little longer before it kills.
+    stop_grace_period: 40s
+
+    # No privileged mode, no capability, no writable root filesystem.
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp

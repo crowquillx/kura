@@ -286,6 +286,9 @@ type Evidence struct {
 	// one account of the file, however many kinds it produced.
 	originKey string
 	written   string
+	// nums are the numbers a release name carries, with the rule offset
+	// applied, when it names episodes by number and not by a kind marker.
+	nums []int
 }
 
 // Candidate is one episode set some positional evidence supports.
@@ -879,6 +882,8 @@ func (d *identifier) release() {
 	}
 	if !ok {
 		e.Detail["unusable"] = "fractional number or a range too long to be one file"
+	} else {
+		e.nums = nums
 	}
 	d.ev = append(d.ev, e)
 }

@@ -1,12 +1,15 @@
 package api
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 
 	"github.com/crowquillx/kura/internal/domain"
 	"github.com/crowquillx/kura/internal/mapping"
+	"github.com/crowquillx/kura/internal/store"
 	"github.com/crowquillx/kura/internal/store/db"
 )
 
@@ -148,20 +151,22 @@ var overrideProviders = map[string]bool{"tvdb": true, "tmdb": true, "anilist": t
 
 // handleCreateOverride stores a mapping override, rebuilds the in-memory
 // index with it and queues a re-identification.
-func (s *Server) handleCreateOverride(w http.ResponseWriter, r *http.Request) error {
-	var in struct {
-		Action   string           `json:"action"`
-		AID      int              `json:"aid"`
-		Kind     string           `json:"kind"`
-		SrcStart int              `json:"src_start"`
-		SrcEnd   int              `json:"src_end"`
-		Provider string           `json:"provider"`
-		Segments []domain.Segment `json:"segments"`
-		Reason   string           `json:"reason"`
-	}
-	if err := decode(r, &in); err != nil {
-		return err
-	}
+// overrideInput is the body of an override. The pointers are the fields a
+// PATCH may leave out.
+type overrideInput struct {
+	Action   string           `json:"action"`
+	AID      int              `json:"aid"`
+	Kind     string           `json:"kind"`
+	SrcStart int              `json:"src_start"`
+	SrcEnd   int              `json:"src_end"`
+	Provider string           `json:"provider"`
+	Segments []domain.Segment `json:"segments"`
+	Reason   string           `json:"reason"`
+}
+
+// validate checks an override and completes its segments. It returns the
+// invalid fields.
+func (in *overrideInput) validate() map[string]string {
 	fields := map[string]string{}
 	if in.Action != "replace" && in.Action != "add" && in.Action != "suppress" {
 		fields["action"] = "one of replace, add, suppress"
@@ -237,7 +242,15 @@ func (s *Server) handleCreateOverride(w http.ResponseWriter, r *http.Request) er
 			fields[at+".ordering"] = "one of aired, absolute, entry"
 		}
 	}
-	if len(fields) > 0 {
+	return fields
+}
+
+func (s *Server) handleCreateOverride(w http.ResponseWriter, r *http.Request) error {
+	var in overrideInput
+	if err := decode(r, &in); err != nil {
+		return err
+	}
+	if fields := in.validate(); len(fields) > 0 {
 		return errInvalid(fields)
 	}
 	segs := in.Segments
@@ -287,6 +300,110 @@ func (s *Server) overridesChanged(r *http.Request) error {
 	}
 	_, _, err := s.app.EnqueueIdentifyRerun(r.Context())
 	return err
+}
+
+// handleUpdateOverride changes a stored override: any of its fields, and
+// whether it is enabled. A field left out keeps its value. The result is
+// validated as a whole, exactly like a new override, the in-memory index is
+// rebuilt and a re-identification is queued.
+func (s *Server) handleUpdateOverride(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	st, ctx := s.app.Store, r.Context()
+	cur, err := st.Q().GetMappingOverride(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errNotFound("mapping override")
+	} else if err != nil {
+		return err
+	}
+	var patch struct {
+		Action   *string           `json:"action"`
+		AID      *int              `json:"aid"`
+		Kind     *string           `json:"kind"`
+		SrcStart *int              `json:"src_start"`
+		SrcEnd   *int              `json:"src_end"`
+		Provider *string           `json:"provider"`
+		Segments *[]domain.Segment `json:"segments"`
+		Reason   *string           `json:"reason"`
+		Enabled  *bool             `json:"enabled"`
+	}
+	if err := decode(r, &patch); err != nil {
+		return err
+	}
+	in := overrideInput{Action: cur.Action, AID: int(cur.AnidbAid), Kind: cur.Kind, SrcStart: int(cur.SrcStart), SrcEnd: int(cur.SrcEnd), Provider: cur.Provider, Reason: cur.Reason}
+	if err := json.Unmarshal([]byte(cur.Segments), &in.Segments); err != nil {
+		return err
+	}
+	identity := patch.AID != nil || patch.Provider != nil || patch.Kind != nil
+	if patch.Action != nil {
+		in.Action = *patch.Action
+	}
+	if patch.AID != nil {
+		in.AID = *patch.AID
+	}
+	if patch.Kind != nil {
+		in.Kind = *patch.Kind
+	}
+	if patch.SrcStart != nil {
+		in.SrcStart = *patch.SrcStart
+	}
+	if patch.SrcEnd != nil {
+		in.SrcEnd = *patch.SrcEnd
+	}
+	if patch.Provider != nil {
+		in.Provider = *patch.Provider
+	}
+	if patch.Reason != nil {
+		in.Reason = *patch.Reason
+	}
+	switch {
+	case patch.Segments != nil:
+		in.Segments = *patch.Segments
+	case identity:
+		// The stored segments carry the old anime, provider and kind; they
+		// follow the override unless the request brings its own.
+		for n := range in.Segments {
+			in.Segments[n].AID, in.Segments[n].Provider = in.AID, in.Provider
+			if patch.Kind != nil && in.Kind != "" {
+				in.Segments[n].Kind = domain.EpKind(in.Kind)
+			}
+		}
+	}
+	if fields := in.validate(); len(fields) > 0 {
+		return errInvalid(fields)
+	}
+	enabled := cur.Enabled
+	if patch.Enabled != nil {
+		enabled = store.Bool(*patch.Enabled)
+	}
+	segs := in.Segments
+	if segs == nil {
+		segs = []domain.Segment{}
+	}
+	b, err := json.Marshal(segs)
+	if err != nil {
+		return err
+	}
+	err = st.Tx(ctx, func(q *db.Queries) error {
+		if _, err := q.UpdateMappingOverride(ctx, db.UpdateMappingOverrideParams{Action: in.Action, AnidbAid: int64(in.AID), Kind: in.Kind, SrcStart: int64(in.SrcStart),
+			SrcEnd: int64(in.SrcEnd), Provider: in.Provider, Segments: string(b), Reason: in.Reason, Enabled: enabled, ID: id}); err != nil {
+			return err
+		}
+		return st.Emit(ctx, q, "mapping_override.updated", M{"override_id": id, "action": in.Action, "aid": in.AID, "provider": in.Provider, "enabled": enabled != 0})
+	})
+	if err != nil {
+		return err
+	}
+	if err := s.overridesChanged(r); err != nil {
+		return err
+	}
+	row, err := st.Q().GetMappingOverride(ctx, id)
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusOK, overrideDTO(row))
 }
 
 func (s *Server) handleDeleteOverride(w http.ResponseWriter, r *http.Request) error {

@@ -391,14 +391,111 @@ func (a *App) anidbTitles(ctx context.Context) (map[int][]domain.Title, error) {
 	return out, nil
 }
 
-// titleIndex builds the title index over the dataset titles and the stored
-// AniDB titles.
+// titleIndex builds the title index over the dataset titles and every title
+// Kura has stored for an anime, whatever the source: AniDB's title list, and
+// the English, romanised and native titles and the synonyms of AniList and
+// ani.zip. That covers every anime metadata was fetched for, in the library
+// or not, which is how the candidates of a tie get their titles.
 func (a *App) titleIndex(ctx context.Context, loaded *datasets.Loaded) *identify.TitleIndex {
 	extra, err := a.anidbTitles(ctx)
 	if err != nil {
-		a.Log.Warn("AniDB titles not loaded; identification uses dataset titles only", "error", err)
+		a.Log.Warn("AniDB titles not loaded; identification goes on without them", "error", err)
 	}
-	return identify.NewTitleIndexWith(loaded.Effective.Anime, extra)
+	if extra == nil {
+		extra = map[int][]domain.Title{}
+	}
+	years := map[int]int{}
+	if ext, err := a.loadExternal(ctx); err != nil {
+		a.Log.Warn("AniList and ani.zip titles not loaded; identification goes on without them", "error", err)
+	} else {
+		for aid, titles := range externalTitles(ext, loaded) {
+			extra[aid] = append(extra[aid], titles...)
+		}
+		for aid, y := range externalYears(ext, loaded) {
+			years[aid] = y
+		}
+	}
+	return identify.NewTitleIndexMeta(loaded.Effective.Anime, extra, years)
+}
+
+// externalTitles lists the titles AniList and ani.zip supplied, per AniDB
+// anime. An AniList record counts for an anime only when it is the anime's
+// single record: a record shared by several AniDB anime (one AniList entry
+// for what AniDB splits) would give them all the same titles and make every
+// title match among them ambiguous by construction.
+func externalTitles(ext *externalMeta, data *datasets.Loaded) map[int][]domain.Title {
+	out := map[int][]domain.Title{}
+	shared := map[int]int{}
+	for aid := range ext.states {
+		for _, id := range ext.linksOf(data, aid) {
+			shared[id]++
+		}
+	}
+	for aid := range ext.states {
+		ids := ext.linksOf(data, aid)
+		if len(ids) != 1 || shared[ids[0]] != 1 {
+			continue
+		}
+		m := ext.media[ids[0]]
+		if m == nil {
+			continue
+		}
+		add := func(lang, typ, v string) {
+			if v != "" {
+				out[aid] = append(out[aid], domain.Title{Lang: lang, Type: typ, Value: v})
+			}
+		}
+		add("en", "official", m.Title.English)
+		add("x-jat", "main", m.Title.Romaji)
+		add("ja", "official", m.Title.Native)
+		for _, syn := range m.Synonyms {
+			// A synonym of two or three characters names too much, like
+			// AniDB's short titles.
+			if len([]rune(syn)) > 3 {
+				add("", "synonym", syn)
+			}
+		}
+	}
+	for aid, z := range ext.zip {
+		langs := make([]string, 0, len(z.Titles))
+		for l := range z.Titles {
+			langs = append(langs, l)
+		}
+		sort.Strings(langs)
+		for _, l := range langs {
+			if v := z.Titles[l]; v != "" {
+				out[aid] = append(out[aid], domain.Title{Lang: l, Type: "official", Value: v})
+			}
+		}
+	}
+	return out
+}
+
+// externalYears lists the year each anime first aired according to AniList,
+// under the same single-record rule as externalTitles.
+func externalYears(ext *externalMeta, data *datasets.Loaded) map[int]int {
+	out := map[int]int{}
+	shared := map[int]int{}
+	for aid := range ext.states {
+		for _, id := range ext.linksOf(data, aid) {
+			shared[id]++
+		}
+	}
+	for aid := range ext.states {
+		ids := ext.linksOf(data, aid)
+		if len(ids) != 1 || shared[ids[0]] != 1 {
+			continue
+		}
+		if m := ext.media[ids[0]]; m != nil {
+			switch {
+			case m.StartDate.Year > 0:
+				out[aid] = m.StartDate.Year
+			case m.SeasonYear > 0:
+				out[aid] = m.SeasonYear
+			}
+		}
+	}
+	return out
 }
 
 // RefreshTitles rebuilds the title index after AniDB titles changed. The

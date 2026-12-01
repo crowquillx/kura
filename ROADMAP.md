@@ -34,7 +34,7 @@ Acceptance criteria:
 
 - [ ] `kura datasets update` downloads Anime-Lists and Animap, stores the raw files by SHA-256, records a `dataset_imports` row, and keeps the last good import when a download fails or is rejected.
 - [ ] `kura import` reads an existing remote-mounted library using only `ReadDir`, `Lstat`, `Stat` and `Readlink`. An instrumented test proves zero content opens and zero bytes read.
-- [ ] Every imported file has a claim with evidence and a tier, or is in the review queue with the competing readings.
+- [ ] Every imported file has a claim with evidence and a tier, or is in the review queue with the competing readings. (Since 2026-12-01 a release-folder consensus settles the file whose only link is wrong, and stored AniList, ani.zip and AniDB titles break ties between anime.)
 - [ ] A disagreement between the library's numbering and the release's own numbering puts the file in review.
 - [ ] AniDB episode identities resolve through the mapping index for one-to-one, one-to-many, many-to-one, absolute, split-cour, special and movie cases, with tests for each.
 - [ ] Mapping conflicts between datasets are listed, and a file that depends on one is not applied automatically.
@@ -77,7 +77,7 @@ Acceptance criteria:
 - [x] The manifest is checked twice: from the API, and by a stat of each resolved target. A size mismatch is a hard failure.
 - [x] Acquisition state machine with durable, idempotent, leased jobs. A crash between submit and record is recovered by adopting the backend job. (Tested by stopping the engine at 12 points and reopening the application.)
 - [ ] Reference counting: backend content is removed only when no Kura library item references it. Tested with shared references. (Exists; removal is off by default and audited. Tested for a replaced single and for a batch that stays referenced; not for two acquisitions sharing one hash, which the schema forbids.)
-- [ ] Lifecycle states from [docs/remote-storage.md](docs/remote-storage.md) implemented, with a test per transition. (All 13 states exist. Tested: the main chain, `not_cached` and the next candidate, the uncached backend, `auth_failure` and its return, the three health states, cancel, retry, replacement pending, retire. Not every edge the machine allows has its own test, for example `processing` to `searching` after a backend failure.)
+- [ ] Lifecycle states from [docs/remote-storage.md](docs/remote-storage.md) implemented, with a test per transition. (All 13 states exist. Tested: the main chain, `not_cached` and the next candidate, the uncached backend, `auth_failure` and its return, the three health states, cancel, retry, replacement pending, retire. Not every edge the machine allows has its own test, for example `processing` to `searching` after a backend failure.) (Since 2026-12-01 Decypharr's repair report moves an acquisition to `temporarily_unavailable`; on a fake.)
 - [x] Wanted queue, monitoring modes, scheduled and interactive search, acquisition history, failed-release blocklist. (Also RSS sync.)
 - [ ] Automatic import and publication of acquired files, then a targeted Silo scan. (Exists against the fake Silo; open until it has run against a real one.)
 - [x] Contract tests for each adapter against recorded or hand-written fixtures. No paid credentials needed. (Hand-written fakes; no recorded fixtures.)
@@ -93,7 +93,7 @@ Acceptance criteria:
 - [ ] Release upgrades follow the eight steps in specification section 14, with a one-step revert while the old reference is retained. (The order is implemented and tested with restarts between the steps. No revert.)
 - [x] Batch planning by episode coverage: a batch is not taken to obtain one missing episode unless the profile says so. (Greedy set cover with a cost per needlessly covered episode.)
 - [ ] AniList authentication and list sync, with a stated source of truth per field and outbound changes separately switchable.
-- [ ] Franchise monitoring, storage fallback and automatic recovery of unavailable media.
+- [ ] Franchise monitoring, storage fallback and automatic recovery of unavailable media. (A first piece on 2026-12-01: reference libraries and the ownership guard keep Kura from acquiring a franchise another library already holds.)
 - [ ] External identification evidence: the index lookup by info hash and AniDB UDP `FILE`, each behind an explicit setting. See [docs/identification.md](docs/identification.md). (Both exist: the index behind `index.animetosho.enabled`, the AniDB lookup behind the AniDB settings, which need a client the operator registers. Fakes only: the box stays open until both have run against the live services. The heuristic tier `matched` is not started.)
 - [ ] Franchise presentation: one show per franchise, one season per AniDB anime, names and season numbers assigned once (ADR 0015). (Built ahead of its phase at the owner's request, as the default mode: layout after the owner's Shoko-based library, explicit renumber, rename and place, conversion by moving links. Checked against Silo's own parsing code; the box stays open until it has been scanned by a running Silo.)
 - [ ] Metadata and artwork without an AniDB account: AniList for shows and franchise relations, ani.zip for episodes, an image cache; per-field provenance. (Built; each client was run against its live service once, by hand. The box stays open until Silo has shown the result, and until the terms questions M6 and M10 in [docs/research.md](docs/research.md) are settled.)
@@ -106,7 +106,7 @@ Acceptance criteria:
 - [ ] Automated tests cover every core workflow, including restart recovery and failure injection.
 - [ ] Performance measured at 1,000 anime, 25,000 episodes and 50,000 assets; results recorded.
 - [ ] Security review against [docs/security.md](docs/security.md); dependency vulnerability scanning in CI.
-- [ ] Backup and restore of the database, configuration and overrides; documented rebuild of the library from a restored database.
+- [ ] Backup and restore of the database, configuration and overrides; documented rebuild of the library from a restored database. (Built on 2026-12-01: `kura backup`, `kura restore`, `kura library rebuild`, a scheduled job, API routes; stored secrets encrypted with a key file. Tested on temporary directories only; open until it has been used on a real deployment.)
 - [ ] Docker images for `amd64` and `arm64`; Docker Compose example; release automation.
 - [ ] Migration tooling for an existing Sonarr-managed anime library.
 - [ ] First-run onboarding and operational diagnostics in the interface.

@@ -31,10 +31,12 @@ const (
 // SettingDef describes one typed setting.
 type SettingDef struct {
 	Key         string  `json:"key"`
-	Type        string  `json:"type"` // "bool", "int", "number", "url", "path_map", "lang_list", "word_list"
+	Type        string  `json:"type"` // "bool", "int", "number", "url", "enum", "path_map", "lang_list", "word_list"
 	Default     any     `json:"default"`
 	Description string  `json:"description"`
 	Min, Max    float64 `json:"-"`
+	// Options are the values of an "enum" setting.
+	Options []string `json:"options,omitempty"`
 }
 
 // SettingDefs lists every setting the API exposes. Secrets are not settings
@@ -45,6 +47,10 @@ var SettingDefs = []SettingDef{
 		Description: "Lowest confidence applied without review."},
 	{Key: importer.SettingMinBytesPerEpisode, Type: "int", Default: identify.DefaultMinBytesPerEpisode, Min: 0, Max: 1 << 40,
 		Description: "Size floor in bytes per claimed regular episode. A file that claims more than three regular episodes and is smaller than this per episode goes to review (implausible_range). 0 turns the check off."},
+	{Key: importer.SettingFolderMinFiles, Type: "int", Default: identify.DefaultFolderMinFiles, Min: 0, Max: 100000,
+		Description: "Release-folder consensus: how many files of one release folder must be identified under one reading of their own numbers before a file of that folder whose single library link disagrees with its own name is identified by the name (confidence 0.85, reason folder_consensus, the link recorded as a wrong link). 0 turns the rule off."},
+	{Key: importer.SettingFolderMinAgreement, Type: "number", Default: identify.DefaultFolderMinAgreement, Min: 0.5, Max: 1,
+		Description: "Release-folder consensus: the share of the folder's files with library links whose links must agree with that reading."},
 	{Key: importer.SettingPathMap, Type: "path_map", Default: []fsmeta.Mapping{},
 		Description: "Translation of link targets from the namespace they were written in to Kura's."},
 	{Key: library.SettingMissingGraceHours, Type: "number", Default: 72.0, Min: 0.01, Max: 87600,
@@ -102,6 +108,16 @@ func (d SettingDef) normalise(raw json.RawMessage) (any, error) {
 			return int64(v), nil
 		}
 		return v, nil
+	case "enum":
+		var v string
+		if err := json.Unmarshal(raw, &v); err == nil {
+			for _, o := range d.Options {
+				if o == v {
+					return v, nil
+				}
+			}
+		}
+		return nil, fmt.Errorf("must be one of %s, in quotes", strings.Join(d.Options, ", "))
 	case "url":
 		var v string
 		if err := json.Unmarshal(raw, &v); err != nil {
@@ -275,6 +291,7 @@ func (a *App) SettingInt(ctx context.Context, key string) int64 {
 func (a *App) MediaServer(ctx context.Context) (mediaserver.Config, error) {
 	cfg := mediaserver.Config{Kind: "silo"}
 	_, err := a.Store.Setting(ctx, mediaserver.SettingKey, &cfg)
+	cfg.APIKey = a.OpenSecret(UseMediaServerKey, cfg.APIKey)
 	if cfg.PathMap == nil {
 		cfg.PathMap = []mediaserver.PathMapping{}
 	}
@@ -296,6 +313,11 @@ func (a *App) SetMediaServer(ctx context.Context, cfg mediaserver.Config) error 
 		cfg.Kind = "silo"
 	}
 	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	// Stored sealed; the caller's copy stays as it was.
+	var err error
+	if cfg.APIKey, err = a.SealSecret(UseMediaServerKey, cfg.APIKey); err != nil {
 		return err
 	}
 	if err := a.Store.SetSetting(ctx, mediaserver.SettingKey, cfg); err != nil {

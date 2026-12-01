@@ -168,6 +168,8 @@ Rules:
 
 ### Rebuilding
 
+Since 2026-12-01 `kura library rebuild --presentation NAME` does this on an empty root: it drops the records of what was published (they describe a tree that is not there) and publishes again. It refuses a root that holds anything.
+
 The published library can be rebuilt from the database: `publish.Plan` computes the difference between the desired state and the tree, and `Apply` makes it so. A lost library root is therefore recoverable, and a restored database reproduces the same paths because folder names are stored (`anime.folder_name`), not recomputed.
 
 ## Observability

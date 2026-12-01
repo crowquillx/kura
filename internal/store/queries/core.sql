@@ -331,3 +331,12 @@ DELETE FROM events WHERE id < ?;
 
 -- name: LastEventIDBefore :one
 SELECT CAST(COALESCE(MAX(id), 0) AS INTEGER) FROM events WHERE ts < ?;
+
+-- name: SetIdentificationManual :exec
+UPDATE identifications SET manual = ? WHERE id = ?;
+
+-- name: UpdateMappingOverride :execrows
+UPDATE mapping_overrides SET action = ?, anidb_aid = ?, kind = ?, src_start = ?, src_end = ?, provider = ?, segments = ?, reason = ?, enabled = ? WHERE id = ?;
+
+-- name: GetMappingOverride :one
+SELECT * FROM mapping_overrides WHERE id = ?;

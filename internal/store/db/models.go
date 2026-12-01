@@ -473,6 +473,17 @@ type Monitor struct {
 	UpdatedAt    string
 }
 
+type OwnershipConflict struct {
+	AnimeID       int64
+	AnidbAid      int64
+	StorageRootID int64
+	ShowFolder    string
+	SeasonFolder  string
+	ViaAid        int64
+	Relation      string
+	DetectedAt    string
+}
+
 type Presentation struct {
 	ID            int64
 	Name          string
@@ -540,6 +551,15 @@ type QualityProfile struct {
 	Document      string
 	CreatedAt     string
 	UpdatedAt     string
+}
+
+type ReferenceEntry struct {
+	ID            int64
+	StorageRootID int64
+	AnidbAid      int64
+	ShowFolder    string
+	SeasonFolder  string
+	FirstSeenAt   string
 }
 
 type Session struct {

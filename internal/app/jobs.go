@@ -33,9 +33,9 @@ const (
 )
 
 // JobKinds lists the kinds in a fixed order.
-var JobKinds = []string{KindAcquisitionAdvance, KindAcquisitionHealth, KindAcquisitionSweep, KindAniDBFileLookups, KindAniDBKeepAlive, KindAniDBMetadata,
+var JobKinds = []string{KindAcquisitionAdvance, KindAcquisitionHealth, KindAcquisitionSweep, KindAniDBFileLookups, KindAniDBKeepAlive, KindAniDBMetadata, KindBackup,
 	KindDatasetsUpdate, KindIdentifyRerun,
-	KindMonitorSearch, KindNotify, KindPrune, KindPublish, KindRSSSync, KindScanRoot}
+	KindMonitorSearch, KindNotify, KindPrune, KindPublish, KindRSSSync, KindScanReference, KindScanRoot}
 
 type scanPayload = importer.JobPayload
 
@@ -125,6 +125,8 @@ func (a *App) Handlers() map[string]worker.Handler {
 		KindDatasetsUpdate: a.runDatasets,
 		KindNotify:         a.runNotify,
 		KindPrune:          a.runPrune,
+		KindScanReference:  a.runReferenceScan,
+		KindBackup:         a.runBackup,
 	}
 	for k, h := range a.acquireHandlers() {
 		out[k] = h
@@ -176,6 +178,11 @@ func (a *App) runScan(ctx context.Context, j worker.Job) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The importer never refuses what an external manager placed; whether
+	// a reference library already holds it is raised here.
+	a.refreshOwnershipLogged(ctx)
+	// A tie between anime may be one the candidates' own titles settle.
+	a.metadataForTies(ctx)
 	if rep.Changed() {
 		if err := a.Store.Emit(ctx, a.Store.Q(), "scan.completed", map[string]any{"root": rep.Root, "job_id": j.ID,
 			"assets_new": rep.AssetsNew, "assets_changed": rep.AssetsChanged, "sources_new": rep.SourcesNew, "sources_changed": rep.SourcesChanged,
@@ -210,6 +217,8 @@ func (a *App) runIdentify(ctx context.Context, j worker.Job) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	a.refreshOwnershipLogged(ctx)
+	a.metadataForTies(ctx)
 	if stats.Created > 0 {
 		if err := a.AutoPublish(ctx); err != nil {
 			return nil, err
@@ -573,7 +582,8 @@ func (a *App) runPrune(ctx context.Context, _ worker.Job) (any, error) {
 }
 
 // Schedules returns the recurring jobs that apply now: a dataset update per
-// interval, one scan per library root per interval, and retention once a
+// interval, one scan per library root and one listing per reference root
+// per interval, and retention once a
 // day while a retention setting is on. Scans are not scheduled while no
 // dataset is loaded, because they could only fail.
 func (a *App) Schedules(ctx context.Context) ([]worker.Schedule, error) {
@@ -584,6 +594,7 @@ func (a *App) Schedules(ctx context.Context) ([]worker.Schedule, error) {
 	if h := a.SettingInt(ctx, SettingDatasetsInterval); h > 0 {
 		out = append(out, worker.Schedule{Kind: KindDatasetsUpdate, DedupeKey: KindDatasetsUpdate, Payload: datasetsPayload{}, Every: time.Duration(h) * time.Hour})
 	}
+	out = append(out, a.backupSchedules(ctx)...)
 	out = append(out, a.anidbSchedules(ctx)...)
 	out = append(out, a.metadataSchedules(ctx)...)
 	if more, err := a.acquireSchedules(ctx); err != nil {
@@ -595,12 +606,13 @@ func (a *App) Schedules(ctx context.Context) ([]worker.Schedule, error) {
 	if m <= 0 {
 		return out, nil
 	}
-	if _, _, err := a.Data(ctx); err != nil {
-		return out, nil
-	}
 	roots, err := a.Store.Q().ListStorageRoots(ctx)
 	if err != nil {
 		return out, err
+	}
+	out = append(out, a.referenceSchedules(ctx, roots, time.Duration(m)*time.Minute)...)
+	if _, _, err := a.Data(ctx); err != nil {
+		return out, nil
 	}
 	for _, r := range roots {
 		if r.Kind == "library" {

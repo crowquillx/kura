@@ -97,7 +97,7 @@ Known gaps in the server, as built on 2026-11-30:
 - **Request bodies are not validated against the OpenAPI schema.** Each handler validates by hand; the document and the handlers can disagree.
 - **`network.allow_private` defaults to true.** An administrator who can change the media-server URL can make Kura send a `POST` with the stored key to any non-link-local address it can reach. The administrator is trusted; this matters if an account is taken over.
 - **The CSRF rule has been exercised only by tests** that imitate a browser's headers. No browser has used it, because there is no web interface.
-- **The media-server key is stored in clear** in the `settings` table, as every credential Kura will hold must be usable. The database file is the secret.
+- **Stored secrets are encrypted since 2026-12-01, with a key that by default sits beside the database.** See "Secrets at rest". Someone who can read the whole data directory reads the secrets; someone who has only the database, or a backup made without `--with-key`, does not.
 
 ## Controls that are planned
 
@@ -127,12 +127,12 @@ Since 2026-11-30 the acquisition engine holds more secrets. What exists:
 
 | Secret | Stored | Leaves the server |
 |---|---|---|
-| An indexer's API key (`indexers.api_key`) | In clear, in the database: Kura must send it | Never. The API returns `api_key_set`. A change without the key keeps it. |
-| A backend's token, key or password (`backends.secret`) | In clear, in the database | Never. The API returns `secret_set`. |
-| A release's download URL (`acquisitions.candidates`) | In clear. A Prowlarr download link carries the Prowlarr API key | Never by Kura's API, log or events. It is sent to the backend that fetches it, which is what the link is for. The Go field is tagged `json:"-"`; the acquisition detail lists candidates without it. |
-| A magnet link | With the candidate | Not returned either; the info hash is. |
+| An indexer's API key (`indexers.api_key`) | Encrypted, in the database (see "Secrets at rest") | Never. The API returns `api_key_set`. A change without the key keeps it. |
+| A backend's token, key or password (`backends.secret`) | Encrypted, in the database | Never. The API returns `secret_set`. |
+| A release's download URL (`acquisitions.candidates`) | Encrypted, per candidate. A Prowlarr download link carries the Prowlarr API key | Never by Kura's API, log or events. It is sent to the backend that fetches it, which is what the link is for. The Go field is tagged `json:"-"`; the acquisition detail lists candidates without it. |
+| A magnet link | Encrypted, with the candidate | Not returned either; the info hash is. |
 
-| The AniDB account password (setting `anidb`, field `password`) | In clear, in the `settings` table: Kura must send it | Never by Kura's API, log or events: the API returns `password_set`. **It is sent to AniDB over UDP in clear** (see "AniDB credentials"). |
+| The AniDB account password (setting `anidb`, field `password`) | Encrypted, in the `settings` table | Never by Kura's API, log or events: the API returns `password_set`. **It is sent to AniDB over UDP in clear** (see "AniDB credentials"). |
 
 - The HTTP client every outbound integration uses (`internal/netguard`) removes the URL from transport errors. Go's client puts the full URL, query included, into its error text, and an indexer's key is in the query.
 - Events carry names and IDs, never a key or a URL. The end-to-end tests search the log and the event log for every secret they configured.
@@ -149,11 +149,24 @@ Backend-specific points found in research (`research/acquisition-and-storage.md`
 | Decypharr's `/api/browse/download` and `/webdav` routes stream content. | Kura never calls them. |
 | `torrents/setCategory` appears to move every queued entry regardless of the hashes given. | Kura never calls it. |
 
+### Secrets at rest
+
+Added on 2026-12-01 (`internal/secretbox`, `internal/app` `secrets.go`).
+
+- **What is encrypted.** Indexer keys, backend secrets, the media-server key, the AniDB password, and the magnet and download URL of every candidate stored with an acquisition. Each value is sealed with AES-256-GCM from Go's standard library under a random 256-bit data key, with a random nonce and the value's use as authenticated data. The data key is stored in the database wrapped with the key of the key file.
+- **The key file.** `<data>/secret.key`, 64 hexadecimal digits, mode 0600, created at the first start. `KURA_SECRET_KEY_FILE` puts it somewhere else, which is what makes the split real: on another volume, in a secret mount, or anywhere a copy of the data directory does not carry it.
+- **Existing installations.** At every start Kura encrypts whatever it still finds in clear. It is idempotent. The first start after the upgrade is the migration; it writes the event `secrets.sealed`.
+- **What it protects.** A copy of the database alone: a backup made without the key, a database file attached to a bug report, a snapshot of the volume the database is on when the key is elsewhere. **What it does not protect:** a host where an attacker reads the whole data directory, the process memory, or a backup made with `--with-key`. With the default layout the key and the database are in the same directory.
+- **A backup contains ciphertext, and the key is not in it** unless `kura backup --with-key` is used. A scheduled backup, and one made or downloaded through the API, never holds the key. A restore without the key leaves the secrets *locked*: Kura starts, reads them as not set, logs it once per use, shows `secrets: locked` on the dashboard and in `kura secrets status`, and refuses to store a new secret (`409 secrets_locked`) rather than store it in clear. Putting the original `secret.key` back unlocks everything. `kura secrets reset --yes` is for when the key is gone: it removes every sealed value so that the secrets can be entered again.
+- **Not encrypted.** Password hashes (argon2id), session and API-key hashes (SHA-256): they are not reversible to begin with. A candidate's `guid` and `info_url`, which the interface shows: an indexer that puts a key into those leaks it as before. Titles, paths, events and jobs.
+- **Redaction is unchanged.** No secret is returned, logged or put into an event; the tests that search responses, the log and the event log for every secret still run, and `TestSecretsAtRest` searches the database rows as well.
+- **Not done.** No key rotation command (the envelope allows it: re-wrap one value). The key is not derived from a passphrase and is not held in a keyring or a hardware module. Whether the key file's permissions survive a volume mount in a container is the operator's to check.
+
 ### AniDB credentials
 
 Added on 2026-11-30 with `internal/anidb`. Not validated against AniDB.
 
-- **What is stored.** The AniDB user name and password, and the two registered client names and versions, under the settings key `anidb`. The store has no encryption at rest for any secret, so the password is stored as given, like the indexer keys and backend tokens: **the database file is the secret**. Since 2026-11-30 Kura sets `kura.db` and its `-wal` and `-shm` files to mode 0600 at every start (`internal/app`, `Open`), so other users of the machine cannot read them; the poster cache is created with 0750. That is the whole protection: root, anyone who can become the Kura user, and every backup of the file can read the password. The data directory itself is created with 0755 and is the operator's to restrict.
+- **What is stored.** The AniDB user name and password, and the two registered client names and versions, under the settings key `anidb`. Since 2026-12-01 the password is encrypted like every stored secret (see "Secrets at rest"); the user name is not. Since 2026-11-30 Kura sets `kura.db` and its `-wal` and `-shm` files to mode 0600 at every start (`internal/app`, `Open`), so other users of the machine cannot read them; the poster cache is created with 0750. That is the whole protection: root, anyone who can become the Kura user, and every backup of the file can read the password. The data directory itself is created with 0755 and is the operator's to restrict.
 - **Write-only.** `PUT /api/v1/settings/anidb` accepts the password; `GET` returns `password_set`. An update without it keeps it; `clear_password` removes it. The key is not part of `GET /api/v1/settings`.
 - **Never logged.** No log line, event or error holds the password or the session key. The UDP client's errors name the command and never its parameters. `TestAniDBThroughTheAPI` and `TestAniDBSettings` search the log and the event log for the password, also in its escaped forms.
 - **Sent in clear.** The UDP API's `AUTH` carries the user name and the password unencrypted, and every later packet carries the session key. The API has an optional encryption (`ENCRYPT`) that Kura does not implement. Anyone on the network path between Kura and AniDB can read them. Use a password that is used nowhere else.
@@ -216,13 +229,23 @@ As built: a backend's manifest, SeaDex's file lists and the index's file lists a
 - Dependency vulnerability scanning and `go vet` in CI.
 - Release artefacts with checksums. Container images that run as a non-root user.
 
-### Backup and restore (Phase 5)
+### Backup and restore
 
-A backup must contain the database (which holds overrides, match rules, ownership and presentation settings) and the configuration. The published library is not backed up: it is rebuilt from the database. Raw dataset files can be downloaded again. Backups contain credentials and must be protected accordingly.
+Exists since 2026-12-01: `kura backup`, `kura restore`, a scheduled job, `GET/POST /api/v1/backups` and a download route (`internal/backup`, `internal/app` `backup.go`).
+
+- **What an archive holds.** The whole database (titles, paths, overrides, match rules, the event log; the administrator's password hash; session and API-key hashes; the stored secrets as ciphertext), the raw dataset files, optionally the image cache, and the key file only with `--with-key` on the command line. Protect an archive like the database; protect one made with `--with-key` like the data directory.
+- **The download route** (`GET /api/v1/backups/{name}`) needs the same credential as every other route. It serves only a file whose name Kura itself wrote into `<data>/backups` (`kura-<time>[-images].tar`); the name is matched against a fixed pattern before any path is built, so it cannot name another file.
+- **A restore trusts nothing it has not checked.** The archive is extracted into a staging directory inside the data directory. An entry with an absolute path, a `..`, a name outside what a backup holds, or a type other than a regular file is refused; so is an archive whose manifest is missing, lists a file that is not there, misses a file that is, or disagrees on a size or SHA-256. Only then is anything put in place. The checksums catch damage; they do not authenticate the archive: someone who can rewrite the archive can rewrite its manifest.
+- **A restore does not delete.** It refuses a data directory that is not empty unless `--force`; with it, the database that is there is moved aside (`kura.db.replaced-<time>`, with its WAL files), and so is a key file the archive replaces.
+- **The published library is not backed up.** It is rebuilt from the database (`kura library rebuild`), which refuses a root that holds anything.
 
 ## Deployment hardening
 
 See [deployment.md](deployment.md). In short: run as a non-root user, mount the remote filesystem read-only into Kura where possible, give Kura write access only to its data directory and library root, do not run the container privileged, keep the port on loopback or behind a TLS reverse proxy, name the host the server is reached by (`--allowed-host` or `--base-url`), and do first-run setup, with the setup token when not on the machine itself, before anything else can reach the port.
+
+## Reference libraries
+
+A storage root of kind `reference` (added 2026-12-01) is somebody else's library. The scanner is handed an interface with `ReadDir` and nothing else, lists three levels, and descends only into real directories. It never reads a link, never stats what one points at and never writes. What it stores is the AniDB IDs it read out of names, with the two folder names. Those names are untrusted input like any file name.
 
 ## Privacy
 

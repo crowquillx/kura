@@ -15,6 +15,7 @@ import (
 	"github.com/crowquillx/kura/internal/acquire"
 	"github.com/crowquillx/kura/internal/extindex"
 	"github.com/crowquillx/kura/internal/indexer"
+	"github.com/crowquillx/kura/internal/library"
 	"github.com/crowquillx/kura/internal/monitor"
 	"github.com/crowquillx/kura/internal/seadex"
 	"github.com/crowquillx/kura/internal/store"
@@ -152,6 +153,7 @@ func (a *App) IndexerClient(ctx context.Context, r db.Indexer) *indexer.Client {
 		return c.client
 	}
 	cfg := IndexerConfig(r)
+	cfg.APIKey = a.OpenSecret(UseIndexerKey, cfg.APIKey)
 	if a.opts.TuneIndexer != nil {
 		a.opts.TuneIndexer(&cfg)
 	}
@@ -205,6 +207,7 @@ func (a *App) BackendAdapter(ctx context.Context, r db.Backend) (acquire.Backend
 		return c.backend, c.cfg, nil
 	}
 	cfg := BackendConfig(r)
+	cfg.Secret = a.OpenSecret(UseBackendSecret, cfg.Secret)
 	b, err := acquire.New(cfg, allow)
 	if err != nil {
 		return nil, cfg, err
@@ -294,9 +297,26 @@ func (a *App) AcquireEngine(ctx context.Context) (*acquire.Engine, error) {
 	if v, ok := a.settingValue(ctx, SettingMinConfidence).(float64); ok {
 		e.Settings.MinConfidence = v
 	}
+	e.Settings.OwnedElsewhere = a.OwnedPolicy(ctx)
 	if tune != nil {
 		tune(&e.Settings)
 	}
+	// One snapshot of the ownership index per engine: an engine lives for
+	// one job or one request.
+	var ownedOnce sync.Once
+	var ownedIx *library.OwnershipIndex
+	var ownedErr error
+	e.Owned = func(ctx context.Context, aid int) (*library.Ownership, error) {
+		ownedOnce.Do(func() { ownedIx, ownedErr = a.OwnershipIndex(ctx) })
+		if ownedErr != nil {
+			return nil, ownedErr
+		}
+		return ownedIx.Of(aid), nil
+	}
+	// Download links are sealed where they are stored and opened where
+	// they are submitted.
+	e.SealPayload = func(v string) (string, error) { return a.SealSecret(UseAcquisitionPayload, v) }
+	e.OpenPayload = func(v string) string { return a.OpenSecret(UseAcquisitionPayload, v) }
 	e.SearchTitles = a.SearchTitles
 	e.Indexers = func(ctx context.Context) ([]*indexer.Client, error) {
 		clients, _, err := a.indexerClients(ctx)
@@ -485,6 +505,10 @@ func (a *App) runAdvance(ctx context.Context, j worker.Job) (any, error) {
 		return nil, err
 	}
 	res, err := e.Advance(ctx, p.AcquisitionID)
+	if err == nil {
+		// An import may have added an anime a reference library holds.
+		a.refreshOwnershipLogged(ctx)
+	}
 	if err != nil {
 		if ctx.Err() == nil {
 			// The job is retried; the acquisition counts the error, so

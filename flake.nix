@@ -8,7 +8,11 @@
     in {
       devShells = forAll (pkgs: {
         default = pkgs.mkShell {
-          packages = with pkgs; [ go sqlc golangci-lint nodejs_22 pnpm sqlite ];
+          packages = with pkgs; [
+            go sqlc golangci-lint govulncheck nodejs_22 pnpm sqlite
+            # scripts/check.sh: workflow and shell linting
+            actionlint shellcheck
+          ];
         };
       });
     };

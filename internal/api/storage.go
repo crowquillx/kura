@@ -13,7 +13,9 @@ import (
 
 	"github.com/crowquillx/kura/internal/app"
 	"github.com/crowquillx/kura/internal/fsmeta"
+	"github.com/crowquillx/kura/internal/importer"
 	"github.com/crowquillx/kura/internal/library"
+	"github.com/crowquillx/kura/internal/publish"
 	"github.com/crowquillx/kura/internal/store"
 	"github.com/crowquillx/kura/internal/store/db"
 )
@@ -98,8 +100,8 @@ func (s *Server) validateRoot(ctx context.Context, root db.StorageRoot, pathChan
 	if !nameRe.MatchString(root.Name) {
 		fields["name"] = "1 to 64 characters: letters, digits, space, . _ -; starting with a letter or digit"
 	}
-	if root.Kind != "library" && root.Kind != "mount" {
-		fields["kind"] = "one of library, mount"
+	if root.Kind != "library" && root.Kind != "mount" && root.Kind != importer.RootReference {
+		fields["kind"] = "one of library, mount, reference"
 	}
 	if msg := checkPath(root.Path); msg != "" {
 		fields["path"] = msg
@@ -110,7 +112,7 @@ func (s *Server) validateRoot(ctx context.Context, root db.StorageRoot, pathChan
 	if sen := root.Sentinel; sen != "" && (path.IsAbs(sen) || path.Clean(sen) != sen || sen == "." || strings.HasPrefix(sen, "..") || len(sen) > 1024) {
 		fields["sentinel"] = "a clean relative path inside the root"
 	}
-	if root.Kind == "library" && root.Sentinel != "" {
+	if root.Kind != "mount" && root.Sentinel != "" {
 		fields["sentinel"] = "only a mount has a sentinel"
 	}
 	if len(fields) == 0 && pathChanged {
@@ -324,6 +326,13 @@ func (s *Server) handleRootHealth(w http.ResponseWriter, r *http.Request) error 
 		states[st] = n
 	}
 	out["assets_by_state"] = states
+	if root.Kind == importer.RootReference {
+		n, err := s.app.Store.R().CountReferenceEntriesOfRoot(ctx, root.ID)
+		if err != nil {
+			return err
+		}
+		out["reference_entries"] = n
+	}
 	return writeJSON(w, http.StatusOK, out)
 }
 
@@ -332,14 +341,58 @@ func (s *Server) handleScanRoot(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if root.Kind == importer.RootReference {
+		// A reference root is listed, never imported.
+		id, created, err := s.app.EnqueueReferenceScan(r.Context(), root)
+		if err != nil {
+			return err
+		}
+		return writeJSON(w, http.StatusAccepted, M{"job_id": id, "created": created})
+	}
 	if root.Kind != "library" {
-		return errConflict("not_a_library_root", "only library roots are scanned; a mount is read through the links that point into it")
+		return errConflict("not_a_library_root", "only library and reference roots are scanned; a mount is read through the links that point into it")
 	}
 	id, created, err := s.app.EnqueueScan(r.Context(), root)
 	if err != nil {
 		return err
 	}
 	return writeJSON(w, http.StatusAccepted, M{"job_id": id, "created": created})
+}
+
+// handleDeletePresentation removes a presentation that owns nothing, or,
+// with unpublish, removes what Kura published under its root first.
+func (s *Server) handleDeletePresentation(w http.ResponseWriter, r *http.Request) error {
+	p, err := s.presentationByID(r)
+	if err != nil {
+		return err
+	}
+	var in struct {
+		Unpublish bool `json:"unpublish"`
+	}
+	if err := decodeOptional(r, &in); err != nil {
+		return err
+	}
+	if v, present, err := queryBool(r, "unpublish"); err != nil {
+		return err
+	} else if present {
+		in.Unpublish = v
+	}
+	_, err = s.app.DeletePresentation(r.Context(), p, in.Unpublish)
+	var inUse *app.ErrPresentationInUse
+	switch {
+	case errors.As(err, &inUse):
+		return &Error{Status: http.StatusConflict, Code: "presentation_in_use",
+			Message: "the presentation owns published entries; send unpublish: true to remove Kura's links and sidecars under its root first",
+			Details: M{"links": inUse.Links, "sidecars": inUse.Files, "directories": inUse.Dirs}}
+	case errors.Is(err, app.ErrNoTargets), errors.Is(err, publish.ErrRootUnavailable), errors.Is(err, publish.ErrConfig):
+		return errConflict("unpublish_failed", err.Error())
+	case err != nil && in.Unpublish && strings.HasPrefix(err.Error(), "unpublish left"):
+		return errConflict("unpublish_incomplete", err.Error())
+	case err != nil:
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
 
 func presentationDTO(p db.Presentation) M {

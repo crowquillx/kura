@@ -25,6 +25,8 @@ These are decided. Each has an ADR in [docs/adr/](docs/adr/). Do not reopen one 
 ## Never
 
 - Never open, read, hash or probe media content. Never call `ffprobe` on anything.
+- Never read a link in a `reference` storage root, never stat what one points at, and never write there. A reference library is listed (`ReadDir`) and nothing else.
+- Never store a secret in the database in clear, and never put the key file into a backup unless the operator asked for it (`kura backup --with-key`).
 - Never unlink, `rmdir` or rename anything under a mount root. On Decypharr's mount that deletes content at the provider. Removing content at a backend is an API call or nothing.
 - Never call a backend's `get_config` or `config`: Decypharr answers with provider passwords. Never log, return or put into an event an indexer key, a backend secret, a magnet or a download URL.
 - Never present something tested against a fake as validated against the live service.
@@ -65,6 +67,8 @@ These are decided. Each has an ADR in [docs/adr/](docs/adr/). Do not reopen one 
 | `internal/anilist` | AniList GraphQL client: show metadata and the relations that form a franchise. No account. | Exists; run by hand against the live API once |
 | `internal/anizip` | ani.zip client: episode metadata by AniDB ID. Unofficial, undocumented service; one setting switches it off. | Exists; run by hand against the live service once |
 | `internal/artwork` | Image cache under the data directory: https only, allow-listed hosts, type and size checked. | Exists |
+| `internal/secretbox` | Envelope encryption (AES-256-GCM) of the secrets stored in SQLite; the key file. Standard library only. | Exists |
+| `internal/backup` | The backup archive: write, extract, verify. Reads and writes Kura's own files only. | Exists |
 | `internal/monitor` | Monitor modes and the wanted set. Pure. | Exists |
 | `internal/acquire` | Backend adapters, acquisition lifecycle, post-acquisition import, reference counting, audit. | Exists; not validated live |
 | `internal/testfakes` | `httptest` fakes of external services and a synthetic dataset. Imported by tests only. | Exists |
@@ -75,7 +79,7 @@ These are decided. Each has an ADR in [docs/adr/](docs/adr/). Do not reopen one 
 | `web` | Embed of the built web interface (`web/dist`). | Placeholder only |
 | `cmd/kura` | Command-line entry point, `serve`, `healthcheck`. | Exists |
 
-Checked on 2026-11-30, after the franchise presentation and the AniList and ani.zip metadata were added. Check the tree.
+Checked on 2026-12-01, after reference libraries, backup and restore, and encryption of stored secrets were added. Check the tree.
 
 ### Dependency direction
 
@@ -94,6 +98,7 @@ domain  <-  parse, mapping, fsmeta, netguard  <-  publish, identify, release  <-
 - `release`, `quality` and `monitor` are pure: no database, no network, no clock. `quality` never reads a release title.
 - `acquire` is the only package that calls a download backend, and `indexer`, `seadex`, `extindex`, `anidb`, `anilist`, `anizip` and `artwork` the only ones that call their services. `anidb` imports only `domain` and `netguard`; it reaches the database through two small interfaces that `app` implements. `anilist`, `anizip` and `artwork` import only `netguard`; `app` implements their caches in SQL and turns their answers into `library.Facts`, so `library` stays free of them.
 - `app.Options.Metadata` names the services AniList, ani.zip and the image hosts are reached at. Its zero value disables all three: a test that does not set it cannot reach the network. Only `cmd/kura` passes the real addresses, and its tests replace them. Each has an `httptest` fake in `internal/testfakes`, written from `docs/research/`, and a README that says it is not validated against a live service.
+- `secretbox` and `backup` import nothing from Kura. `app` wires both; `api` uses `backup` only to check an archive name.
 - `app` is the only package that wires the others together. `cmd` and `api` build on it.
 - Every API route is declared once, in the table in `internal/api/server.go`, with its access rule, and must also be in `api/openapi.yaml`; a test compares the two.
 

@@ -1,0 +1,58 @@
+# Weekly, grouped: at most one pull request per ecosystem and kind of
+# update, so a week's updates are reviewed together.
+#
+# A new Go dependency still needs an ADR (CONTRIBUTING.md); these are
+# updates of what is already there.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: deps
+    groups:
+      go-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /web
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: web
+    groups:
+      web-runtime:
+        dependency-type: production
+        update-types: [minor, patch]
+      web-tooling:
+        dependency-type: development
+        update-types: [minor, patch]
+
+  # The base images named in the Dockerfile's FROM lines. A new golang tag
+  # also needs GO_VERSION in .github/workflows/ci.yml raised by hand.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: docker
+    groups:
+      base-images:
+        patterns: ["*"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns: ["*"]

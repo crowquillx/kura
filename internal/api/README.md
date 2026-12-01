@@ -14,7 +14,7 @@ The API is described in [`api/openapi.yaml`](../../api/openapi.yaml), served at 
 
 `Server.Routes()` is the only place a route is declared: method, path, access (`Public`, `Authenticated`, `MetricsAccess`) and handler. The router is built from it, and so are three tests:
 
-- `TestOpenAPIMatchesRoutes` fails when a route is missing from the document or the document names a route that is not registered. It compares methods and paths. It does **not** check schemas against responses.
+- `TestOpenAPIMatchesRoutes` fails when a route is missing from the document or the document names a route that is not registered. It compares methods and paths. It does **not** check schemas against responses. Since 2026-12-01 a narrower check exists for the schemas the interface reads most (`Anime`, `EpisodeAvailability`, `Identification`, `Acquisition`, `Candidate`, `Plan`): their `required` lists are read out of the document and asserted against real answers (`assertRequired` in `TestUIGaps` and `TestAcquisitionThroughTheAPI`). Types and optional fields are still unchecked.
 - `TestEveryRouteNeedsAuth` calls every route that is not public without a credential, with a bad API key and with a forged cookie, and expects `401` each time. The public set is five routes and the test pins that number. The six routes added on 2026-11-30 (`POST /auth/password`, `GET /source-findings`, `GET /match-rules`, `DELETE /match-rules/{id}`, `POST /identifications/rerun`, `POST /anime/{id}/promote`) are all authenticated.
 - `TestEndToEnd` drives the whole flow through HTTP against a real SQLite file and a `fsmeta.MemFS`.
 
@@ -150,11 +150,60 @@ Anime objects gained `poster_url` and `metadata_sources`, and `preferred_title`,
 
 The three layout actions change the stored layout and nothing on disk; the interface re-runs the plan after each. `layoutError` in `franchise.go` maps the application's errors: `not_franchise`, `not_placed`, `season_taken`, `folder_taken` (409), an unknown show or anime (404), an invalid value (422).
 
+## Ownership routes and fields (added 2026-12-01)
+
+| Route | What it does |
+|---|---|
+| `GET /ownership?aid=N` | `{aid, owned, owned_elsewhere, policy, franchise_id, franchise_members, entries, reference_entries}`. `owned_elsewhere` is null or `{root, root_id, show_folder, season_folder, via_aid, relation}` with `relation` `same` or `franchise`. |
+| `GET /ownership/conflicts` | Page of `{anime_id, aid, title, owned_elsewhere, detected_at, assets}`, filter `relation`; the envelope adds `by_relation` and `policy`. |
+
+Added to existing answers: `owned_elsewhere` (object or null) on every anime object; `ownership_conflicts` (a count) on `GET /dashboard`; `owned_elsewhere` (boolean) and the flag `owned_elsewhere` on a search candidate; `owned_elsewhere` (object or null) and `owned_elsewhere_policy` on `POST /search`; `reference_entries` on the health of a reference root; `options` on a setting of type `enum`. Added to requests: `kind: reference` on a storage root; `override_owned_elsewhere` on `POST /search/grab`, without which a grab of an owned anime answers `409 owned_elsewhere` while the policy is `refuse`. `POST /storage/roots/{id}/scan` on a reference root queues `scan_reference`.
+
+Events: `reference.scanned`, `ownership.conflict`, `ownership.resolved`, `acquisition.owned_elsewhere`, `monitor.skipped`.
+
+## Backups (added 2026-12-01)
+
+| Route | What it does |
+|---|---|
+| `GET /backups` | `{items: [{name, size, modified_at, download_url}], total, schedule_hours, keep, secrets, with_key: false}`. |
+| `POST /backups` | Queues the `backup` job; body `{with_images}` optional. `202 {job_id, created}`. |
+| `GET /backups/{name}` | Streams one archive (`application/x-tar`). Only a name Kura wrote (`kura-<time>[-images].tar`) in its backups directory is served; anything else is `404`. The route is a stream: its write deadline moves with the data. |
+
+An archive made through the API never holds the key file. It does hold the whole database: password, session and API-key hashes, and the stored secrets as ciphertext. The route needs the same credential as every other. `GET /dashboard` gains `secrets` (`ok` or `locked`); creating or changing an indexer or a backend while the secrets are locked answers `409 secrets_locked`.
+
+## Repair awareness (added 2026-12-01)
+
+No new route. `GET /backends/{id}/capabilities` gains `repair_health`. An acquisition a backend reports broken shows `state: temporarily_unavailable` and, in its history, cause `backend_reports_broken`; the way back has cause `backend_cleared_and_targets_present`. The result of the `acquisition_health` job gains `backend_reports_broken` and `backend_health_reports`. Events: `asset.backend_broken`.
+
+## Gaps the web interface reported, closed on 2026-12-01
+
+All additive.
+
+| Route or field | What it does |
+|---|---|
+| `GET /anime/by-aid/{aid}` | The answer of `GET /anime/{id}`, by AniDB ID. `404` with `details {aid, in_library: false, known_to_datasets, title, type, owned_elsewhere}` when the library holds no such anime. |
+| `GET /dashboard` | Gains `acquisitions {in_flight, failed, not_cached_24h}` (the last from `acquisition_history`) and `pending_upgrades` (acquisitions in `replacement_pending`). |
+| `GET /acquisitions/{id}` | Each candidate gains `outcome`: null, or `{state, reason, at}` with state `not_cached`, `rejected`, `submitted` or `skipped`, stored with the acquisition. Also `indexer_id`. |
+| `GET /identifications` | Filters `release_folder` (the value of `asset.release_folder`) and `root_id`. `cursor`: pass the `next_cursor` of the page before; the page then starts after that page's last item in the list's own order (reason, path, ID), has no upper bound, and skips nothing when earlier items leave the queue. `next_cursor` is null on the last page. `offset` still works. |
+| `POST /identifications/{id}/reopen` | Undo of a person's decision. See below. |
+| `PATCH /mapping/overrides/{id}` | Any field of an override, and `enabled`. Validated as a whole; the index is rebuilt and a re-identification queued. |
+| `DELETE /presentations/{id}` | `204` when it owns nothing. Otherwise `409 presentation_in_use` with counts, unless `unpublish` is true (body or query): then Kura's links, sidecars and directories under its root are removed through the publisher first. `409 unpublish_incomplete` when the publisher holds something back. |
+| `PUT /settings/media-server` | `clear_api_key: true` removes the stored key; only with `enabled: false` and no new key. |
+| `GET /events/stream` | Every event is sent twice with the same `id`: under its kind and as `event: message` with the kind in the data. Job-state changes arrive as `event: job.state` (and as a plain message with `kind: job.state`), without an `id`: they are not rows of the event log. |
+
+**Reopen.** `POST /identifications/{id}/reopen` is for the current identification of an asset when a person made it. The asset's episode links are removed and the decision stays in the history, superseded. What the review then shows is what the names say now. If the names give a review anyway, that review is the identifier's own (`manual: false`) and a later run may settle it. If the names would give an automatic claim, the asset is held for a person (`manual: true`, reason `reopened`, the claim among the candidates), so that the next run does not apply at once what was just taken back. A remembered match rule is not removed. `409 not_a_decision` for anything else.
+
+**The route `/anime/by-aid/{aid}`** cannot be registered in `net/http`'s router beside `/anime/{id}/episodes`: both match `/anime/by-aid/episodes` and neither is more specific. It is declared in the route table with `Literal: true` and matched by hand before the router (`literalRoute`): the fixed word wins and the wildcard takes exactly one segment. The parity and access tests read the table and see it like any other.
+
+**`api/openapi.yaml`** parses with a strict YAML parser since 2026-12-01 (the `Error.details` description is quoted; checked by hand with PyYAML, not by a test, because Kura has no YAML parser).
+
 ## Events
 
 `GET /events/stream` is Server-Sent Events over the `events` table. Each stream has its own cursor and reads the table itself; the in-process broadcaster (`hub`) only tells the streams that the table has grown, on a 500 ms poll and at once after a request that changed state. So an event written by any code path, in any transaction, also by the command line in another process, reaches the stream in ID order.
 
 - The SSE `id` is the row ID. `Last-Event-ID` (or `?last_event_id=`) resumes exactly after it. Without it the stream starts at the present.
+- Each event is written twice, under its kind and as `event: message`; a client uses one form. `onmessage` then sees every event, whatever its kind.
+- `job.state` messages come from the hub watching the `jobs` table (the same 500 ms poll): a change of state or of the attempt count, never a heartbeat. They are not stored, carry no `id`, and at most 256 wait for one stream. After a reconnect a client reads `GET /jobs`.
 - A comment line is sent every 20 s.
 - A write that the client does not take within 15 s ends the stream: a slow client is dropped, reconnects, and resumes.
 - Retention (`internal/app`, the `prune` job) asks the hub for the lowest resume point among the connected streams and deletes nothing at or above it, and nothing younger than an hour. A client that reconnects with a `Last-Event-ID` older than the retained log gets what is left.
@@ -169,12 +218,16 @@ The three layout actions change the stored layout and nothing on disk; the inter
 
 ## Not done, or weak
 
-- No web interface exists. The cookie session and the CSRF rule are built for one and are tested only with an HTTP client that imitates a browser's headers.
+- A web interface exists under `web/` (see `docs/development-status.md`, "Web interface"); it does not yet use the routes and fields added on 2026-12-01.
 - One role (`admin`), one user created by setup. No user management, no API-key scopes. A password change does not revoke API keys.
 - The login rate limiter trusts `X-Forwarded-For` only from the configured proxies; behind a proxy that is not configured, every client shares the proxy's address and its limit.
 - The Host allow-list accepts every IP address literal when the server listens on a wildcard address. That is safe against rebinding and means a name must be configured before a browser can use it.
 - The setup token is compared in constant time and wrong tokens are limited per client address, but the limit is in memory and per address.
-- A match rule can be listed and deleted, not edited or disabled through the API.
+- A match rule can be listed and deleted, not edited or disabled through the API. (A mapping override can, since 2026-12-01.)
+- Reopening a decision does not remove the match rule that the same confirm may have remembered.
+- Deleting a presentation with `unpublish` does not tell the media server.
+- `pending_upgrades` counts upgrades under way, not episodes a monitor wants upgraded and has not found.
+- A `job.state` message can be missed (a reconnect, more than 256 waiting); nothing replays it.
 - `remember` cannot be combined with `provisional`, and bulk confirm has no provisional form: the files of a new show are confirmed one by one.
 - The anime list and the dashboard's episode totals are computed in memory from every anime row on each request.
 - `GET /dashboard` probes every storage root on each request. A hung mount delays the answer by the filesystem timeout.

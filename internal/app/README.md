@@ -90,6 +90,44 @@ Limits:
 - Outbound requests to backends are not counted in the metrics; indexer, SeaDex and index requests are.
 - `Publish` publishes every presentation, as `AutoPublish` does.
 
+## Reference libraries and ownership (added 2026-12-01)
+
+`ownership.go`. A storage root of kind `reference` is listed by the job `scan_reference` (`importer.ScanReference` through the root's counting filesystem), scheduled at `scan.interval_minutes` with the library scans and needing no dataset.
+
+- `OwnershipIndex` builds `library.OwnershipIndex` from `reference_entries` and from `franchiseGroups`, the same membership `planInputs` gives a franchise presentation. With no reference entry it reads nothing else. `OwnedElsewhere(aid)` is one lookup in it.
+- `RefreshOwnership` makes `ownership_conflicts` equal to the library anime (an AniDB anime with an episode that a file which is not retired is identified as) that are owned elsewhere. A new row emits `ownership.conflict`, a removed one `ownership.resolved`; an unchanged state writes nothing. It runs after a library scan, a reference scan, a re-identification, a metadata refresh and a successful acquisition step, and from `kura import` and `kura ownership list`.
+- The setting `acquire.owned_elsewhere` (`allow`, `warn`, `refuse`; type `enum`, the first setting of that type) reaches the acquisition engine as `Settings.OwnedElsewhere`; `AcquireEngine` gives each engine one snapshot of the index.
+
+The membership is as good as the stored relations: an anime Kura holds no metadata for joins a franchise only where another anime's stored record, or an override, names it. A confirm through the API does not refresh the conflicts by itself; the next scan does.
+
+## Titles for identification, and ties between anime (added 2026-12-01)
+
+`titleIndex` builds `identify.NewTitleIndexMeta` from the dataset titles plus every stored title: AniDB's, and the English, romanised and native titles and the synonyms (longer than three characters) of AniList, and ani.zip's titles, with AniList's start year. An AniList record is used for an anime only when it is that anime's single record and no other anime with metadata shares it. `RefreshTitles` rebuilds the index; a metadata refresh that changed something calls it.
+
+`ties.go`: after a scan and after a re-identification, `metadataForTies` lists the candidates of the current `ambiguous_anime` reviews that have no metadata state (or a failed one that is due), at most 20, and queues one ordinary `metadata_refresh` job for them (dedupe key `metadata_refresh:ties`, payload field `reidentify` with the assets). When that job ends it rebuilds the title index and queues `identify_rerun` for those assets. A candidate is asked once: the state row the refresh writes, also on failure, is the guard, so the loop scan, refresh, rerun ends. `kura metadata refresh --ties` does the same from the command line. Tests: `TestTitleIndexUsesEveryStoredTitle`, `TestMetadataForTieCandidates`, `TestTieCandidatesAfterAFailure`; the tie-break itself is tested in `internal/identify`. No test drives a real tie through both halves at once, and nothing was run against the live services in a test.
+
+A candidate that is not in the library gets a metadata state row and, when images are on, its poster is queued like any other.
+
+## Secrets at rest (added 2026-12-01)
+
+`secrets.go`. `Open` loads or creates the key file (`KeyPath`: `Options.SecretKeyFile`, else `<data>/secret.key`), loads or creates the wrapped data key (settings row `secrets.data_key`, which is not a setting anyone edits) and runs `sealExisting`, which encrypts every secret still stored in clear: `indexers.api_key`, `backends.secret`, the media-server key and the AniDB password inside their settings rows, and the `magnet` and `download_url` of every stored acquisition candidate. It is idempotent and runs at every start; when it sealed something it emits `secrets.sealed`.
+
+Read and write sites: `MediaServer`/`SetMediaServer`, `AniDBSettings`/`SetAniDBSettings`, `IndexerClient`, `BackendAdapter`, the API's indexer and backend handlers, and the acquisition engine's `SealPayload`/`OpenPayload` (candidates are sealed in `Grab` and opened in `decodeCandidates`). `OpenSecret` returns an unsealed value unchanged, so a row a test or an older version wrote in clear still works until the next start seals it. Redaction of logs and API answers is unchanged.
+
+When the key file does not fit the database (`SecretsStatus().State == "locked"`: a restore without the key, a replaced key file), `Open` still succeeds: stored secrets read as empty, each use logged once, and nothing new can be sealed (`ErrSecretsLocked`, `409 secrets_locked` from the API) so that no secret is ever stored in clear instead. Putting the original key file back unlocks everything. `ResetSecrets` (`kura secrets reset --yes`) is the way out when the key is gone: it removes every sealed value, makes a new data key for the key file that is there, and the secrets are entered again.
+
+Not sealed: a candidate's `guid` and `info_url` (they are shown in the interface; an indexer that puts a key into them leaks it as before), the blocklist's keys, and anything in `jobs` and `events`, which by rule hold no secret. Tests: `TestSecretsAtRest`, `TestSecretKeyFileElsewhere`, and the locked and reset cases in `TestBackupRestoreRebuild`.
+
+## Backup, restore and rebuild (added 2026-12-01)
+
+`backup.go`. `Backup` streams an archive (`internal/backup`): a snapshot of the database made online with `VACUUM INTO` into `<data>/backups/.snapshot-*.db` (removed afterwards), the dataset files, the image cache with `WithImages`, the key file with `WithKey`. `BackupToFile` writes beside the target and renames. The job `backup` (`BackupNow`) writes `<data>/backups/kura-<UTC time>.tar` every `backup.schedule_hours` (24; 0 is off) and then deletes all but the newest `backup.keep` (7) of the files whose names match that pattern; nothing else in the directory is listed, served or removed. A scheduled or API backup never holds the key.
+
+`Restore(dataDir, reader, force)` is a function, not a method: it runs before anything opens the database (`kura restore`). It refuses a directory that is not empty unless `force`, extracts into `.restore-*` inside the data directory, verifies everything against the manifest, refuses a backup from a newer schema, moves the database that is there (with `-wal` and `-shm`) and a key file the archive replaces aside as `<name>.replaced-<time>`, puts the files in place and opens the store once so the migrations run forward. It writes nothing else to the restored database: the state after a restore is the state that was backed up (`TestBackupRestoreRebuild` compares every state table).
+
+`RebuildPresentation` re-creates a published tree on an empty root: it drops the presentation's records of published links, files, directories and journal (they describe a tree that is not there) and publishes. Stored show folders, season numbers and file-name titles make the result identical; the test compares every link target and every sidecar byte. It refuses a root that holds anything. Sidecars that are images need the image cache: restore it (`--with-images`) or let the image job download them again.
+
+Weak: no check that a server is running on the data directory during a restore; the old database files moved aside are never cleaned up; a backup holds the whole event log and job table; `VACUUM INTO` holds the writer for its duration (not measured on a large database).
+
 ## AniDB
 
 Added on 2026-11-30. `anidb.go` (settings, clients, status, test), `anidb_meta.go` (metadata store, refresh, titles, sidecar-only publish), `anidb_lookup.go` (file lookups), `franchise.go`. **Never run against AniDB.**

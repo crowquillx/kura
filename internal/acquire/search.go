@@ -13,6 +13,7 @@ import (
 	"github.com/crowquillx/kura/internal/identify"
 	"github.com/crowquillx/kura/internal/importer"
 	"github.com/crowquillx/kura/internal/indexer"
+	"github.com/crowquillx/kura/internal/library"
 	"github.com/crowquillx/kura/internal/monitor"
 	"github.com/crowquillx/kura/internal/parse"
 	"github.com/crowquillx/kura/internal/quality"
@@ -151,7 +152,7 @@ type Found struct {
 	Resolution indexer.Resolution `json:"resolution"`
 	Queries    []string           `json:"queries"`
 	// Flags: seadex_best, seadex_alt, off_target, blocklisted, in_library,
-	// coverage_assumed, low_confidence, no_payload, chosen.
+	// coverage_assumed, low_confidence, no_payload, owned_elsewhere, chosen.
 	Flags    []string         `json:"flags"`
 	Decision quality.Decision `json:"decision"`
 	Verdict  quality.Verdict  `json:"verdict"`
@@ -170,6 +171,10 @@ type SearchResult struct {
 	Plan       quality.Plan        `json:"plan"`
 	Failures   []indexer.Failure   `json:"failures"`
 	SeaDex     SeaDexStatus        `json:"seadex"`
+	// OwnedElsewhere is set when a reference library holds the anime or a
+	// member of its franchise; OwnedPolicy is the setting that applies.
+	OwnedElsewhere *library.Ownership `json:"owned_elsewhere"`
+	OwnedPolicy    string             `json:"owned_elsewhere_policy"`
 }
 
 // SeaDexStatus says what SeaDex contributed to a search.
@@ -192,6 +197,13 @@ func (e *Engine) Judge(ctx context.Context, aid int, results []indexer.Result, w
 	if err != nil {
 		return out, err
 	}
+	e.Settings.defaults()
+	out.OwnedPolicy = e.Settings.OwnedElsewhere
+	if out.OwnedElsewhere, err = e.ownedBy(ctx, aid); err != nil {
+		return out, err
+	}
+	// Ownership of every anime a result resolves to, asked once each.
+	ownedOf := map[int]*library.Ownership{aid: out.OwnedElsewhere}
 	cands := make([]quality.Candidate, 0, len(results))
 	for _, r := range results {
 		rel := r.Release
@@ -251,6 +263,26 @@ func (e *Engine) Judge(ctx context.Context, aid int, results []indexer.Result, w
 		}
 		if r.Resolution.Assumed {
 			f.Flags = append(f.Flags, "coverage_assumed")
+		}
+		target := aid
+		if r.Resolution.AID != 0 {
+			target = r.Resolution.AID
+		}
+		owned, asked := ownedOf[target]
+		if !asked {
+			if owned, err = e.ownedBy(ctx, target); err != nil {
+				return out, err
+			}
+			ownedOf[target] = owned
+		}
+		if owned != nil {
+			// Marked under every policy; held back from the automatic
+			// plan only under "refuse". A person can still grab it from
+			// an interactive search, with an explicit override.
+			f.Flags = append(f.Flags, "owned_elsewhere")
+			if e.refusesOwned() && qc.NotGrabbable == "" {
+				qc.NotGrabbable = ownedText(target, owned) + "; a person can override this from an interactive search"
+			}
 		}
 		f.cand = c
 		cands = append(cands, qc)
@@ -313,6 +345,9 @@ type GrabInput struct {
 	// Replaces are acquisitions whose episodes this one improves; they are
 	// marked replacement_pending.
 	Replaces []int64
+	// OverrideOwned is a person's explicit decision to grab an anime that
+	// a reference library holds although the policy is "refuse".
+	OverrideOwned bool
 }
 
 // Grab records an acquisition in state pending and claims its episodes. The
@@ -324,12 +359,34 @@ func (e *Engine) Grab(ctx context.Context, in GrabInput) (int64, error) {
 		return 0, errors.New("acquire: a grab needs a release and at least one episode")
 	}
 	first := in.Candidates[0]
-	raw, err := json.Marshal(in.Candidates)
+	stored := append([]Candidate(nil), in.Candidates...)
+	if e.SealPayload != nil {
+		for i := range stored {
+			var err error
+			if stored[i].Magnet, err = e.SealPayload(stored[i].Magnet); err != nil {
+				return 0, err
+			}
+			if stored[i].DownloadURL, err = e.SealPayload(stored[i].DownloadURL); err != nil {
+				return 0, err
+			}
+		}
+	}
+	raw, err := json.Marshal(stored)
 	if err != nil {
 		return 0, err
 	}
 	if in.Action == "" {
 		in.Action = quality.ActionGrab
+	}
+	// The one place every grab passes: an anime a reference library holds
+	// is not grabbed under "refuse" unless a person said so.
+	e.Settings.defaults()
+	owned, err := e.ownedBy(ctx, in.AID)
+	if err != nil {
+		return 0, err
+	}
+	if owned != nil && e.refusesOwned() && !in.OverrideOwned {
+		return 0, fmt.Errorf("%w: %s", ErrOwnedElsewhere, ownedText(in.AID, owned))
 	}
 	var id int64
 	err = e.Store.Tx(ctx, func(q *db.Queries) error {
@@ -350,6 +407,15 @@ func (e *Engine) Grab(ctx context.Context, in GrabInput) (int64, error) {
 			}
 		}
 		detail := map[string]any{"action": in.Action, "episodes": len(in.Claims), "candidates": len(in.Candidates), "score": first.Score}
+		if owned != nil {
+			detail["owned_elsewhere"] = owned
+			detail["owned_elsewhere_override"] = in.OverrideOwned
+			if err := e.Store.Emit(ctx, q, "acquisition.owned_elsewhere", map[string]any{"acquisition_id": id, "aid": in.AID, "root": owned.Root,
+				"show_folder": owned.ShowFolder, "via_aid": owned.ViaAID, "relation": owned.Relation, "policy": e.Settings.OwnedElsewhere,
+				"override": in.OverrideOwned}); err != nil {
+				return err
+			}
+		}
 		rawDetail, _ := json.Marshal(detail)
 		if err := q.InsertAcquisitionHistory(ctx, db.InsertAcquisitionHistoryParams{AcquisitionID: id, Ts: now, FromState: "", ToState: StPending, Cause: in.Cause, Detail: string(rawDetail)}); err != nil {
 			return err
@@ -394,7 +460,7 @@ func (e *Engine) GrabPlan(ctx context.Context, res SearchResult, monitorID, prof
 		}
 		id, gerr := e.Grab(ctx, in)
 		switch {
-		case errors.Is(gerr, ErrDuplicate):
+		case errors.Is(gerr, ErrDuplicate), errors.Is(gerr, ErrOwnedElsewhere):
 			skipped++
 		case gerr != nil:
 			return created, skipped, gerr
@@ -408,7 +474,10 @@ func (e *Engine) GrabPlan(ctx context.Context, res SearchResult, monitorID, prof
 // GrabFound grabs one result of an interactive search because a person
 // asked for it. The profile is advisory here: a rejected release may be
 // grabbed, as long as it can be downloaded and resolves to episodes.
-func (e *Engine) GrabFound(ctx context.Context, res SearchResult, key string, profileID int64, lib Library) (int64, error) {
+//
+// An anime that a reference library holds needs overrideOwned under the
+// "refuse" policy; without it the grab fails with ErrOwnedElsewhere.
+func (e *Engine) GrabFound(ctx context.Context, res SearchResult, key string, profileID int64, lib Library, overrideOwned bool) (int64, error) {
 	for _, f := range res.Candidates {
 		if f.Key != key {
 			continue
@@ -433,7 +502,8 @@ func (e *Engine) GrabFound(ctx context.Context, res SearchResult, key string, pr
 			return 0, fmt.Errorf("%w: the release resolves to no episode", ErrNotAllowed)
 		}
 		aid := f.cand.Coverage[0].AID
-		in := GrabInput{AID: aid, ProfileID: profileID, Candidates: []Candidate{f.cand}, Claims: f.cand.Coverage, Action: "manual", Cause: "grabbed by a person"}
+		in := GrabInput{AID: aid, ProfileID: profileID, Candidates: []Candidate{f.cand}, Claims: f.cand.Coverage, Action: "manual", Cause: "grabbed by a person",
+			OverrideOwned: overrideOwned}
 		seen := map[int64]bool{}
 		for _, ref := range f.cand.Coverage {
 			if id, ok := lib.AcquisitionOf[ref]; ok && !seen[id] {
@@ -461,6 +531,9 @@ type SearchReport struct {
 	Uncovered  int               `json:"uncovered"`
 	Failures   []indexer.Failure `json:"failures"`
 	Reasons    []string          `json:"explanation"`
+	// OwnedElsewhere is set when the search was skipped because a
+	// reference library holds the anime or its franchise.
+	OwnedElsewhere *library.Ownership `json:"owned_elsewhere,omitempty"`
 }
 
 // RunMonitorSearch searches for the wanted episodes of one monitor and
@@ -493,6 +566,19 @@ func (e *Engine) RunMonitorSearch(ctx context.Context, monitorID int64, force bo
 	} else if !ok {
 		rep.Skipped = "no enabled backend takes submissions"
 		return rep, nil
+	}
+	if owned, err := e.ownedBy(ctx, rep.AID); err != nil {
+		return rep, err
+	} else if owned != nil && e.refusesOwned() {
+		// Recorded on the monitor, so a person sees why nothing is grabbed.
+		// No query is sent.
+		rep.Skipped, rep.OwnedElsewhere = ownedText(rep.AID, owned), owned
+		raw, _ := json.Marshal(rep)
+		if err := e.Store.Q().SetMonitorSearched(ctx, db.SetMonitorSearchedParams{LastSearchAt: store.NullString(e.Store.Now()), LastSearch: string(raw), ID: m.ID}); err != nil {
+			return rep, err
+		}
+		return rep, e.Store.Emit(ctx, e.Store.Q(), "monitor.skipped", map[string]any{"monitor_id": m.ID, "aid": rep.AID, "reason": "owned_elsewhere",
+			"root": owned.Root, "show_folder": owned.ShowFolder, "via_aid": owned.ViaAID, "relation": owned.Relation})
 	}
 	wants, p, lib, err := e.WantedOf(ctx, m)
 	if err != nil {
@@ -546,6 +632,9 @@ type RSSReport struct {
 	Matched    int          `json:"matched_monitored_anime"`
 	Grabbed    []int64      `json:"grabbed"`
 	Duplicates int          `json:"duplicates_prevented"`
+	// OwnedElsewhere counts the items of monitored anime that were passed
+	// over because a reference library holds the anime or its franchise.
+	OwnedElsewhere int `json:"owned_elsewhere_skipped"`
 }
 
 // RSSSync reads the feed of every indexer that offers one, resolves every
@@ -612,6 +701,14 @@ func (e *Engine) RSSSync(ctx context.Context, rssOf func(c *indexer.Client) bool
 		rep.Matched += len(list)
 		for _, r := range list {
 			rep.Indexers[from[r.Release.Key()]].Matched++
+		}
+		// RSS never grabs an anime a reference library holds while the
+		// policy is "refuse": nobody is there to override.
+		if owned, err := e.ownedBy(ctx, int(m.AnidbAid)); err != nil {
+			return rep, err
+		} else if owned != nil && e.refusesOwned() {
+			rep.OwnedElsewhere += len(list)
+			continue
 		}
 		wants, p, lib, err := e.WantedOf(ctx, m)
 		if err != nil {

@@ -232,7 +232,7 @@ func TestIdentify(t *testing.T) {
 			// candidate anime carries that subtitle as a dataset title.
 			name:   "a candidate's dataset title matches the release subtitle and breaks the tie",
 			in:     input("Long.Show.The.Lost.Chapter.2005.1080p.BluRay-Grp.mkv", lib+"Specials/Long Show (2001) - S00E05 - Feature.mkv"),
-			status: StatusAuto, tier: domain.TierInferred, conf: 0.70, refs: refs(3, "S", 5), summary: "a dataset title of one candidate anime matches",
+			status: StatusAuto, tier: domain.TierInferred, conf: 0.70, refs: refs(3, "S", 5), summary: "matches a title of exactly one candidate anime ([3])",
 		},
 		{
 			// Nearest thing it must not read: a subtitle that no candidate

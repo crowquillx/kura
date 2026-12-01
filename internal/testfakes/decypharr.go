@@ -81,6 +81,17 @@ type Decypharr struct {
 	library map[string]bool // provider-side entries, by id
 	seq     int
 
+	// Broken is what GET /api/repair/health reports: info hash -> the
+	// names of the broken files (none means the report names no file).
+	// HealthStatus, when not 0, is the status the route answers instead;
+	// HealthWrapped wraps the list in an object. HealthCalls counts the
+	// requests, HealthWrites any request to a repair route that is not a GET.
+	Broken        map[string][]string
+	HealthStatus  int
+	HealthWrapped bool
+	HealthCalls   int
+	HealthWrites  int
+
 	// Counters, read by tests.
 	Adds          map[string]int // by info hash or URL
 	QueueDeletes  int
@@ -93,7 +104,7 @@ type Decypharr struct {
 // NewDecypharr starts the fake.
 func NewDecypharr(token string, tree Tree, downloadDir, mountDir string) *Decypharr {
 	d := &Decypharr{Token: token, DownloadDir: downloadDir, MountDir: mountDir, tree: tree, content: map[string]*fakeContent{},
-		queue: map[string]*fakeEntry{}, library: map[string]bool{}, Adds: map[string]int{}, mountPaths: map[string]int64{}}
+		queue: map[string]*fakeEntry{}, library: map[string]bool{}, Adds: map[string]int{}, mountPaths: map[string]int64{}, Broken: map[string][]string{}}
 	d.Server = httptest.NewServer(http.HandlerFunc(d.serve))
 	_ = tree.AddDir(path.Join(mountDir, "__all__"))
 	_ = tree.AddFile(path.Join(mountDir, "version.txt"), 6)
@@ -270,6 +281,12 @@ func (d *Decypharr) serve(w http.ResponseWriter, r *http.Request) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	switch {
+	case strings.HasPrefix(p, "/api/repair/") && r.Method != http.MethodGet:
+		// Kura only reads the health report; anything else is a bug.
+		d.HealthWrites++
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	case p == "/api/repair/health":
+		d.repairHealth(w, r)
 	case p == "/api/v2/torrents/add" && r.Method == http.MethodPost:
 		d.qbitAdd(w, r)
 	case p == "/api/v2/torrents/info":
@@ -504,4 +521,80 @@ func (d *Decypharr) sab(w http.ResponseWriter, r *http.Request) {
 	default:
 		w.WriteHeader(http.StatusNotFound)
 	}
+}
+
+// repairHealth answers GET /api/repair/health as the research describes
+// Decypharr's EntryHealth (docs/research/acquisition-and-storage.md,
+// "Repair"): entry_name, status, file_count, broken_count, broken_files
+// with file_name, info_hash, reason and size, last_checked_at. The envelope
+// is not in the research; the fake sends a bare list, or an object when
+// HealthWrapped is set. Not validated against a running Decypharr.
+func (d *Decypharr) repairHealth(w http.ResponseWriter, r *http.Request) {
+	d.HealthCalls++
+	if d.HealthStatus != 0 {
+		w.WriteHeader(d.HealthStatus)
+		return
+	}
+	hashes := make([]string, 0, len(d.Broken))
+	for h := range d.Broken {
+		hashes = append(hashes, h)
+	}
+	sort.Strings(hashes)
+	list := []map[string]any{}
+	for _, h := range hashes {
+		name := h
+		if e := d.queue[h]; e != nil {
+			name = e.name
+		}
+		files := []map[string]any{}
+		for _, f := range d.Broken[h] {
+			files = append(files, map[string]any{"file_name": f, "info_hash": h, "reason": "hoster unavailable", "size": 1})
+		}
+		entry := map[string]any{"entry_name": name, "status": "broken", "file_count": len(files), "broken_count": len(files), "broken_files": files,
+			"last_checked_at": "2026-12-01T00:00:00Z"}
+		if len(files) == 0 {
+			entry["info_hash"] = h
+		}
+		list = append(list, entry)
+	}
+	if r.URL.Query().Get("status") != "broken" {
+		// Without the filter the route lists healthy entries too.
+		list = append(list, map[string]any{"entry_name": "a healthy entry", "status": "healthy", "info_hash": strings.Repeat("f", 40)})
+	}
+	if d.HealthWrapped {
+		jsonOut(w, 200, map[string]any{"entries": list})
+		return
+	}
+	jsonOut(w, 200, list)
+}
+
+// SetBroken makes the repair health route report an entry as broken, with
+// the given broken files (none: the entry as a whole).
+func (d *Decypharr) SetBroken(infoHash string, files ...string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.Broken[infoHash] = files
+}
+
+// ClearBroken makes the entry healthy again in the report.
+func (d *Decypharr) ClearBroken(infoHash string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	delete(d.Broken, infoHash)
+}
+
+// Health returns how often the health report was read and how many
+// requests to a repair route were not a GET.
+func (d *Decypharr) Health() (reads, writes int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.HealthCalls, d.HealthWrites
+}
+
+// SetHealthStatus makes the health route answer with an HTTP status (0:
+// answer normally); wrapped wraps the list in an object.
+func (d *Decypharr) SetHealthStatus(status int, wrapped bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.HealthStatus, d.HealthWrapped = status, wrapped
 }

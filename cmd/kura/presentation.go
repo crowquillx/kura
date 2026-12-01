@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/crowquillx/kura/internal/app"
+	"github.com/crowquillx/kura/internal/importer"
 	"github.com/crowquillx/kura/internal/library"
 )
 
@@ -198,7 +199,7 @@ func (a *env) printShows(shows []app.ShowView) {
 // through the same polite clients and the same SQL caches as the server's.
 func (a *env) cmdMetadata(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: kura metadata refresh [--aid N] [--force] [--thumbs N] | status")
+		return errors.New("usage: kura metadata refresh [--aid N] [--force] [--ties] [--thumbs N] | status")
 	}
 	ctx := a.ctx
 	switch args[0] {
@@ -226,6 +227,7 @@ func (a *env) cmdMetadata(args []string) error {
 		force := fs.Bool("force", false, "ask again for anything older than 12 hours")
 		thumbs := fs.Int("thumbs", -1, "download at most this many episode stills now; -1 for all that are waiting")
 		asJSON := fs.Bool("json", false, "print JSON")
+		ties := fs.Bool("ties", false, "refresh the candidates of open ties between anime (review reason ambiguous_anime) instead, then identify those files again with the titles that came back")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -234,8 +236,11 @@ func (a *env) cmdMetadata(args []string) error {
 			return errors.New("no metadata source is enabled (settings metadata.anilist.enabled, metadata.anizip.enabled)")
 		}
 		var aids []int
+		var tieAssets []int64
 		var err error
-		if *aid > 0 {
+		if *ties {
+			aids, tieAssets, err = a.app.TieCandidates(ctx)
+		} else if *aid > 0 {
 			aids = []int{*aid}
 		} else if *force {
 			aids, err = a.app.LibraryAIDs(ctx)
@@ -263,11 +268,27 @@ func (a *env) cmdMetadata(args []string) error {
 		if out.Images, err = a.app.DownloadImages(ctx, 0, *thumbs, nil); err != nil {
 			return err
 		}
+		if len(tieAssets) > 0 {
+			// The new titles reach the title index, and the files of the
+			// ties are identified again.
+			a.app.RefreshTitles(ctx)
+			e, err := a.engine()
+			if err != nil {
+				return err
+			}
+			st, err := e.ReidentifyScope(ctx, importer.Scope{AssetIDs: tieAssets})
+			if err != nil {
+				return err
+			}
+			if !*asJSON {
+				fmt.Fprintf(a.out, "ties: %d files identified again, %d changed %v\n", st.Considered, st.Created, st.ByStatus)
+			}
+		}
 		if *asJSON {
 			return a.printJSON(out)
 		}
 		fmt.Fprintf(a.out, "%d anime refreshed; images: %d downloaded, %d failed, %d waiting\n", len(out.Refreshed), out.Images.Downloaded, out.Images.Failed, out.Images.Remaining)
 		return nil
 	}
-	return errors.New("usage: kura metadata refresh [--aid N] [--force] [--thumbs N] | status")
+	return errors.New("usage: kura metadata refresh [--aid N] [--force] [--ties] [--thumbs N] | status")
 }

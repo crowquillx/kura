@@ -666,6 +666,38 @@ func (q *Queries) InsertQualityProfile(ctx context.Context, arg InsertQualityPro
 	return id, err
 }
 
+const listAcquisitionCandidates = `-- name: ListAcquisitionCandidates :many
+SELECT id, candidates FROM acquisitions WHERE candidates <> '[]' ORDER BY id
+`
+
+type ListAcquisitionCandidatesRow struct {
+	ID         int64
+	Candidates string
+}
+
+func (q *Queries) ListAcquisitionCandidates(ctx context.Context) ([]ListAcquisitionCandidatesRow, error) {
+	rows, err := q.query(ctx, q.listAcquisitionCandidatesStmt, listAcquisitionCandidates)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAcquisitionCandidatesRow{}
+	for rows.Next() {
+		var i ListAcquisitionCandidatesRow
+		if err := rows.Scan(&i.ID, &i.Candidates); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAcquisitionEpisodes = `-- name: ListAcquisitionEpisodes :many
 SELECT acquisition_id, anidb_aid, kind, number, in_flight FROM acquisition_episodes WHERE acquisition_id = ? ORDER BY anidb_aid, kind, number
 `
@@ -1570,6 +1602,20 @@ func (q *Queries) SetAcquisitionCandidate(ctx context.Context, arg SetAcquisitio
 	return err
 }
 
+const setAcquisitionCandidates = `-- name: SetAcquisitionCandidates :exec
+UPDATE acquisitions SET candidates = ? WHERE id = ?
+`
+
+type SetAcquisitionCandidatesParams struct {
+	Candidates string
+	ID         int64
+}
+
+func (q *Queries) SetAcquisitionCandidates(ctx context.Context, arg SetAcquisitionCandidatesParams) error {
+	_, err := q.exec(ctx, q.setAcquisitionCandidatesStmt, setAcquisitionCandidates, arg.Candidates, arg.ID)
+	return err
+}
+
 const setAcquisitionContent = `-- name: SetAcquisitionContent :exec
 UPDATE acquisitions SET content_path = ?, updated_at = ? WHERE id = ?
 `
@@ -1707,6 +1753,34 @@ func (q *Queries) SetAssetState(ctx context.Context, arg SetAssetStateParams) er
 		arg.LastSeenAt,
 		arg.ID,
 	)
+	return err
+}
+
+const setBackendSecret = `-- name: SetBackendSecret :exec
+UPDATE backends SET secret = ? WHERE id = ?
+`
+
+type SetBackendSecretParams struct {
+	Secret string
+	ID     int64
+}
+
+func (q *Queries) SetBackendSecret(ctx context.Context, arg SetBackendSecretParams) error {
+	_, err := q.exec(ctx, q.setBackendSecretStmt, setBackendSecret, arg.Secret, arg.ID)
+	return err
+}
+
+const setIndexerAPIKey = `-- name: SetIndexerAPIKey :exec
+UPDATE indexers SET api_key = ? WHERE id = ?
+`
+
+type SetIndexerAPIKeyParams struct {
+	ApiKey string
+	ID     int64
+}
+
+func (q *Queries) SetIndexerAPIKey(ctx context.Context, arg SetIndexerAPIKeyParams) error {
+	_, err := q.exec(ctx, q.setIndexerAPIKeyStmt, setIndexerAPIKey, arg.ApiKey, arg.ID)
 	return err
 }
 

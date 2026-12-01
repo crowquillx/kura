@@ -65,3 +65,24 @@ SELECT (SELECT COUNT(*) FROM published_links l WHERE l.presentation_id = sqlc.ar
      + (SELECT COUNT(*) FROM published_files f WHERE f.presentation_id = sqlc.arg(id))
      + (SELECT COUNT(*) FROM published_dirs d WHERE d.presentation_id = sqlc.arg(id))
      + (SELECT COUNT(*) FROM publish_journal j WHERE j.presentation_id = sqlc.arg(id)) AS n;
+
+-- name: DeletePublishedLinksOf :execrows
+DELETE FROM published_links WHERE presentation_id = ?;
+
+-- name: DeletePublishedFilesOf :execrows
+DELETE FROM published_files WHERE presentation_id = ?;
+
+-- name: DeletePublishedDirsOf :execrows
+DELETE FROM published_dirs WHERE presentation_id = ?;
+
+-- name: DeletePublishJournalOf :execrows
+DELETE FROM publish_journal WHERE presentation_id = ?;
+
+-- name: DeletePresentation :execrows
+DELETE FROM presentations WHERE id = ?;
+
+-- name: DeletePresentationShowsOf :exec
+DELETE FROM presentation_shows WHERE presentation_id = ?;
+
+-- name: DeletePresentationSeasonsOf :exec
+DELETE FROM presentation_seasons WHERE presentation_id = ?;

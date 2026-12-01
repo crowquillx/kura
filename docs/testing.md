@@ -22,6 +22,49 @@ nix shell nixpkgs#go -c go test -run XXX -fuzz FuzzParseAnimap      -fuzztime 30
 
 Rules for the standard suite: no network, no paid credentials, no dependence on files outside the repository, deterministic.
 
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on every push to `main` and on every pull request. **It has not run yet** (2026-12-01): the file passes `actionlint` and every step below was run by hand on one machine, through `scripts/check.sh`.
+
+| Job | What it runs | Local equivalent |
+|---|---|---|
+| Workflows and scripts | `actionlint`, `shellcheck -x scripts/*.sh` | `scripts/check.sh meta` |
+| Go | `gofmt -l`, `go mod tidy -diff`, `go vet ./...`, `go test -race ./...` | `scripts/check.sh go` |
+| golangci-lint | `golangci-lint run` with [`.golangci.yml`](../.golangci.yml) | `make lint` |
+| Generated code | `sqlc diff` (is `internal/store/db` what `sqlc generate` writes?), `sqlc vet` | `scripts/check.sh go` |
+| govulncheck | Known vulnerabilities in the code paths Kura calls. Needs the network | `scripts/check.sh go` |
+| Web | `pnpm install --frozen-lockfile`, `pnpm gen:api` with a diff of `src/api/schema.d.ts`, `typecheck`, `lint`, `test`, `build` | `scripts/check.sh web` |
+| Browser end-to-end | Playwright, project `synthetic`, Chromium, against the built binary; traces uploaded when it fails | `scripts/check.sh e2e` |
+| Container image | `docker buildx build` for `linux/amd64` and `linux/arm64` without pushing, then `scripts/smoke.sh` on the `amd64` image | `scripts/check.sh docker`, `make smoke` |
+| CI result | Passes when every job that ran passed. The one check to require | |
+
+```sh
+make check                          # all of it
+make check ARGS="go web"            # some groups
+make check ARGS="--skip e2e,docker"
+```
+
+What keeps it cheap: a change to Markdown, `docs/`, `deploy/` or `LICENSE` alone starts no run; otherwise a first job looks at the changed paths, and the Go jobs are skipped for a change under `web/` only, the web job for a change to Go only. A newer push to a branch cancels the run of the older one. The Go module and build caches, the pnpm store, the Playwright browser and the image layers are cached.
+
+Things to know:
+
+- **`-race` and the performance test.** `internal/importer`'s synthetic performance test skips itself under the race detector, and the timing assertion in `internal/mapping` is off under it. CI runs the suite with `-race` only, so **CI does not run the performance test**; run `go test ./internal/importer/ -run Perf` without `-race` when changing the importer. The whole suite with `-race` took about 100 seconds on the development machine with a cold test cache (2026-12-01); `cmd/kura` is the slowest package.
+- **The linter set is small on purpose**: `errcheck`, `govet`, `staticcheck`, `ineffassign`, `unused`, `gosec`, `misspell`. Every exclusion in `.golangci.yml` has its reason beside it. gosec is off for tests and `internal/testfakes`.
+- **The e2e job runs the `synthetic` project only.** The `real` project needs private files that are never in CI.
+- **The smoke test** is the only test of the container image: non-default UID, bind-mounted `/data`, read-only root, health, `/`, the CSP header, a 421 for an unknown host, a clean stop. It does not exercise a library or a mount.
+- **Nothing in CI contacts AniDB, AniList, ani.zip or an image host**, for the reasons below. The image smoke test starts the server with its scheduler, which asks the dataset sources (`raw.githubusercontent.com`, `github.com`) once.
+- `release.yml` and `nightly.yml` call the same workflow with every job on, and publish nothing unless it passes.
+
+Known on 2026-12-01, found by the first local run and not fixed here because the files belong to other work:
+
+| Check | Finding |
+|---|---|
+| golangci-lint | 5 issues: `internal/indexer/plan.go:203` assigns `ordered` and then overwrites it on both branches (ineffassign); `internal/importer/session.go:428` field `bad` is never used; `internal/app/app_test.go:185` a value of `plan` is never used (SA4006); `internal/api/harness_test.go:73` field `apiKey` unused; `internal/monitor/monitor_test.go:30` type `w` unused |
+| `gen:api` drift | `web/src/api/schema.d.ts` lacks the `unreferenced` field that `api/openapi.yaml` describes: `pnpm gen:api` was not run after the document changed |
+| govulncheck | Clean for the module's dependencies. With Go 1.27.3 it reports GO-2026-6859 in `net/http`, fixed in 1.27.4; CI installs the latest 1.27 patch release |
+
+Until the first two are fixed, the `golangci-lint` and `Web` jobs fail.
+
 ## Taxonomy
 
 | Kind | Purpose | Exists |

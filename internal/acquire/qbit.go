@@ -43,7 +43,7 @@ func (b *qbit) Kind() string { return b.cfg.Kind }
 func (b *qbit) Capabilities() Capabilities {
 	if b.decypharr {
 		return Capabilities{Protocols: []string{ProtoTorrent}, Submit: true, ManifestAPI: true, ManifestFullPaths: false, ManifestMayBeFiltered: true,
-			CacheProbe: CacheProbeBySubmit, IdempotentSubmit: true, RemoveContent: true, SymlinkTree: true}
+			CacheProbe: CacheProbeBySubmit, IdempotentSubmit: true, RemoveContent: true, SymlinkTree: true, RepairHealth: true}
 	}
 	return Capabilities{Protocols: []string{ProtoTorrent}, Submit: true, ManifestAPI: true, ManifestFullPaths: true, FileSelection: true,
 		CacheProbe: CacheProbeNone, IdempotentSubmit: true, RemoveContent: true}

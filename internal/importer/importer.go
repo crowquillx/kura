@@ -186,6 +186,7 @@ func (e *Engine) Run(ctx context.Context, rootName string, jobID int64) (Report,
 	if err != nil {
 		return rep, err
 	}
+	s.deferFolder = true
 	q := e.Store.Q()
 	var lib db.StorageRoot
 	for _, r := range s.roots {
@@ -455,6 +456,13 @@ func (e *Engine) Run(ctx context.Context, rootName string, jobID int64) (Report,
 				return rep, err
 			}
 		}
+	}
+
+	// Positional conflicts wait for this point: whether the rest of a
+	// release folder settles one can be said only now that every file of
+	// the folder is recorded.
+	if err := s.consensusPass(ctx); err != nil {
+		return rep, err
 	}
 
 	// Assets no link led to. The walk above stats only what a library link

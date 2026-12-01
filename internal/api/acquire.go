@@ -20,6 +20,17 @@ import (
 	"github.com/crowquillx/kura/internal/store/db"
 )
 
+// seal encrypts a secret for storage. While the key file does not fit the
+// database nothing can be sealed, and the request is refused instead of
+// storing the secret in clear.
+func (s *Server) seal(use, plain string) (string, error) {
+	sealed, err := s.app.SealSecret(use, plain)
+	if errors.Is(err, app.ErrSecretsLocked) {
+		return "", errConflict("secrets_locked", err.Error())
+	}
+	return sealed, err
+}
+
 func isUniqueErr(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed")
 }
@@ -133,7 +144,11 @@ func (s *Server) handleCreateIndexer(w http.ResponseWriter, r *http.Request) err
 		return err
 	}
 	now := s.app.Store.Now()
-	id, err := s.app.Store.Q().InsertIndexer(r.Context(), db.InsertIndexerParams{Name: row.Name, Kind: row.Kind, BaseUrl: row.BaseUrl, ApiKey: row.ApiKey,
+	sealed, err := s.seal(app.UseIndexerKey, row.ApiKey)
+	if err != nil {
+		return err
+	}
+	id, err := s.app.Store.Q().InsertIndexer(r.Context(), db.InsertIndexerParams{Name: row.Name, Kind: row.Kind, BaseUrl: row.BaseUrl, ApiKey: sealed,
 		Enabled: row.Enabled, Rss: row.Rss, Priority: row.Priority, Categories: row.Categories, RatePerMinute: row.RatePerMinute, CreatedAt: now, UpdatedAt: now})
 	if isUniqueErr(err) {
 		return errField("name", "another indexer has this name")
@@ -169,11 +184,21 @@ func (s *Server) handleUpdateIndexer(w http.ResponseWriter, r *http.Request) err
 	if err := decode(r, &in); err != nil {
 		return err
 	}
+	// The stored key is sealed: it is opened for validation, and written
+	// back untouched unless the request brought a new one.
+	stored := row.ApiKey
+	row.ApiKey = s.app.OpenSecret(app.UseIndexerKey, stored)
+	before := row.ApiKey
 	in.apply(&row)
 	if err := validateIndexer(row); err != nil {
 		return err
 	}
-	_, err = s.app.Store.Q().UpdateIndexer(r.Context(), db.UpdateIndexerParams{Name: row.Name, Kind: row.Kind, BaseUrl: row.BaseUrl, ApiKey: row.ApiKey, Enabled: row.Enabled,
+	if row.ApiKey != before {
+		if stored, err = s.seal(app.UseIndexerKey, row.ApiKey); err != nil {
+			return err
+		}
+	}
+	_, err = s.app.Store.Q().UpdateIndexer(r.Context(), db.UpdateIndexerParams{Name: row.Name, Kind: row.Kind, BaseUrl: row.BaseUrl, ApiKey: stored, Enabled: row.Enabled,
 		Rss: row.Rss, Priority: row.Priority, Categories: row.Categories, RatePerMinute: row.RatePerMinute, UpdatedAt: s.app.Store.Now(), ID: row.ID})
 	if isUniqueErr(err) {
 		return errField("name", "another indexer has this name")
@@ -350,7 +375,11 @@ func (s *Server) handleCreateBackend(w http.ResponseWriter, r *http.Request) err
 		return err
 	}
 	now := s.app.Store.Now()
-	id, err := s.app.Store.Q().InsertBackend(r.Context(), db.InsertBackendParams{Name: row.Name, Kind: row.Kind, BaseUrl: row.BaseUrl, Username: row.Username, Secret: row.Secret,
+	sealed, err := s.seal(app.UseBackendSecret, row.Secret)
+	if err != nil {
+		return err
+	}
+	id, err := s.app.Store.Q().InsertBackend(r.Context(), db.InsertBackendParams{Name: row.Name, Kind: row.Kind, BaseUrl: row.BaseUrl, Username: row.Username, Secret: sealed,
 		Category: row.Category, DownloadDir: row.DownloadDir, Enabled: row.Enabled, Uncached: row.Uncached, Priority: row.Priority, CreatedAt: now, UpdatedAt: now})
 	if isUniqueErr(err) {
 		return errField("name", "another backend has this name")
@@ -384,11 +413,19 @@ func (s *Server) handleUpdateBackend(w http.ResponseWriter, r *http.Request) err
 	if err := decode(r, &in); err != nil {
 		return err
 	}
+	stored := row.Secret
+	row.Secret = s.app.OpenSecret(app.UseBackendSecret, stored)
+	before := row.Secret
 	in.apply(&row)
 	if err := validateBackend(row); err != nil {
 		return err
 	}
-	_, err = s.app.Store.Q().UpdateBackend(r.Context(), db.UpdateBackendParams{Name: row.Name, Kind: row.Kind, BaseUrl: row.BaseUrl, Username: row.Username, Secret: row.Secret,
+	if row.Secret != before {
+		if stored, err = s.seal(app.UseBackendSecret, row.Secret); err != nil {
+			return err
+		}
+	}
+	_, err = s.app.Store.Q().UpdateBackend(r.Context(), db.UpdateBackendParams{Name: row.Name, Kind: row.Kind, BaseUrl: row.BaseUrl, Username: row.Username, Secret: stored,
 		Category: row.Category, DownloadDir: row.DownloadDir, Enabled: row.Enabled, Uncached: row.Uncached, Priority: row.Priority, UpdatedAt: s.app.Store.Now(), ID: row.ID})
 	if isUniqueErr(err) {
 		return errField("name", "another backend has this name")
@@ -940,10 +977,18 @@ func foundDTO(f acquire.Found) M {
 	rel := f.Release
 	// The release struct hides its payload from JSON; the magnet and the
 	// download URL never leave the server.
+	owned := false
+	for _, flag := range f.Flags {
+		owned = owned || flag == "owned_elsewhere"
+	}
 	return M{"key": f.Key, "title": rel.Title, "protocol": rel.Protocol, "indexer": rel.Indexer, "indexer_id": rel.IndexerID, "info_hash": rel.InfoHash,
 		"info_url": rel.InfoURL, "size": rel.Size, "files": rel.Files, "seeders": rel.Seeders, "leechers": rel.Leechers, "published_at": rel.PublishedAt,
 		"source_ids": rel.SourceIDs, "attrs": rel.Attrs, "coverage": f.Resolution.Coverage, "confidence": f.Resolution.Confidence,
-		"resolution": f.Resolution, "queries": f.Queries, "flags": f.Flags, "decision": f.Decision, "verdict": f.Verdict, "chosen": f.Chosen}
+		"resolution": f.Resolution, "queries": f.Queries, "flags": f.Flags, "decision": f.Decision, "verdict": f.Verdict, "chosen": f.Chosen,
+		// True when a reference library holds the anime this release
+		// resolves to, or its franchise: a grab then needs an override
+		// while acquire.owned_elsewhere is "refuse".
+		"owned_elsewhere": owned}
 }
 
 func searchDTO(id string, res acquire.SearchResult) M {
@@ -952,7 +997,8 @@ func searchDTO(id string, res acquire.SearchResult) M {
 		cands = append(cands, foundDTO(f))
 	}
 	return M{"search_id": id, "aid": res.AID, "wanted": res.Wanted, "queries": res.Queries, "candidates": cands, "plan": res.Plan,
-		"failures": res.Failures, "seadex": res.SeaDex, "expires_in_seconds": int(app.SearchTTL.Seconds())}
+		"failures": res.Failures, "seadex": res.SeaDex, "expires_in_seconds": int(app.SearchTTL.Seconds()),
+		"owned_elsewhere": ownedDTO(res.OwnedElsewhere), "owned_elsewhere_policy": res.OwnedPolicy}
 }
 
 // handleSearch runs an interactive search for one anime and returns every
@@ -1028,6 +1074,9 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) error {
 type grabInput struct {
 	SearchID string `json:"search_id"`
 	Key      string `json:"key"`
+	// OverrideOwnedElsewhere is a person's explicit decision to grab an
+	// anime that a reference library already holds.
+	OverrideOwnedElsewhere bool `json:"override_owned_elsewhere"`
 }
 
 // handleGrab grabs one candidate of an interactive search. The profile is
@@ -1047,8 +1096,12 @@ func (s *Server) handleGrab(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	id, err := e.GrabFound(ctx, kept.Result, in.Key, kept.ProfileID, kept.Library)
+	id, err := e.GrabFound(ctx, kept.Result, in.Key, kept.ProfileID, kept.Library, in.OverrideOwnedElsewhere)
 	switch {
+	case errors.Is(err, acquire.ErrOwnedElsewhere):
+		return &Error{Status: http.StatusConflict, Code: "owned_elsewhere",
+			Message: "a reference library already holds this anime or its franchise; send override_owned_elsewhere: true to grab it anyway",
+			Details: M{"reason": err.Error(), "policy": s.app.OwnedPolicy(ctx), "override": "override_owned_elsewhere"}}
 	case errors.Is(err, acquire.ErrDuplicate):
 		return errConflict("already_in_flight", "an acquisition for one of these episodes is already under way")
 	case errors.Is(err, acquire.ErrNotAllowed):
@@ -1093,7 +1146,10 @@ func (s *Server) acquisitionDTO(ctx context.Context, a db.Acquisition, detail bo
 	list := make([]M, 0, len(cands))
 	for i, c := range cands {
 		list = append(list, M{"index": i, "current": int64(i) == a.CandidateIndex, "title": c.Title, "indexer": c.Indexer, "protocol": c.Protocol, "info_hash": c.InfoHash,
-			"info_url": c.InfoURL, "size": c.Size, "seadex": c.SeaDex, "score": c.Score, "coverage": c.Coverage, "confidence": c.Confidence, "attrs": c.Attrs, "decision": c.Decision})
+			"info_url": c.InfoURL, "size": c.Size, "seadex": c.SeaDex, "score": c.Score, "coverage": c.Coverage, "confidence": c.Confidence, "attrs": c.Attrs, "decision": c.Decision,
+			// What became of the candidate: {state, reason, at}, or null
+			// while the acquisition has not reached it.
+			"outcome": c.Outcome, "indexer_id": c.IndexerID})
 	}
 	assets, err := q.ListAssetsOfAcquisition(ctx, sql.NullInt64{Int64: a.ID, Valid: true})
 	if err != nil {

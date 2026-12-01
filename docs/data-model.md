@@ -68,6 +68,14 @@ Two constraints in the schema enforce design rules directly:
 - `identifications.content_verified` has `CHECK (content_verified = 0)`. Kura never reads content, so nothing in this schema version can claim it did.
 - `identifications` has `CHECK (status <> 'auto' OR tier <> 'weak')`. A weak claim is never applied automatically.
 
+### Added on 2026-12-01 (migration `0011`)
+
+- `storage_roots.kind` gains `reference`: a library another tool owns, which Kura only lists.
+- `reference_entries (storage_root_id, anidb_aid, show_folder, season_folder, first_seen_at)`: one row per AniDB anime and folder seen in a reference root. A scan inserts what is new and deletes what is gone.
+- `ownership_conflicts (anime_id, anidb_aid, storage_root_id, show_folder, season_folder, via_aid, relation, detected_at)`: derived state, one row per library anime that is, or shares a franchise with, an anime in a reference root.
+- No new table for secrets: sealed values replace the plaintext in the columns that held it, and the wrapped data key is the `settings` row `secrets.data_key`.
+- A candidate in `acquisitions.candidates` gains `outcome`; its `magnet` and `download_url` are sealed.
+
 ## The segment model
 
 A mapping between AniDB and another provider is stored as **segments**, not as episode pairs. A `domain.Segment` is one linear run from AniDB episodes `SrcStart..SrcEnd` of one kind to a provider object.

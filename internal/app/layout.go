@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/crowquillx/kura/internal/library"
+	"github.com/crowquillx/kura/internal/publish"
 	"github.com/crowquillx/kura/internal/store/db"
 )
 
@@ -468,4 +469,88 @@ func (a *App) PresentationByName(ctx context.Context, name string) (db.Presentat
 		return p, fmt.Errorf("presentation %q does not exist", name)
 	}
 	return p, err
+}
+
+// ErrPresentationInUse reports a delete of a presentation that still owns
+// published entries, without the request to unpublish them.
+type ErrPresentationInUse struct{ Links, Files, Dirs int }
+
+func (e *ErrPresentationInUse) Error() string {
+	return fmt.Sprintf("the presentation owns %d links, %d sidecars and %d directories", e.Links, e.Files, e.Dirs)
+}
+
+func (a *App) publishedCounts(ctx context.Context, presID int64) (links, files, dirs int, err error) {
+	err = a.Store.ReadDB().QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM published_links WHERE presentation_id = ?1),
+		(SELECT COUNT(*) FROM published_files WHERE presentation_id = ?1), (SELECT COUNT(*) FROM published_dirs WHERE presentation_id = ?1)`, presID).Scan(&links, &files, &dirs)
+	return links, files, dirs, err
+}
+
+// DeletePresentation removes a presentation. One that owns published
+// entries is refused unless unpublish is set; then the links, sidecars and
+// directories Kura created under its root are removed first, through the
+// publisher and its journal, exactly as a publish with nothing left to
+// publish would remove them. Nothing Kura did not create is touched, and
+// nothing outside the presentation root. An entry the publisher holds back
+// (drift, a target on a mount that is not healthy) stops the delete.
+func (a *App) DeletePresentation(ctx context.Context, pres db.Presentation, unpublish bool) (publish.Counts, error) {
+	var counts publish.Counts
+	l := a.pubLock(pres.ID)
+	l.Lock()
+	defer l.Unlock()
+	links, files, dirs, err := a.publishedCounts(ctx, pres.ID)
+	if err != nil {
+		return counts, err
+	}
+	if links+files+dirs > 0 {
+		if !unpublish {
+			return counts, &ErrPresentationInUse{Links: links, Files: files, Dirs: dirs}
+		}
+		pub, _, err := a.publisher(ctx, pres)
+		if err != nil {
+			return counts, err
+		}
+		journal := a.Store.Journal(ctx, pres.ID)
+		if _, err := pub.Recover(ctx, journal); err != nil {
+			return counts, fmt.Errorf("recover: %w", err)
+		}
+		owned, err := a.Store.Owned(ctx, pres.ID)
+		if err != nil {
+			return counts, err
+		}
+		plan, err := pub.Plan(ctx, publish.Desired{}, owned)
+		if err != nil {
+			return counts, err
+		}
+		res, err := pub.Apply(ctx, plan, journal, publish.Options{Force: true})
+		counts = res.Counts
+		if err != nil {
+			return counts, err
+		}
+		if links, files, dirs, err = a.publishedCounts(ctx, pres.ID); err != nil {
+			return counts, err
+		}
+		if links+files+dirs > 0 || res.Counts.Failed > 0 {
+			return counts, fmt.Errorf("unpublish left %d links, %d sidecars and %d directories in place (%d operations failed, %d held, %d drifted); the presentation was not deleted",
+				links, files, dirs, res.Counts.Failed, len(plan.Held), len(plan.Drifted))
+		}
+	}
+	return counts, a.Store.Tx(ctx, func(q *db.Queries) error {
+		if _, err := q.DeletePublishJournalOf(ctx, pres.ID); err != nil {
+			return err
+		}
+		if err := q.DeletePresentationSeasonsOf(ctx, pres.ID); err != nil {
+			return err
+		}
+		if err := q.DeletePresentationShowsOf(ctx, pres.ID); err != nil {
+			return err
+		}
+		if n, err := q.DeletePresentation(ctx, pres.ID); err != nil || n == 0 {
+			if err == nil {
+				err = sql.ErrNoRows
+			}
+			return err
+		}
+		return a.Store.Emit(ctx, q, "presentation.deleted", map[string]any{"presentation_id": pres.ID, "name": pres.Name, "unpublished": unpublish,
+			"removed": counts.Done})
+	})
 }

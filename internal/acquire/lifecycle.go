@@ -17,6 +17,7 @@ import (
 	"github.com/crowquillx/kura/internal/identify"
 	"github.com/crowquillx/kura/internal/importer"
 	"github.com/crowquillx/kura/internal/indexer"
+	"github.com/crowquillx/kura/internal/library"
 	"github.com/crowquillx/kura/internal/quality"
 	"github.com/crowquillx/kura/internal/release"
 	"github.com/crowquillx/kura/internal/seadex"
@@ -99,6 +100,18 @@ var ErrDuplicate = errors.New("acquire: an acquisition for the same episode is a
 // ErrNotAllowed reports an action the acquisition's state does not allow.
 var ErrNotAllowed = errors.New("acquire: the acquisition's state does not allow this")
 
+// ErrOwnedElsewhere reports a grab of an anime that a reference library
+// already holds, itself or through its franchise, while the policy is
+// "refuse" and no person overrode it.
+var ErrOwnedElsewhere = errors.New("acquire: the anime is owned by a reference library")
+
+// Policies for an anime that is owned elsewhere (acquire.owned_elsewhere).
+const (
+	OwnedAllow  = "allow"
+	OwnedWarn   = "warn"
+	OwnedRefuse = "refuse"
+)
+
 // Settings are the acquisition settings the engine reads.
 type Settings struct {
 	// RemoveReplaced lets Kura ask a backend to delete the content of a
@@ -120,6 +133,9 @@ type Settings struct {
 	// MaxErrors is how many Advance runs of one acquisition may end in an
 	// error before it fails for good (default 30).
 	MaxErrors int
+	// OwnedElsewhere is the policy for an anime a reference library holds:
+	// allow, warn or refuse. Empty means refuse.
+	OwnedElsewhere string
 }
 
 func (s *Settings) defaults() {
@@ -143,6 +159,9 @@ func (s *Settings) defaults() {
 	}
 	if s.MaxErrors <= 0 {
 		s.MaxErrors = 30
+	}
+	if s.OwnedElsewhere == "" {
+		s.OwnedElsewhere = OwnedRefuse
 	}
 }
 
@@ -182,12 +201,46 @@ type Engine struct {
 	RootHealthy func(ctx context.Context, rootID int64) bool
 	// Wake is called after an acquisition was created or moved, so its
 	// advance job can be queued.
-	Wake     func(ctx context.Context, acquisitionID int64)
+	Wake func(ctx context.Context, acquisitionID int64)
+	// SealPayload and OpenPayload, when set, encrypt and decrypt the magnet
+	// and the download URL of a candidate where it is stored with its
+	// acquisition: either can carry an indexer key or a passkey.
+	SealPayload func(plain string) (string, error)
+	OpenPayload func(stored string) string
+	// Owned, when set, answers whether a reference library holds an anime
+	// or a member of its franchise. Nil means nothing is owned elsewhere.
+	Owned    func(ctx context.Context, aid int) (*library.Ownership, error)
 	Settings Settings
 	// Hook, when set, is called at named points between steps. An error
 	// aborts the step there. Tests use it to stop the engine as a crash
 	// would.
 	Hook func(point string) error
+}
+
+// ownedBy asks the ownership check. A failure of the check is an error:
+// guessing "not owned" would grab what the policy forbids.
+func (e *Engine) ownedBy(ctx context.Context, aid int) (*library.Ownership, error) {
+	if e.Owned == nil || aid <= 0 {
+		return nil, nil
+	}
+	o, err := e.Owned(ctx, aid)
+	if err != nil {
+		return nil, fmt.Errorf("acquire: ownership of anime %d: %w", aid, err)
+	}
+	return o, nil
+}
+
+// refusesOwned reports whether the policy holds back automatic grabs.
+func (e *Engine) refusesOwned() bool {
+	return e.Settings.OwnedElsewhere == "" || e.Settings.OwnedElsewhere == OwnedRefuse
+}
+
+// ownedText describes an ownership finding for a person.
+func ownedText(aid int, o *library.Ownership) string {
+	if o.Relation == library.OwnedSame {
+		return fmt.Sprintf("owned elsewhere: reference library %q holds AniDB anime %d in %q", o.Root, aid, o.ShowFolder)
+	}
+	return fmt.Sprintf("owned elsewhere: reference library %q holds AniDB anime %d of the same franchise in %q", o.Root, o.ViaAID, o.ShowFolder)
 }
 
 func (e *Engine) hook(point string) error {
@@ -233,6 +286,9 @@ type Candidate struct {
 	SeaDexListed bool                `json:"seadex_listed,omitempty"`
 	Score        int                 `json:"score"`
 	Decision     quality.Decision    `json:"decision"`
+	// Outcome is what became of the candidate once the acquisition
+	// reached it; nil while it was not reached.
+	Outcome *Outcome `json:"outcome,omitempty"`
 }
 
 func (c Candidate) blockKeys() []string {
@@ -258,9 +314,16 @@ func (c Candidate) payload() (Payload, error) {
 	return p, nil
 }
 
-func decodeCandidates(text string) []Candidate {
+// decodeCandidates reads the stored candidates of an acquisition and opens
+// their download links.
+func (e *Engine) decodeCandidates(text string) []Candidate {
 	var out []Candidate
 	_ = json.Unmarshal([]byte(text), &out)
+	if e.OpenPayload != nil {
+		for i := range out {
+			out[i].Magnet, out[i].DownloadURL = e.OpenPayload(out[i].Magnet), e.OpenPayload(out[i].DownloadURL)
+		}
+	}
 	return out
 }
 

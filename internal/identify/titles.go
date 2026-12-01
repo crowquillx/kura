@@ -14,6 +14,11 @@ import (
 type TitleIndex struct {
 	exact    map[string][]int
 	stripped map[string][]int
+	// extra holds, per anime, the normalised titles that came from the
+	// richer sources; the dataset titles are in the records themselves.
+	extra map[int][]string
+	// years is the year an anime first aired, where a source states one.
+	years map[int]int
 }
 
 // trailingWording matches, on a normalised title, a trailing year or season
@@ -44,7 +49,25 @@ func NewTitleIndex(records []domain.AnimeRecord) *TitleIndex {
 // language and synonyms. Short titles of the extra source are left out:
 // two or three letters match too much to name an anime by themselves.
 func NewTitleIndexWith(records []domain.AnimeRecord, extra map[int][]domain.Title) *TitleIndex {
-	ix := &TitleIndex{exact: map[string][]int{}, stripped: map[string][]int{}}
+	return NewTitleIndexMeta(records, extra, nil)
+}
+
+// NewTitleIndexMeta is NewTitleIndexWith plus the year each anime first
+// aired, as a metadata source states it. A year in a dataset record wins;
+// years fills what the datasets leave at 0.
+//
+// The extra titles are every title Kura has stored for an anime, whatever
+// the source: AniDB's title list, and the English, romanised and native
+// titles and the synonyms of AniList and ani.zip. They are indexed for every
+// anime Kura holds metadata for, which includes anime that are not in the
+// library but were candidates of a tie.
+func NewTitleIndexMeta(records []domain.AnimeRecord, extra map[int][]domain.Title, years map[int]int) *TitleIndex {
+	ix := &TitleIndex{exact: map[string][]int{}, stripped: map[string][]int{}, extra: map[int][]string{}, years: map[int]int{}}
+	for aid, y := range years {
+		if y > 0 {
+			ix.years[aid] = y
+		}
+	}
 	add := func(aid int, value string) {
 		n := parse.NormalizeTitle(value)
 		if n == "" {
@@ -59,13 +82,23 @@ func NewTitleIndexWith(records []domain.AnimeRecord, extra map[int][]domain.Titl
 		for _, t := range r.Titles {
 			add(r.AID, t.Value)
 		}
+		if r.Year > 0 {
+			ix.years[r.AID] = r.Year
+		}
 	}
 	for aid, titles := range extra {
+		seen := map[string]bool{}
 		for _, t := range titles {
-			if t.Type != "short" {
-				add(aid, t.Value)
+			if t.Type == "short" {
+				continue
+			}
+			add(aid, t.Value)
+			if n := parse.NormalizeTitle(t.Value); n != "" && !seen[n] {
+				seen[n] = true
+				ix.extra[aid] = append(ix.extra[aid], n)
 			}
 		}
+		sort.Strings(ix.extra[aid])
 	}
 	for _, m := range []map[string][]int{ix.exact, ix.stripped} {
 		for k, l := range m {
@@ -73,6 +106,23 @@ func NewTitleIndexWith(records []domain.AnimeRecord, extra map[int][]domain.Titl
 		}
 	}
 	return ix
+}
+
+// ExtraTitles returns the normalised titles of an anime that came from the
+// richer sources, sorted. It is empty for an anime Kura has no metadata for.
+func (ix *TitleIndex) ExtraTitles(aid int) []string {
+	if ix == nil {
+		return nil
+	}
+	return ix.extra[aid]
+}
+
+// Year returns the year an anime first aired, 0 when no source states it.
+func (ix *TitleIndex) Year(aid int) int {
+	if ix == nil {
+		return 0
+	}
+	return ix.years[aid]
 }
 
 // TitleMatch is the result of a title lookup.

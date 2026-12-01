@@ -173,20 +173,49 @@ When several episode sets in different anime remain, two title checks can settle
 1. **The title index.** If exactly one set lies inside the anime that the release title matched in the title index (exact, or after trailing year or season wording is removed), it wins.
 2. **The candidates' own titles.** The release title is compared with the dataset titles of the candidate anime only: as it is, and with the series title (the title the library links carry) removed from its front or its end, against each candidate's titles treated the same way. `Show The Lost Chapter` under a `Show` link matches a candidate titled `Show: The Lost Chapter` or `The Lost Chapter`.
 
-Both use only titles the datasets hold, and neither matches on shared words. The one `ambiguous_anime` file of the reference library shows the limit: a film released under its English title and linked as `S00E26`, with two candidate anime. On 2026-11-30 the merged datasets held one title for each candidate, a romanised film title for one and `<series> 2nd Season` for the other. The English title is in neither, so no tie-breaker applies and the file stays in review. Since 2026-11-30 the title index also holds AniDB's own titles of every anime whose metadata Kura has fetched, so the first check can settle such a case once the candidate anime's metadata is stored; the second check still reads dataset titles only. This was not re-run on the reference library, whose anime have no fetched metadata. Guessing from the word the titles share would not be honest.
+Neither matches on shared words. Since 2026-12-01 both use every title Kura has stored for an anime, not only the dataset titles: AniDB's title list, and the English, romanised and native titles and the synonyms of AniList and ani.zip (`internal/app` `titleIndex`, `identify.NewTitleIndexMeta`). That covers every anime metadata was fetched for, in the library or not. Titles of type `short`, and AniList synonyms of three characters or fewer, are left out.
+
+A tie broken this way is recorded as evidence of kind `title_match` with stage `tie_break`, whose origin is the release name (`release:<name>`): it lists the anime the title names and the anime of the tie.
+
+**A year in the release name** is supporting evidence only together with such a title match. When it is the year of the anime the title names, the evidence says `year_agrees: true`. When the title names one candidate and the year is the year of another candidate and not of the named one, the name contradicts itself and the tie stays for a person (`year_conflict`). A year alone never breaks a tie. The year of an anime is the dataset's, or AniList's start year where the datasets have none.
+
+**Breaking the tie decides the anime, not the confidence.** The claim then gets what its positional evidence gives (one name: 0.70, less a mapping penalty) and can still end as `below_threshold`.
+
+**Where the titles come from.** The one `ambiguous_anime` file of the reference library is a film released under its English title and linked as `S00E26`, with two candidate anime; the merged datasets hold a romanised film title for one and `<series> 2nd Season` for the other. The English title is in neither. After a scan and after a re-identification, Kura therefore lists the candidates of every `ambiguous_anime` review that it has no metadata for, sends them through the ordinary, budgeted `metadata_refresh` job (at most 20 per run, the same polite clients and cache as every other refresh), rebuilds the title index and identifies those files again (`internal/app`, `ties.go`; `kura metadata refresh --ties` from the command line). A candidate is asked once. Tested in two halves, on fakes: the fetch and the rebuilt index in `internal/app` (`TestMetadataForTieCandidates`), the tie-break in `internal/identify` (`TestTitleTieBreak`). The real-manifest tests have no metadata source, so they still count that file as a review; **whether the live AniList title breaks this particular tie has not been run.**
+
+### Release-folder consensus
+
+Added on 2026-12-01. A file whose only library link claims another episode than the number in the file's own name is a `positional_conflict`: the release name is the lone dissenter, and one name against one name is not settled automatically. The rest of the release folder can settle it.
+
+A release folder is the set of files that share a parent directory in a mount. For one reading of the folder's numbers (an anime, an episode kind and a constant offset: `Title.103` as episode 103 has offset 0, a series-absolute number that lands in a later AniDB entry has a negative one) the rule fires when:
+
+- every file of the folder whose name carries exactly one usable number can be read that way, and no file that was identified automatically was identified as anything else;
+- at least `identify.folder_consensus_min_files` files (default 8) were identified automatically as exactly that reading of their own number;
+- of the files that have library links, at least `identify.folder_consensus_min_agreement` (default 0.95) have a link that agrees with the reading;
+- no other reading of the folder satisfies the same.
+
+Then a file of that folder that is a `positional_conflict`, has exactly one library link, and whose link does not allow the reading is identified by its own name: status `auto`, tier `inferred`, confidence 0.85, reason `folder_consensus`. Its link is recorded as a `wrong_link` source finding, like the links of a `source_link_conflict`. Evidence of kind `folder_consensus` lists the counts (`files`, `numbered_files`, `identified`, `with_library_links`, `links_agree`, `links_disagree`, `agreement`), the two floors and the reading.
+
+It does not fire when the folder's files disagree among themselves, for a name that carries a range or a list, for a file with two links, or when the auto threshold is above 0.85. `identify.folder_consensus_min_files` 0 switches it off. It is a pure function (`identify.FolderConsensus`); the importer applies it at the end of a scan or a re-identification, when every file of the folder is recorded, writes the result once, and looks at such claims again on every run: a claim is withdrawn when its folder stops carrying it.
+
+0.85 sits between a claim one name makes alone (0.70) and a claim a library link confirms (0.90, 0.95): the file's own link still disagrees, and what stands against it is the statistics of its neighbours, not a second account of the same file.
 
 ### Result on the reference library
 
-Run on 2026-11-30 over the private manifest (1,127 links, 1,114 files), with the datasets of that day. Reproduced by `internal/identify` `TestRealLibrary` (no sizes) and `cmd/kura` `TestRealManifest` (with sizes) when the files are under `local/`.
+Run over the private manifest (1,127 links, 1,114 files) with the datasets of 2026-11-30, last on 2026-12-01. Reproduced by `internal/identify` `TestRealLibrary` (no sizes) and `cmd/kura` `TestRealManifest` (with sizes) when the files are under `local/`. Neither test has a metadata source.
 
-| | Without sizes | With sizes |
-|---|---|---|
-| Applied at 0.95 | 1,096 | 1,095 |
-| Applied at 0.90 (`source_link_conflict`) | 13 | 13 |
-| Review, `positional_conflict` | 4 | 4 |
-| Review, `ambiguous_anime` | 1 | 1 |
-| Review, `implausible_range` | — | 1 |
-| Source findings, `wrong_link` | 13 | 13 |
+| | Without sizes, 2026-11-30 | Without sizes, 2026-12-01 | With sizes, 2026-11-30 | With sizes, 2026-12-01 |
+|---|---|---|---|---|
+| Applied at 0.95 | 1,096 | 1,096 | 1,095 | 1,095 |
+| Applied at 0.90 (`source_link_conflict`) | 13 | 13 | 13 | 13 |
+| Applied at 0.85 (`folder_consensus`) | — | 4 | — | 4 |
+| Review, `positional_conflict` | 4 | 0 | 4 | 0 |
+| Review, `ambiguous_anime` | 1 | 1 | 1 | 1 |
+| Review, `implausible_range` | — | — | 1 | 1 |
+| In review, total | 5 | 1 | 6 | 2 |
+| Source findings, `wrong_link` | 13 | 17 | 13 | 17 |
+
+The four files settled on 2026-12-01 are the ones whose only link is wrong. Their release folder has 150 linked files in the manifest; 146 were identified under the same reading of their own numbers with a link that agrees (97.3%). With sizes, the published tree has 1,109 links, not 1,112: three of the four episodes already had another file, and the newly identified ones are alternates.
 
 A multi-episode file (`S01E01-E02`, `01-02`) is one claim with several `asset_episodes` rows. A range that maps cleanly to consecutive episodes of one anime is not ambiguous. Percent ranges are stored; a position inside an episode is treated as unknown unless a source gave both ends. For a `verified` claim the rows come from AniDB's "other episodes" list: one row per episode, 0 to 100 for a whole episode and 0 to N for one the record says the file covers N percent of.
 
@@ -325,6 +354,9 @@ Sources and details: `research/anidb-identification.md`, sections 1.5, 2.5 to 2.
 The UDP client uses one global queue with four seconds between packets, keeps every successful lookup for good, re-asks about unknown files on a schedule measured in hours and days that ends, and stops entirely on a ban reply (24 hours) or on silence (10 minutes, doubling). The rules are in code and cannot be overridden by a caller: [ADR 0014](adr/0014-anidb-politeness-in-code.md). (`research/anidb-identification.md`, "AniDB client conduct")
 
 ## Not done
+
+- The release-folder consensus takes the folder as the names describe it. A decision a person made on a neighbouring file is not an input.
+- No test drives a real tie between anime through the metadata fetch and the tie-break in one run, and the live AniList has not been asked for the reference library's tie.
 
 - The external index and the AniDB lookup are opt-in and untested live. Until an operator has registered a client at AniDB and both have run for real, `verified` is a tier Kura can produce only in its tests.
 - Tier `matched` (a candidate record from `FILE aid+gid+epno` confirmed by size and file-name CRC32) is not started.

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -132,6 +133,23 @@ func (s *Server) handleListIdentifications(w http.ResponseWriter, r *http.Reques
 	} else if ok {
 		where, args = append(where, "i.asset_id = ?"), append(args, n)
 	}
+	if n, ok, err := queryInt(r, "root_id", 1, 1<<31-1); err != nil {
+		return err
+	} else if ok {
+		where, args = append(where, "a.storage_root_id = ?"), append(args, n)
+	}
+	if v := q.Get("release_folder"); v != "" {
+		if len(v) > 1024 || strings.ContainsAny(v, "/\x00") {
+			return errField("release_folder", "the name of one folder, without a slash")
+		}
+		// The release folder is the directory that holds the file inside
+		// its mount (importer.ReleaseFolder). relDir is the file's path up
+		// to its last slash; a file directly in the mount's sentinel
+		// directory has no release folder.
+		const relDir = `rtrim(a.rel_path, replace(a.rel_path, '/', ''))`
+		where = append(where, `r.kind = 'mount' AND (`+relDir+` = ? OR `+relDir+` LIKE ? ESCAPE '\') AND NOT (r.sentinel <> '' AND `+relDir+` = r.sentinel || '/')`)
+		args = append(args, v+"/", "%/"+likeEscape(v)+"/")
+	}
 	const from = ` FROM identifications i JOIN media_assets a ON a.id = i.asset_id JOIN storage_roots r ON r.id = a.storage_root_id WHERE `
 	cond := strings.Join(where, " AND ")
 	rd, ctx := s.app.Store.ReadDB(), r.Context()
@@ -139,14 +157,32 @@ func (s *Server) handleListIdentifications(w http.ResponseWriter, r *http.Reques
 	if err := rd.QueryRowContext(ctx, `SELECT COUNT(*)`+from+cond, args...).Scan(&total); err != nil {
 		return err
 	}
+	// Paging by cursor: the position after the last item of the page
+	// before, in the list's own order. Unlike an offset it does not skip
+	// items when the ones before it leave the list, which is what happens
+	// to a review queue while it is being worked through.
+	pageCond, pageArgs, tail := cond, args, ` LIMIT ? OFFSET ?`
+	tailArgs := []any{p.Limit + 1, p.Offset}
+	if c := q.Get("cursor"); c != "" {
+		var pos identCursor
+		raw, err := base64.RawURLEncoding.DecodeString(c)
+		if err != nil || json.Unmarshal(raw, &pos) != nil || pos.ID <= 0 {
+			return errField("cursor", "not a cursor this list gave out")
+		}
+		pageCond += ` AND (i.reason, a.rel_path, i.id) > (?, ?, ?)`
+		pageArgs = append(append([]any(nil), args...), pos.Reason, pos.RelPath, pos.ID)
+		tail, tailArgs = ` LIMIT ?`, []any{p.Limit + 1}
+	}
 	rows, err := rd.QueryContext(ctx, `SELECT i.id, i.asset_id, i.status, i.tier, i.confidence, i.manual, i.reason, i.summary, i.created_at, i.decided_at,
-		a.rel_path, a.state, a.size, r.id, r.name, r.kind, r.sentinel`+from+cond+` ORDER BY i.reason, a.rel_path, i.id LIMIT ? OFFSET ?`, append(args, p.Limit, p.Offset)...)
+		a.rel_path, a.state, a.size, r.id, r.name, r.kind, r.sentinel`+from+pageCond+` ORDER BY i.reason, a.rel_path, i.id`+tail, append(pageArgs, tailArgs...)...)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	items := []M{}
 	var ids []int64
+	var last identCursor
+	more := false
 	for rows.Next() {
 		var (
 			id, assetID, manual, size, rootID               int64
@@ -159,6 +195,11 @@ func (s *Server) handleListIdentifications(w http.ResponseWriter, r *http.Reques
 			&rootID, &rootName, &rootKind, &sentinel); err != nil {
 			return err
 		}
+		if len(items) == p.Limit {
+			more = true // one row beyond the page: there is a next page
+			break
+		}
+		last = identCursor{Reason: reason, RelPath: rel, ID: id}
 		root := db.StorageRoot{ID: rootID, Name: rootName, Kind: rootKind, Sentinel: sentinel}
 		items = append(items, M{"id": id, "asset_id": assetID, "status": status, "tier": tier, "tier_label": tierLabel(tier), "content_verified": false,
 			"confidence": conf, "manual": manual != 0, "reason": reason,
@@ -188,7 +229,20 @@ func (s *Server) handleListIdentifications(w http.ResponseWriter, r *http.Reques
 	}
 	out := p.envelope(items, total)
 	out["review_reasons"] = rc
+	// next_cursor is null on the last page.
+	out["next_cursor"] = nil
+	if more {
+		b, _ := json.Marshal(last)
+		out["next_cursor"] = base64.RawURLEncoding.EncodeToString(b)
+	}
 	return writeJSON(w, http.StatusOK, out)
+}
+
+// identCursor is the position of one item in the identification list.
+type identCursor struct {
+	Reason  string `json:"r"`
+	RelPath string `json:"p"`
+	ID      int64  `json:"i"`
 }
 
 // currentIdentification loads the identification named in the path and
@@ -609,6 +663,41 @@ func (s *Server) setStatus(w http.ResponseWriter, r *http.Request, status string
 		return err
 	}
 	return s.writeCurrent(w, r, ident.AssetID, nil)
+}
+
+// handleReopen undoes a person's decision: the asset goes back to review,
+// its episode links are removed, and the decision stays in the history.
+func (s *Server) handleReopen(w http.ResponseWriter, r *http.Request) error {
+	var in struct {
+		Note string `json:"note"`
+	}
+	if err := decodeOptional(r, &in); err != nil {
+		return err
+	}
+	if len(in.Note) > 2000 {
+		return errField("note", "at most 2000 characters")
+	}
+	ident, err := s.currentIdentification(r, true)
+	if err != nil {
+		return err
+	}
+	if ident.Manual == 0 || ident.Status == identify.StatusReview {
+		return errConflict("not_a_decision", "only a decision by a person (confirmed, rejected or ignored) can be reopened")
+	}
+	e, _, err := s.engine(r.Context())
+	if err != nil {
+		return err
+	}
+	if err := e.Reopen(r.Context(), ident.AssetID, in.Note); errors.Is(err, importer.ErrNotADecision) {
+		return errConflict("not_a_decision", "only a decision by a person (confirmed, rejected or ignored) can be reopened")
+	} else if err != nil {
+		return err
+	}
+	// The links of the asset are gone from the plan: publish when asked to.
+	if err := s.app.AutoPublish(r.Context()); err != nil {
+		return err
+	}
+	return s.writeCurrent(w, r, ident.AssetID, M{"reopened_identification_id": ident.ID})
 }
 
 func (s *Server) handleReject(w http.ResponseWriter, r *http.Request) error {

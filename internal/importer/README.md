@@ -17,6 +17,12 @@ States: target present → `available`; mount healthy and target gone → `missi
 
 A manual identification (`Engine.Confirm`, `Engine.ConfirmProvisional`, or `Engine.SetStatus` for `rejected` and `ignored`) is never replaced. This is checked where the row is written: `persist` reads the asset's current identification again inside its write transaction, so a run that loaded its view before a person decided still leaves that decision alone. `ReleaseFolder` gives the scope value of a `release_folder` match rule for an asset. `Engine.Reidentify` (`kura identify --rerun`) recomputes every asset and writes only results that differ; the old row is kept with `superseded_by` set. `Engine.ReidentifyScope` does the same for a `Scope`: a list of asset IDs, or one release folder.
 
+## Release-folder consensus
+
+A first-pass result that is a `positional_conflict` review of a file in a release folder is not written by a scan or a re-identification at once. It is deferred to `consensusPass`, which ends both: by then every file of the folder is recorded. The pass identifies the folder's other files in memory, from their recorded names and present links (nothing is read from any file, nothing about the siblings is written), applies `identify.FolderConsensus` and writes the result once. It also looks again at the positional conflicts on record and at every claim with reason `folder_consensus`, because both depend on the rest of the folder: a claim is withdrawn when the folder stops carrying it (`TestFolderConsensusIsWithdrawn`). A result equal to the current one writes nothing, so a second run is still a no-op (`TestFolderConsensusThroughImport`). `ImportAcquired` judges the folder inline, as it is recorded at that moment.
+
+Settings: `identify.folder_consensus_min_files` (default 8, 0 switches the rule off) and `identify.folder_consensus_min_agreement` (default 0.95). A claim made this way carries a `wrong_link` finding like a `source_link_conflict` does.
+
 ## Source findings
 
 An identification with reason `source_link_conflict` carries findings: library links that point at the file under the wrong episode (`identify.SourceFinding`). `syncFindings` makes the open rows of `asset_source_findings` for the asset equal to them: a new finding is inserted with `detected_at`, one that no longer holds gets `resolved_at`, an unchanged one is left alone. Rows are never deleted. A finding is also resolved when its link disappears from the library or moves to another asset, and when the asset gets a decision without findings, a manual one included: the finding was derived from an automatic claim that no longer stands. Events: `source_finding.detected`, `source_finding.resolved`.
@@ -45,3 +51,13 @@ The release name is parsed from the content path inside its mount without the ro
 - It is idempotent: the same input again writes nothing but the asset's acquisition columns.
 
 `session.input` reads the stored hints, so `Reidentify` and a scan reach the same result for an acquired asset as its import did.
+
+## Reference libraries
+
+`ScanReference` (added 2026-12-01) lists a storage root of kind `reference`: a library another tool owns, for example a Shoko-driven symlink tree. It takes a `Lister`, an interface with `ReadDir` and nothing else, so the scanner cannot `Readlink`, `Lstat` or `Stat` anything in that tree, and it writes nothing there. It lists the root, its show folders and their season folders (two levels below the root), descends only into real directories (a symlink is a name), and reads an AniDB ID out of every file and folder name with `ReferenceAID`: `[AniDB Anime=N]`, `[anidb-N]`, `{anidb-N}` and the other spellings `internal/parse` reads as an `anidb` ID tag.
+
+Each find is a row of `reference_entries`: `(root, aid, show folder, season folder)`. The show folder is the first path component; the season folder is the second when the ID was on a season folder or on a file inside one, and empty otherwise. A scan inserts what is new and deletes what is gone; an unchanged tree writes nothing but `storage_roots.last_scan_at` (`TestScanReference`). Nothing is deleted when a directory could not be listed or when the root comes back empty with entries on record, which is what a library on a mount that is down looks like (`ReferenceReport.Held`). An unreadable root fails the scan. Event: `reference.scanned`, only when something changed.
+
+Jobs: `scan_reference` with the dedupe key `scan_reference:<root id>`, scheduled by `internal/app` at the scan interval. It needs no dataset. `Engine.Enqueue` and `Engine.Run` refuse a reference root: it is never imported.
+
+Weak: a root that is really emptied keeps its entries until the root is deleted; IDs deeper than a file inside a season folder are not seen; there is no `io_counters` row for a reference scan (the calls are in the live counters of the root).

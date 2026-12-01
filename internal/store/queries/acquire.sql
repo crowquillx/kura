@@ -220,3 +220,15 @@ SELECT * FROM acquisitions
 WHERE state IN ('pending', 'searching', 'submitted', 'processing', 'not_cached')
    OR (state = 'available' AND import_step <> 'settled')
 ORDER BY id;
+
+-- name: SetIndexerAPIKey :exec
+UPDATE indexers SET api_key = ? WHERE id = ?;
+
+-- name: SetBackendSecret :exec
+UPDATE backends SET secret = ? WHERE id = ?;
+
+-- name: SetAcquisitionCandidates :exec
+UPDATE acquisitions SET candidates = ? WHERE id = ?;
+
+-- name: ListAcquisitionCandidates :many
+SELECT id, candidates FROM acquisitions WHERE candidates <> '[]' ORDER BY id;

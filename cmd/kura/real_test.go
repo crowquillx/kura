@@ -30,7 +30,7 @@ func TestRealManifest(t *testing.T) {
 	plain.run(0, "datasets", "import-file", "anime-lists", files["anime-list-master.xml"])
 	plain.run(0, "datasets", "import-file", "animap", files["animap.json"])
 	out := k.run(0, "import", "--root", "reference", "--library-path", "/library", "--mount-path", "/mnt/remote/decypharr", "--mount-sentinel", "__all__")
-	for _, want := range []string{"1127 links", "1114 assets (1114 new", "auto:1108", "review:6", "content_opens=0 content_bytes_read=0"} {
+	for _, want := range []string{"1127 links", "1114 assets (1114 new", "auto:1112", "review:2", "content_opens=0 content_bytes_read=0"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("import output lacks %q:\n%s", want, out)
 		}
@@ -49,13 +49,18 @@ func TestRealManifest(t *testing.T) {
 	}
 	// 17 links are wrong. 13 of them sit next to a right link to the same
 	// file: those files are identified (0.90) and the links are findings.
-	// 4 are the only link to their file: a person decides. One Black Clover
-	// film is ambiguous between two anime, and one 294 MB file claims 26
-	// episodes.
-	if reasons["positional_conflict"] != 4 || reasons["ambiguous_anime"] != 1 || reasons["implausible_range"] != 1 || len(reasons) != 3 {
+	// 4 are the only link to their file. They sit in a release folder of
+	// which the library links 150 files "Title.NNN.v4…"; 146 of those were
+	// identified under the same reading of their own numbers with a
+	// library link that agrees (97.3%):
+	// the folder consensus identifies them by their own names (0.85) and
+	// their links are findings too. One Black Clover film is ambiguous
+	// between two anime (no metadata source in this test, so no English
+	// title to break the tie), and one 294 MB file claims 26 episodes.
+	if reasons["ambiguous_anime"] != 1 || reasons["implausible_range"] != 1 || len(reasons) != 2 {
 		t.Errorf("review reasons: %v", reasons)
 	}
-	if rep.SourceFindings["wrong_link"] != 13 || len(rep.SourceFindings) != 1 {
+	if rep.SourceFindings["wrong_link"] != 17 || len(rep.SourceFindings) != 1 {
 		t.Errorf("source findings: %v", rep.SourceFindings)
 	}
 	byConfidence := map[string]int{}
@@ -72,20 +77,31 @@ func TestRealManifest(t *testing.T) {
 		byConfidence[conf+"/"+reason] = n
 	}
 	rows.Close()
-	if byConfidence["0.95/"] != 1095 || byConfidence["0.90/source_link_conflict"] != 13 || len(byConfidence) != 2 {
+	if byConfidence["0.95/"] != 1095 || byConfidence["0.90/source_link_conflict"] != 13 || byConfidence["0.85/folder_consensus"] != 4 || len(byConfidence) != 3 {
 		t.Errorf("auto identifications by confidence and reason: %v", byConfidence)
 	}
 	t.Logf("real manifest: auto %v, review %v, source findings %v", byConfidence, reasons, rep.SourceFindings)
 	if rep.IOTotal.ContentOpens != 0 || rep.IOTotal.ContentBytesRead != 0 {
 		t.Errorf("content counters: %+v", rep.IOTotal)
 	}
-	// Every JySzE file that Sonarr linked under the wrong episode shows both
-	// candidates in the review queue.
+	// No JySzE file that Sonarr linked under the wrong episode is left in
+	// the review queue: the four with only a wrong link are identified by
+	// their own names.
 	review := k.run(0, "review", "list")
-	if !strings.Contains(review, "aid 239 ep 11 per") || !strings.Contains(review, "aid 239 ep 111 per") || !strings.Contains(review, "6 identifications need review") {
+	if strings.Contains(review, "aid 239 ep 111 per") || strings.Contains(review, "positional_conflict") || !strings.Contains(review, "2 identifications need review") {
 		t.Errorf("review list:\n%.2000s", review)
 	}
-	if out := k.run(0, "publish", "--presentation", "anidb", "--root", lib, "--mode", "anidb"); !strings.Contains(out, "6 shows, 1108 links, 6 sidecars") || !strings.Contains(out, "failed=0") {
+	var consensus int
+	if err := openStateDB(t, data).QueryRow(`SELECT COUNT(*) FROM identifications i JOIN media_assets a ON a.id = i.asset_id
+		JOIN identification_evidence ev ON ev.identification_id = i.id AND ev.kind = 'folder_consensus'
+		WHERE i.current = 1 AND i.status = 'auto' AND i.reason = 'folder_consensus' AND i.confidence = 0.85 AND i.tier = 'inferred'
+		  AND a.rel_path LIKE '%JySzE%' AND json_extract(ev.detail, '$.identified') = 146 AND json_extract(ev.detail, '$.links_disagree') = 4`).Scan(&consensus); err != nil || consensus != 4 {
+		t.Errorf("folder consensus claims with their counts: %d %v", consensus, err)
+		var detail string
+		_ = openStateDB(t, data).QueryRow(`SELECT detail FROM identification_evidence WHERE kind = 'folder_consensus' LIMIT 1`).Scan(&detail)
+		t.Logf("evidence: %s", detail)
+	}
+	if out := k.run(0, "publish", "--presentation", "anidb", "--root", lib, "--mode", "anidb"); !strings.Contains(out, "6 shows, 1109 links, 6 sidecars") || !strings.Contains(out, "failed=0") {
 		t.Errorf("publish:\n%s", out)
 	}
 	for _, p := range []string{
@@ -129,8 +145,8 @@ func TestRealManifest(t *testing.T) {
 	// Conversion to mode "franchise", without any metadata source (tests
 	// reach no network): no relation is known, so each anime is a show of
 	// its own, named from the datasets. Every link is moved, none removed.
-	if out := k.run(0, "presentation", "convert", "--presentation", "anidb", "--mode", "franchise"); !strings.Contains(out, "6 shows, 1108 links") ||
-		!strings.Contains(out, "move_link=1108") || strings.Contains(out, "remove_link") || !strings.Contains(out, "failed=0") {
+	if out := k.run(0, "presentation", "convert", "--presentation", "anidb", "--mode", "franchise"); !strings.Contains(out, "6 shows, 1109 links") ||
+		!strings.Contains(out, "move_link=1109") || strings.Contains(out, "remove_link") || !strings.Contains(out, "failed=0") {
 		t.Errorf("convert:\n%s", out)
 	}
 	for _, p := range []string{

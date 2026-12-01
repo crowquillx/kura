@@ -35,6 +35,18 @@ The database is `<data dir>/kura.db`; dataset files are under `<data dir>/datase
 
 `publish --root` creates the presentation on first use, in mode `franchise` unless `--mode anidb` is given. It runs `Recover`, stores new folder names (mode `anidb`) or new shows and seasons (mode `franchise`), plans and applies. `--dry-run` changes nothing on disk or in the database. `--mode` on an existing presentation of another mode is refused with a pointer to `presentation convert`.
 
+## settings
+
+`kura settings list [--modified] [--json]`, `get KEY`, `set KEY VALUE`, `set KEY --value-file PATH` (`-` reads standard input) and `unset KEY` read and write the settings in the data directory's database through the same typed validation the API uses (`app.SetSettings`), so a deployment can be configured before a web account exists. Keys are the typed settings of `GET /api/v1/settings`, plus the fields of the three configuration objects the API has separate routes for: `media_server.FIELD`, `anidb.FIELD`, `seadex.FIELD`, which go through `SetMediaServer`, `SetAniDBSettings` and `SetSeaDexConfig`. A value is JSON, or plain text where the setting holds a string (an enum, a URL, a comma-separated list). `media_server.api_key` and `anidb.password` are write-only: `get` and `list` print `(set)` or `(not set)`, never the value; give them with `--value-file` to keep them out of the shell history. `unset` returns a typed setting to its default, or clears a secret; clearing the media-server key also disables the media server. Indexers and download backends are rows, not settings, and have no command yet. `TestSettingsCLI`.
+
+## ownership
+
+`kura import --reference-name NAME --reference-path PATH` defines a storage root of kind `reference` (a library another tool owns) and lists it; with `--root` it then imports the library root as usual and reports the library anime the reference library already holds. `kura ownership list [--entries]`, `kura ownership check --aid N` and `kura ownership scan [--root NAME]` show the conflicts, answer for one anime and list the reference roots again. In manifest mode the filesystem is the manifest's, which holds no reference root: scan reference roots without `--manifest`.
+
+## backup, restore, library rebuild, secrets
+
+`kura backup --out FILE [--with-images] [--with-key]` writes one archive (see `internal/backup`); it can run beside a running server. `kura restore --from FILE [--force]` runs before the database is opened: stop the server first. It refuses a data directory that is not empty without `--force`, and with it moves the old database aside instead of deleting it. `kura library rebuild --presentation NAME` re-creates the published tree from the database on an empty root. `kura secrets status` says whether the key file fits the database; `kura secrets reset --yes` removes every stored secret that cannot be read so that they can be entered again. The key file is `secret.key` in the data directory, or the file `KURA_SECRET_KEY_FILE` names.
+
 ## presentation
 
 The stored layout of a franchise presentation and the explicit actions on it (`internal/library/README.md`, "Stability"). `shows` prints each show with its seasons, the title each season's file names carry, and whether its seasons are out of the order of first airing or its names differ from what the metadata gives now.

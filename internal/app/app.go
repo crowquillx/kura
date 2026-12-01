@@ -67,6 +67,10 @@ type Options struct {
 	// does not set it can never reach the network; the command line passes
 	// DefaultMetadataServices.
 	Metadata MetadataServices
+	// SecretKeyFile is where the key file that protects stored secrets
+	// lives; empty means secret.key in the data directory. The command
+	// line takes it from KURA_SECRET_KEY_FILE.
+	SecretKeyFile string
 }
 
 // App is the wired runtime.
@@ -89,6 +93,7 @@ type App struct {
 	acquire  *acquireState
 	anidbSt  anidbState
 	meta     metaState
+	secrets  secretsState
 
 	// eventFloor, when set, returns the lowest event ID a connected event
 	// stream has not been sent yet; retention never deletes at or above it.
@@ -119,9 +124,9 @@ func Open(ctx context.Context, opts Options) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	// The database holds credentials in clear (indexer keys, backend
-	// tokens, the AniDB password): no other user of the machine gets to
-	// read it. The store has no encryption at rest; this is what there is.
+	// The database holds password hashes and, sealed with the key file,
+	// credentials (indexer keys, backend tokens, the AniDB password): no
+	// other user of the machine gets to read it either way.
 	for _, suffix := range []string{"", "-wal", "-shm"} {
 		if err := os.Chmod(st.Path()+suffix, 0o600); err != nil && !errors.Is(err, os.ErrNotExist) {
 			opts.Log.Warn("could not restrict the database file to its owner", "error", err)
@@ -129,6 +134,10 @@ func Open(ctx context.Context, opts Options) (*App, error) {
 	}
 	a := &App{Store: st, Log: opts.Log, DataDir: opts.DataDir, opts: opts, realFS: fsmeta.NewOSFS(fsmeta.OSOptions{}),
 		counters: map[int64]*fsmeta.Counting{}, pubLocks: map[int64]*sync.Mutex{}, outbound: map[[2]string]uint64{}, notified: map[int64]map[string]bool{}}
+	if err := a.openSecrets(ctx); err != nil {
+		st.Close()
+		return nil, err
+	}
 	if a.opts.NotifyDebounce <= 0 {
 		a.opts.NotifyDebounce = 5 * time.Second
 	}
