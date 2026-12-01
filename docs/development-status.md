@@ -271,7 +271,8 @@ Things Kura cannot fix from its side.
 | OpenAPI parity (`TestOpenAPIMatchesRoutes`) | 60 routes, 60 documented operations, every `$ref` resolves | Run on 2026-11-30 |
 | Source findings, rules and rerun, accounts, retention, durable notifications, provisional anime | See the table under "Back-end gaps closed on 2026-11-30" | Run on 2026-11-30 |
 | Docker image | Builds; container reports healthy; answers `/api/v1/health`; exits 0 on `SIGTERM`; 26.5 MB; `linux/amd64` only | Built and run once on 2026-11-30 |
-| The server against a real library or a real mount | Not run | — |
+| CLI against a real FUSE mount, read-only (static binary, state in a scratch directory, nothing published) | 2,284 links walked (the reference anime library plus about 1,160 non-anime links under the same parent), 2,271 files, 1.32 s. Anime results equal the manifest run: 1,108 applied, 6 in review, 13 `wrong_link` findings. Every non-anime file was refused as `unknown_anime`. 244 `readdir`, 2,284 `readlink`, 2,274 `stat`; zero content opens, zero bytes read; no errors or timeouts; mount probe healthy | Run by the lead on 2026-12-01 UTC |
+| `kura serve` against a real library or a real mount | Not run | — |
 | Anything against a live Silo, Decypharr, AniDB or index | Not run | — |
 
 ## Next steps for a cold start
