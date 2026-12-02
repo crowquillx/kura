@@ -61,6 +61,25 @@ func (q *Queries) CountMonitorsOfProfile(ctx context.Context, profileID int64) (
 	return count, err
 }
 
+const countOtherAssetsWithHash = `-- name: CountOtherAssetsWithHash :one
+SELECT COUNT(*) FROM media_assets
+WHERE info_hash = ?1 AND state <> 'retired'
+  AND (acquisition_id IS NULL OR acquisition_id <> ?2)
+`
+
+type CountOtherAssetsWithHashParams struct {
+	InfoHash      string
+	AcquisitionID sql.NullInt64
+}
+
+// Library items that hold the same release and are not of the acquisition.
+func (q *Queries) CountOtherAssetsWithHash(ctx context.Context, arg CountOtherAssetsWithHashParams) (int64, error) {
+	row := q.queryRow(ctx, q.countOtherAssetsWithHashStmt, countOtherAssetsWithHash, arg.InfoHash, arg.AcquisitionID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countPublishedLinksTo = `-- name: CountPublishedLinksTo :one
 SELECT COUNT(*) FROM published_links WHERE target = ?
 `
@@ -1138,6 +1157,45 @@ SELECT id, ts, backend_id, backend, acquisition_id, "action", job_id, info_hash,
 
 func (q *Queries) ListBackendAudit(ctx context.Context, limit int64) ([]BackendAudit, error) {
 	rows, err := q.query(ctx, q.listBackendAuditStmt, listBackendAudit, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BackendAudit{}
+	for rows.Next() {
+		var i BackendAudit
+		if err := rows.Scan(
+			&i.ID,
+			&i.Ts,
+			&i.BackendID,
+			&i.Backend,
+			&i.AcquisitionID,
+			&i.Action,
+			&i.JobID,
+			&i.InfoHash,
+			&i.Reason,
+			&i.Outcome,
+			&i.Error,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listBackendAuditOfAcquisition = `-- name: ListBackendAuditOfAcquisition :many
+SELECT id, ts, backend_id, backend, acquisition_id, "action", job_id, info_hash, reason, outcome, error FROM backend_audit WHERE acquisition_id = ? ORDER BY id
+`
+
+func (q *Queries) ListBackendAuditOfAcquisition(ctx context.Context, acquisitionID sql.NullInt64) ([]BackendAudit, error) {
+	rows, err := q.query(ctx, q.listBackendAuditOfAcquisitionStmt, listBackendAuditOfAcquisition, acquisitionID)
 	if err != nil {
 		return nil, err
 	}

@@ -102,6 +102,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.countOpenSourceFindingsStmt, err = db.PrepareContext(ctx, countOpenSourceFindings); err != nil {
 		return nil, fmt.Errorf("error preparing query CountOpenSourceFindings: %w", err)
 	}
+	if q.countOtherAssetsWithHashStmt, err = db.PrepareContext(ctx, countOtherAssetsWithHash); err != nil {
+		return nil, fmt.Errorf("error preparing query CountOtherAssetsWithHash: %w", err)
+	}
 	if q.countOwnershipConflictsStmt, err = db.PrepareContext(ctx, countOwnershipConflicts); err != nil {
 		return nil, fmt.Errorf("error preparing query CountOwnershipConflicts: %w", err)
 	}
@@ -651,6 +654,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listBackendAuditStmt, err = db.PrepareContext(ctx, listBackendAudit); err != nil {
 		return nil, fmt.Errorf("error preparing query ListBackendAudit: %w", err)
 	}
+	if q.listBackendAuditOfAcquisitionStmt, err = db.PrepareContext(ctx, listBackendAuditOfAcquisition); err != nil {
+		return nil, fmt.Errorf("error preparing query ListBackendAuditOfAcquisition: %w", err)
+	}
 	if q.listBackendsStmt, err = db.PrepareContext(ctx, listBackends); err != nil {
 		return nil, fmt.Errorf("error preparing query ListBackends: %w", err)
 	}
@@ -1189,6 +1195,11 @@ func (q *Queries) Close() error {
 	if q.countOpenSourceFindingsStmt != nil {
 		if cerr := q.countOpenSourceFindingsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing countOpenSourceFindingsStmt: %w", cerr)
+		}
+	}
+	if q.countOtherAssetsWithHashStmt != nil {
+		if cerr := q.countOtherAssetsWithHashStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing countOtherAssetsWithHashStmt: %w", cerr)
 		}
 	}
 	if q.countOwnershipConflictsStmt != nil {
@@ -2106,6 +2117,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listBackendAuditStmt: %w", cerr)
 		}
 	}
+	if q.listBackendAuditOfAcquisitionStmt != nil {
+		if cerr := q.listBackendAuditOfAcquisitionStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listBackendAuditOfAcquisitionStmt: %w", cerr)
+		}
+	}
 	if q.listBackendsStmt != nil {
 		if cerr := q.listBackendsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listBackendsStmt: %w", cerr)
@@ -2846,6 +2862,7 @@ type Queries struct {
 	countJobsByStateStmt                   *sql.Stmt
 	countMonitorsOfProfileStmt             *sql.Stmt
 	countOpenSourceFindingsStmt            *sql.Stmt
+	countOtherAssetsWithHashStmt           *sql.Stmt
 	countOwnershipConflictsStmt            *sql.Stmt
 	countPendingMetadataImagesStmt         *sql.Stmt
 	countPendingWebhookDeliveriesStmt      *sql.Stmt
@@ -3029,6 +3046,7 @@ type Queries struct {
 	listAssetsOfAcquisitionStmt            *sql.Stmt
 	listAssetsWithHintsStmt                *sql.Stmt
 	listBackendAuditStmt                   *sql.Stmt
+	listBackendAuditOfAcquisitionStmt      *sql.Stmt
 	listBackendsStmt                       *sql.Stmt
 	listBlocklistStmt                      *sql.Stmt
 	listCurrentIdentificationsStmt         *sql.Stmt
@@ -3196,6 +3214,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		countJobsByStateStmt:                   q.countJobsByStateStmt,
 		countMonitorsOfProfileStmt:             q.countMonitorsOfProfileStmt,
 		countOpenSourceFindingsStmt:            q.countOpenSourceFindingsStmt,
+		countOtherAssetsWithHashStmt:           q.countOtherAssetsWithHashStmt,
 		countOwnershipConflictsStmt:            q.countOwnershipConflictsStmt,
 		countPendingMetadataImagesStmt:         q.countPendingMetadataImagesStmt,
 		countPendingWebhookDeliveriesStmt:      q.countPendingWebhookDeliveriesStmt,
@@ -3379,6 +3398,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listAssetsOfAcquisitionStmt:            q.listAssetsOfAcquisitionStmt,
 		listAssetsWithHintsStmt:                q.listAssetsWithHintsStmt,
 		listBackendAuditStmt:                   q.listBackendAuditStmt,
+		listBackendAuditOfAcquisitionStmt:      q.listBackendAuditOfAcquisitionStmt,
 		listBackendsStmt:                       q.listBackendsStmt,
 		listBlocklistStmt:                      q.listBlocklistStmt,
 		listCurrentIdentificationsStmt:         q.listCurrentIdentificationsStmt,

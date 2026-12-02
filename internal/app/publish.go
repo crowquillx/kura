@@ -27,6 +27,9 @@ type PublishOptions struct {
 	// Force applies even when the plan removes more than a fifth of the
 	// published links.
 	Force bool
+	// ExpectedRemovals is passed to publish.Options: links a person asked
+	// to take away do not count against the removal gate.
+	ExpectedRemovals int
 	// StepHook is passed to publish.Apply, for fault injection.
 	StepHook func(publish.Step) error
 	// Layout, with DryRun, plans against this layout instead of the stored
@@ -239,7 +242,7 @@ func (a *App) Publish(ctx context.Context, pres db.Presentation, opts PublishOpt
 	for _, op := range plan.Ops {
 		out.OpCounts[string(op.Kind)]++
 	}
-	res, err := pub.Apply(ctx, plan, journal, publish.Options{DryRun: opts.DryRun, Force: opts.Force, StepHook: opts.StepHook})
+	res, err := pub.Apply(ctx, plan, journal, publish.Options{DryRun: opts.DryRun, Force: opts.Force, ExpectedRemovals: opts.ExpectedRemovals, StepHook: opts.StepHook})
 	out.Result = res
 	if err != nil {
 		return out, err

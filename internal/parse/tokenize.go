@@ -18,6 +18,7 @@ type tok struct {
 	used       bool   // claimed by a rule
 	class      Class  // class given by the claiming rule
 	def        *kwDef // keyword waiting for context (weak keywords, episode kinds)
+	kw         *kwDef // the keyword the token was claimed for
 }
 
 // group is one top-level bracket group.

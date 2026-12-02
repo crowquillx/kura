@@ -7,6 +7,8 @@
 // mapping data. See README.md for the rule order.
 package parse
 
+import "unicode/utf8"
+
 // Class is the kind of a recognised token.
 type Class string
 
@@ -111,6 +113,9 @@ type Result struct {
 	Episodes     []Episode `json:"episodes"`
 	AltEpisodes  []Episode `json:"alt_episodes"`
 	EpisodeTotal int       `json:"episode_total"` // the 25 in "[07 of 25]"
+	// StatedEpisodes is how many episodes the name says the release holds:
+	// the 10 in "全10集" and in "10 Episodes". 0 when it says nothing.
+	StatedEpisodes int `json:"stated_episodes"`
 	// EpisodeKind is "", SP, OVA, OAD, ONA, Movie, NCOP, NCED, OP, ED, PV, CM,
 	// Menu, Preview, Recap, Trailer or Extra. KindIndex is the number written
 	// with the kind ("NCOP2" gives 2); such a number is not put in Episodes.
@@ -136,7 +141,21 @@ type Result struct {
 	Dubbed        bool     `json:"dubbed"`
 	// Languages holds lower-case ISO 639-1 style codes in the order found
 	// ("ja", "en", "zh-Hans"). The written form is in Tokens.
-	Languages     []string `json:"languages"`
+	Languages []string `json:"languages"`
+	// AudioLanguages and SubtitleLanguages are the languages the name states
+	// for the audio and for the subtitles, as the same codes ("fr", "pt-BR",
+	// "yue"). A bare language tag counts as audio unless a subtitle word
+	// governs it; see ruleLanguageRoles. Both are empty when the name states
+	// nothing, which is the usual case.
+	AudioLanguages    []string `json:"audio_languages"`
+	SubtitleLanguages []string `json:"subtitle_languages"`
+	// OriginalAudio is set by "VO", "VOSTFR" and "VOSTA": the original audio
+	// track is present, whatever else is.
+	OriginalAudio bool `json:"original_audio"`
+	// Script is "cyrillic", "arabic", "hangul", "thai", "hebrew" or
+	// "devanagari" when the name holds a word of three or more letters in
+	// that script, else "". Latin, kana and Han are never reported.
+	Script        string   `json:"script"`
 	SubtitleFlags []string `json:"subtitle_flags"`
 	Flags         []string `json:"flags"`
 	Container     string   `json:"container"`
@@ -152,6 +171,26 @@ type Result struct {
 	FromFolder []string `json:"from_folder"`
 
 	Tokens []Token `json:"tokens"`
+}
+
+// SceneStyle reports whether the name is written the way scene and P2P
+// releases of television are: no bracket group at its start, as in
+// "Title.S01.1080p.NF.WEB-DL.DDP5.1.H.264-GROUP". Anime groups write
+// "[Group] Title ...". A site banner in front of the name does not count as
+// a group. It needs the tokens, so it is false for a stored, compact parse.
+func (r Result) SceneStyle() bool {
+	for _, t := range r.Tokens {
+		if t.Class == ClassInfo {
+			continue
+		}
+		if t.Class != ClassReleaseGroup || t.Start == 0 || t.Start > len(r.Raw) {
+			return true
+		}
+		prev, _ := utf8.DecodeLastRuneInString(r.Raw[:t.Start])
+		_, opener := bracketPairs[foldRune(prev)]
+		return !opener
+	}
+	return false
 }
 
 // VideoCodecFamily maps VideoCodec to its codec family: "H.264", "HEVC",

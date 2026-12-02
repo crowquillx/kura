@@ -425,6 +425,25 @@ func TestAcquisitionThroughTheAPI(t *testing.T) {
 	h.want(h.do("PATCH", fmt.Sprintf("/monitors/%d", monID), M{"mode": "none"}), 200)
 	h.want(h.do("DELETE", fmt.Sprintf("/monitors/%d", monID), nil), 204)
 
+	// --- Removal by a person: any state, once. ---
+	rm := h.want(h.do("POST", fmt.Sprintf("/acquisitions/%d/remove", upID), M{"blocklist": true, "reason": "another work of the same name"}), 200)
+	removal, removed := rm.Body["removal"].(map[string]any), rm.Body["acquisition"].(map[string]any)
+	if removal["from"] != "available" || removal["blocklisted"] != true || removal["assets_retired"] == float64(0) || removed["state"] != "retired" {
+		t.Fatalf("removal: %s", rm.Raw)
+	}
+	if hist := removed["history"].([]any); hist[len(hist)-1].(map[string]any)["cause"] != "removed" {
+		t.Fatalf("history after the removal: %v", hist[len(hist)-1])
+	}
+	if r := h.do("POST", fmt.Sprintf("/acquisitions/%d/remove", upID), M{"blocklist": true}); r.Status != 409 || r.errCode() != "state_conflict" {
+		t.Fatalf("a second removal: %d %s", r.Status, r.Raw)
+	}
+	if r := h.do("POST", "/acquisitions/987654/remove", nil); r.Status != 404 {
+		t.Fatalf("removal of nothing: %d", r.Status)
+	}
+	if r := h.do("POST", fmt.Sprintf("/acquisitions/%d/remove", upID), M{"delete_files": true}); r.Status != 400 && r.Status != 422 {
+		t.Fatalf("an unknown field: %d", r.Status)
+	}
+
 	// --- The guards. ---
 	// Nothing on the mount changed except through the backend.
 	got := map[string]int64{}

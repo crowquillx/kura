@@ -44,11 +44,19 @@ A title that names no episode, such as `[Arid] Cowboy Bebop [Dual-Audio][BDRip 1
 | No marker, a size that fits the run and is below 45 GB | confidence 0.50 |
 | No marker, and the size is unknown or does not fit, or the title names a volume, or the anime has one regular episode | not a batch (`no_episode_number`) |
 | A year in the title more than 1 away from the anime's first year | not a batch (`year_mismatch`) |
+| A stated number of episodes (`全10集`, `10 Episodes`, `10 eps`) that the anime does not have | not a batch (`episode_count_mismatch`) |
+| A web release at 2160p, or with HDR, Dolby Vision or Atmos, of an anime that first aired before 2015 | confidence 0.50 (`likely_other_work`) |
+| A stated number of episodes whose size per episode is outside 80 MB to 15 GB | confidence 0.50 (`likely_other_work`) |
+| An assumed batch from a web source, or with a scene-style name and no stated source, that nothing vouches for | confidence 0.50 (`batch_unvouched`) |
 
 - A size fits the run when it is from 80 MB to 15 GB per regular episode (`MinEpisodeBytes`, `MaxEpisodeBytes` in `internal/indexer/resolve.go`). `files` of 0 is unknown, not one file.
 - 0.75 is above the default `acquire.min_confidence` (0.70), so such a batch is grabbed automatically; 0.50 is not, and a person can grab it from an interactive search.
 - The year guard needs the anime's year. The datasets carry one for few anime; the title index adds the year of stored AniDB, AniList or ani.zip metadata. When no source gives a year the guard does not apply.
-- The size rule cannot tell another work of the same name that states no year: a live-action season pack named `Title.S01.1080p.NF.WEB-DL` with a plausible size is read as a batch of the anime. It scores as a web release.
+- The year guard needs the anime's year. `Engine.Judge` gets it from stored metadata (`App.AnimeFacts`: datasets, the title index, the AniDB record, the ani.zip cache) and applies the guard again to results that were resolved without one, RSS items included (`indexer.Recheck`). The resolver itself stays pure and fetches nothing. When nothing stored gives a year and AniList or ani.zip may be asked, the ordinary metadata refresh of that anime is queued, so a later search has one.
+- **The stated count.** A count equal to the anime's regular episodes (or that plus its specials) is a batch marker. `[01-10]` inside a longer anime is a range, not a count, and stays a partial batch.
+- **`likely_other_work`** applies to every resolved web release, a single episode included. No anime from before 2015 has a native 2160p, HDR, Dolby Vision or Atmos web release; a streaming service's release with those signs under the same name is nearly always another work (`NativeUHDWebYear` in `internal/indexer/resolve.go`). It needs the anime's year; without one it does not apply. Blu-ray sources are not touched: UHD Blu-ray remasters of old anime exist.
+- **`batch_unvouched`** (`indexer.WebBatchPolicy`, applied in `Engine.Judge`, not to SeaDex picks). An assumed batch is the weakest kind of match: only the title ties it to the anime. For a web source that is not enough to grab without a person, because live-action series and other works of the same name are web releases. A *scene-style* name (`Title.S01.1080p.NF.WEB-DL.DDP5.1.H.264-GROUP`: the first thing in the name is not a bracketed group) needs a batch or complete marker **and** a group from the profile's tiers; an anime-style name (`[Group] Title [WEB 1080p]`) needs one of the two. A scene-style name with no stated source is treated the same way. Blu-ray, DVD and TV sources keep the table above. The candidate keeps its coverage, shows the flag `likely_other_work` and can be grabbed from an interactive search.
+- What still passes: a single episode or an episode range of another work at 1080p or below without HDR or Atmos (`Title.S01E05.1080p.NF.WEB-DL`) resolves like an episode of the anime, at the confidence its numbering gives. `batch_unvouched` is about assumed batches only. Nothing identifies those releases; the language rules reject the ones that state a foreign language.
 
 ## SeaDex records as the description of a result
 
@@ -98,11 +106,13 @@ Three things prevent them.
 | `auth_failure` | The backend refused the credential. Returns to the state it interrupted when the backend answers again. | no |
 | `permanently_removed` | A file was missing in two consecutive checks on a healthy mount. Its assets are marked missing and the monitor wants the episodes again. | no |
 | `replacement_pending` | A better release for one of its episodes is on its way. | no |
-| `retired` | Replaced, and nothing references it. | no |
+| `retired` | Replaced, and nothing references it; or removed by a person (history cause `removed`). | no |
 
 "Searching" is the choice of a candidate, not the indexer search: that happens before the acquisition exists.
 
 An acquisition whose job keeps ending in an error fails after 30 such runs with cause `too_many_errors`. Nothing is tried forever.
+
+**Stall timeout.** A job that its backend reports as queued, downloading or processing with a progress of 0 for `acquire.stall_timeout_hours` (default 6; 0 disables), counted from the moment the backend accepted the candidate, is given up with cause `stalled`: the job is cancelled at the backend (audited), the release is blocklisted for `acquire.failed_block_hours`, and the acquisition goes on with its next candidate, or fails when there is none. Any progress above 0 stops the clock for good: a slow download is not a stall. A job the backend reports complete whose folder never appears is not covered.
 
 ### Not cached
 
@@ -158,6 +168,21 @@ An acquisition is retired only when none of these holds. Retiring changes Kura's
 - recorded in `backend_audit` before the call (`requested`) and after it (`ok`, `error` or `refused`). The table is append-only.
 
 **Kura never unlinks, removes or renames anything under a mount.** On Decypharr's mount an `rmdir` deletes the torrent at the provider. The filesystem interface Kura uses for mounts has no method that changes anything, and the end-to-end tests compare the mount tree with what the backend put there.
+
+### Removal by a person
+
+`POST /api/v1/acquisitions/{id}/remove` with `{"blocklist": bool, "reason": "..."}` (both optional), the "Remove" button on an acquisition's page, or `kura acquisition remove --id N [--blocklist] [--reason TEXT]` ends an acquisition for good, from any state. `kura acquisition list [--state S]` shows the IDs.
+
+1. With `blocklist`, the current release goes on the blocklist until a person removes it. Without it the next search may take the same release again.
+2. An unfinished managed job is cancelled at its backend.
+3. The acquisition becomes `retired` with cause `removed`. Its episodes are free for another grab, and it can be neither retried nor cancelled.
+4. The files it imported are retired. A retired asset is in no plan of the publisher and counts for no episode, so a link moves to another available asset of the same episode or is removed: at once with `publish.auto` on, otherwise at the next publish. The links to the removed files do not count against the publisher's removal gate.
+5. The backend is asked to delete the content, through its API, when the acquisition is `managed` and nothing uses the content any more: no published link points at its files, no other library item holds the same info hash, no other live acquisition holds it. **`acquire.remove_replaced` is not needed**: that setting is about content Kura replaced by itself; here a person asked. An `external` acquisition's content always stays.
+6. A search of the acquisition's monitor is queued, past the floor between searches.
+
+Every backend call is in `backend_audit` (`cancel`, `remove`; `requested`, then `ok`, `error` or `refused`). The answer says what happened to the content: `removed`, `kept` with the reason, `error`, or `none`. When the content was kept or the call failed, for example because automatic publishing is off and the links were still there, the same call can be repeated after a publish and asks the backend again.
+
+`POST /acquisitions/{id}/blocklist` only blocklists the release and cancels an acquisition that is on its way. On an `available` or `failed` acquisition it changes nothing else: the files stay in the library, the content stays at the backend, and a failed acquisition stays `failed`.
 
 A cancel of an acquisition that is on its way asks the backend to drop the job (`torrents/delete` with `deleteFiles=true` on Decypharr, which removes the queue entry and Decypharr's own symlink folder and leaves the debrid account alone). It is audited too.
 
@@ -218,6 +243,7 @@ Since 2026-12-01 each candidate stored with an acquisition carries what became o
 | `acquire.not_cached_block_hours` | 6 | Blocklist time after a cache miss |
 | `acquire.failed_block_hours` | 72 | Blocklist time after a backend failure |
 | `acquire.min_confidence` | 0.70 | Lowest coverage confidence grabbed without a person |
+| `acquire.stall_timeout_hours` | 6 | Hours a backend job may show no progress before it is cancelled and the next candidate tried; 0 disables |
 | `acquire.health_interval_minutes` | 60 | Reconciliation interval; 0 disables |
 | `search.interval_hours` | 6 | Scheduled search interval per monitor; 0 disables |
 | `search.floor_minutes` | 30 | Least time between two searches of one monitor |

@@ -458,6 +458,16 @@ func (e *Engine) stepPoll(ctx context.Context, a db.Acquisition) (waiting bool, 
 	}
 	switch st.State {
 	case StateQueued, StateDownloading, StateProcessing:
+		if late, age := e.stalled(ctx, a, st); late {
+			// Nothing arrived in all that time. The job is cancelled at the
+			// backend, so it does not hold the release there, and the next
+			// candidate is tried.
+			reason := fmt.Sprintf("no progress in %s", age.Round(time.Minute))
+			if _, err := e.cancelAtBackend(ctx, a, CauseStalled+": "+reason); err != nil {
+				return false, err
+			}
+			return false, giveUp(CauseStalled, reason, e.Settings.FailedBlock)
+		}
 		if a.State == StSubmitted {
 			if err := e.move(ctx, &a, StProcessing, "backend_"+string(st.State), map[string]any{"progress": st.Progress}); err != nil {
 				return false, err
@@ -880,20 +890,8 @@ func (e *Engine) retire(ctx context.Context, a db.Acquisition, cause string) err
 		if err := e.transition(ctx, q, &a, StRetired, cause, detail); err != nil {
 			return err
 		}
-		assets, err := q.ListAssetsOfAcquisition(ctx, sql.NullInt64{Int64: a.ID, Valid: true})
-		if err != nil {
+		if _, err := e.retireAssets(ctx, q, a.ID); err != nil {
 			return err
-		}
-		for _, as := range assets {
-			if as.State == importer.StateRetired {
-				continue
-			}
-			if err := q.SetAssetState(ctx, db.SetAssetStateParams{State: importer.StateRetired, LastSeenAt: e.Store.Now(), ID: as.ID}); err != nil {
-				return err
-			}
-			if err := e.Store.Emit(ctx, q, "asset.changed", map[string]any{"asset_id": as.ID, "from": as.State, "to": importer.StateRetired, "size": as.Size}); err != nil {
-				return err
-			}
 		}
 		if remove {
 			// The intent is written with the retirement. The call itself
@@ -906,7 +904,9 @@ func (e *Engine) retire(ctx context.Context, a db.Acquisition, cause string) err
 }
 
 // runRemovals performs every removal that was requested and has no outcome
-// yet.
+// yet. The removal of a replaced acquisition needs acquire.remove_replaced;
+// one a person asked for (Remove) does not, and is held back while a
+// published link or another library item still uses the content.
 func (e *Engine) runRemovals(ctx context.Context) error {
 	pending, err := e.Store.Q().ListPendingBackendAudit(ctx)
 	if err != nil {
@@ -921,8 +921,9 @@ func (e *Engine) runRemovals(ctx context.Context) error {
 			continue
 		}
 		outcome, errText := "ok", ""
+		explicit := a.State == StRetired && e.removedByPerson(ctx, a.ID)
 		switch {
-		case a.State != StRetired || a.Ownership != Managed || !e.Settings.RemoveReplaced:
+		case a.State != StRetired || a.Ownership != Managed || (!explicit && !e.Settings.RemoveReplaced):
 			outcome, errText = "refused", "the acquisition is not a retired managed one, or acquire.remove_replaced was turned off"
 		default:
 			if ref, why, rerr := e.referenced(ctx, a); rerr != nil {
@@ -931,12 +932,25 @@ func (e *Engine) runRemovals(ctx context.Context) error {
 				outcome, errText = "refused", "referenced again: "+why
 				break
 			}
+			if explicit {
+				if used, why, rerr := e.stillUsed(ctx, a); rerr != nil {
+					return rerr
+				} else if used {
+					outcome, errText = "refused", why
+					break
+				}
+			}
 			b, cfg, berr := e.Backend(ctx, a.BackendID.Int64)
 			if berr != nil {
 				outcome, errText = "error", berr.Error()
 				break
 			}
-			if rerr := b.Remove(ctx, JobID(a.JobID), cfg.Category); rerr != nil {
+			switch rerr := b.Remove(ctx, JobID(a.JobID), cfg.Category); {
+			case explicit && errors.Is(rerr, ErrNotFound):
+				// Cancelled a moment ago, or deleted there by hand: gone
+				// is what was asked for.
+				errText = "the backend no longer holds the job"
+			case rerr != nil:
 				outcome, errText = "error", rerr.Error()
 			}
 		}

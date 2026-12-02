@@ -1332,6 +1332,44 @@ func (s *Server) handleBlocklistAcquisition(w http.ResponseWriter, r *http.Reque
 	return s.acquisitionAction(w, r, http.StatusOK, func(e *acquire.Engine, id int64, reason string) error { return e.Blocklist(r.Context(), id, reason) })
 }
 
+type removeInput struct {
+	Blocklist bool   `json:"blocklist"`
+	Reason    string `json:"reason"`
+}
+
+// handleRemoveAcquisition ends an acquisition for good, from any state:
+// its imported files leave the library, an unfinished job is cancelled and
+// the backend is asked to delete what nothing else uses.
+func (s *Server) handleRemoveAcquisition(w http.ResponseWriter, r *http.Request) error {
+	ctx := r.Context()
+	a, err := s.acquisitionByID(r)
+	if err != nil {
+		return err
+	}
+	var in removeInput
+	if err := decodeOptional(r, &in); err != nil {
+		return err
+	}
+	if len(in.Reason) > 500 {
+		return errField("reason", "at most 500 characters")
+	}
+	res, err := s.app.RemoveAcquisition(ctx, a.ID, acquire.RemoveOptions{Blocklist: in.Blocklist, Reason: in.Reason})
+	switch {
+	case errors.Is(err, acquire.ErrNotAllowed):
+		return errConflict("state_conflict", err.Error())
+	case err != nil:
+		return err
+	}
+	if a, err = s.app.Store.Q().GetAcquisition(ctx, a.ID); err != nil {
+		return err
+	}
+	dto, err := s.acquisitionDTO(ctx, a, true)
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusOK, M{"acquisition": dto, "removal": res})
+}
+
 // --- Blocklist and audit ---
 
 func (s *Server) handleListBlocklist(w http.ResponseWriter, r *http.Request) error {

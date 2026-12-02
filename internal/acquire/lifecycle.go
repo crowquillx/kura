@@ -39,7 +39,7 @@ const (
 	StAuthFailure        = "auth_failure"            // the backend refused the credential
 	StPermanentlyRemoved = "permanently_removed"     // missing twice in a row on a healthy mount
 	StReplacementPending = "replacement_pending"     // a better release is on its way
-	StRetired            = "retired"                 // replaced and unreferenced
+	StRetired            = "retired"                 // replaced and unreferenced, or removed by a person
 )
 
 // States lists every state in lifecycle order.
@@ -136,6 +136,10 @@ type Settings struct {
 	// OwnedElsewhere is the policy for an anime a reference library holds:
 	// allow, warn or refuse. Empty means refuse.
 	OwnedElsewhere string
+	// StallTimeout is how long a backend job may show no progress at all
+	// before its candidate is given up with cause "stalled" (default 6 h).
+	// Negative: never.
+	StallTimeout time.Duration
 }
 
 func (s *Settings) defaults() {
@@ -162,6 +166,9 @@ func (s *Settings) defaults() {
 	}
 	if s.OwnedElsewhere == "" {
 		s.OwnedElsewhere = OwnedRefuse
+	}
+	if s.StallTimeout == 0 {
+		s.StallTimeout = 6 * time.Hour
 	}
 }
 
@@ -194,6 +201,12 @@ type Engine struct {
 	// it is not called otherwise. It must be idempotent.
 	Publish     func(ctx context.Context) error
 	PublishAuto func(ctx context.Context) bool
+	// Republish, when set, applies every presentation after a removal and
+	// tells the media server which directories changed. removed are the
+	// content paths (media namespace) of the files that left the library:
+	// the links to them are expected to go. Remove uses it, under the same
+	// PublishAuto condition; without it Remove falls back to Publish.
+	Republish func(ctx context.Context, removed []string) error
 	// Notify tells the media server about the directories that hold links
 	// to the given content paths (media namespace).
 	Notify func(ctx context.Context, targets []string) error
@@ -207,6 +220,10 @@ type Engine struct {
 	// acquisition: either can carry an indexer key or a passkey.
 	SealPayload func(plain string) (string, error)
 	OpenPayload func(stored string) string
+	// Facts, when set, returns the year an anime first aired and its number
+	// of regular episodes from stored metadata; 0 for what is not known. It
+	// reads what is stored and sends nothing.
+	Facts func(ctx context.Context, aid int) (year, episodes int)
 	// Owned, when set, answers whether a reference library holds an anime
 	// or a member of its franchise. Nil means nothing is owned elsewhere.
 	Owned    func(ctx context.Context, aid int) (*library.Ownership, error)
@@ -362,6 +379,8 @@ func (e *Engine) transition(ctx context.Context, q *db.Queries, a *db.Acquisitio
 	switch {
 	case from == StAuthFailure && to == a.ResumeState && to != "":
 		// The interruption ended.
+	case to == StRetired && cause == CauseRemoved && from != StRetired:
+		// A person's removal ends an acquisition from any state.
 	case !CanTransition(from, to):
 		return fmt.Errorf("acquire: no transition from %s to %s", from, to)
 	}

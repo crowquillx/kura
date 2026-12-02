@@ -347,6 +347,33 @@ The first interactive search against real services: AniDB anime 23 (Cowboy Bebop
   - A release such as `[Anime Time] Cowboy Bebop [S1+Movie]` resolves to one episode. Not changed.
   - Lenticular blocks are removed only when they contain a host name; other banners in `【】` stay in the title.
 
+### After the first grabs: languages, other works, removal (2026-12-01)
+
+The first automatic grabs on a real installation took releases a person would not have: foreign-language releases, and web season packs of another work of the same name. Three changes, all validated on fakes and offline against the saved search only.
+
+| Problem | Change |
+|---|---|
+| A stated language was not known as audio or subtitles: `VOSTFR`, `FRENCH`, `ITA`, `Napisy PL`, `中字` passed a profile that requires Japanese audio and English subtitles | `internal/parse/langs.go` decides the role of every language tag; `internal/release` turns them into parsed audio and subtitle languages; the existing rules reject ([quality.md](quality.md#languages-a-name-states)) |
+| A name written in Cyrillic says the release is for Russian speakers, but an inferred language cannot reject | Attribute `name_script`, rejection `foreign_release`, profile field `foreign_release` (`reject` by default) |
+| The year guard had a year only from AniList or the datasets | The title index also takes the year of the AniDB record and of ani.zip's first regular episode; `Engine.Judge` reads the year from stored metadata (`App.AnimeFacts`) and applies the guards again (`indexer.Recheck`) |
+| Live-action season packs without a year were batches of the anime at 0.75 | `episode_count_mismatch`, `likely_other_work`, `batch_unvouched` ([acquisition.md](acquisition.md#batches-without-numbers)); candidate flag `likely_other_work` |
+| A wrong, failed or hanging acquisition could not be taken out | `POST /acquisitions/{id}/remove`, `kura acquisition list` and `remove`, a "Remove" button ([acquisition.md](acquisition.md#removal-by-a-person)) |
+| A job that never progressed stayed `processing` for ever | `acquire.stall_timeout_hours` (6): cause `stalled`, cancel at the backend, next candidate |
+
+- **Offline, all 1,096 saved results of the search for AniDB anime 23, default profile** (not committed). Accepted: 531 before, 394 after; 138 newly rejected (93 with `audio_language_missing`, 42 with `subtitle_language_missing`, 4 with `foreign_release`, 3 disc-range titles that no longer resolve); one disc image became accepted only because the test index gained its Chinese title. Releases that carry a new language code, counting those rejected before for another reason: `audio_language_missing` 126, `subtitle_language_missing` 66, `foreign_release` 28. Accepted and at or above `acquire.min_confidence`: 444 before, 258 after; of the accepted ones that fell below, 45 are `batch_unvouched` and 17 `likely_other_work`. The 44 distinct assumed batches still grabbed without a person are disc releases, apart from two with an anime-style name and no stated source (`[philosophy-raws][Cowboy Bebop]`, `[Animelliure] Cowboy Bebop [Dragster]`).
+- **Pinned behaviour that changed on purpose.** A title that names a volume or a disc range (`Disc 1-2`) is not a batch and its range is not an episode range. `MULTi` with named languages gives inferred audio (it was parsed). `Dual` with two or more named languages that are not Japanese is those languages. No existing test had to change; the live test index gained two alternate titles.
+- **Tests.** `internal/parse` `TestLanguageRoles`, `TestLanguageWordsStayInTitles`, `TestScript`, `TestStatedEpisodesAndStyle`; `internal/release` `TestLanguageAttributes`; `internal/quality` `TestLanguageRejections`; `internal/indexer` `TestOtherWorkOfTheSameName`; `internal/acquire` `TestOtherWorksAreNotGrabbed`; `internal/app` `TestAnimeYearFromEveryStoredSource`, `TestRemoveAvailableAcquisition`, `TestRemoveKeepsWhatIsStillUsed`, `TestRemoveInFlightAndFailed`, `TestStalledAcquisition`; `cmd/kura` `TestAcquisitionCLI`; the removal route in `internal/api` `TestAcquisitionThroughTheAPI`. The titles in them are real titles from the saved search.
+- **Not validated live.** Nothing here ran against a real indexer, backend or media server. The removal's backend calls are the ones the fake Decypharr implements.
+- **Weaknesses left.**
+  - A lone foreign tag is read as the audio language even where the uploader meant the subtitles (`[Arabic]`, `[PT-BR]`). Such a release is rejected either way under the default profile, with the wrong one of the two codes.
+  - A release that states no language is still assumed to be Japanese with unknown subtitles.
+  - `batch_unvouched` also holds back genuine anime web batches under scene-style names from groups the profile does not list, such as `Cowboy Bebop (1998) S01 (1080p NF WEB-DL H264 SDR DDP 5.1 Dual - HONE)`. A person can grab them.
+  - Single episodes and episode ranges of another work at 1080p or below, without HDR or Atmos, resolve like episodes of the anime.
+  - `likely_other_work` and the year guard need the anime's year; with no stored metadata they do nothing, and the first search of an anime only queues the refresh.
+  - The stall timeout sees only a progress of 0. A download that stops at 40 %, and a job that is reported complete while its folder never appears, wait until a person removes them.
+  - A removed acquisition is `retired`, the state of a replaced one; only the history's cause tells them apart. A state of its own needs a rebuild of the `acquisitions` table.
+  - The "Remove" button has no component test; the web suite covers what it shares with the other actions.
+
 ### Back-end gaps closed on 2026-11-30
 
 A second session on 2026-11-30 worked through a list of known gaps. The API contract rule for it was: routes and optional response fields may be added, nothing existing is renamed, removed or changed in meaning, because the web interface was being written against the document at the same time. One reason code did change meaning by design, see the first row.

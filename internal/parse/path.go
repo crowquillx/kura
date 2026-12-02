@@ -142,6 +142,9 @@ func mergeFolder(r, f *Result) {
 	flag("multi_audio", &r.MultiAudio, f.MultiAudio)
 	flag("dubbed", &r.Dubbed, f.Dubbed)
 	list("languages", &r.Languages, f.Languages)
+	list("audio_languages", &r.AudioLanguages, f.AudioLanguages)
+	list("subtitle_languages", &r.SubtitleLanguages, f.SubtitleLanguages)
+	flag("original_audio", &r.OriginalAudio, f.OriginalAudio)
 	list("subtitle_flags", &r.SubtitleFlags, f.SubtitleFlags)
 	for k, v := range f.IDs {
 		if r.IDs == nil {

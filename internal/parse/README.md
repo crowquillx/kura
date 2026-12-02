@@ -50,6 +50,7 @@ The order is the `rules` table in `rules.go`. Earlier rules win.
 | `checksum` | eight hex digits alone in `[]` or `()` |
 | `group_leading` | `[Group]` at the start |
 | `season_tv_n` | Russian pack tag `[TB-1]` |
+| `episode_count` | a stated number of episodes: `全10集`, `10集全`, `10 Episodes`, `10 eps` (`StatedEpisodes`); never a range |
 | `keyword` | resolution, source, service, codecs, audio, languages, flags |
 | `episode_sxxeyy` | `S01E03`, `S01E01-E02`, lone `S2`, `S01-S03` |
 | `episode_kind` | `NCOP1`, `SP1`, `OVA 2`, kinds inside brackets |
@@ -66,9 +67,17 @@ The order is the `rules` table in `rules.go`. Earlier rules win.
 | `keyword_weak` | weak keywords, now that the episode and tail are known |
 | `title` | title, alternates, native title, episode title, Roman-numeral hint |
 | `unknown` | everything left |
+| `language_roles` | last: decides for every language tag whether it is audio or subtitles (`AudioLanguages`, `SubtitleLanguages`, `OriginalAudio`). It reads only tokens the earlier rules classified, never a title or leading-group word. The rules are in `langs.go` and in [docs/quality.md](../../docs/quality.md#languages-a-name-states) |
 
 A rule that finds a second episode numbering after the first adds it to
 `AltEpisodes` instead of replacing the first.
+
+Two facts about the whole name are set outside the rule table. `Script` names
+the first script other than Latin, kana and Han that the name has a word of
+three letters in (`cyrillic`, `arabic`, `hangul`, `thai`, `hebrew`,
+`devanagari`). `Result.SceneStyle()` is true when the first thing in the name
+is not a bracketed release group: `Title.S01.1080p.WEB-DL-GROUP`, as against
+`[Group] Title - 01`.
 
 ## Adding a rule
 

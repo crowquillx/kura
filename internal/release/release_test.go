@@ -1,6 +1,7 @@
 package release
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/crowquillx/kura/internal/fsmeta"
@@ -108,5 +109,63 @@ func TestDeclareOutranksParse(t *testing.T) {
 	}
 	if !Declared.Known() || !Parsed.Known() || Inferred.Known() || Unknown.Known() {
 		t.Error("Known is wrong")
+	}
+}
+
+// TestLanguageAttributes: what a name states about its languages becomes a
+// parsed attribute, and what a rule adds stays inferred.
+func TestLanguageAttributes(t *testing.T) {
+	type want struct {
+		audio     string
+		audioProv Provenance
+		subs      string
+		subsProv  Provenance
+		script    string
+	}
+	cases := map[string]want{
+		// The two releases a monitor grabbed on 2026-12-01.
+		"Black Clover E01-170 VOSTFR WEBRIP 720p HDTV":   {"ja", Parsed, "fr", Parsed, ""},
+		"Наруто [ТВ-1] / Naruto [01-220] (2002) КПК | P": {"ru", Inferred, "", Unknown, "cyrillic"},
+		// Stated audio.
+		"Cowboy.Bebop.S01.ITA.ENG.1080p.NFRip.AAC.x265-Pir8":                               {"it+en", Parsed, "", Unknown, ""},
+		"Cowboy Bebop S01E01-06 BDRip 1080p Ita Jap x265-NAHOM":                            {"ja+it", Parsed, "", Unknown, ""},
+		"Cowboy.BeBop.S01.JAPANESE.1080p.BluRay.REMUX.AVC.TrueHD.5.1-NOGRP[rartv]":         {"ja", Parsed, "", Unknown, ""},
+		"Cowboy Bebop Saison 1 FRENCH HDTV":                                                {"fr", Parsed, "", Unknown, ""},
+		"[TheFantastics] Cowboy Bebop - VF VOSTFR (Bluray 10bits x264 1080p DTS) (REPACK)": {"ja+fr", Parsed, "fr", Parsed, ""},
+		// MULTi alone rules nothing out; with a language named, Japanese
+		// beside it is an inference.
+		"Cowboy Bebop 1080p CR WEBDL MULTi AAC 2.0 x264 - MateDulce":                  {"ja+en", Inferred, "", Unknown, ""},
+		"ONE PIECE 2023 S02 MULTi VFF 1080p WEB EAC3 Atmos x264-TFA":                  {"ja+fr", Inferred, "", Unknown, ""},
+		"Cowboy.Bebop.S01E06.Binary.Two-Step.iTALiAN.MULTi.1080p.WEB.x264-MeM.GP.mkv": {"ja+it", Inferred, "", Unknown, ""},
+		// Dual audio: one named language is the second track; two are both.
+		"Cowboy Bebop Season 1 Dual Audio [Hindi-DD5.1] 720p HDRip ESubs - ExtraMovies": {"ja+hi", Parsed, "en", Parsed, ""},
+		"Show.S01.1080p.BluRay.DUAL.ITA.ENG.x264-GRP":                                   {"it+en", Parsed, "", Unknown, ""},
+		"[Arid] Cowboy Bebop [Dual-Audio][BDRip 1448x1080 x264 FLAC]":                   {"ja+en", Inferred, "", Unknown, ""},
+		// Subtitles.
+		"Cowboy Bebop (1998) [S01][Napisy PL][1080p][WEB-DL.H264-zyl]":                                     {"ja", Inferred, "pl", Parsed, ""},
+		"星际牛仔.Cowboy.Bebop.S01E05.1080p.H265-官方中字.mp4":                                                     {"ja", Inferred, "zh", Parsed, ""},
+		"Cowboy Bebop [1080p][BD][x265][10-bit][粤语中字][Cantonese][Remux]":                                   {"yue", Parsed, "zh", Parsed, ""},
+		"[Erai-raws] Cowboy Bebop - 01 ~ 26 [1080p][BATCH][Multiple Subtitle] [ENG][POR-BR][SPA]":          {"ja", Inferred, "en+pt-br+es", Parsed, ""},
+		"One.Piece.EP1151.Her.and.Her.Fathers.Dream.2160p.BILI.WEB-DL.JPN.AAC2.0.H.264.MSubs-ToonsHub.mkv": {"ja", Parsed, "en", Inferred, ""},
+		"[Group] Show - 05 [1080p][Multi-Subs][Japanese]":                                                  {"ja", Inferred, "en", Inferred, ""},
+		// A Japanese or Chinese name is not a foreign script.
+		"カウボーイビバップ.Cowboy.Bebop.S01.1998.BluRay.1080p.HEVC.10bit.DTS.GOA":               {"ja", Inferred, "", Unknown, ""},
+		"[TxxZ&POPGO&MGRT][Cowboy Bebop TV][BDRip][全][1440x1080p x264 Hi10p Flac][MKV]": {"ja", Inferred, "", Unknown, ""},
+		// A Cyrillic name that states its tracks keeps the statement.
+		"Ковбой Бибоп / Cowboy Bebop [TV][26 из 26][RUS(ext) JAP+Sub][1998 BDRip][1080p]": {"ja+ru", Parsed, "", Unknown, "cyrillic"},
+	}
+	for title, w := range cases {
+		r := Release{Title: title}
+		r.Normalize()
+		a := r.Attrs
+		if got := strings.Join(a.AudioLanguages.Value, "+"); got != w.audio || a.AudioLanguages.Provenance != w.audioProv {
+			t.Errorf("%s\n   audio %q (%s), want %q (%s)", title, got, a.AudioLanguages.Provenance, w.audio, w.audioProv)
+		}
+		if got := strings.Join(a.SubtitleLanguages.Value, "+"); got != w.subs || a.SubtitleLanguages.Provenance != w.subsProv {
+			t.Errorf("%s\n   subtitles %q (%s), want %q (%s)", title, got, a.SubtitleLanguages.Provenance, w.subs, w.subsProv)
+		}
+		if a.NameScript.Value != w.script || (w.script != "" && a.NameScript.Provenance != Parsed) {
+			t.Errorf("%s\n   name script %+v, want %q", title, a.NameScript, w.script)
+		}
 	}
 }

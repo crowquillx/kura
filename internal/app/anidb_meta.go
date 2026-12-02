@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -481,8 +482,98 @@ func (a *App) titleIndex(ctx context.Context, loaded *datasets.Loaded) *identify
 		for aid, y := range externalYears(ext, loaded) {
 			years[aid] = y
 		}
+		// ani.zip's episode list is per AniDB anime, so it is not subject
+		// to the shared-record rule and wins over AniList.
+		for aid, z := range ext.zip {
+			if y := aniZipYear(z); y > 0 {
+				years[aid] = y
+			}
+		}
+	}
+	// AniDB's own start date is the authority for an AniDB anime.
+	if rows, err := a.Store.Q().ListAniDBAnime(ctx); err != nil {
+		a.Log.Warn("AniDB anime not loaded; the year guard goes on without them", "error", err)
+	} else {
+		for _, r := range rows {
+			if y := leadingYear(r.StartDate); y > 0 {
+				years[int(r.Aid)] = y
+			}
+		}
 	}
 	return identify.NewTitleIndexMeta(loaded.Effective.Anime, extra, years)
+}
+
+// leadingYear reads the year a date starts with ("1998-04-03", "1998-04",
+// "1998"); 0 when there is none.
+func leadingYear(date string) int {
+	if len(date) < 4 {
+		return 0
+	}
+	y, err := strconv.Atoi(date[:4])
+	if err != nil || y < 1900 || y > 2100 {
+		return 0
+	}
+	return y
+}
+
+// aniZipYear is the year the first regular episode of an ani.zip record
+// aired; 0 when no regular episode carries a date.
+func aniZipYear(z *anizip.Mapping) int {
+	first := ""
+	for _, e := range z.Episodes {
+		if e.Kind == "R" && e.AirDate != "" && (first == "" || e.AirDate < first) {
+			first = e.AirDate
+		}
+	}
+	return leadingYear(first)
+}
+
+// AnimeFacts returns the year an anime first aired and its number of
+// regular episodes, from what is stored: the title index's year (datasets,
+// AniDB, ani.zip, AniList) and AniDB's or ani.zip's episode list. It sends
+// nothing. When no source gives a year and AniList or ani.zip may be asked,
+// it queues the ordinary metadata refresh of the anime, so that a later
+// search has one; the refresh obeys each source's own limits.
+func (a *App) AnimeFacts(ctx context.Context, aid int) (year, episodes int) {
+	if data, titles, err := a.Data(ctx); err == nil && data != nil {
+		if rec, ok := data.Index.Anime(aid); ok {
+			year, episodes = rec.Year, rec.Last[domain.KindRegular]
+		}
+		if year == 0 {
+			year = titles.Year(aid)
+		}
+	}
+	q := a.Store.Q()
+	if row, err := q.GetAniDBAnime(ctx, int64(aid)); err == nil {
+		if year == 0 {
+			year = leadingYear(row.StartDate)
+		}
+		if episodes == 0 {
+			episodes = int(row.EpisodeCount)
+		}
+	}
+	if year == 0 || episodes == 0 {
+		if row, err := q.GetAniZipCache(ctx, int64(aid)); err == nil {
+			if z, err := anizip.Parse([]byte(row.Body)); err == nil {
+				if year == 0 {
+					year = aniZipYear(z)
+				}
+				if episodes == 0 {
+					for _, e := range z.Episodes {
+						if e.Kind == "R" && e.Number > episodes {
+							episodes = e.Number
+						}
+					}
+				}
+			}
+		}
+	}
+	if al, az := a.MetadataSources(ctx); year == 0 && (al || az) {
+		if _, _, err := a.EnqueueMetadata(ctx, aid, false); err != nil {
+			a.Log.Warn("metadata refresh not queued", "aid", aid, "error", err)
+		}
+	}
+	return year, episodes
 }
 
 // externalTitles lists the titles AniList and ani.zip supplied, per AniDB

@@ -435,3 +435,91 @@ func TestProfileDocument(t *testing.T) {
 		}
 	}
 }
+
+// TestLanguageRejections: the default profile (Japanese audio, English
+// subtitles, not strict) against real release names. What a name states is
+// known and can violate; what it does not state passes.
+func TestLanguageRejections(t *testing.T) {
+	ignore := func(p *Profile) { p.ForeignRelease = ForeignIgnore }
+	cases := []struct {
+		title   string
+		profile func(*Profile)
+		want    []string
+	}{
+		// The two releases a monitor grabbed on 2026-12-01.
+		{"Black Clover E01-170 VOSTFR WEBRIP 720p HDTV", nil, []string{"subtitle_language_missing"}},
+		{"Наруто [ТВ-1] / Naruto [01-220] (2002) КПК | P", nil, []string{"foreign_release"}},
+		// An inferred language never rejects by itself: without the rule
+		// the Cyrillic name passes.
+		{"Наруто [ТВ-1] / Naruto [01-220] (2002) КПК | P", ignore, []string{}},
+		// With no language requirement there is nothing to be foreign to.
+		{"Наруто [ТВ-1] / Naruto [01-220] (2002) КПК | P", func(p *Profile) {
+			p.Audio.RequiredLanguages, p.Subtitles.RequiredLanguages = nil, nil
+		}, []string{}},
+		// A Cyrillic name that states Japanese audio still states no
+		// English subtitles; one that states both is taken at its word.
+		{"Ковбой Бибоп / Cowboy Bebop [TV][26 из 26][RUS(ext) JAP+Sub][1998 BDRip][1080p]", nil, []string{"foreign_release"}},
+		{"Ковбой Бибоп / Cowboy Bebop [BDRip 1080p] [JAP+ENG] [Sub ENG]", nil, []string{}},
+		{"Cowboy.Bebop.S01.WEB-DLRip.Пифагор", nil, []string{"foreign_release"}},
+		// Stated audio without Japanese.
+		{"Cowboy.Bebop.S01.ITA.ENG.1080p.NFRip.AAC.x265-Pir8", nil, []string{"audio_language_missing"}},
+		{"Cowboy.Bebop.S01.720p.WEB-DL.DD+5.1.Atmos.H.264.HUN-No1", nil, []string{"audio_language_missing"}},
+		{"Cowboy Bebop S01 COMPLETE 1080p ENGLISH-HINDI NF 10bit DDP 5 1 x265 [HashMiner]", nil, []string{"audio_language_missing"}},
+		{"Cowboy.Bebop.S01.rus.LostFilm.TV", nil, []string{"audio_language_missing"}},
+		{"Cowboy Bebop Saison 1 FRENCH HDTV", nil, []string{"audio_language_missing"}},
+		{"Cowboy Bebop S01 German ML AC3 1080p BluRay 10bit x264-Gerdhanse", nil, []string{}}, // "ML": Japanese is taken to be among the tracks
+		{"Cowboy Bebop S01 German AC3 1080p BluRay 10bit x264-Gerdhanse", nil, []string{"audio_language_missing"}},
+		{"Cowboy Bebop [1080p][BD][x265][10-bit][粤语中字][Cantonese][Remux]", nil, []string{"audio_language_missing", "subtitle_language_missing"}},
+		// Stated subtitles without English.
+		{"[TheFantastics] Cowboy Bebop - VF VOSTFR (Bluray 10bits x264 1080p DTS) (REPACK)", nil, []string{"subtitle_language_missing"}},
+		{"Cowboy Bebop (1998) [S01][Napisy PL][1080p][WEB-DL.H264-zyl]", nil, []string{"subtitle_language_missing"}},
+		{"CowBoy Bebop S1E19-22 [DVD5   ITA JAP   sub ITA] Pack 56 [Tntvillage Scambioetico]", nil, []string{"subtitle_language_missing"}},
+		{"星际牛仔.Cowboy.Bebop.S01E05.1080p.H265-官方中字.mp4", nil, []string{"subtitle_language_missing"}},
+		{"[Skymoon-Raws][One Piece][1141][ViuTV][WEB-RIP][CHT][SRT][1080p][AVC AAC] mkv", nil, []string{"subtitle_language_missing"}},
+		{"Cowboy.Bebop.S01E03.HDTV.Subtitulado.Esp.SC.mp4", nil, []string{"subtitle_language_missing"}},
+		// Stated and satisfied, or not stated at all.
+		{"Cowboy.BeBop.S01.JAPANESE.1080p.BluRay.REMUX.AVC.TrueHD.5.1-NOGRP[rartv]", nil, []string{}},
+		{"Cowboy Bebop S01E01-06 BDRip 1080p Ita Jap x265-NAHOM", nil, []string{}},
+		{"[Erai-raws] Cowboy Bebop - 01 ~ 26 [1080p][BATCH][Multiple Subtitle] [ENG][POR-BR][SPA-LA][SPA]", nil, []string{}},
+		{"[Arid] Cowboy Bebop [Dual-Audio][BDRip 1448x1080 x264 FLAC]", nil, []string{}},
+		{"[JySzE] Cowboy Bebop [v3] [ITBD] [1080p] [Complete]", nil, []string{}},
+		{"[SubsPlease] The French Dispatch of Anime - 03 (1080p) [ABCD1234].mkv", nil, []string{}},
+		{"[ITADAKI] Show - 03 [1080p].mkv", nil, []string{}},
+		{"カウボーイビバップ.Cowboy.Bebop.S01.1998.BluRay.1080p.HEVC.10bit.DTS.GOA", nil, []string{}},
+		{"[TxxZ&POPGO&MGRT][Cowboy Bebop TV][BDRip][全][1440x1080p x264 Hi10p Flac][MKV]", nil, []string{}},
+		// MULTi alone is not a reason.
+		{"Cowboy Bebop 1080p CR WEBDL MULTi AAC 2.0 x264 - MateDulce", nil, []string{}},
+		{"Cowboy.Bebop.S01E06.Binary.Two-Step.iTALiAN.MULTi.1080p.WEB.x264-MeM.GP.mkv", nil, []string{}},
+		// "简繁英字幕" includes English: only the resolution is wrong here.
+		{"星际牛仔[杜比视界版本][全10集][简繁英字幕].Cowboy.Bebop.S01.2160p.NF.WEB-DL.DDP.5.1.Atmos.DV.H.265-BlackTV", nil, []string{"resolution_too_high"}},
+	}
+	for _, c := range cases {
+		p := Default()
+		if c.profile != nil {
+			c.profile(&p)
+		}
+		if bad := p.Validate(); len(bad) > 0 {
+			t.Fatalf("test profile is not valid: %v", bad)
+		}
+		d := Evaluate(p, cand(c.title, eps(1)))
+		if got := codes(d); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s\n   rejections %v, want %v", c.title, got, c.want)
+		}
+	}
+	// The rule is a profile field: a document without it rejects, and only
+	// the two values are valid.
+	p, err := ParseProfile([]byte(`{"schema_version":1,"sources":["bd"]}`))
+	if err != nil || p.ForeignRelease != ForeignReject {
+		t.Errorf("a profile without the field: %q, %v", p.ForeignRelease, err)
+	}
+	p = Default()
+	p.ForeignRelease = "penalise"
+	if bad := p.Validate(); bad["foreign_release"] == "" {
+		t.Error("an unknown foreign_release value is valid")
+	}
+	// The rejection names its attribute.
+	d := Evaluate(Default(), cand("Наруто [ТВ-1] / Naruto [01-220] (2002) КПК | P", eps(1)))
+	if len(d.Rejections) != 1 || d.Rejections[0].Attr != "name_script" || d.Rejections[0].Provenance != release.Parsed {
+		t.Errorf("rejection %+v", d.Rejections)
+	}
+}

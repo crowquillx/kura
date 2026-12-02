@@ -64,6 +64,8 @@ Restart: a job that was submitted and not recorded is found again with `List(cat
 3. Queue the media-server notification for the directories that hold links to the acquisition's files. The directories are computed from the stored links, so the step can be repeated after a stop.
 4. Settle: every acquisition of the anime that waits for a replacement is retired when nothing references it, and goes back to `available` when something does.
 
+`Remove` (`remove.go`) is the removal a person asks for, from any state: optional blocklist, a cancel at the backend when the job is unfinished, the transition to `retired` with cause `removed` (the one edge allowed from every state), the assets retired in the same transaction, a publish through `Republish` when `PublishAuto` says so, and the audited `Backend.Remove` when the acquisition is managed and nothing uses the content (`referenced`, `stillUsed`). `runRemovals` lets that removal through without `acquire.remove_replaced`. A job with a progress of 0 for `Settings.StallTimeout` is given up in `stepPoll` with cause `stalled`.
+
 "References" are: a published link that points at one of its files; an episode for which one of its files is the only present asset; another live acquisition with the same info hash.
 
 Retiring sets the acquisition and its assets to `retired`. Whether the backend is asked to delete the content is separate: only for a `managed` acquisition, only with `acquire.remove_replaced` on (off by default), always through `Backend.Remove`. The request is written to `backend_audit` in the same transaction as the retirement and the outcome after the call; a request without an outcome is sent again by `Reconcile`.

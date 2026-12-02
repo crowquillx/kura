@@ -3,32 +3,58 @@ import { getRouteApi, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { api, ApiError } from "../api/client";
 import { acquisitionQuery, backendsQuery, profilesQuery, qk } from "../api/queries";
-import type { AcquisitionDetail } from "../api/types";
+import type { AcquisitionDetail, AcquisitionRemoved } from "../api/types";
 import { AcquisitionStateBadge, CandidatesTried, STATE_HELP, Timeline } from "../features/acquisitions";
 import { useAnimeByAid } from "../features/library";
 import { WhyDrawer } from "../features/why";
 import { basename, bytes, dateTime, episodeText, humanize, num, relative } from "../lib/format";
 import { Dialog } from "../ui/Dialog";
 import { IconChevronLeft, IconHelp } from "../ui/icons";
-import { Badge, Button, Card, CardHeader, DefList, ErrorState, Field, Input, Loading, StateBadge } from "../ui/primitives";
+import { Badge, Button, Card, CardHeader, Checkbox, DefList, ErrorState, Field, Input, Loading, StateBadge } from "../ui/primitives";
 import { toast } from "../ui/Toast";
 
 const route = getRouteApi("/app/acquisitions/$id");
 
-type Action = "cancel" | "retry" | "blocklist";
+type Action = "cancel" | "retry" | "blocklist" | "remove";
 
 const ACTION: Record<Action, { done: string; failed: string }> = {
   cancel: { done: "Acquisition cancelled", failed: "The acquisition was not cancelled" },
   retry: { done: "Acquisition queued again", failed: "The acquisition was not retried" },
   blocklist: { done: "Release blocklisted", failed: "The release was not blocklisted" },
+  remove: { done: "Acquisition removed", failed: "The acquisition was not removed" },
+};
+
+const ASK: Record<Exclude<Action, "retry">, { title: string; description: string; confirm: string }> = {
+  cancel: {
+    title: "Cancel this acquisition?",
+    description: "Kura asks the backend to drop the job. The call is written to the backend audit log. Nothing is removed from a mount.",
+    confirm: "Cancel acquisition",
+  },
+  blocklist: {
+    title: "Blocklist this release?",
+    description: "The current release is never taken again, for any anime, until it is removed from the blocklist. An acquisition under way moves to its next candidate.",
+    confirm: "Blocklist release",
+  },
+  remove: {
+    title: "Remove this acquisition?",
+    description:
+      "It ends for good. Its files leave the library and their links go away or move to another file of the same episode. An unfinished job is cancelled. The backend is asked, through its API, to delete content that nothing else uses; Kura removes nothing from a mount itself. The episodes are searched for again.",
+    confirm: "Remove acquisition",
+  },
 };
 
 function Actions({ a }: { a: AcquisitionDetail }) {
   const client = useQueryClient();
-  const [asking, setAsking] = useState<"cancel" | "blocklist" | null>(null);
+  const [asking, setAsking] = useState<Exclude<Action, "retry"> | null>(null);
   const [reason, setReason] = useState("");
+  const [block, setBlock] = useState(true);
+  const canBlock = a.candidates.length > 0;
   const act = useMutation({
-    mutationFn: (what: Action) => {
+    mutationFn: async (what: Action) => {
+      if (what === "remove") {
+        const body = { blocklist: block && canBlock, ...(reason.trim() !== "" ? { reason: reason.trim() } : {}) };
+        return (await api.post<AcquisitionRemoved>("/acquisitions/{id}/remove", { params: { id: a.id }, body })).acquisition;
+      }
       const opts = { params: { id: a.id }, ...(what !== "retry" && reason.trim() !== "" ? { body: { reason: reason.trim() } } : {}) };
       return api.post<AcquisitionDetail>(what === "cancel" ? "/acquisitions/{id}/cancel" : what === "retry" ? "/acquisitions/{id}/retry" : "/acquisitions/{id}/blocklist", opts);
     },
@@ -58,23 +84,24 @@ function Actions({ a }: { a: AcquisitionDetail }) {
         </Button>
       ) : null}
       {a.candidates.length > 0 ? <Button onClick={() => setAsking("blocklist")}>Blocklist release</Button> : null}
+      {a.state !== "retired" ? (
+        <Button variant="danger" onClick={() => setAsking("remove")}>
+          Remove
+        </Button>
+      ) : null}
       <Dialog
         open={asking !== null}
         onClose={() => setAsking(null)}
         size="sm"
-        title={asking === "cancel" ? "Cancel this acquisition?" : "Blocklist this release?"}
-        description={
-          asking === "cancel"
-            ? "Kura asks the backend to drop the job. The call is written to the backend audit log. Nothing is removed from a mount."
-            : "The current release is never taken again, for any anime, until it is removed from the blocklist. An acquisition under way moves to its next candidate."
-        }
+        title={asking ? ASK[asking].title : ""}
+        description={asking ? ASK[asking].description : ""}
         footer={
           <>
             <Button variant="ghost" onClick={() => setAsking(null)}>
               Keep it
             </Button>
             <Button variant="danger" busy={act.isPending} onClick={() => asking && act.mutate(asking)}>
-              {asking === "cancel" ? "Cancel acquisition" : "Blocklist release"}
+              {asking ? ASK[asking].confirm : ""}
             </Button>
           </>
         }
@@ -84,6 +111,14 @@ function Actions({ a }: { a: AcquisitionDetail }) {
           <Field label="Reason" hint="Optional. Kept with the history.">
             {(f) => <Input {...f} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} data-autofocus="" />}
           </Field>
+          {asking === "remove" && canBlock ? (
+            <Checkbox
+              label="Blocklist this release"
+              hint="Without it the next search may take the same release again."
+              checked={block}
+              onChange={(e) => setBlock(e.target.checked)}
+            />
+          ) : null}
         </div>
       </Dialog>
     </>

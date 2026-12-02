@@ -56,6 +56,13 @@ const (
 	UncachedBest     = "prefer_best" // at the first miss of the best candidate
 )
 
+// Foreign-release rule: what to do with a release whose name is written in
+// a script that marks it as made for another language.
+const (
+	ForeignReject = "reject"
+	ForeignIgnore = "ignore"
+)
+
 // SourceTiers is the full source ladder, best first.
 var SourceTiers = []string{"bd_remux", "bd", "web_dl", "webrip", "dvd", "tv", "other"}
 
@@ -87,6 +94,12 @@ type Profile struct {
 	Cutoff            Cutoff   `json:"cutoff"`
 	Upgrades          Upgrades `json:"upgrades"`
 	Uncached          string   `json:"uncached"`
+	// ForeignRelease is "reject" (the default, also for a document that
+	// lacks the field) or "ignore". A release named in Cyrillic, Arabic,
+	// Hangul, Thai, Hebrew or Devanagari script is rejected with
+	// foreign_release unless its name states an audio language and a
+	// subtitle language that satisfy the profile's required ones.
+	ForeignRelease string `json:"foreign_release"`
 	// ComparableMargin is the score difference inside which two releases
 	// count as comparable for the batch optimiser. 0 means 10000, one
 	// group tier.
@@ -187,6 +200,7 @@ func Default() Profile {
 		Cutoff:              Cutoff{Source: "bd", Resolution: 1080},
 		Upgrades:            Upgrades{Allowed: true, MinIncrement: 1},
 		Uncached:            UncachedNever,
+		ForeignRelease:      ForeignReject,
 	}
 }
 
@@ -243,6 +257,9 @@ func (p *Profile) Normalize() {
 	def(&p.SeaDex, SeaDexIgnore)
 	def(&p.Uncensored, Ignore)
 	def(&p.Uncached, UncachedNever)
+	// Not a neutral value, on purpose: a profile written before the rule
+	// existed gets it.
+	def(&p.ForeignRelease, ForeignReject)
 	if len(p.Sources) == 0 {
 		p.Sources = append([]string(nil), SourceTiers...)
 	}
@@ -325,6 +342,9 @@ func (p Profile) Validate() map[string]string {
 	if !oneOf(p.SeaDex, SeaDexIgnore, SeaDexPrefer, SeaDexRequire, SeaDexUpgradeTarget) {
 		bad["seadex"] = "must be ignore, prefer, require or upgrade_target"
 	}
+	if !oneOf(p.ForeignRelease, ForeignReject, ForeignIgnore) {
+		bad["foreign_release"] = "must be reject or ignore"
+	}
 	if !oneOf(p.Uncensored, Ignore, Prefer) {
 		bad["uncensored"] = "must be ignore or prefer"
 	}
@@ -382,6 +402,17 @@ func (g GroupRule) groupTier(class, group string) (tier, tiers int) {
 		}
 	}
 	return -1, len(list)
+}
+
+// Known reports whether a release group has a tier in any source class: the
+// profile vouches for it as an anime release group.
+func (g GroupRule) Known(group string) bool {
+	for class := range g.Tiers {
+		if t, _ := g.groupTier(class, group); t >= 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func (g GroupRule) rejected(group string) bool {

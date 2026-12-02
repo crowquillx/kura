@@ -465,6 +465,16 @@ export function ProfileEditor({ value: d, onChange, errors, sourceTiers }: Profi
             ]}
             error={errors.uncensored}
           />
+          <Choice
+            label="Releases named in another script"
+            value={d.foreign_release ?? "reject"}
+            onChange={(v) => set("foreign_release", v)}
+            options={[
+              ["reject", "Reject unless they state the wanted languages"],
+              ["ignore", "Treat like any other"],
+            ]}
+            error={errors.foreign_release}
+          />
           <Checkbox label="Prefer a higher version (v2 over v1)" checked={d.prefer_higher_version} onChange={(e) => set("prefer_higher_version", e.target.checked)} />
           <ChipInput label="Preferred indexers, best first" values={d.preferred_indexers ?? []} onChange={(v) => set("preferred_indexers", v)} hint="Indexer names. A tie-break only." />
           <ChipInput label="Preferred backends, best first" values={d.preferred_backends ?? []} onChange={(v) => set("preferred_backends", v)} hint="Backend names." />

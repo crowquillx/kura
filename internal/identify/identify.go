@@ -244,6 +244,13 @@ type Input struct {
 type Context struct {
 	AID    int
 	Wanted []domain.EpisodeRef
+	// Year is the year the anime first aired and Episodes its number of
+	// regular episodes, as the caller knows them from stored metadata; 0
+	// when it does not. Identify does not use them. The release resolver
+	// (indexer.Resolve) falls back on them where the datasets and the title
+	// index state nothing, so that it need not look anything up itself.
+	Year     int
+	Episodes int
 }
 
 // ManifestEntry is one file of a catalogue's file list.

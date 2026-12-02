@@ -100,6 +100,10 @@ type Options struct {
 	MaxRemoveFraction float64
 	// Force disables the MaxRemoveFraction gate.
 	Force bool
+	// ExpectedRemovals is the number of links a person asked to take away
+	// (the links to the files of an acquisition they removed). The gate
+	// counts only the removals beyond it.
+	ExpectedRemovals int
 	// NoDirSync skips the fsync of changed directories at the end of Apply.
 	// Sidecar contents are always fsynced before their rename.
 	NoDirSync bool
@@ -392,7 +396,11 @@ func (p *Publisher) Apply(ctx context.Context, plan Plan, j Journal, opts Option
 	if limit == 0 {
 		limit = 0.2
 	}
-	if frac := plan.RemoveFraction(); !opts.Force && plan.Removals() > 0 && frac > limit {
+	frac := plan.RemoveFraction()
+	if opts.ExpectedRemovals > 0 && plan.OwnedLinks > 0 {
+		frac = float64(max(0, plan.Removals()-opts.ExpectedRemovals)) / float64(plan.OwnedLinks)
+	}
+	if !opts.Force && plan.Removals() > 0 && frac > limit {
 		skipAll("remove-fraction gate")
 		return res, fmt.Errorf("%w: %d of %d (%.1f%%, limit %.1f%%)", ErrTooManyRemovals,
 			plan.Removals(), plan.OwnedLinks, frac*100, limit*100)

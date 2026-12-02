@@ -25,7 +25,7 @@ export const STATE_HELP: Record<AcquisitionState, string> = {
   auth_failure: "The backend refused the credential. It resumes when the backend answers again.",
   permanently_removed: "A file was missing in two checks on a healthy mount. The episodes are wanted again.",
   replacement_pending: "A better release for one of its episodes is on its way.",
-  retired: "Replaced, and nothing refers to it.",
+  retired: "Replaced and no longer referred to, or removed by a person. The history says which.",
 };
 
 /** The lifecycle state as a badge. Every state has its own tone and a sentence on hover. */

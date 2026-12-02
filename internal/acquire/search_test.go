@@ -239,3 +239,117 @@ func TestLivePlanIsOneRelease(t *testing.T) {
 		}
 	}
 }
+
+// TestOtherWorksAreNotGrabbed: packs of the 2021 live-action series, which
+// the live search of 2026-12-01 accepted as batches of the 1998 anime, are
+// left to a person; the anime's own batches are still taken.
+func TestOtherWorksAreNotGrabbed(t *testing.T) {
+	const gb = int64(1) << 30
+	liveAction := []testfakes.LiveRelease{
+		{Title: "Cowboy.Bebop.S01.1080p.NF.WEB-DL.DDP5.1.Atmos.H.264-EniaHD", Size: 18 * gb, InfoHash: strings.Repeat("1", 40)},
+		{Title: "Cowboy Bebop S01 2160p NF WEB-DL x265 10bit HDR DDP5 1 Atmos-HONE[rartv]", Size: 62_577_000_000, InfoHash: strings.Repeat("2", 40)},
+		{Title: "【高清剧集网发布 www.BBHDTV.com】星际牛仔[杜比视界版本][全10集][简繁英字幕].Cowboy.Bebop.S01.2160p.NF.WEB-DL.DDP.5.1.Atmos.DV.H.265-BlackTV", Size: 60 * gb, InfoHash: strings.Repeat("3", 40)},
+		{Title: "Cowboy.Bebop.S01.1080p.NF.WEB-DL.DDP5.1.H.264-SPWEB", Size: 15_800_000_000, InfoHash: strings.Repeat("4", 40)},
+		{Title: "Cowboy.Bebop.S01.1080p.ColdFilm", Size: 5 * gb, InfoHash: strings.Repeat("5", 40)},
+	}
+	anime := []testfakes.LiveRelease{
+		{Title: "[JySzE] Cowboy Bebop [v3] [ITBD] [1080p] [Complete]", Size: 225 * gb, InfoHash: strings.Repeat("6", 40)},
+		{Title: "[Arid] Cowboy Bebop [Dual-Audio][BDRip 1448x1080 x264 FLAC]", Size: 102_802_671_525, InfoHash: strings.Repeat("7", 40)},
+		{Title: "Cowboy.BeBop.S01.JAPANESE.1080p.BluRay.REMUX.AVC.TrueHD.5.1-NOGRP[rartv]", Size: 98 * gb, InfoHash: strings.Repeat("8", 40)},
+	}
+	for _, withYear := range []bool{true, false} {
+		ctx := context.Background()
+		st, err := store.Open(ctx, filepath.Join(t.TempDir(), "kura.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { st.Close() })
+		// With withYear false the title index knows no year, as for an
+		// RSS item of an anime whose metadata the index does not cover:
+		// the engine's stored facts supply it.
+		ix, titles := testfakes.LiveIndex(withYear)
+		e := &Engine{Store: st, Data: func(context.Context) (*datasets.Loaded, *identify.TitleIndex, error) {
+			return &datasets.Loaded{Index: ix}, titles, nil
+		}, Facts: func(_ context.Context, aid int) (int, int) {
+			if aid != testfakes.AIDBebop {
+				t.Errorf("facts asked for aid %d", aid)
+			}
+			return testfakes.YearBebop, 26
+		}}
+		var wanted []domain.EpisodeRef
+		for n := 1; n <= 26; n++ {
+			wanted = append(wanted, domain.EpisodeRef{AID: testfakes.AIDBebop, Kind: domain.KindRegular, Number: n})
+		}
+		byKey := map[string]*indexer.Result{}
+		var order []string
+		for _, lr := range append(append([]testfakes.LiveRelease{}, liveAction...), anime...) {
+			rel := release.Release{Title: lr.Title, Size: lr.Size, InfoHash: lr.InfoHash, Indexer: "Comet", IndexerID: "1:4", Protocol: release.Torrent, Leechers: -1}
+			rel.Normalize()
+			indexer.Merge(byKey, &order, rel, "Cowboy Bebop")
+		}
+		// No search context: the hardest case.
+		results := indexer.Finish(byKey, order, nil, ix, titles)
+		lib := Library{Have: map[domain.EpisodeRef]quality.Existing{}, Hashes: map[string]bool{}, AcquisitionOf: map[domain.EpisodeRef]int64{}}
+		p := quality.Default()
+		p.SeaDex = quality.SeaDexIgnore
+		res, err := e.Judge(ctx, testfakes.AIDBebop, results, wanted, p, lib)
+		if err != nil {
+			t.Fatal(err)
+		}
+		find := func(title string) Found {
+			for _, f := range res.Candidates {
+				if f.Release.Title == title {
+					return f
+				}
+			}
+			t.Fatalf("no candidate %q", title)
+			return Found{}
+		}
+		for _, lr := range liveAction {
+			f := find(lr.Title)
+			if !withYear && strings.Contains(lr.Title, "全10集") {
+				// Without the anime's Chinese title in the index this one
+				// resolves to nothing at all.
+				if len(f.Resolution.Coverage) != 0 {
+					t.Errorf("year=%v %q: coverage %d", withYear, lr.Title, len(f.Resolution.Coverage))
+				}
+				continue
+			}
+			if f.Decision.Accepted || f.Chosen || f.Resolution.Confidence >= e.Settings.MinConfidence {
+				t.Errorf("year=%v %q can be grabbed automatically: confidence %.2f reason %s rejections %+v",
+					withYear, lr.Title, f.Resolution.Confidence, f.Resolution.Reason, f.Decision.Rejections)
+			}
+			if len(f.Resolution.Coverage) > 0 && (!hasFlag(f.Flags, "low_confidence") || !hasFlag(f.Flags, "likely_other_work")) {
+				t.Errorf("year=%v %q: flags %v", withYear, lr.Title, f.Flags)
+			}
+		}
+		if f := find(liveAction[0].Title); f.Resolution.Reason != indexer.ReasonOtherWork || f.cand.Confidence != indexer.ConfOtherWork {
+			t.Errorf("year=%v: Atmos web pack: %+v, stored confidence %.2f", withYear, f.Resolution, f.cand.Confidence)
+		}
+		if f := find(liveAction[3].Title); f.Resolution.Reason != indexer.ReasonWebBatch {
+			t.Errorf("year=%v: plain web pack: %+v", withYear, f.Resolution)
+		}
+		for _, lr := range anime {
+			f := find(lr.Title)
+			if !f.Decision.Accepted || f.Resolution.Confidence != indexer.ConfBatchSized || len(f.Resolution.Coverage) != 26 || hasFlag(f.Flags, "low_confidence") || hasFlag(f.Flags, "likely_other_work") {
+				t.Errorf("year=%v %q is not grabbable: confidence %.2f reason %s flags %v rejections %+v",
+					withYear, lr.Title, f.Resolution.Confidence, f.Resolution.Reason, f.Flags, f.Decision.Rejections)
+			}
+		}
+		if len(res.Plan.Chosen) != 1 {
+			t.Fatalf("year=%v: plan %v", withYear, chosenTitles(res))
+		}
+		if got := res.Candidates[res.Plan.Chosen[0].Index].Release.Title; !strings.Contains(got, "BluRay.REMUX") {
+			t.Errorf("year=%v: chose %q", withYear, got)
+		}
+	}
+}
+
+func hasFlag(flags []string, want string) bool {
+	for _, f := range flags {
+		if f == want {
+			return true
+		}
+	}
+	return false
+}

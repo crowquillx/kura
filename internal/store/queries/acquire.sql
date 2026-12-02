@@ -232,3 +232,12 @@ UPDATE acquisitions SET candidates = ? WHERE id = ?;
 
 -- name: ListAcquisitionCandidates :many
 SELECT id, candidates FROM acquisitions WHERE candidates <> '[]' ORDER BY id;
+
+-- name: ListBackendAuditOfAcquisition :many
+SELECT * FROM backend_audit WHERE acquisition_id = ? ORDER BY id;
+
+-- name: CountOtherAssetsWithHash :one
+-- Library items that hold the same release and are not of the acquisition.
+SELECT COUNT(*) FROM media_assets
+WHERE info_hash = sqlc.arg(info_hash) AND state <> 'retired'
+  AND (acquisition_id IS NULL OR acquisition_id <> sqlc.arg(acquisition_id));

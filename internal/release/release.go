@@ -158,6 +158,11 @@ type Attrs struct {
 	Batch      Flag `json:"batch"`
 	Complete   Flag `json:"complete"`
 	Uncensored Flag `json:"uncensored"`
+	// NameScript is the script the release name is written in when that is
+	// neither Latin nor Japanese or Chinese: "cyrillic", "arabic", "hangul",
+	// "thai", "hebrew", "devanagari". Such a release is made for speakers of
+	// another language (the profile's foreign_release rule).
+	NameScript Str `json:"name_script"`
 }
 
 // SourceClass is the class a release-group tier is looked up under: "bd",
@@ -433,10 +438,83 @@ func hasFlag(list []string, want ...string) bool {
 	return false
 }
 
+// scriptLanguage is the language a release named in a script is taken to be
+// made for.
+var scriptLanguage = map[string]string{
+	"cyrillic": "ru", "arabic": "ar", "hangul": "ko", "thai": "th", "hebrew": "he", "devanagari": "hi",
+}
+
+// parserLangs lower-cases and deduplicates the language codes of a parse.
+func parserLangs(in []string) []string {
+	var out []string
+	for _, s := range in {
+		if c := strings.ToLower(strings.TrimSpace(s)); c != "" && !has(out, c) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func has(list []string, v string) bool {
+	for _, x := range list {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
+// audioFromParse turns what a name says about its audio into the attribute.
+//
+// Stated languages are "parsed": a list that names Japanese satisfies a
+// requirement for it, and a list that does not ("ITA", "Rus Eng", "VFF")
+// violates one. What a rule adds is "inferred" and decides nothing:
+// Japanese when the name states no audio language, Japanese and English for
+// an unnamed dual audio, Japanese beside the named languages of a "MULTi"
+// release, the language of a name written in another script.
+func audioFromParse(p parse.Result) (List, Flag) {
+	const name = "release name"
+	stated := parserLangs(p.AudioLanguages)
+	var others []string
+	for _, l := range stated {
+		if l != "ja" {
+			others = append(others, l)
+		}
+	}
+	japanese := has(stated, "ja")
+	dub := Flag{}
+	if p.Dubbed {
+		dub = Flag{Value: true, Provenance: Parsed, Source: name}
+	}
+	switch {
+	case p.Dubbed && len(stated) > 0:
+		return List{Value: stated, Provenance: Parsed, Source: name + " (dub)"}, dub
+	case p.OriginalAudio:
+		// "VO", "VOSTFR": the original track, which for an anime is the
+		// Japanese one, beside whatever dub is named.
+		return List{Value: append([]string{"ja"}, others...), Provenance: Parsed, Source: name + " (the original audio is marked: VO, VOSTFR or VOSTA)"}, dub
+	case japanese:
+		return List{Value: append([]string{"ja"}, others...), Provenance: Parsed, Source: name}, dub
+	case p.DualAudio && len(others) == 1:
+		return List{Value: []string{"ja", others[0]}, Provenance: Parsed, Source: name + " (dual audio with the languages named)"}, dub
+	case p.MultiAudio && len(others) > 0:
+		return List{Value: append([]string{"ja"}, others...), Provenance: Inferred, Source: "multi audio with " + strings.Join(others, "+") + " named: Japanese is taken to be among the tracks"}, dub
+	case len(others) > 0:
+		return List{Value: others, Provenance: Parsed, Source: name}, dub
+	case p.DualAudio || p.MultiAudio:
+		return List{Value: []string{"ja", "en"}, Provenance: Inferred, Source: "dual audio is taken to mean Japanese and English"}, dub
+	case p.Dubbed:
+		return List{Value: []string{"en"}, Provenance: Inferred, Source: "a dub with no language named is taken to be English"}, dub
+	case scriptLanguage[p.Script] != "":
+		return List{Value: []string{scriptLanguage[p.Script]}, Provenance: Inferred, Source: "the name is written in " + p.Script + " script"}, dub
+	}
+	return List{Value: []string{"ja"}, Provenance: Inferred, Source: "the name states no audio language; anime releases default to Japanese"}, dub
+}
+
 // FromParse builds attributes from a release-name parse. Every value read
-// from the name is "parsed". Two values are "inferred", and say so in their
-// Source: Japanese audio when the name states no audio language, and English
-// subtitles under a "Multi-Subs" tag.
+// from the name is "parsed". Some are "inferred", and say so in their
+// Source: see audioFromParse, and English subtitles under a "Multi-Subs"
+// tag.
 func FromParse(p parse.Result) Attrs {
 	const name = "release name"
 	var a Attrs
@@ -482,30 +560,10 @@ func FromParse(p parse.Result) Attrs {
 	a.AudioCodec = str(p.AudioCodec)
 	a.AudioChannels = str(p.AudioChannels)
 	a.DualAudio = flag(p.DualAudio || p.MultiAudio)
-	langs := cleanLangs(p.Languages)
-	switch {
-	case p.Dubbed && len(langs) > 0:
-		a.AudioLanguages = List{Value: langs, Provenance: Parsed, Source: name + " (dub)"}
-		a.DubOnly = Flag{Value: true, Provenance: Parsed, Source: name}
-	case p.DualAudio || p.MultiAudio:
-		second := "en"
-		var extra []string
-		for _, l := range langs {
-			if l != "ja" {
-				extra = append(extra, l)
-			}
-		}
-		if len(extra) > 0 {
-			a.AudioLanguages = List{Value: append([]string{"ja"}, extra...), Provenance: Parsed, Source: name + " (dual audio with the languages named)"}
-		} else {
-			a.AudioLanguages = List{Value: []string{"ja", second}, Provenance: Inferred, Source: "dual audio is taken to mean Japanese and English"}
-		}
-	case p.Dubbed:
-		a.DubOnly = Flag{Value: true, Provenance: Parsed, Source: name}
-		a.AudioLanguages = List{Value: []string{"en"}, Provenance: Inferred, Source: "a dub with no language named is taken to be English"}
-	default:
-		a.AudioLanguages = List{Value: []string{"ja"}, Provenance: Inferred, Source: "the name states no audio language; anime releases default to Japanese"}
+	if p.Script != "" {
+		a.NameScript = Str{Value: p.Script, Provenance: Parsed, Source: name}
 	}
+	a.AudioLanguages, a.DubOnly = audioFromParse(p)
 	switch {
 	case hasFlag(p.SubtitleFlags, "ass"):
 		a.SubtitleFormat = str(SubASS)
@@ -519,8 +577,15 @@ func FromParse(p parse.Result) Attrs {
 	if hasFlag(p.SubtitleFlags, "signs", "signssongs", "signs&songs", "s&s") {
 		a.SignsOnly = flag(true)
 	}
-	if hasFlag(p.SubtitleFlags, "multisubs", "multisub", "multiplesubtitle", "multiplesubtitles") {
+	multiSubs := hasFlag(p.SubtitleFlags, "multisubs", "multisub", "multiplesubtitle", "multiplesubtitles")
+	subs := parserLangs(p.SubtitleLanguages)
+	switch {
+	case multiSubs && len(subs) < 2 && !has(subs, "en"):
+		// "Multi-Subs" with one language named, or none: the list is not
+		// the whole of it.
 		a.SubtitleLanguages = List{Value: []string{"en"}, Provenance: Inferred, Source: "Multi-Subs is taken to include English"}
+	case len(subs) > 0:
+		a.SubtitleLanguages = List{Value: subs, Provenance: Parsed, Source: name}
 	}
 	a.Group = str(p.ReleaseGroup)
 	a.Version = num(p.Version)

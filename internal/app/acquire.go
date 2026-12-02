@@ -29,6 +29,7 @@ const (
 	SettingNotCachedBlock    = "acquire.not_cached_block_hours"
 	SettingFailedBlock       = "acquire.failed_block_hours"
 	SettingMinConfidence     = "acquire.min_confidence"
+	SettingStallTimeout      = "acquire.stall_timeout_hours"
 	SettingHealthInterval    = "acquire.health_interval_minutes"
 	SettingSearchInterval    = "search.interval_hours"
 	SettingSearchFloor       = "search.floor_minutes"
@@ -48,6 +49,8 @@ func init() {
 			Description: "Hours a release stays on the blocklist after a backend failed on it."},
 		SettingDef{Key: SettingMinConfidence, Type: "number", Default: 0.70, Min: 0.01, Max: 1,
 			Description: "Lowest confidence of a release's episode coverage that is grabbed without a person."},
+		SettingDef{Key: SettingStallTimeout, Type: "int", Default: 6, Min: 0, Max: 8760,
+			Description: "Hours a job may sit at its backend with no progress at all before it is cancelled there and the next candidate is tried (cause stalled). 0 disables the timeout."},
 		SettingDef{Key: SettingHealthInterval, Type: "int", Default: 60, Min: 0, Max: 10080,
 			Description: "Minutes between checks that the files of acquisitions are still on their mount. 0 disables the check."},
 		SettingDef{Key: SettingSearchInterval, Type: "int", Default: 6, Min: 0, Max: 8760,
@@ -298,6 +301,11 @@ func (a *App) AcquireEngine(ctx context.Context) (*acquire.Engine, error) {
 		e.Settings.MinConfidence = v
 	}
 	e.Settings.OwnedElsewhere = a.OwnedPolicy(ctx)
+	if h := a.SettingInt(ctx, SettingStallTimeout); h > 0 {
+		e.Settings.StallTimeout = time.Duration(h) * time.Hour
+	} else {
+		e.Settings.StallTimeout = -1
+	}
 	if tune != nil {
 		tune(&e.Settings)
 	}
@@ -315,6 +323,7 @@ func (a *App) AcquireEngine(ctx context.Context) (*acquire.Engine, error) {
 	}
 	// Download links are sealed where they are stored and opened where
 	// they are submitted.
+	e.Facts = a.AnimeFacts
 	e.SealPayload = func(v string) (string, error) { return a.SealSecret(UseAcquisitionPayload, v) }
 	e.OpenPayload = func(v string) string { return a.OpenSecret(UseAcquisitionPayload, v) }
 	e.SearchTitles = a.SearchTitles
@@ -369,6 +378,39 @@ func (a *App) AcquireEngine(ctx context.Context) (*acquire.Engine, error) {
 		}
 		for _, p := range pres {
 			out, err := a.Publish(ctx, p, PublishOptions{})
+			if err != nil {
+				return fmt.Errorf("publish %s: %w", p.Name, err)
+			}
+			if out.Result.Counts.Failed > 0 {
+				return fmt.Errorf("publish %s: %d operations failed", p.Name, out.Result.Counts.Failed)
+			}
+		}
+		return nil
+	}
+	e.Republish = func(ctx context.Context, removed []string) error {
+		pres, err := a.Store.Q().ListPresentations(ctx)
+		if err != nil {
+			return err
+		}
+		// The links to the removed files, per presentation: a person asked
+		// for exactly these to go, so they are not what the removal gate
+		// is there to stop.
+		expected := map[int64]int{}
+		for _, t := range removed {
+			links, err := a.Store.Q().ListPublishedLinksTo(ctx, t)
+			if err != nil {
+				return err
+			}
+			for _, l := range links {
+				expected[l.PresentationID]++
+			}
+		}
+		for _, p := range pres {
+			out, err := a.Publish(ctx, p, PublishOptions{ExpectedRemovals: expected[p.ID]})
+			// Whatever changed before a failure is still reported.
+			if len(out.Result.ChangedDirs) > 0 {
+				a.NotifyChanged(ctx, p.ID, a.scanDirs(ctx, p.RootPath, out.Result))
+			}
 			if err != nil {
 				return fmt.Errorf("publish %s: %w", p.Name, err)
 			}
@@ -654,4 +696,38 @@ func (a *App) KeptSearch(id string) (*InteractiveSearch, error) {
 		return nil, ErrSearchExpired
 	}
 	return s, nil
+}
+
+// AcquisitionRemoval is what RemoveAcquisition did.
+type AcquisitionRemoval struct {
+	acquire.RemoveResult
+	// SearchQueued: a search of the acquisition's monitor was queued, so
+	// that the episodes it held are looked for again.
+	SearchQueued bool `json:"search_queued"`
+}
+
+// RemoveAcquisition ends an acquisition because a person asked (see
+// acquire.Engine.Remove) and queues a search of its monitor, past the floor
+// between searches: the episodes it held are wanted again. A release that
+// was not put on the blocklist can be chosen again by that search.
+func (a *App) RemoveAcquisition(ctx context.Context, id int64, opt acquire.RemoveOptions) (AcquisitionRemoval, error) {
+	e, err := a.AcquireEngine(ctx)
+	if err != nil {
+		return AcquisitionRemoval{}, err
+	}
+	res, err := e.Remove(ctx, id, opt)
+	out := AcquisitionRemoval{RemoveResult: res}
+	if err != nil {
+		return out, err
+	}
+	if res.MonitorID > 0 && res.From != acquire.StRetired {
+		if m, merr := a.Store.Q().GetMonitor(ctx, res.MonitorID); merr == nil && m.Enabled != 0 {
+			if _, _, qerr := a.EnqueueMonitorSearch(ctx, m.ID, true); qerr != nil {
+				a.Log.Warn("search after a removal not queued", "monitor_id", m.ID, "error", qerr)
+			} else {
+				out.SearchQueued = true
+			}
+		}
+	}
+	return out, nil
 }

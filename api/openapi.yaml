@@ -3904,6 +3904,49 @@ paths:
           $ref: "#/components/responses/Error"
         "409":
           $ref: "#/components/responses/Error"
+  /acquisitions/{id}/remove:
+    post:
+      tags: [acquisition]
+      summary: "End an acquisition for good, whatever state it is in."
+      description: |
+        For a wrong grab, a failed one, or one that hangs at its backend.
+        With `blocklist`, the current release goes on the blocklist first.
+        An unfinished managed job is cancelled at its backend. The
+        acquisition becomes `retired` with cause `removed` in its history,
+        which frees its episodes for another grab, and the files it imported
+        are retired: the publisher plans without them, so a link moves to
+        another asset of the same episode or goes away (at once with
+        `publish.auto` on, otherwise at the next publish). The backend is
+        asked to delete the content only for a managed acquisition, only
+        through its API, and only when no published link points at its
+        files and no other library item or live acquisition holds the same
+        release. `acquire.remove_replaced` does not apply: it is about
+        replaced acquisitions. Kura removes nothing under a mount itself.
+        Every backend call is in the backend audit log. A search of the
+        acquisition's monitor is queued.
+
+        The call may be repeated on an acquisition it already removed whose
+        content was kept or whose backend call failed; it then asks the
+        backend again. Anything else on a retired acquisition is 409.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RemoveAcquisitionInput"
+      responses:
+        "200":
+          description: "The acquisition, and what the removal did."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AcquisitionRemoved"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
   /blocklist:
     get:
       tags: [acquisition]
@@ -6535,6 +6578,10 @@ components:
         uncensored:
           type: string
           enum: [ignore, prefer]
+        foreign_release:
+          type: string
+          enum: [reject, ignore]
+          description: What to do with a release whose name is written in a script of another audience (Cyrillic, Arabic, Hangul, Thai, Hebrew, Devanagari) and that does not state the required languages. Missing means `reject`.
         cutoff:
           type: object
         upgrades:
@@ -6866,7 +6913,7 @@ components:
                 $ref: "#/components/schemas/EpisodeRef"
             confidence:
               type: number
-              description: 0.95 from a SeaDex record; 0.75 for an assumed batch whose size fits the run and that a marker or its sheer size supports; 0.50 for any other assumed batch.
+              description: 0.95 from a SeaDex record; 0.75 for an assumed batch whose size fits the run and that a marker or its sheer size supports; 0.50 for any other assumed batch, and for one with reason `likely_other_work` or `batch_unvouched`.
             aid:
               type: integer
             off_target:
@@ -6875,7 +6922,7 @@ components:
               type: boolean
             reason:
               type: string
-              description: Empty when the title named its episodes. Otherwise an identification reason (`no_episode_number`, `unknown_anime`, `ambiguous_anime`, `ambiguous_episode`, `unmapped_numbering`, `implausible_range`, ...) or one of `batch_without_numbers`, `batch_of_unknown_length`, `season_batch_unmapped`, `year_mismatch` (the title names no episode and carries a year that is not the anime's), `seadex_file_list`, `seadex_file_count`.
+              description: Empty when the title named its episodes. Otherwise an identification reason (`no_episode_number`, `unknown_anime`, `ambiguous_anime`, `ambiguous_episode`, `unmapped_numbering`, `implausible_range`, ...) or one of `batch_without_numbers`, `batch_of_unknown_length`, `season_batch_unmapped`, `year_mismatch` (the title names no episode and carries a year that is not the anime's), `episode_count_mismatch` (the title states a number of episodes the anime does not have), `likely_other_work` (a 2160p, HDR or Atmos web release of an anime from before 2015, or a stated episode count whose size per episode fits no episode; the confidence is 0.50), `batch_unvouched` (an assumed batch from a web source or with a scene-style name that no batch marker, known group or SeaDex mark vouches for; the confidence is 0.50), `seadex_file_list`, `seadex_file_count`.
             summary:
               type: string
         queries:
@@ -6886,7 +6933,7 @@ components:
           type: array
           items:
             type: string
-            enum: [seadex_best, seadex_alt, off_target, blocklisted, in_library, coverage_assumed, low_confidence, no_payload, owned_elsewhere, chosen]
+            enum: [seadex_best, seadex_alt, off_target, blocklisted, in_library, coverage_assumed, low_confidence, likely_other_work, no_payload, owned_elsewhere, chosen]
         decision:
           $ref: "#/components/schemas/Decision"
         verdict:
@@ -6985,8 +7032,60 @@ components:
         reason:
           type: string
           maxLength: 500
+    RemoveAcquisitionInput:
+      type: object
+      additionalProperties: false
+      properties:
+        blocklist:
+          type: boolean
+          description: Put the acquisition's current release on the blocklist, so that no search takes it again.
+        reason:
+          type: string
+          maxLength: 500
+    AcquisitionRemoval:
+      type: object
+      required: [id, from, blocklisted, cancelled, assets_retired, republished, content, search_queued]
+      properties:
+        id:
+          type: integer
+        from:
+          type: string
+          description: The state the acquisition was in.
+        blocklisted:
+          type: boolean
+        cancelled:
+          type: boolean
+          description: An unfinished backend job was cancelled through the backend's API.
+        assets_retired:
+          type: integer
+          description: Imported files taken out of the library.
+        republished:
+          type: boolean
+          description: The presentations were applied without those files.
+        publish_error:
+          type: string
+        content:
+          type: string
+          enum: [none, kept, removed, error, requested]
+          description: What became of the content at the backend. `kept` and `error` come with `content_detail`.
+        content_detail:
+          type: string
+        monitor_id:
+          type: integer
+        search_queued:
+          type: boolean
+          description: A search of the acquisition's monitor was queued.
+    AcquisitionRemoved:
+      type: object
+      required: [acquisition, removal]
+      properties:
+        acquisition:
+          $ref: "#/components/schemas/Acquisition"
+        removal:
+          $ref: "#/components/schemas/AcquisitionRemoval"
     AcquisitionState:
       type: string
+      description: "`retired` is the end of a replaced acquisition and of one a person removed; the history's cause tells them apart (`removed`)."
       enum: [pending, searching, submitted, processing, available, not_cached, failed, temporarily_unavailable, mount_unavailable, auth_failure, permanently_removed, replacement_pending, retired]
     Acquisition:
       type: object

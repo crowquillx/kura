@@ -151,3 +151,55 @@ func TestTieCandidatesAfterAFailure(t *testing.T) {
 		t.Fatalf("not asked again once the failure is due: %v", aids)
 	}
 }
+
+// TestAnimeYearFromEveryStoredSource: the year the resolver's guards need
+// comes from AniDB's start date and from ani.zip's episode list too, not
+// only from AniList, and AnimeFacts reads it without sending anything.
+func TestAnimeYearFromEveryStoredSource(t *testing.T) {
+	m := newMetaRig(t, library.ModeFranchise)
+	q := m.a.Store.Q()
+	now := m.a.Store.Now()
+	_, titles, err := m.a.Data(m.ctx)
+	m.must(err)
+	if y := titles.Year(testfakes.AIDNagai); y != 0 {
+		t.Fatalf("a year before any metadata: %d", y)
+	}
+	// Nothing stored: no year, and a refresh is queued for the next search.
+	if y, n := m.a.AnimeFacts(m.ctx, testfakes.AIDNagai); y != 0 || n == 0 {
+		t.Errorf("facts with nothing stored: year %d episodes %d", y, n)
+	}
+	var queued int
+	m.must(m.a.Store.ReadDB().QueryRowContext(m.ctx, `SELECT COUNT(*) FROM jobs WHERE kind = ?`, KindMetadataRefresh).Scan(&queued))
+	if queued != 1 {
+		t.Errorf("metadata refresh jobs queued: %d", queued)
+	}
+	// ani.zip: the first regular episode's air date.
+	m.must(q.UpsertAniZipCache(m.ctx, db.UpsertAniZipCacheParams{Aid: testfakes.AIDNagai, FetchedAt: now,
+		Body: `{"titles":{"en":"Long One"},"episodes":{"2":{"airDate":"2012-01-14"},"1":{"airDate":"2011-12-31"},"S1":{"airDate":"2010-05-05"}}}`}))
+	if y, _ := m.a.AnimeFacts(m.ctx, testfakes.AIDNagai); y != 2011 {
+		t.Errorf("year from ani.zip: %d", y)
+	}
+	m.a.RefreshTitles(m.ctx)
+	_, titles, err = m.a.Data(m.ctx)
+	m.must(err)
+	if y := titles.Year(testfakes.AIDNagai); y != 2011 {
+		t.Errorf("title index year from ani.zip: %d", y)
+	}
+	// AniDB's start date is the authority.
+	m.must(q.UpsertAniDBAnime(m.ctx, db.UpsertAniDBAnimeParams{Aid: testfakes.AIDNagai, StartDate: "2009-04", EpisodeCount: 24,
+		Ratings: "{}", Tags: "[]", Source: "anidb-http", FetchedAt: now, ChangedAt: now}))
+	m.a.RefreshTitles(m.ctx)
+	_, titles, err = m.a.Data(m.ctx)
+	m.must(err)
+	if y := titles.Year(testfakes.AIDNagai); y != 2009 {
+		t.Errorf("title index year from AniDB: %d", y)
+	}
+	if y, n := m.a.AnimeFacts(m.ctx, testfakes.AIDNagai); y != 2009 || n == 0 {
+		t.Errorf("facts: year %d episodes %d", y, n)
+	}
+	for in, want := range map[string]int{"1998-04-03": 1998, "1998": 1998, "": 0, "abcd-01": 0, "0000-00-00": 0} {
+		if got := leadingYear(in); got != want {
+			t.Errorf("leadingYear(%q) = %d, want %d", in, got, want)
+		}
+	}
+}

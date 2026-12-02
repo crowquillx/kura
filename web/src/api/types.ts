@@ -1304,6 +1304,8 @@ export interface ProfileDocument {
   batch: "prefer" | "neutral" | "avoid";
   seadex: "ignore" | "prefer" | "require" | "upgrade_target";
   uncensored: "ignore" | "prefer";
+  /** Missing in a document stored before the field existed; the server reads that as "reject". */
+  foreign_release?: "reject" | "ignore";
   cutoff: { source: string; resolution: number };
   upgrades: { allowed: boolean; min_increment: number };
   uncached: "never" | "fallback" | "prefer_best";
@@ -1465,6 +1467,7 @@ export type CandidateFlag =
   | "in_library"
   | "coverage_assumed"
   | "low_confidence"
+  | "likely_other_work"
   | "no_payload"
   | "owned_elsewhere"
   | "chosen";
@@ -1640,6 +1643,26 @@ export interface AcquisitionDetail extends Acquisition {
   history: Transition[];
   candidates: TriedCandidate[];
   assets: AcquisitionAsset[];
+}
+
+/** What `POST /acquisitions/{id}/remove` did. */
+export interface AcquisitionRemoval {
+  id: number;
+  from: string;
+  blocklisted: boolean;
+  cancelled: boolean;
+  assets_retired: number;
+  republished: boolean;
+  publish_error?: string;
+  content: "none" | "kept" | "removed" | "error" | "requested";
+  content_detail?: string;
+  monitor_id?: number;
+  search_queued: boolean;
+}
+
+export interface AcquisitionRemoved {
+  acquisition: AcquisitionDetail;
+  removal: AcquisitionRemoval;
 }
 
 export interface AcquisitionPage extends Page<Acquisition> {

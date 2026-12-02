@@ -343,6 +343,21 @@ func Evaluate(p Profile, c Candidate) Decision {
 		}
 		e.requirement("subtitle_languages", "subtitle_language", sl.Provenance, ok, p.Subtitles.Strict, "subtitle_language_missing", have, need)
 	}
+	// A release named in the script of another language. An inferred audio
+	// language cannot reject by the rule above, so this is a rule of its
+	// own: it stands unless the name states both required languages.
+	if ns := a.NameScript; p.ForeignRelease == ForeignReject && ns.Value != "" && ns.Provenance.Known() {
+		stated := func(l release.List, want []string) bool {
+			_, ok := hasAll(l.Value, want)
+			return len(want) == 0 || (l.Provenance.Known() && ok)
+		}
+		audioOK, subsOK := stated(a.AudioLanguages, p.Audio.RequiredLanguages), stated(a.SubtitleLanguages, p.Subtitles.RequiredLanguages)
+		needsAny := len(p.Audio.RequiredLanguages)+len(p.Subtitles.RequiredLanguages) > 0
+		if needsAny && !(audioOK && subsOK) {
+			e.reject("foreign_release", "name_script", ns.Provenance,
+				"the release is named in %s script, which marks a release made for another language, and its name does not state both the required audio and the required subtitle language", ns.Value)
+		}
+	}
 	sf := a.SubtitleFormat
 	switch p.Subtitles.ASS {
 	case Require:

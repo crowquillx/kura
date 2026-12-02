@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/crowquillx/kura/internal/domain"
 	"github.com/crowquillx/kura/internal/identify"
 	"github.com/crowquillx/kura/internal/mapping"
 )
@@ -51,8 +52,9 @@ const liveAnimap = `{
 
 // LiveIndex is the mapping index and the title index of the live-search
 // fixture. The datasets give no year for the anime; withYear adds the one a
-// metadata source stores (1998), as the application's title index does once
-// the anime's metadata was fetched.
+// metadata source stores (1998) and the anime's Japanese and Chinese titles,
+// as the application's title index does once the anime's metadata was
+// fetched.
 func LiveIndex(withYear bool) (*mapping.Index, *identify.TitleIndex) {
 	al, err := mapping.ParseAnimeLists(strings.NewReader(liveAnimeLists))
 	if err != nil {
@@ -64,10 +66,15 @@ func LiveIndex(withYear bool) (*mapping.Index, *identify.TitleIndex) {
 	}
 	eff := mapping.Merge(al, am)
 	var years map[int]int
+	var extra map[int][]domain.Title
 	if withYear {
 		years = map[int]int{AIDBebop: YearBebop}
+		extra = map[int][]domain.Title{AIDBebop: {
+			{Lang: "ja", Type: "official", Value: "カウボーイビバップ"},
+			{Lang: "zh-Hans", Type: "official", Value: "星际牛仔"},
+		}}
 	}
-	return mapping.NewIndex(eff), identify.NewTitleIndexMeta(eff.Anime, nil, years)
+	return mapping.NewIndex(eff), identify.NewTitleIndexMeta(eff.Anime, extra, years)
 }
 
 // LiveRelease is one result of the live search as the indexer gave it.

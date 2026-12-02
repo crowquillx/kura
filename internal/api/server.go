@@ -721,6 +721,7 @@ func (s *Server) table() []Route {
 		auth(post, "/acquisitions/{id}/cancel", s.handleCancelAcquisition),
 		auth(post, "/acquisitions/{id}/retry", s.handleRetryAcquisition),
 		auth(post, "/acquisitions/{id}/blocklist", s.handleBlocklistAcquisition),
+		auth(post, "/acquisitions/{id}/remove", s.handleRemoveAcquisition),
 
 		auth(get, "/blocklist", s.handleListBlocklist),
 		auth(del, "/blocklist/{id}", s.handleDeleteBlock),

@@ -20,6 +20,18 @@ type effect struct {
 	val   string
 }
 
+// Roles of a language keyword: which track it speaks of.
+const (
+	// roleAny is a bare language name or code ("ITA", "German"). The words
+	// around it decide: subtitles after a subtitle word, otherwise audio.
+	roleAny uint8 = iota
+	// roleAudio is a tag that only ever names an audio track ("VFF",
+	// "TRUEFRENCH", "Lektor PL").
+	roleAudio
+	// roleSub is a tag that only ever names subtitles ("CHS", "简体").
+	roleSub
+)
+
 // kwDef describes one keyword.
 type kwDef struct {
 	class Class
@@ -27,6 +39,7 @@ type kwDef struct {
 	lvl   uint8
 	exact []string // when set, the token must be written exactly like one of these
 	also  []effect
+	role  uint8 // for a language keyword
 }
 
 var (
@@ -60,9 +73,32 @@ func (d *kwDef) with(class Class, val string) *kwDef {
 	return d
 }
 
+// as fixes the track a language keyword speaks of.
+func (d *kwDef) as(role uint8) *kwDef {
+	d.role = role
+	return d
+}
+
+// languages are the language codes a keyword states: its own value for a
+// language keyword, and the languages among its extra effects.
+func (d *kwDef) languages() []string {
+	var out []string
+	if d.class == ClassLanguage {
+		out = append(out, d.val)
+	}
+	for _, e := range d.also {
+		if e.class == ClassLanguage {
+			out = append(out, e.val)
+		}
+	}
+	return out
+}
+
 func init() {
 	// Source media.
 	kw(ClassSource, "BD", lvlStrong, "bd", "bdrip", "bluray", "blu ray", "bdmv", "brrip", "bd rip", "blurayrip", "bdiso")
+	// "ITBD", "JPBD", "USBD": the Blu-ray edition of one country.
+	kw(ClassSource, "BD", lvlStrong, "itbd", "jpbd", "usbd")
 	kw(ClassSource, "BD", lvlStrong, "bdremux", "bd remux").with(ClassFlag, "Remux")
 	kw(ClassSource, "DVD", lvlStrong, "dvd", "dvdrip", "dvd rip", "dvdr", "dvd5", "dvd9", "r2j", "r2dvd", "r1dvd", "dvdiso", "r2jdvd")
 	kw(ClassSource, "WEB", lvlStrong, "web dl", "webdl", "webrip", "web rip", "webdlrip", "webhd")
@@ -140,11 +176,19 @@ func init() {
 	kw(ClassAudioCodec, "Vorbis", lvlStrong, "vorbis")
 	kw(ClassAudioFlag, "dual", lvlStrong, "dual audio", "dualaudio", "dual dub")
 	kwExact(ClassAudioFlag, "dual", lvlWeak, "DUAL", "Dual")
-	kw(ClassAudioFlag, "multi", lvlStrong, "multi audio", "multiaudio", "multi dub")
+	kw(ClassAudioFlag, "multi", lvlStrong, "multi audio", "multiaudio", "multi dub", "tri audio", "triaudio", "multilang")
 	kwExact(ClassAudioFlag, "multi", lvlWeak, "MULTi", "MULTI", "Multi")
 	kw(ClassAudioFlag, "dub", lvlWeak, "dub", "dubbed")
-	kw(ClassAudioFlag, "dub", lvlStrong, "english dub", "eng dub").with(ClassLanguage, "en")
+	kw(ClassAudioFlag, "dub", lvlStrong, "english dub", "eng dub", "english dubbed", "eng dubbed").with(ClassLanguage, "en")
+	// "Dublado": dubbed, on Portuguese-language trackers.
+	kw(ClassAudioFlag, "dub", lvlWeak, "dublado").with(ClassLanguage, "pt")
+	// "VO" (version originale): the original audio track is there.
+	kwExact(ClassAudioFlag, "original", lvlCtx, "VO")
 	kw(ClassAudioFlag, "multi", lvlStrong, "multi audio subs").with(ClassSubtitleFlag, "Multi-Subs")
+	// The German scene's "DL" (dual language: German and the original) and
+	// "ML" (multi language).
+	kwExact(ClassAudioFlag, "dual", lvlWeak, "DL")
+	kwExact(ClassAudioFlag, "multi", lvlWeak, "ML")
 
 	// Subtitles.
 	kw(ClassSubtitleFlag, "Multi-Subs", lvlStrong, "multi subs", "multi sub", "multisub", "multisubs",
@@ -155,12 +199,19 @@ func init() {
 	kw(ClassSubtitleFlag, "Softsubs", lvlStrong, "softsub", "softsubs", "soft subs", "softsubbed", "内封", "外挂")
 	kw(ClassSubtitleFlag, "Hardsubs", lvlStrong, "hardsub", "hardsubs", "hard subs", "hardsubbed", "内嵌")
 	kwExact(ClassSubtitleFlag, "Hardsubs", lvlCtx, "HC")
-	kw(ClassSubtitleFlag, "VOSTFR", lvlStrong, "vostfr", "subfrench").with(ClassLanguage, "fr")
+	// "VOSTFR", "VOSTA": the original audio with French, or English,
+	// subtitles. "SUBFRENCH" is the scene's word for the first.
+	kw(ClassSubtitleFlag, "VOSTFR", lvlStrong, "vostfr", "subfrench").with(ClassLanguage, "fr").with(ClassAudioFlag, "original")
+	kw(ClassSubtitleFlag, "VOSTA", lvlStrong, "vosta").with(ClassLanguage, "en").with(ClassAudioFlag, "original")
+	// Subtitle words of other languages; each names the subtitle language.
+	kw(ClassSubtitleFlag, "Subbed", lvlStrong, "napisy pl").with(ClassLanguage, "pl")
+	kw(ClassSubtitleFlag, "Subbed", lvlWeak, "legendado").with(ClassLanguage, "pt")
+	kw(ClassSubtitleFlag, "Subbed", lvlWeak, "subtitulado").with(ClassLanguage, "es")
 	kw(ClassSubtitleFlag, "Subbed", lvlStrong, "eng sub", "eng subs", "engsub", "engsubs", "english sub",
 		"english subs", "english subbed").with(ClassLanguage, "en")
 	kw(ClassSubtitleFlag, "ESub", lvlStrong, "esub", "esubs").with(ClassLanguage, "en")
 	kw(ClassSubtitleFlag, "Subbed", lvlWeak, "subbed")
-	kw(ClassSubtitleFlag, "Subbed", lvlCtx, "sub", "subs")
+	kw(ClassSubtitleFlag, "Subbed", lvlCtx, "sub", "subs", "subtitle", "subtitles")
 	kw(ClassSubtitleFlag, "Raw", lvlCtx, "raw")
 
 	// Languages.
@@ -184,16 +235,31 @@ func init() {
 	lang("vi", lvlWeak, "vietnamese")
 	lang("pl", lvlWeak, "polish")
 	lang("tr", lvlWeak, "turkish")
+	lang("hu", lvlWeak, "hungarian")
+	lang("uk", lvlWeak, "ukrainian")
+	lang("yue", lvlWeak, "cantonese")
+	lang("zh", lvlWeak, "mandarin")
+	// Tags that only ever name an audio track. "VF" and its variants are
+	// the French scene's words for a French dub; "Lektor PL" is a Polish
+	// voice-over.
+	kw(ClassLanguage, "fr", lvlStrong, "truefrench").as(roleAudio)
+	kwExact(ClassLanguage, "fr", lvlStrong, "VFF", "VFQ", "VFI", "VF2", "VFi").as(roleAudio)
+	kwExact(ClassLanguage, "fr", lvlWeak, "VF").as(roleAudio)
+	kw(ClassLanguage, "pl", lvlStrong, "lektor pl", "dubbing pl").as(roleAudio)
+	kw(ClassLanguage, "es", lvlWeak, "latino", "castellano").as(roleAudio)
+	kw(ClassLanguage, "pt-BR", lvlCtx, "pt br", "por br", "ptbr")
 	// Three-letter codes are too word-like for free text ("Ara", "Chi").
 	for code, keys := range map[string][]string{
 		"ja": {"jpn", "jap"}, "en": {"eng"}, "hi": {"hin"}, "fr": {"fre", "fra"},
 		"de": {"ger", "deu"}, "es": {"spa", "esp"}, "it": {"ita"}, "pt": {"por"},
 		"ru": {"rus"}, "ko": {"kor"}, "zh": {"chi"}, "ar": {"ara"},
+		"hu": {"hun"}, "uk": {"ukr"}, "pl": {"pol"}, "nl": {"dut"}, "tr": {"tur"}, "sv": {"swe"},
 	} {
 		lang(code, lvlCtx, keys...)
 	}
-	lang("zh-Hans", lvlStrong, "chs", "简体", "简中", "简日", "gb2312")
-	lang("zh-Hant", lvlStrong, "cht", "繁体", "繁體", "繁中", "繁日", "big5")
+	// Chinese script tags name the subtitles of a Chinese fansub release.
+	kw(ClassLanguage, "zh-Hans", lvlStrong, "chs", "简体", "简中", "简日", "gb2312").as(roleSub)
+	kw(ClassLanguage, "zh-Hant", lvlStrong, "cht", "繁体", "繁體", "繁中", "繁日", "big5").as(roleSub)
 	for code, form := range map[string]string{
 		"ja": "JA", "en": "EN", "fr": "FR", "de": "DE", "es": "ES", "it": "IT",
 		"pt": "PT", "ru": "RU", "ko": "KO", "zh": "ZH", "hi": "HI", "ar": "AR",
@@ -205,7 +271,11 @@ func init() {
 		kwExact(ClassLanguage, code, lvlCtx, form)
 	}
 	kwExact(ClassLanguage, "ja", lvlCtx, "JP")
-	kwExact(ClassLanguage, "zh-Hans", lvlCtx, "GB")
+	kwExact(ClassLanguage, "zh-Hans", lvlCtx, "GB").as(roleSub)
+	// "JPSC", "JPTC": Japanese audio with simplified or traditional Chinese
+	// subtitles, as Chinese fansub groups tag it.
+	kwExact(ClassLanguage, "zh-Hans", lvlCtx, "JPSC").as(roleSub)
+	kwExact(ClassLanguage, "zh-Hant", lvlCtx, "JPTC").as(roleSub)
 
 	// Release flags.
 	kw(ClassFlag, "REPACK", lvlStrong, "repack", "rerip")

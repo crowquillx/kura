@@ -88,6 +88,7 @@ Secrets are write-only: an indexer answers `api_key_set`, a backend `secret_set`
 | `POST /acquisitions` | `{backend_id, directory, aid}` (a manual backend's directory) | `201` `{acquisition_id}` |
 | `GET /acquisitions/{id}` | | Acquisition with `history: [{ts, from, to, cause, detail}]`, `candidates` (no payload) and `assets` |
 | `POST /acquisitions/{id}/cancel`, `/blocklist` | `{reason?}` | Acquisition; `409 state_conflict` |
+| `POST /acquisitions/{id}/remove` (added 2026-12-01) | `{blocklist?, reason?}` | `{acquisition, removal: {id, from, blocklisted, cancelled, assets_retired, republished, publish_error?, content: none\|kept\|removed\|error\|requested, content_detail?, monitor_id?, search_queued}}`; `409 state_conflict` on an acquisition that is retired and has nothing left to ask the backend |
 | `POST /acquisitions/{id}/retry` | | `202` Acquisition; `409` |
 | `GET /blocklist`, `DELETE /blocklist/{id}` | | Page of `{id, key, title, reason, detail, acquisition_id, created_at, expires_at, active}`; `204` |
 | `GET`, `PUT /settings/seadex` | `{enabled, base_url, cache_hours}` | The same object |
@@ -95,7 +96,7 @@ Secrets are write-only: an indexer answers `api_key_set`, a backend `secret_set`
 | `GET /rss` | | `{interval_minutes, indexers: [{indexer_id, name, enabled, rss, last_at, last_error, last_items, last_matched, last_grabbed}], last_job}` |
 | `POST /rss/sync` | | `202` `{job_id, created}` |
 
-A Candidate of `POST /search`: `key`, `title`, `protocol`, `indexer`, `info_hash`, `info_url`, `size`, `files`, `seeders`, `published_at`, `source_ids`, `attrs`, `coverage`, `confidence`, `resolution` (`aid`, `off_target`, `coverage_assumed`, `reason`, `summary`), `queries`, `flags` (`seadex_best`, `seadex_alt`, `off_target`, `blocklisted`, `in_library`, `coverage_assumed`, `low_confidence`, `no_payload`, `chosen`), `decision` (`accepted`, `rejections: [{code, detail, attr, provenance}]`, `score`, `contributions: [{rule, points, attr, provenance, band, note}]`, `meets_cutoff`), `verdict` (`action`, `reason`, `grab`, `upgrade`, `needless`), `chosen`.
+A Candidate of `POST /search`: `key`, `title`, `protocol`, `indexer`, `info_hash`, `info_url`, `size`, `files`, `seeders`, `published_at`, `source_ids`, `attrs`, `coverage`, `confidence`, `resolution` (`aid`, `off_target`, `coverage_assumed`, `reason`, `summary`), `queries`, `flags` (`seadex_best`, `seadex_alt`, `off_target`, `blocklisted`, `in_library`, `coverage_assumed`, `low_confidence`, `likely_other_work`, `no_payload`, `owned_elsewhere`, `chosen`), `decision` (`accepted`, `rejections: [{code, detail, attr, provenance}]`, `score`, `contributions: [{rule, points, attr, provenance, band, note}]`, `meets_cutoff`), `verdict` (`action`, `reason`, `grab`, `upgrade`, `needless`), `chosen`.
 
 An Acquisition: `id`, `aid`, `title`, `anime_title`, `monitor_id`, `profile_id`, `backend_id`, `ownership`, `state`, `resume_state`, `import_step`, `protocol`, `info_hash`, `job_id`, `score`, `action`, `content_path`, `candidate_index`, `candidates_total`, `missing_checks`, `last_error`, `in_flight`, `episodes: [{aid, kind, number, in_flight}]`, `created_at`, `updated_at`.
 

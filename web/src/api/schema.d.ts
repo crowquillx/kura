@@ -6060,6 +6060,71 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/acquisitions/{id}/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End an acquisition for good, whatever state it is in.
+         * @description For a wrong grab, a failed one, or one that hangs at its backend.
+         *     With `blocklist`, the current release goes on the blocklist first.
+         *     An unfinished managed job is cancelled at its backend. The
+         *     acquisition becomes `retired` with cause `removed` in its history,
+         *     which frees its episodes for another grab, and the files it imported
+         *     are retired: the publisher plans without them, so a link moves to
+         *     another asset of the same episode or goes away (at once with
+         *     `publish.auto` on, otherwise at the next publish). The backend is
+         *     asked to delete the content only for a managed acquisition, only
+         *     through its API, and only when no published link points at its
+         *     files and no other library item or live acquisition holds the same
+         *     release. `acquire.remove_replaced` does not apply: it is about
+         *     replaced acquisitions. Kura removes nothing under a mount itself.
+         *     Every backend call is in the backend audit log. A search of the
+         *     acquisition's monitor is queued.
+         *
+         *     The call may be repeated on an acquisition it already removed whose
+         *     content was kept or whose backend call failed; it then asks the
+         *     backend again. Anything else on a retired acquisition is 409.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["RemoveAcquisitionInput"];
+                };
+            };
+            responses: {
+                /** @description The acquisition, and what the removal did. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AcquisitionRemoved"];
+                    };
+                };
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/blocklist": {
         parameters: {
             query?: never;
@@ -7875,6 +7940,11 @@ export interface components {
             seadex?: "ignore" | "prefer" | "require" | "upgrade_target";
             /** @enum {string} */
             uncensored?: "ignore" | "prefer";
+            /**
+             * @description What to do with a release whose name is written in a script of another audience (Cyrillic, Arabic, Hangul, Thai, Hebrew, Devanagari) and that does not state the required languages. Missing means `reject`.
+             * @enum {string}
+             */
+            foreign_release?: "reject" | "ignore";
             cutoff?: Record<string, never>;
             upgrades?: Record<string, never>;
             /** @enum {string} */
@@ -8039,17 +8109,17 @@ export interface components {
             /** @description How the release was placed on AniDB episodes. For a result whose info hash is a SeaDex torrent record with a file list, the coverage, `size` and `files` come from that record, not from the indexer. */
             resolution: {
                 coverage?: components["schemas"]["EpisodeRef"][];
-                /** @description 0.95 from a SeaDex record; 0.75 for an assumed batch whose size fits the run and that a marker or its sheer size supports; 0.50 for any other assumed batch. */
+                /** @description 0.95 from a SeaDex record; 0.75 for an assumed batch whose size fits the run and that a marker or its sheer size supports; 0.50 for any other assumed batch, and for one with reason `likely_other_work` or `batch_unvouched`. */
                 confidence?: number;
                 aid?: number;
                 off_target?: boolean;
                 coverage_assumed?: boolean;
-                /** @description Empty when the title named its episodes. Otherwise an identification reason (`no_episode_number`, `unknown_anime`, `ambiguous_anime`, `ambiguous_episode`, `unmapped_numbering`, `implausible_range`, ...) or one of `batch_without_numbers`, `batch_of_unknown_length`, `season_batch_unmapped`, `year_mismatch` (the title names no episode and carries a year that is not the anime's), `seadex_file_list`, `seadex_file_count`. */
+                /** @description Empty when the title named its episodes. Otherwise an identification reason (`no_episode_number`, `unknown_anime`, `ambiguous_anime`, `ambiguous_episode`, `unmapped_numbering`, `implausible_range`, ...) or one of `batch_without_numbers`, `batch_of_unknown_length`, `season_batch_unmapped`, `year_mismatch` (the title names no episode and carries a year that is not the anime's), `episode_count_mismatch` (the title states a number of episodes the anime does not have), `likely_other_work` (a 2160p, HDR or Atmos web release of an anime from before 2015, or a stated episode count whose size per episode fits no episode; the confidence is 0.50), `batch_unvouched` (an assumed batch from a web source or with a scene-style name that no batch marker, known group or SeaDex mark vouches for; the confidence is 0.50), `seadex_file_list`, `seadex_file_count`. */
                 reason?: string;
                 summary?: string;
             };
             queries: string[];
-            flags: ("seadex_best" | "seadex_alt" | "off_target" | "blocklisted" | "in_library" | "coverage_assumed" | "low_confidence" | "no_payload" | "owned_elsewhere" | "chosen")[];
+            flags: ("seadex_best" | "seadex_alt" | "off_target" | "blocklisted" | "in_library" | "coverage_assumed" | "low_confidence" | "likely_other_work" | "no_payload" | "owned_elsewhere" | "chosen")[];
             decision: components["schemas"]["Decision"];
             verdict: {
                 /** @enum {string} */
@@ -8093,7 +8163,41 @@ export interface components {
         Reason: {
             reason?: string;
         };
-        /** @enum {string} */
+        RemoveAcquisitionInput: {
+            /** @description Put the acquisition's current release on the blocklist, so that no search takes it again. */
+            blocklist?: boolean;
+            reason?: string;
+        };
+        AcquisitionRemoval: {
+            id: number;
+            /** @description The state the acquisition was in. */
+            from: string;
+            blocklisted: boolean;
+            /** @description An unfinished backend job was cancelled through the backend's API. */
+            cancelled: boolean;
+            /** @description Imported files taken out of the library. */
+            assets_retired: number;
+            /** @description The presentations were applied without those files. */
+            republished: boolean;
+            publish_error?: string;
+            /**
+             * @description What became of the content at the backend. `kept` and `error` come with `content_detail`.
+             * @enum {string}
+             */
+            content: "none" | "kept" | "removed" | "error" | "requested";
+            content_detail?: string;
+            monitor_id?: number;
+            /** @description A search of the acquisition's monitor was queued. */
+            search_queued: boolean;
+        };
+        AcquisitionRemoved: {
+            acquisition: components["schemas"]["Acquisition"];
+            removal: components["schemas"]["AcquisitionRemoval"];
+        };
+        /**
+         * @description `retired` is the end of a replaced acquisition and of one a person removed; the history's cause tells them apart (`removed`).
+         * @enum {string}
+         */
         AcquisitionState: "pending" | "searching" | "submitted" | "processing" | "available" | "not_cached" | "failed" | "temporarily_unavailable" | "mount_unavailable" | "auth_failure" | "permanently_removed" | "replacement_pending" | "retired";
         Acquisition: {
             missing_checks: number;

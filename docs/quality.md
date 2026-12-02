@@ -13,10 +13,10 @@ A release is a set of typed attributes. Each has a value and says where the valu
 | `confirmed` | Measured from the content, or matched by content hash | Never set. Kura reads no content. |
 | `declared` | Stated by a structured indexer field or a catalogue for this release | File count above 1 (a batch); Newznab `language` and `subs` attributes |
 | `parsed` | Read from the release name | Everything `internal/parse` finds |
-| `inferred` | Derived by a rule | Japanese audio when the name states none; Japanese and English for an unnamed dual audio; English under "Multi-Subs" |
+| `inferred` | Derived by a rule | Japanese audio when the name states none; Japanese and English for an unnamed dual audio; Japanese plus the named languages under "MULTi"; the language of a name written in Cyrillic, Arabic, Hangul, Thai, Hebrew or Devanagari; English under "Multi-Subs" |
 | (empty) | Unknown | Everything else |
 
-The attributes: source (`bd`, `web`, `dvd`, `tv`, `vhs`, `ld`), processing (`remux`, `encode`, `web-dl`, `webrip`), resolution, video codec, bit depth, HDR, audio codec and channels, audio languages, dual audio, dub-only, subtitle languages, subtitle format, signs-only, release group, version, batch, complete, uncensored.
+The attributes: source (`bd`, `web`, `dvd`, `tv`, `vhs`, `ld`), processing (`remux`, `encode`, `web-dl`, `webrip`), resolution, video codec, bit depth, HDR, audio codec and channels, audio languages, dual audio, dub-only, subtitle languages, subtitle format, signs-only, release group, version, batch, complete, uncensored, name script.
 
 `POST /api/v1/quality-profiles/{id}/explain` with a release title shows all of them with their provenance, and the decision.
 
@@ -37,6 +37,32 @@ Most anime release names state neither the audio nor the subtitle language. That
 
 Example. "Require ASS subtitles, strictly" against `[SubsPlease] Show - 03 (1080p)`: the name does not say, the format is unknown, the release is rejected with `unconfirmed_subtitle_format`. Against `[Group] Show - 03 [BD 1080p] [SRT]`: the format is known and wrong, the rejection is `subtitle_format_not_ass`.
 
+## Languages a name states
+
+Since 2026-12-01 the parser reads the language tags of a release name and decides for each whether it is an audio or a subtitle language (`internal/parse/langs.go`). The rule runs last and reads only tokens the other rules classified as language, subtitle or audio tags: a word of the title or of the leading release group is never a language (`French` in a title, `PL` as a group, `ITA` inside `ITADAKI`).
+
+| In the name | Read as |
+|---|---|
+| `VOSTFR`, `SUBFRENCH`, `VOSTA` | Subtitles French (English for `VOSTA`), original audio |
+| `VFF`, `VFQ`, `VFI`, `VF2`, `TRUEFRENCH`, `Lektor PL`, `Dubbing PL`, `Dublado`; `VF`, `LATINO`, `CASTELLANO` as a tag | Audio in that language |
+| `Napisy PL`, `Legendado`, `Subtitulado`, `CHS`, `CHT`, `简体`, `繁體`, `中字`, `简繁`, `简繁英字幕` | Subtitles (`英` adds English, `日` Japanese) |
+| `粤语`, `国语`, `日语` | Audio: Cantonese, Mandarin, Japanese |
+| A subtitle word followed by languages: `Sub Ita Eng`, `[Multiple Subtitle] [ENG][FRE]` | Subtitles, until the next technical token |
+| A subtitle word right after a language: `Arabic Subs`, `Gr Subbed` (not `JAP+Sub`) | That language is the subtitles' |
+| Any other language tag: `FRENCH`, `ITA`, `GERMAN`, `RUS`, `HUN`, `HINDI`, `Ita Jap`, `ENGLISH-HINDI` | Audio |
+| A two-letter code (`EN-DE-JP`, `Sub PL`) | Counts only beside another language or a subtitle or audio word |
+| English alone, with no dub, dual or multi tag (`[ENG]`) | Nothing: it is as often the subtitles as the audio |
+
+What the attributes become (`internal/release`):
+
+- **Audio.** Stated languages are `parsed`. Without Japanese among them the default profile rejects with `audio_language_missing`: `Cowboy Bebop Saison 1 FRENCH HDTV`, `...S01.ITA.ENG.1080p...`. An original-audio tag (`VOSTFR`, `VO`) is Japanese, parsed. `Dual Audio` with one other language is Japanese and that language, parsed. `MULTi` with named languages is Japanese plus those, **inferred**: `MULTi` alone never rejects. `Dual` with two or more named languages that are not Japanese is those languages.
+- **Subtitles.** Stated languages are `parsed`. Without English among them the default profile rejects with `subtitle_language_missing`: `VOSTFR`, `Napisy PL`, `中字`. "Multi-Subs" that lists no language, or one, stays English `inferred`; one that lists several without English is what it lists.
+- **Name script.** A name with a word of three or more letters in Cyrillic, Arabic, Hangul, Thai, Hebrew or Devanagari sets `name_script` and makes the audio that script's language (`ru`, `ar`, `ko`, `th`, `he`, `hi`), `inferred`. Kana and Han are left out on purpose: Chinese fansub Blu-ray rips carry the Japanese audio, and only `粤语`, `国语` or Chinese-only subtitles say otherwise. Greek is left out too.
+
+An inferred value cannot reject under a profile that is not strict. For the name script there is therefore a rule of its own, **`foreign_release`**: with the profile field `foreign_release` at `reject` (the default) a release with a name script is rejected unless parsed or declared values satisfy both the required audio and the required subtitle languages. `Наруто [ТВ-1] / Naruto [01-220] (2002) КПК | P` is rejected; a name in such a script that states Japanese audio and English subtitles is not. `ignore` switches the rule off. It reads the attribute, not the title.
+
+Limits: a lone foreign tag is read as audio even where the uploader meant the subtitles (`[Arabic]`, `[PT-BR]`, `[ESP-ENG]` are rejected with `audio_language_missing`); a release that states nothing is still assumed Japanese with English unknown.
+
 ## Rejections
 
 Each has a code, a sentence, and the attribute and provenance that caused it.
@@ -54,7 +80,8 @@ Each has a code, a sentence, and the attribute and provenance that caused it.
 | `codec_rejected` | A rejected video codec |
 | `audio_language_missing`, `unconfirmed_audio_language` | For example a declared Russian dub when Japanese audio is required |
 | `dual_audio_missing`, `unconfirmed_dual_audio`, `dual_audio_unwanted` | The dual-audio rule |
-| `subtitle_language_missing`, `unconfirmed_subtitle_language` | |
+| `subtitle_language_missing`, `unconfirmed_subtitle_language` | For example `VOSTFR` or `中字` when English subtitles are required |
+| `foreign_release` | The name is written in another audience's script and the required languages are not stated ([Languages a name states](#languages-a-name-states)) |
 | `subtitle_format_not_ass`, `unconfirmed_subtitle_format` | ASS required |
 | `signs_only` | Subtitles are signs and songs only |
 | `size_too_small`, `size_too_large` | Per episode, or per minute when the runtime is known (it never is today) |
@@ -158,6 +185,7 @@ Stored in `quality_profiles` as JSON with `schema_version` 1. `GET /api/v1/quali
 | `batch` | `prefer`, `neutral`, `avoid` |
 | `seadex` | `ignore`, `prefer`, `require`, `upgrade_target` |
 | `uncensored` | `ignore`, `prefer` |
+| `foreign_release` | `reject` (default, also when the field is missing), `ignore` |
 | `cutoff` | `source`, `resolution` |
 | `upgrades` | `allowed`, `min_increment` |
 | `uncached` | `never`, `fallback`, `prefer_best` ([acquisition.md](acquisition.md#not-cached)) |

@@ -72,6 +72,9 @@ type Decypharr struct {
 	// HoldLinks delays the symlink folder of a completed entry until
 	// ReleaseLinks is called, as when Decypharr still waits for the mount.
 	HoldLinks bool
+	// ZeroProgress makes an unfinished download report no progress at all,
+	// as a torrent without a seeder does.
+	ZeroProgress bool
 
 	tree Tree
 	mu   sync.Mutex
@@ -393,6 +396,9 @@ func (d *Decypharr) qbitInfo(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		progress, left := 0.4, int64(1)
+		if d.ZeroProgress {
+			progress = 0
+		}
 		if e.state == "pausedUP" {
 			progress, left = 1, 0
 		}

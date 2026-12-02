@@ -61,6 +61,11 @@ Commands:
   apikey create --name NAME [--scope SCOPE ...]
                                      create an API key owned by no user and print it once, on standard output
   apikey list | revoke --id N        list every API key; end one, at once, also for a running server
+  acquisition list [--state S]       every acquisition with its state
+  acquisition remove --id N [--blocklist] [--reason TEXT]
+                                     end an acquisition in any state: its imported files leave the library,
+                                     an unfinished job is cancelled, and the backend is asked through its API
+                                     to delete content nothing else uses; --blocklist bars the release
   backup --out FILE [--with-images] [--with-key]
                                      archive the database (online), the dataset files and optionally the
                                      image cache and the secret key
@@ -156,6 +161,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		"settings":     a.cmdSettings,
 		"backup":       a.cmdBackup,
 		"apikey":       a.cmdAPIKey,
+		"acquisition":  a.cmdAcquisition,
 		"library":      a.cmdLibrary,
 		"secrets":      a.cmdSecrets,
 		"serve":        a.cmdServe,

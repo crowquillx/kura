@@ -14,7 +14,7 @@ A `Release` holds the original title, the protocol (`torrent` or `usenet`), the 
 | `inferred` | Derived by a rule | `FromParse`, in three places, each named in the attribute's `Source` |
 | empty | Unknown: no evidence | |
 
-The three inferences: Japanese audio when the name states no audio language; Japanese plus English when it says dual audio and names no languages; English subtitles under a "Multi-Subs" tag. `Provenance.Known()` is true for confirmed, declared and parsed; the quality model lets only a known value satisfy a requirement.
+The inferences: Japanese audio when the name states no audio language; Japanese plus English when it says dual audio and names no languages; Japanese plus the named languages under `MULTi`; the language of the name's script (`NameScript`: Cyrillic is Russian, and so on) when the name is written in one and states no audio; English subtitles under a "Multi-Subs" tag that lists fewer than two languages. Languages the parser found with their role (`parse.Result.AudioLanguages`, `SubtitleLanguages`) are `parsed`: an original-audio tag such as `VOSTFR` is Japanese audio, and dual audio with exactly one other named language is Japanese and that language. `Provenance.Known()` is true for confirmed, declared and parsed; the quality model lets only a known value satisfy a requirement.
 
 Keys:
 

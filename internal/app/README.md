@@ -80,6 +80,8 @@ What this does not do: a client that is not connected has no cursor here. If it 
 
 An acquisition that waits for its backend is not polled by a job that sleeps: its advance job ends after a few short polls, and the sweep starts the next one. So a waiting acquisition is looked at about once a minute.
 
+`RemoveAcquisition` is the removal a person asks for (`acquire.Engine.Remove`) plus a forced search of the acquisition's monitor; the API route and `kura acquisition remove` both call it. The engine's `Republish` callback publishes every presentation with the links to the removed files exempt from the removal gate (`PublishOptions.ExpectedRemovals`) and reports the changed directories. `AnimeFacts` gives the engine an anime's first year and episode count from what is stored (datasets, title index, AniDB record, ani.zip cache); the title index takes its years from AniList, AniDB and ani.zip. Setting added on 2026-12-01: `acquire.stall_timeout_hours`.
+
 Settings added: `acquire.remove_replaced`, `acquire.not_cached_block_hours`, `acquire.failed_block_hours`, `acquire.min_confidence`, `acquire.health_interval_minutes`, `search.interval_hours`, `search.floor_minutes`, `search.max_queries`, `rss.interval_minutes`, `index.animetosho.enabled`, `index.animetosho.base_url` (type `url`). SeaDex is one object under the key `seadex` (`SeaDexConfig`, `SetSeaDexConfig`).
 
 `Options.TuneIndexer`, `TuneIndexerClient`, `TuneSeaDex`, `TuneExtIndex` and `SetAcquireHook` exist for tests: they remove rate-limit waits and stop the engine between steps.

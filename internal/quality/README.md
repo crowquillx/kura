@@ -26,6 +26,8 @@ Everything is a pure function: no clock, no randomness, no I/O.
 
 So an inferred or unknown value never satisfies a requirement.
 
+One rule stands beside it because an inferred value cannot reject: `foreign_release`. When the profile's `foreign_release` is `reject` (the default, also for a stored document without the field), some language is required, and the release has a `name_script`, it is rejected unless known values satisfy both the required audio and the required subtitle languages. It reads the attribute; no rule reads a title.
+
 ## Bands
 
 A band's step is larger than everything below it can add up to.

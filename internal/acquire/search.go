@@ -154,7 +154,8 @@ type Found struct {
 	Resolution indexer.Resolution `json:"resolution"`
 	Queries    []string           `json:"queries"`
 	// Flags: seadex_best, seadex_alt, off_target, blocklisted, in_library,
-	// coverage_assumed, low_confidence, no_payload, owned_elsewhere, chosen.
+	// coverage_assumed, likely_other_work, low_confidence, no_payload,
+	// owned_elsewhere, chosen.
 	Flags    []string         `json:"flags"`
 	Decision quality.Decision `json:"decision"`
 	Verdict  quality.Verdict  `json:"verdict"`
@@ -204,6 +205,11 @@ func (e *Engine) Judge(ctx context.Context, aid int, results []indexer.Result, w
 	if out.OwnedElsewhere, err = e.ownedBy(ctx, aid); err != nil {
 		return out, err
 	}
+	p.Normalize()
+	year := 0
+	if e.Facts != nil {
+		year, _ = e.Facts(ctx, aid)
+	}
 	// Ownership of every anime a result resolves to, asked once each.
 	ownedOf := map[int]*library.Ownership{aid: out.OwnedElsewhere}
 	cands := make([]quality.Candidate, 0, len(results))
@@ -233,7 +239,20 @@ func (e *Engine) Judge(ctx context.Context, aid int, results []indexer.Result, w
 				}
 			}
 		}
+		// The guards against another work of the same name, with what
+		// stored metadata knows about the anime: the resolver applied them
+		// only as far as the title index knew the year (an RSS item is
+		// resolved with no search context). A SeaDex pick is the anime.
+		if mark == "" && !res.OffTarget && (res.AID == 0 || res.AID == aid) {
+			indexer.Recheck(&res, &rel, year)
+			// A web release taken to be the whole run on the strength of
+			// its title needs somebody to vouch for it.
+			indexer.WebBatchPolicy(&res, &rel, p.Groups.Known(rel.Attrs.Group.Value), false)
+		}
 		f := Found{Key: rel.Key(), Release: rel, Resolution: res, Queries: r.Queries, Flags: []string{}}
+		if res.Reason == indexer.ReasonOtherWork || res.Reason == indexer.ReasonWebBatch {
+			f.Flags = append(f.Flags, "likely_other_work")
+		}
 		if f.Queries == nil {
 			f.Queries = []string{}
 		}
@@ -343,7 +362,14 @@ func (e *Engine) Search(ctx context.Context, aid int, wanted []domain.EpisodeRef
 		source = e.SearchTitles(ctx, data)
 	}
 	queries := indexer.Plan(aid, source, wanted, data.Index, indexer.PlanOptions{MaxQueries: e.Settings.MaxQueries})
-	results, failures, err := indexer.Search(ctx, clients, queries, &identify.Context{AID: aid, Wanted: wanted}, data.Index, titles)
+	sc := &identify.Context{AID: aid, Wanted: wanted}
+	if e.Facts != nil {
+		// What stored metadata knows about the anime, for the resolver's
+		// guards against another work of the same name. Read here, once:
+		// the resolver looks nothing up.
+		sc.Year, sc.Episodes = e.Facts(ctx, aid)
+	}
+	results, failures, err := indexer.Search(ctx, clients, queries, sc, data.Index, titles)
 	if err != nil {
 		return SearchResult{}, err
 	}

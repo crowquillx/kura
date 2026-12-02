@@ -36,6 +36,7 @@ var rules = []rule{
 	{"checksum", (*parser).ruleChecksum},
 	{"group_leading", (*parser).ruleLeadingGroup},
 	{"season_tv_n", (*parser).ruleSeasonTVN},
+	{"episode_count", (*parser).ruleEpisodeCount},
 	{"keyword", (*parser).ruleKeywords},
 	{"episode_sxxeyy", (*parser).ruleSxxEyy},
 	{"episode_kind", (*parser).ruleEpisodeKind},
@@ -52,6 +53,7 @@ var rules = []rule{
 	{"keyword_weak", (*parser).ruleWeakKeywords},
 	{"title", (*parser).ruleTitle},
 	{"unknown", (*parser).ruleUnknown},
+	{"language_roles", (*parser).ruleLanguageRoles},
 }
 
 // Parse parses one release name, with or without a file extension. It never
@@ -68,6 +70,7 @@ func Parse(name string) Result {
 			r.run(p)
 		}
 	}
+	p.res.Script = foreignScript(p.base)
 	sort.SliceStable(p.res.Tokens, func(i, j int) bool { return p.res.Tokens[i].Start < p.res.Tokens[j].Start })
 	p.res.Ambiguous = len(p.res.Ambiguities) > 0
 	return *p.res
@@ -353,6 +356,8 @@ func (p *parser) set(class Class, val string) {
 			r.MultiAudio = true
 		case "dub":
 			r.Dubbed = true
+		case "original":
+			r.OriginalAudio = true
 		}
 	case ClassSubtitleFlag:
 		addUnique(&r.SubtitleFlags, val)
@@ -387,6 +392,7 @@ func (p *parser) applyDef(i int, d *kwDef, rule string) {
 		p.set(e.class, e.val)
 	}
 	p.mark(i, d.class, rule)
+	p.toks[i].kw = d
 }
 
 // applyKind claims token i as an episode kind and takes a directly following
@@ -1317,7 +1323,9 @@ func (p *parser) ruleSeasonWords() {
 			p.setInt("cour", &p.res.Cour, n)
 			p.mark(i, ClassCour, "cour")
 			p.mark(i+1, ClassCour, "cour")
-		case "vol", "vols", "volume", "volumes":
+		case "vol", "vols", "volume", "volumes", "disc", "discs", "disk", "disks":
+			// A disc is a volume: "Disc 1-2" is no more an episode range
+			// than "Vol 1-2".
 			p.setInt("volume", &p.res.Volume, n)
 			p.mark(i, ClassVolume, "volume")
 			p.mark(i+1, ClassVolume, "volume")

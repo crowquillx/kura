@@ -14,6 +14,11 @@ const FLAG: Partial<Record<CandidateFlag, { text: string; tone: Tone; title: str
   blocklisted: { text: "blocklisted", tone: "danger", title: "This release is on the blocklist" },
   in_library: { text: "in library", tone: "neutral", title: "The library has this release, or it is on its way" },
   low_confidence: { text: "low confidence", tone: "warn", title: "Which episodes it holds is a guess below the confidence Kura grabs at by itself" },
+  likely_other_work: {
+    text: "other work?",
+    tone: "warn",
+    title: "Probably another work of the same name, or a web batch nothing vouches for. Kura does not grab it by itself",
+  },
   no_payload: { text: "no download", tone: "warn", title: "The indexer gave no magnet, hash or download address" },
   owned_elsewhere: { text: "owned elsewhere", tone: "info", title: "A reference library already holds this anime, itself or through its franchise" },
   chosen: { text: "plan's choice", tone: "accent", title: "The release an automatic search would take" },
