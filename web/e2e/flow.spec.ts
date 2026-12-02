@@ -325,7 +325,7 @@ const FRIEREN = "[SubsPlease] Sousou no Frieren - 03 (1080p) [8C5B2A1F].mkv";
       await page.goto("/settings/metadata");
       await expect(page.getByTestId("metadata-status")).toBeVisible();
       await expect(page.getByTestId("metadata-library")).toHaveText(String(report.anime));
-      await expect(page.getByTestId("metadata-with")).toHaveText("0");
+      await expect(page.getByTestId("metadata-with")).toHaveText(/^[01]$/) /* a search before this step queues a metadata refresh of the searched anime */;
       await expect(page.getByRole("checkbox", { name: "Use AniList" })).toBeChecked();
       await expect(page.getByRole("checkbox", { name: "Use ani.zip" })).toBeChecked();
       await expect(page.getByText(/unofficial, undocumented community service with no published terms/)).toBeVisible();
