@@ -295,6 +295,31 @@ Seen on a live library: two content files disappeared from the mount and the ext
 - **Not validated live.** The fix was tested on `MemFS` only; the live library has not been scanned with it.
 - **Weaknesses left.** A deleted regular file inside a library root keeps its `available` state. An unreferenced asset is statted on every scan for as long as its row exists. The order change means an `available` asset now beats a `mount_unavailable` one for the same episode, so an outage of one mount retargets links to a copy on another.
 
+### First live search, 2026-12-01
+
+The first interactive search against real services: AniDB anime 23 (Cowboy Bebop, 26 regular episodes, AniList 1) through a real Prowlarr whose indexers are debrid scraper Torznab feeds (Comet, StremThru, AIOStreams). The pipeline ran end to end and returned 1,085 candidates. The plan was 18 releases from mixed groups, most of them single episodes. Nothing was grabbed. A sample of the titles, sizes and hashes is the fixture `internal/testfakes/live.go`.
+
+| Found | Change |
+|---|---|
+| These indexers file everything under 5000 and a custom category; `categories=5070` returned nothing | An indexer with no categories configured is asked for 5000 and 5070 (`indexer.DefaultCategories`). A configured list is sent as it is |
+| `files` is 0 for every result. A complete batch whose title names no episode was `no_episode_number` without a batch word, and 0.50 (`low_confidence`) with one | `indexer.Resolve`: a number-less title is a batch when a marker says so or when its size is 80 MB to 15 GB per regular episode; 0.75 when the size fits and a marker or a size of 45 GB or more supports it, else 0.50. A title that names a volume is not one |
+| SeaDex's best pick was returned under its info hash with the name and size of one stray file (`[ZeroCool] Jolly rancher.mkv.mkv`, 2.9 MB), flagged `seadex_best` and rejected `no_coverage` | `acquire.Judge` describes a result that is a SeaDex record by info hash from the record's file list: size, file count, coverage at confidence 0.95, attributes, and `display_title` |
+| Site junk in titles: `www.UIndex.org - …` became part of the title (`unknown_anime`), trailing `[rartv]` and `[eztv re]` became the release group | `internal/parse` blanks leading site banners and trailing tracker tags before tokenizing and records them as `info` tokens |
+| The 2021 live-action series of the same name matches by title | A number-less title whose year is more than 1 away from the anime's is not assumed to be a batch (`year_mismatch`) |
+| With complete batches resolvable, two remux singles still kept every complete encode batch out of their episodes | `quality.Optimise` takes one complete release instead of a patchwork unless every release of the patchwork is a source rung above it ([quality.md](quality.md#one-release-instead-of-a-patchwork)) |
+
+- **Tests.** `internal/parse` `TestSiteJunk`; `internal/indexer` `TestDefaultCategories`, `TestBatchWithoutNumbers`; `internal/acquire` `TestSeaDexOverlay`, `TestLivePlanIsOneRelease`; `internal/quality` five new cases in `TestOptimise` and `TestBatchAvoidKeepsThePatchwork`. One pinned expectation changed: in `internal/indexer` `TestSearchResolvesAndFlags` the marked batch of 1 GiB an episode is now 0.75, was 0.50.
+- **Checked offline against all 1,096 saved results** (not committed): with SeaDex preferred the plan is the SeaDex pick alone; with SeaDex ignored it is one Blu-ray remux season pack.
+- **API.** Added, nothing removed: `display_title` on a search candidate and on an acquisition's candidates; reasons `year_mismatch`, `seadex_file_list`, `seadex_file_count` in `resolution.reason`. An acquisition's `title` is the display title when there is one. The web interface does not show `display_title` on search results yet.
+- **Not validated live.** None of the changes has been run against the live services; the SeaDex record in the tests has the real hash, file count and byte total and invented file names apart from the episode pattern.
+- **Weaknesses left.**
+  - The year guard needs a year. The datasets give none for anime 23; it works there only once metadata for the anime is stored. Of the saved results one title carries 2021.
+  - Live-action season packs that state no year (`Cowboy.Bebop.S01.1080p.NF.WEB-DL…`) are now read as batches of the anime at 0.75 and are accepted as web releases. They lose to any Blu-ray batch, and would be grabbed if none existed.
+  - An assumed batch is grabbed on its size and one more sign; its real content is first seen at import.
+  - `SxxEyy` titles of this anime resolve at 0.65 (`low_confidence`) because the real TVDB mapping of anime 23 is not linear. Not changed.
+  - A release such as `[Anime Time] Cowboy Bebop [S1+Movie]` resolves to one episode. Not changed.
+  - Lenticular blocks are removed only when they contain a host name; other banners in `【】` stay in the title.
+
 ### Back-end gaps closed on 2026-11-30
 
 A second session on 2026-11-30 worked through a list of known gaps. The API contract rule for it was: routes and optional response fields may be added, nothing existing is renamed, removed or changed in meaning, because the web interface was being written against the document at the same time. One reason code did change meaning by design, see the first row.
@@ -420,7 +445,7 @@ The README lists no open defects. Structural limits:
 
 The list under "Acquisition engine added on 2026-11-30" is the list. The ones most likely to bite first:
 
-- **Not validated against any live service.**
+- **One live search (2026-12-01), no live grab.** See "First live search, 2026-12-01" for what it showed and what is left.
 - `acquisitions.candidates` held download URLs in clear; since 2026-12-01 the magnet and the download URL of every candidate are sealed. `guid` and `info_url` are not.
 - A search that finds only releases the cache does not hold ends in a `failed` acquisition and a blocklist entry per release for 6 hours; the next scheduled search plans without them.
 - The health pass stats every file of every imported acquisition once an hour on the mount.

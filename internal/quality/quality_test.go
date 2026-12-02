@@ -313,6 +313,24 @@ func TestOptimise(t *testing.T) {
 		{name: "a batch fills what the singles leave, and a covered single is dropped",
 			cands:  []Candidate{single(1, "Kulot"), cand("[Kulot] Kura no Shiro (01-04) [BD 1080p]", span(1, 4))},
 			wanted: span(1, 4), want: []string{"[Kulot] Kura no Shiro (01-04) [BD 1080p]"}},
+		{name: "one complete batch beats a patchwork whose parts are a little better",
+			cands:  []Candidate{single(1, "MTBB"), single(2, "MTBB"), single(3, "Nobody"), cand("[Nobody] Kura no Shiro (01-03) [BD 1080p]", span(1, 3))},
+			wanted: span(1, 3), want: []string{"[Nobody] Kura no Shiro (01-03) [BD 1080p]"}, says: "whole instead of 3 releases"},
+		{name: "a patchwork with one part a source rung better is still only as good as its weakest part",
+			cands: []Candidate{cand("[Nobody] Kura no Shiro - 01 [BD Remux 1080p]", eps(1)), single(2, "Kulot"), single(3, "Kulot"),
+				cand("[Nobody] Kura no Shiro (01-03) [BD 1080p]", span(1, 3))},
+			wanted: span(1, 3), want: []string{"[Nobody] Kura no Shiro (01-03) [BD 1080p]"}, says: "whole instead of"},
+		{name: "a patchwork that is a source rung better throughout keeps its episodes",
+			cands: []Candidate{cand("[Nobody] Kura no Shiro - 01 [BD Remux 1080p]", eps(1)), cand("[Nobody] Kura no Shiro - 02 [BD Remux 1080p]", eps(2)),
+				cand("[MTBB] Kura no Shiro (01-02) [BD 1080p]", span(1, 2))},
+			wanted: span(1, 2), want: []string{"[Nobody] Kura no Shiro - 01 [BD Remux 1080p]", "[Nobody] Kura no Shiro - 02 [BD Remux 1080p]"}},
+		{name: "of two complete batches the better one replaces the patchwork",
+			cands: []Candidate{single(1, "MTBB"), single(2, "MTBB"), single(3, "Nobody"), cand("[Nobody] Kura no Shiro (01-03) [BD 1080p]", span(1, 3)),
+				cand("[Nobody] Kura no Shiro (01-03) [BD Remux 1080p]", span(1, 3))},
+			wanted: span(1, 3), want: []string{"[Nobody] Kura no Shiro (01-03) [BD Remux 1080p]"}},
+		{name: "a complete batch that would needlessly replace owned episodes does not replace a patchwork",
+			cands: []Candidate{single(11, "MTBB"), single(12, "MTBB"), cand("[Nobody] Kura no Shiro (01-12) [BD 1080p]", span(1, 12))}, wanted: span(11, 12), have: bdHave(1, 10),
+			want: []string{single(11, "MTBB").Title, single(12, "MTBB").Title}},
 		{name: "rejected releases are never chosen and the episode is reported uncovered",
 			cands:  []Candidate{cand("[AniLibria] Kura no Shiro - 01 [WEBRip 1080p] [RUS Dub]", eps(1))},
 			wanted: eps(1), want: []string{}, says: "no accepted release covers episode(s) 1"},
@@ -349,6 +367,21 @@ func TestOptimise(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestBatchAvoidKeepsThePatchwork: the rule that takes one complete release
+// instead of several does not apply to a profile that avoids batches.
+func TestBatchAvoidKeepsThePatchwork(t *testing.T) {
+	cands := []Candidate{cand("[MTBB] Kura no Shiro - 01 [BD 1080p]", eps(1)), cand("[MTBB] Kura no Shiro - 02 [BD 1080p]", eps(2)),
+		cand("[Nobody] Kura no Shiro (01-02) [BD 1080p]", span(1, 2))}
+	p := Default()
+	if got := titles(Optimise(p, cands, span(1, 2), nil), cands); len(got) != 1 || got[0] != cands[2].Title {
+		t.Fatalf("batch preferred: chose %v", got)
+	}
+	p.Batch = BatchAvoid
+	if got := titles(Optimise(p, cands, span(1, 2), nil), cands); len(got) != 2 {
+		t.Fatalf("batch avoided: chose %v", got)
 	}
 }
 

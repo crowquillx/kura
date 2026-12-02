@@ -198,8 +198,12 @@ func (a Attrs) SourceTier() string {
 
 // Release is one result of an indexer search, normalised.
 type Release struct {
-	Title    string `json:"title"`
-	Protocol string `json:"protocol"`
+	Title string `json:"title"`
+	// DisplayTitle, when set, is what to show a person instead of Title:
+	// the indexer's title is kept for the payload, and is known to describe
+	// the release badly (see acquire's SeaDex overlay).
+	DisplayTitle string `json:"display_title,omitempty"`
+	Protocol     string `json:"protocol"`
 	// InfoHash is the lower-case hex v1 info hash; empty for usenet and
 	// for a torrent whose indexer gave none.
 	InfoHash string `json:"info_hash,omitempty"`

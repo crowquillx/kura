@@ -10,7 +10,7 @@ import (
 // parser carries the state of one Parse call.
 type parser struct {
 	raw    string // the name as given
-	base   string // raw without its file extension; a prefix of raw
+	base   string // raw without its file extension; as long as that prefix of raw, with site junk blanked (junk.go)
 	toks   []tok
 	groups []group
 	dotted bool
@@ -60,6 +60,7 @@ func Parse(name string) Result {
 	p := &parser{raw: name, lead: -1, primary: -1, primaryEnd: -1, epTail: -1}
 	p.res = &Result{Raw: name}
 	p.ruleExtension()
+	p.ruleSiteJunk()
 	if !p.ruleObfuscated() {
 		p.toks, p.groups, p.dotted = tokenize(p.base)
 		p.reindex()

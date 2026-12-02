@@ -2,7 +2,7 @@
 
 Searches indexers, normalises what they return, plans the queries for an anime and places every result on AniDB episode coordinates.
 
-**Not validated against a live service.** Nothing here has been run against a real Prowlarr, a real Torznab or Newznab indexer, or Nyaa. The tests use fakes (`internal/testfakes`) written from [docs/research/acquisition-and-storage.md](../../docs/research/acquisition-and-storage.md), section 8.
+**One live search so far.** On 2026-12-01 a search ran against a real Prowlarr whose indexers are debrid scraper Torznab feeds; the default categories, the batch rules and the title cleaning below changed because of it. RSS, direct Torznab and Newznab indexers and Nyaa have not been run live. The tests use fakes (`internal/testfakes`) written from [docs/research/acquisition-and-storage.md](../../docs/research/acquisition-and-storage.md), section 8.
 
 ## Clients
 
@@ -32,12 +32,12 @@ Searches indexers, normalises what they return, plans the queries for an anime a
 
 `Resolve` runs `identify.Identify` on the release title, with the search context when there is one. It returns the coverage (a set of `EpisodeRef`), the confidence, the anime, and `OffTarget` when the release belongs to another anime than the one searched.
 
-A title with no episode number resolves only when it is marked as a batch and exactly one anime is a candidate; its coverage is then every regular episode the datasets know, with `Assumed` set and confidence 0.50. The engine does not grab such a release without a person.
+A title with no episode number resolves only as a batch of exactly one candidate anime; its coverage is then every regular episode the datasets know, with `Assumed` set. It is a batch when something marks it (a batch, complete or season word, `Files` above 1) or, for an anime of several episodes, when its size is from 80 MB to 15 GB per regular episode. The confidence is 0.75 when the size fits and either a marker is there or the size is at least three times the largest plausible episode; otherwise 0.50, which the engine does not grab without a person. A year in the title more than 1 away from the anime's stops the assumption (`year_mismatch`). The table is in [docs/acquisition.md](../../docs/acquisition.md#batches-without-numbers).
 
 ## Limits
 
 - No paging: one request of up to `MaxResults` (100) per query.
-- Categories are sent as configured (default 5070). Custom category IDs from caps are not added automatically.
+- Categories are sent as configured. With none configured both 5000 (TV) and 5070 (TV/Anime) are sent: an indexer that files anime under plain TV returns nothing for 5070 alone. Custom category IDs from caps are not added automatically.
 - `t=movie` is not used.
 - Whether Prowlarr's `/api/v1/search` answers an empty query was not checked; RSS therefore uses the per-indexer feed.
 - The dataset titles are few. An alternate title that the datasets lack is not searched, and a result under such a title resolves to nothing.

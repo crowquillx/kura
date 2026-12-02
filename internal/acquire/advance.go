@@ -155,7 +155,7 @@ func (e *Engine) failOrNext(ctx context.Context, a db.Acquisition, cands []Candi
 			}
 			return nil
 		}
-		if err := q.SetAcquisitionCandidate(ctx, db.SetAcquisitionCandidateParams{CandidateIndex: int64(next), InfoHash: "", Title: cands[next].Title,
+		if err := q.SetAcquisitionCandidate(ctx, db.SetAcquisitionCandidateParams{CandidateIndex: int64(next), InfoHash: "", Title: cands[next].Shown(),
 			Score: int64(cands[next].Score), BackendID: sql.NullInt64{}, JobID: "", UpdatedAt: e.Store.Now(), ID: a.ID}); err != nil {
 			return err
 		}
@@ -278,7 +278,7 @@ func (e *Engine) stepSubmit(ctx context.Context, a db.Acquisition) error {
 			e.afterFailure(ctx, a.ID)
 			return err
 		}
-		err = e.Store.Q().SetAcquisitionCandidate(ctx, db.SetAcquisitionCandidateParams{CandidateIndex: int64(idx), InfoHash: c.InfoHash, Title: c.Title,
+		err = e.Store.Q().SetAcquisitionCandidate(ctx, db.SetAcquisitionCandidateParams{CandidateIndex: int64(idx), InfoHash: c.InfoHash, Title: c.Shown(),
 			Score: int64(c.Score), UpdatedAt: e.Store.Now(), ID: a.ID})
 		if isUnique(err) {
 			// Another live acquisition holds this hash: a backend keeps
@@ -290,7 +290,7 @@ func (e *Engine) stepSubmit(ctx context.Context, a db.Acquisition) error {
 		if err != nil {
 			return err
 		}
-		a.InfoHash, a.Title = c.InfoHash, c.Title
+		a.InfoHash, a.Title = c.InfoHash, c.Shown()
 	}
 	if err := e.hook("selected"); err != nil {
 		return err
@@ -376,7 +376,7 @@ func (e *Engine) stepNotCached(ctx context.Context, a db.Acquisition) error {
 	}
 	c := cands[use]
 	if use != idx {
-		if err := e.Store.Q().SetAcquisitionCandidate(ctx, db.SetAcquisitionCandidateParams{CandidateIndex: int64(use), InfoHash: c.InfoHash, Title: c.Title,
+		if err := e.Store.Q().SetAcquisitionCandidate(ctx, db.SetAcquisitionCandidateParams{CandidateIndex: int64(use), InfoHash: c.InfoHash, Title: c.Shown(),
 			Score: int64(c.Score), UpdatedAt: e.Store.Now(), ID: a.ID}); err != nil {
 			return err
 		}
@@ -1002,7 +1002,7 @@ func (e *Engine) Retry(ctx context.Context, id int64) error {
 		}
 		title, score := a.Title, a.Score
 		if len(cands) > 0 {
-			title, score = cands[0].Title, int64(cands[0].Score)
+			title, score = cands[0].Shown(), int64(cands[0].Score)
 		}
 		if err := q.SetAcquisitionCandidate(ctx, db.SetAcquisitionCandidateParams{InfoHash: "", Title: title, Score: score, UpdatedAt: e.Store.Now(), ID: a.ID}); err != nil {
 			return err

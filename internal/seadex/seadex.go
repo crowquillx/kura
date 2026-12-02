@@ -308,6 +308,32 @@ func (l Listing) Mark(infoHash string, files []File) string {
 	return best
 }
 
+// Record returns the torrent record with this info hash that lists its
+// files: the best-marked one when several records share the hash. A
+// redacted record has no hash and is never returned.
+func (l Listing) Record(infoHash string) (Torrent, bool) {
+	infoHash = release.NormalizeInfoHash(infoHash)
+	var found *Torrent
+	if infoHash == "" {
+		return Torrent{}, false
+	}
+	for i := range l.Entries {
+		for j := range l.Entries[i].Torrents {
+			t := &l.Entries[i].Torrents[j]
+			if t.InfoHash != infoHash || len(t.Files) == 0 {
+				continue
+			}
+			if found == nil || (t.IsBest && !found.IsBest) {
+				found = t
+			}
+		}
+	}
+	if found == nil {
+		return Torrent{}, false
+	}
+	return *found, true
+}
+
 // MarkRelease marks a search result. A single-file release whose title is
 // its file name can match a redacted record by name and size.
 func (l Listing) MarkRelease(r *release.Release) string {

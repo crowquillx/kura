@@ -9,6 +9,7 @@ import (
 	"path"
 	"sort"
 
+	"github.com/crowquillx/kura/internal/datasets"
 	"github.com/crowquillx/kura/internal/domain"
 	"github.com/crowquillx/kura/internal/identify"
 	"github.com/crowquillx/kura/internal/importer"
@@ -206,18 +207,42 @@ func (e *Engine) Judge(ctx context.Context, aid int, results []indexer.Result, w
 	// Ownership of every anime a result resolves to, asked once each.
 	ownedOf := map[int]*library.Ownership{aid: out.OwnedElsewhere}
 	cands := make([]quality.Candidate, 0, len(results))
+	// The mapping data is read only when a SeaDex record has to be resolved.
+	var (
+		data     *datasets.Loaded
+		titles   *identify.TitleIndex
+		haveData bool
+	)
 	for _, r := range results {
-		rel := r.Release
-		f := Found{Key: rel.Key(), Release: rel, Resolution: r.Resolution, Queries: r.Queries, Flags: []string{}}
-		if f.Queries == nil {
-			f.Queries = []string{}
-		}
+		rel, res := r.Release, r.Resolution
 		mark := ""
 		if used {
 			mark = listing.MarkRelease(&rel)
+			// A result that is, by info hash, a SeaDex torrent record is
+			// described from the record's file list, not from what the
+			// indexer said about it.
+			if t, ok := listing.Record(rel.InfoHash); ok {
+				if !haveData {
+					if data, titles, err = e.Data(ctx); err != nil {
+						return out, err
+					}
+					haveData = true
+				}
+				if over, ok := seadexOverlay(&rel, t, aid, wanted, data.Index, titles); ok {
+					res = over
+				}
+			}
 		}
-		qc := quality.Candidate{Key: f.Key, Title: rel.Title, Attrs: rel.Attrs, Size: rel.Size, Indexer: rel.Indexer,
-			Coverage: r.Resolution.Coverage, SeaDex: mark, SeaDexListed: out.SeaDex.Listed}
+		f := Found{Key: rel.Key(), Release: rel, Resolution: res, Queries: r.Queries, Flags: []string{}}
+		if f.Queries == nil {
+			f.Queries = []string{}
+		}
+		shown := rel.Title
+		if rel.DisplayTitle != "" {
+			shown = rel.DisplayTitle
+		}
+		qc := quality.Candidate{Key: f.Key, Title: shown, Attrs: rel.Attrs, Size: rel.Size, Indexer: rel.Indexer,
+			Coverage: res.Coverage, SeaDex: mark, SeaDexListed: out.SeaDex.Listed}
 		switch mark {
 		case seadex.MarkBest:
 			f.Flags = append(f.Flags, "seadex_best")
@@ -226,7 +251,7 @@ func (e *Engine) Judge(ctx context.Context, aid int, results []indexer.Result, w
 		}
 		// A release is off target when it resolves to another anime than
 		// the one this judgement is for.
-		if r.Resolution.OffTarget || (r.Resolution.AID != 0 && r.Resolution.AID != aid) {
+		if res.OffTarget || (res.AID != 0 && res.AID != aid) {
 			qc.OffTarget = true
 			f.Flags = append(f.Flags, "off_target")
 		}
@@ -238,9 +263,9 @@ func (e *Engine) Judge(ctx context.Context, aid int, results []indexer.Result, w
 		if qc.Blocklisted {
 			f.Flags = append(f.Flags, "blocklisted")
 		}
-		c := Candidate{Key: f.Key, Title: rel.Title, Protocol: rel.Protocol, InfoHash: rel.InfoHash, Magnet: rel.Magnet, DownloadURL: rel.DownloadURL,
+		c := Candidate{Key: f.Key, Title: rel.Title, DisplayTitle: rel.DisplayTitle, Protocol: rel.Protocol, InfoHash: rel.InfoHash, Magnet: rel.Magnet, DownloadURL: rel.DownloadURL,
 			GUID: rel.GUID, InfoURL: rel.InfoURL, Indexer: rel.Indexer, IndexerID: rel.IndexerID, Size: rel.Size, Files: rel.Files, Attrs: rel.Attrs,
-			Coverage: r.Resolution.Coverage, Confidence: r.Resolution.Confidence, SeaDex: mark, SeaDexListed: out.SeaDex.Listed}
+			Coverage: res.Coverage, Confidence: res.Confidence, SeaDex: mark, SeaDexListed: out.SeaDex.Listed}
 		inLibrary := rel.InfoHash != "" && lib.Hashes[rel.InfoHash]
 		if rel.InfoHash != "" && !inLibrary {
 			if _, err := e.Store.Q().GetLiveAcquisitionByHash(ctx, rel.InfoHash); err == nil {
@@ -257,17 +282,17 @@ func (e *Engine) Judge(ctx context.Context, aid int, results []indexer.Result, w
 		case perr != nil:
 			f.Flags = append(f.Flags, "no_payload")
 			qc.NotGrabbable = perr.Error()
-		case len(r.Resolution.Coverage) > 0 && r.Resolution.Confidence < e.Settings.MinConfidence:
+		case len(res.Coverage) > 0 && res.Confidence < e.Settings.MinConfidence:
 			f.Flags = append(f.Flags, "low_confidence")
 			qc.NotGrabbable = fmt.Sprintf("the episode coverage is a guess (confidence %.2f, below %.2f); a person can grab it from an interactive search",
-				r.Resolution.Confidence, e.Settings.MinConfidence)
+				res.Confidence, e.Settings.MinConfidence)
 		}
-		if r.Resolution.Assumed {
+		if res.Assumed {
 			f.Flags = append(f.Flags, "coverage_assumed")
 		}
 		target := aid
-		if r.Resolution.AID != 0 {
-			target = r.Resolution.AID
+		if res.AID != 0 {
+			target = res.AID
 		}
 		owned, asked := ownedOf[target]
 		if !asked {
@@ -394,7 +419,7 @@ func (e *Engine) Grab(ctx context.Context, in GrabInput) (int64, error) {
 		now := e.Store.Now()
 		var err error
 		id, err = q.InsertAcquisition(ctx, db.InsertAcquisitionParams{AnidbAid: int64(in.AID), MonitorID: store.NullInt(in.MonitorID), ProfileID: store.NullInt(in.ProfileID),
-			Ownership: Managed, State: StPending, Protocol: first.Protocol, Title: first.Title, Candidates: string(raw), Score: int64(first.Score),
+			Ownership: Managed, State: StPending, Protocol: first.Protocol, Title: first.Shown(), Candidates: string(raw), Score: int64(first.Score),
 			Action: in.Action, CreatedAt: now, UpdatedAt: now})
 		if err != nil {
 			return err
@@ -422,7 +447,7 @@ func (e *Engine) Grab(ctx context.Context, in GrabInput) (int64, error) {
 			return err
 		}
 		if err := e.Store.Emit(ctx, q, "acquisition.transition", map[string]any{"acquisition_id": id, "aid": in.AID, "from": "", "to": StPending,
-			"cause": in.Cause, "title": first.Title}); err != nil {
+			"cause": in.Cause, "title": first.Shown()}); err != nil {
 			return err
 		}
 		for _, old := range in.Replaces {

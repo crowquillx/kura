@@ -259,7 +259,9 @@ func TestSearchResolvesAndFlags(t *testing.T) {
 		{"[Kulot] Kura no Shiro (01-04)", ep(testfakes.AIDShiro, 1, 2, 3, 4), false, false, identify.ConfContext},
 		{"[AniLibria] Kura no Shiro (01-04)", ep(testfakes.AIDShiro, 1, 2, 3, 4), false, false, identify.ConfContext},
 		{"[SubsPlease] Kura no Shiro Zoku - 03", ep(testfakes.AIDShiroZoku, 3), true, false, identify.ConfSingle},
-		{"[Kulot] Kura no Shiro [BD 1080p] [Batch]", ep(testfakes.AIDShiro, 1, 2, 3, 4), false, true, 0.50},
+		// A marked batch whose size fits the run (1 GiB an episode): 0.75
+		// since the live search of 2026-12-01; it was 0.50 for every batch.
+		{"[Kulot] Kura no Shiro [BD 1080p] [Batch]", ep(testfakes.AIDShiro, 1, 2, 3, 4), false, true, ConfBatchSized},
 		{"Kura.no.Shiro.S01E03", ep(testfakes.AIDShiro, 3), false, false, identify.ConfContext},
 	}
 	for _, c := range cases {

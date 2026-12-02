@@ -21,7 +21,7 @@ How Kura finds a release, decides on it, gets it from a backend, imports it and,
 1. **Wanted.** The monitor's mode, the episode counts the datasets know and what the library holds give the wanted episodes (`internal/monitor`). An episode with an acquisition under way is wanted and not searched for again.
 2. **Search plan.** For the anime and its wanted episodes: the main and one alternate title; per episode the AniDB-relative number, the series-absolute number and `SxxEyy`; batch forms. Deduplicated, at most `search.max_queries` (8).
 3. **Search.** Every query goes to every enabled indexer. Results are normalised into one release model and deduplicated by info hash.
-4. **Resolve.** Every result is placed on AniDB episode coordinates with the same code that identifies files. The release title is one origin of evidence; the search context (which anime the query was for) is another. A result that resolves to another anime is kept and flagged `off_target`.
+4. **Resolve.** Every result is placed on AniDB episode coordinates with the same code that identifies files. The release title is one origin of evidence; the search context (which anime the query was for) is another. A result that resolves to another anime is kept and flagged `off_target`. A title that names no episode is read as a batch under the rules in [Batches without numbers](#batches-without-numbers). A result whose info hash is a SeaDex torrent record is described from that record ([SeaDex records](#seadex-records-as-the-description-of-a-result)).
 5. **Decide.** Each result is evaluated against the profile and compared with the library: typed rejections, a score with every point attributed, then `grab`, `upgrade` or `skip`.
 6. **Plan.** A release is a coverage set. The optimiser picks the releases that cover the wanted episodes at the lowest cost and says why ([quality.md](quality.md#which-releases-to-take)).
 7. **Grab.** Each chosen release becomes an acquisition in state `pending`, with the other accepted releases that cover the same episodes as fallbacks. Its episodes are claimed.
@@ -31,6 +31,36 @@ How Kura finds a release, decides on it, gets it from a backend, imports it and,
 11. **Publish.** With `publish.auto` on, the tree is published. The planner prefers the higher quality score, so a better file takes over the same link path.
 12. **Notify.** The directories that hold links to the new files are queued for the media server.
 13. **Settle.** What the acquisition replaced is retired, if nothing references it any more.
+
+## Batches without numbers
+
+A title that names no episode, such as `[Arid] Cowboy Bebop [Dual-Audio][BDRip 1448x1080 x264 FLAC]`, resolves only as a batch of one anime: the searched one when the title matches it, otherwise the single anime that carries the title. Its coverage is every regular episode the datasets know, flagged `coverage_assumed`, with reason `batch_without_numbers`.
+
+| What the release shows | Result |
+|---|---|
+| A marker (a batch, complete or season word, or `files` above 1), and a size that fits the run | confidence 0.75 |
+| No marker, a size that fits the run and is at least 45 GB (3 times the largest plausible episode) | confidence 0.75 |
+| A marker, and a size that is unknown or does not fit | confidence 0.50 |
+| No marker, a size that fits the run and is below 45 GB | confidence 0.50 |
+| No marker, and the size is unknown or does not fit, or the title names a volume, or the anime has one regular episode | not a batch (`no_episode_number`) |
+| A year in the title more than 1 away from the anime's first year | not a batch (`year_mismatch`) |
+
+- A size fits the run when it is from 80 MB to 15 GB per regular episode (`MinEpisodeBytes`, `MaxEpisodeBytes` in `internal/indexer/resolve.go`). `files` of 0 is unknown, not one file.
+- 0.75 is above the default `acquire.min_confidence` (0.70), so such a batch is grabbed automatically; 0.50 is not, and a person can grab it from an interactive search.
+- The year guard needs the anime's year. The datasets carry one for few anime; the title index adds the year of stored AniDB, AniList or ani.zip metadata. When no source gives a year the guard does not apply.
+- The size rule cannot tell another work of the same name that states no year: a live-action season pack named `Title.S01.1080p.NF.WEB-DL` with a plausible size is read as a batch of the anime. It scores as a web release.
+
+## SeaDex records as the description of a result
+
+An indexer can list a torrent under the name, the size and the file count of one file of it. When a result's info hash equals a SeaDex torrent record that lists its files, `Judge` (`internal/acquire/seadex_overlay.go`) describes the result from the record:
+
+- size: the sum of the record's file lengths; files: its file count;
+- coverage: the union of the episodes its video file names resolve to for the anime, with the search context. When no name gives an episode and there is at least one video file per regular episode, every regular episode, flagged `coverage_assumed` (reason `seadex_file_count`; otherwise `seadex_file_list`);
+- confidence 0.95;
+- attributes: parsed from the name of the largest video file; the group from the record when the name has none; dual audio from the record; audio and subtitle languages the indexer declared in structured fields are kept;
+- `display_title`, for example `[JySzE] Cowboy Bebop (SeaDex best, 274 files)`. `title`, the info hash, the magnet and the download URL stay the indexer's; an acquisition made from the result is titled by `display_title`.
+
+A record that gives no coverage changes nothing. A redacted record has no hash and is never used this way.
 
 ## Three ways in
 
@@ -200,12 +230,12 @@ SeaDex has its own object: `GET` and `PUT /api/v1/settings/seadex` (`enabled`, `
 
 ## Not done, and doubtful
 
-- **No live validation of anything in this document.**
+- **One live search, nothing else.** On 2026-12-01 an interactive search for AniDB anime 23 ran against a real Prowlarr with debrid scraper feeds; what it showed is in [development-status.md](development-status.md). No release was grabbed. Submission, import and everything after it are still validated on fakes only.
 - A torrent release without an info hash cannot be grabbed. Private trackers often give none.
 - NZBs are not hashed; usenet release identity (research question A10) is the indexer GUID, or title, size and indexer.
 - No paging of indexer results, no `t=movie`, no custom category discovery.
 - The search uses dataset titles only: the main title and one alternate. A release under a title the datasets lack is not found by title, and resolves to nothing if it is.
-- A batch whose title names no episode is assumed to hold every regular episode of the one candidate anime, at confidence 0.50, and is not grabbed without a person.
+- A batch whose title names no episode is assumed to hold every regular episode of the one candidate anime. Since 2026-12-01 it is grabbed without a person when its size and one more sign support it ([Batches without numbers](#batches-without-numbers)); nothing checks the assumption before the import.
 - The completion callback, file selection and Decypharr's library browse are not used. Backend health (`/api/repair/health`) is read since 2026-12-01, on a fake only.
 - Backend queue entries are kept (`Forget` is not called after import).
 - No revert of an upgrade, no recycle period, no delay profile.

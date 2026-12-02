@@ -42,7 +42,9 @@ The order is the `rules` table in `rules.go`. Earlier rules win.
 
 | Rule | Reads |
 |---|---|
-| `extension`, `obfuscated` | file extension; usenet-style scrambled names |
+| `extension` | file extension |
+| `site_banner`, `tracker_tag` | site junk around a name, blanked before tokenizing and kept as `info` tokens: a leading `www.host - `, `[www.host]`, `[host.tld]` or `【… host …】`; a trailing `[rartv]`, `[eztv re]`, `[TGx]`, `[host.tld]` or bare `www.host` (`junk.go`) |
+| `obfuscated` | usenet-style scrambled names |
 | `compound` | multi-word keywords: `Dual Audio`, `WEB-DL`, `DTS-HD MA` |
 | `id_tag` | `[tvdbid-1]`, `{anidb-1}`, `[Shoko Series=1]`, other `{…}` tags |
 | `checksum` | eight hex digits alone in `[]` or `()` |

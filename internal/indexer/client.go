@@ -34,8 +34,18 @@ const (
 	KindNewznab  = "newznab"
 )
 
-// CategoryAnime is the Newznab TV/Anime category.
-const CategoryAnime = 5070
+// CategoryTV is the Newznab TV category and CategoryAnime its TV/Anime
+// subcategory.
+const (
+	CategoryTV    = 5000
+	CategoryAnime = 5070
+)
+
+// DefaultCategories are sent when an indexer has none configured. Both are
+// needed: an indexer that files anime under plain TV (the debrid scraper
+// feeds behind Prowlarr do, as the first live search showed on 2026-12-01)
+// answers a search for 5070 alone with nothing.
+func DefaultCategories() []int { return []int{CategoryTV, CategoryAnime} }
 
 // UserAgent is sent to every indexer.
 const UserAgent = "kura (anime library manager)"
@@ -47,7 +57,7 @@ type Config struct {
 	Kind    string
 	BaseURL string
 	APIKey  string
-	// Categories are sent with every search; empty means CategoryAnime.
+	// Categories are sent with every search; empty means DefaultCategories.
 	Categories []int
 	// RatePerMinute is the request budget (default 30). A negative value
 	// turns the limit off; tests use that.
@@ -125,7 +135,7 @@ func New(cfg Config, allowPrivate bool) *Client {
 		cfg.MaxResults = 100
 	}
 	if len(cfg.Categories) == 0 {
-		cfg.Categories = []int{CategoryAnime}
+		cfg.Categories = DefaultCategories()
 	}
 	cfg.BaseURL = strings.TrimRight(cfg.BaseURL, "/")
 	c := &Client{cfg: cfg, now: time.Now, cache: map[string]cacheEntry{},

@@ -72,6 +72,7 @@ Retiring sets the acquisition and its assets to `retired`. Whether the backend i
 
 `Engine.Owned` (set by `internal/app`) answers whether an AniDB anime, or a member of its franchise, is in a reference library; `Settings.OwnedElsewhere` is the policy `allow`, `warn` or `refuse` (the default, also for an empty value). Without `Owned` nothing is owned elsewhere.
 
+- `Judge` describes a result whose info hash is a SeaDex torrent record from that record's file list (`seadex_overlay.go`): size, file count, coverage at confidence 0.95, attributes and a `DisplayTitle`. The indexer's title and payload are kept. See [docs/acquisition.md](../../docs/acquisition.md#seadex-records-as-the-description-of-a-result).
 - `Judge` marks every candidate whose anime is owned with the flag `owned_elsewhere`, under every policy, and reports the searched anime's finding as `SearchResult.OwnedElsewhere`. Under `refuse` such a candidate is not grabbable for the optimiser, so no automatic path plans it.
 - `Grab` is the one place every grab passes. Under `refuse` it fails with `ErrOwnedElsewhere` unless `GrabInput.OverrideOwned` is set, which only `GrabFound` (a person, from an interactive search) can do. A grab of an owned anime that does go through (an override, or the policies `warn` and `allow`) records the finding in the acquisition's first history row and emits `acquisition.owned_elsewhere`.
 - `RunMonitorSearch` under `refuse` sends no query: it stores the reason on the monitor (`SearchReport.Skipped`, `OwnedElsewhere`) and emits `monitor.skipped`.

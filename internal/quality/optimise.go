@@ -86,6 +86,79 @@ func labels(l []domain.EpisodeRef) string {
 	return strings.Join(parts, ",")
 }
 
+// wholeInstead looks for one release to take in place of a plan of several.
+// It returns the release and the lowest score among the releases chosen so
+// far. A release qualifies when it is accepted, is useful for every episode
+// the chosen ones cover, has no needless episode, and is not a whole band
+// below the lowest chosen score: the two are compared on the source band
+// and the curated band above it, with resolution, group and preferences
+// left out. A patchwork is only as good as its weakest part, and it wins
+// only when even that part is a source rung better. The highest score
+// qualifies first, then the lower cost, the
+// smaller size and the key. A profile that avoids batches keeps its
+// patchwork.
+func wholeInstead(p Profile, cands []Candidate, scored []Scored, useful []map[domain.EpisodeRef]bool, chosen map[int][]domain.EpisodeRef, cost func(int) int) (best, floor int, ok bool) {
+	if len(chosen) < 2 || p.Batch == BatchAvoid {
+		return 0, 0, false
+	}
+	first := true
+	for i := range chosen {
+		if s := scored[i].Decision.Score; first || s < floor {
+			floor, first = s, false
+		}
+	}
+	best = -1
+	for i := range cands {
+		if !scored[i].Decision.Accepted || len(scored[i].Verdict.Needless) > 0 {
+			continue
+		}
+		si := scored[i].Decision.Score
+		if rung(si) < rung(floor) {
+			continue
+		}
+		covers := true
+		for _, refs := range chosen {
+			for _, r := range refs {
+				covers = covers && useful[i][r]
+			}
+		}
+		if !covers {
+			continue
+		}
+		if best >= 0 {
+			sb := scored[best].Decision.Score
+			switch {
+			case si != sb:
+				if si < sb {
+					continue
+				}
+			case cost(i) != cost(best):
+				if cost(i) > cost(best) {
+					continue
+				}
+			case cands[i].Size != cands[best].Size:
+				if cands[i].Size > cands[best].Size {
+					continue
+				}
+			default:
+				if cands[i].Key > cands[best].Key {
+					continue
+				}
+			}
+		}
+		best = i
+	}
+	return best, floor, best >= 0
+}
+
+// rung is a score cut down to the source band and what is above it.
+func rung(score int) int {
+	if score < 0 {
+		return -1
+	}
+	return score / stepSource
+}
+
 // Optimise chooses which releases to take.
 //
 // A release is a coverage set. For each candidate, Compare splits its
@@ -106,9 +179,11 @@ func labels(l []domain.EpisodeRef) string {
 // The cover is built greedily, cheapest cost per newly covered episode
 // first. Ties go to the higher score, then to a group already chosen or
 // already in the library, then to the wider coverage, the smaller size and
-// the candidate key. A last pass drops a chosen release whose episodes the
+// the candidate key. A pass drops a chosen release whose episodes the
 // other chosen ones cover. Greedy set cover is not always the optimum; it
 // is deterministic and every step is explained.
+//
+// A last pass prefers one release to a patchwork: see wholeInstead.
 func Optimise(p Profile, cands []Candidate, wanted []domain.EpisodeRef, have map[domain.EpisodeRef]Existing) Plan {
 	p.Normalize()
 	margin := p.ComparableMargin
@@ -291,6 +366,25 @@ func Optimise(p Profile, cands []Candidate, wanted []domain.EpisodeRef, have map
 			delete(chosen, i)
 			plan.Explanation = append(plan.Explanation, fmt.Sprintf("dropped %q: the other chosen releases cover its episodes", cands[i].Title))
 		}
+	}
+
+	// One release instead of a patchwork. The bar is set per episode, so a
+	// few releases that are a little better for a few episodes each can
+	// keep a complete release out of all of them. When an accepted release
+	// covers every episode the plan covers, replaces nothing needlessly,
+	// and the weakest release of the patchwork is not a source rung above
+	// it, that release is taken alone.
+	if whole, floor, ok := wholeInstead(p, cands, plan.Scored, useful, chosen, cost); ok {
+		var all []domain.EpisodeRef
+		parts := 0
+		for _, covers := range chosen {
+			all = append(all, covers...)
+			parts++
+		}
+		chosen = map[int][]domain.EpisodeRef{whole: sortRefs(all)}
+		order = []int{whole}
+		plan.Explanation = append(plan.Explanation, fmt.Sprintf("took %q whole instead of %d releases: it covers every episode they cover, and the weakest of them (score %d) is not a source rung above its score %d",
+			cands[whole].Title, parts, floor, score(whole)))
 	}
 
 	for _, i := range order {

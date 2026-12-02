@@ -14,6 +14,29 @@ import (
 // MaxBatchRange is the longest episode range a release title may name.
 const MaxBatchRange = 2000
 
+// What a release whose title names no episode needs to be read as the
+// whole run of an anime.
+const (
+	// MinEpisodeBytes and MaxEpisodeBytes bound what one regular episode
+	// can weigh: from a small 480p encode to a Blu-ray remux with several
+	// lossless audio tracks.
+	MinEpisodeBytes = 80 << 20
+	MaxEpisodeBytes = 15 << 30
+	// WholeRunFactor: a release at least this many times MaxEpisodeBytes
+	// cannot be one episode, an extra or a single disc of a short series.
+	WholeRunFactor = 3
+	// ConfBatchAssumed is the confidence of an assumed batch that one sign
+	// supports; it is below the default acquire.min_confidence, so a person
+	// decides. ConfBatchSized is that of one whose size fits the run and
+	// that a marker or its sheer size also supports.
+	ConfBatchAssumed = 0.50
+	ConfBatchSized   = 0.75
+)
+
+// ReasonYearMismatch: the title names no episode and carries a year that is
+// not the year of the anime its title matches.
+const ReasonYearMismatch = "year_mismatch"
+
 // Resolution is a release placed on AniDB episode coordinates.
 type Resolution struct {
 	// Coverage is the set of episodes the release holds; empty when it
@@ -38,7 +61,11 @@ type Resolution struct {
 //
 // A title that names no episode resolves only when it is a batch of exactly
 // one candidate anime; its coverage is then every regular episode the
-// datasets know, marked Assumed.
+// datasets know, marked Assumed. It is a batch when something marks it as
+// one (a batch, complete or season word, more than one file) or, for an
+// anime of several episodes, when its size divided by the episode count is
+// what an episode can weigh. A year in the title that contradicts the
+// anime's stops the assumption.
 func Resolve(r *release.Release, sc *identify.Context, ix *mapping.Index, titles *identify.TitleIndex) Resolution {
 	in := identify.Input{Release: r.Parsed, HasRelease: true, Size: r.Size, Context: sc}
 	// Every confidence is kept: the quality decision and a person looking
@@ -77,10 +104,8 @@ func Resolve(r *release.Release, sc *identify.Context, ix *mapping.Index, titles
 	if res.Reason != identify.ReasonNoNumber || len(r.Parsed.Episodes) > 0 || r.Parsed.EpisodeKind != "" {
 		return out
 	}
-	if !(r.Attrs.Batch.Value || r.Attrs.Complete.Value || r.Files > 1 || r.Parsed.HasSeason) {
-		return out
-	}
-	// A batch without numbers. Which anime?
+	// A title without numbers. Which anime?
+	marked := r.Attrs.Batch.Value || r.Attrs.Complete.Value || r.Files > 1 || r.Parsed.HasSeason
 	aid := 0
 	switch {
 	case sc != nil && has(match.AIDs, sc.AID):
@@ -88,6 +113,13 @@ func Resolve(r *release.Release, sc *identify.Context, ix *mapping.Index, titles
 	case len(match.AIDs) == 1:
 		aid = match.AIDs[0]
 	default:
+		return out
+	}
+	// A year in the title that is not the anime's names another work of the
+	// same name: a remake, a live-action series.
+	if y, ay := r.Parsed.Year, animeYear(ix, titles, aid); y > 0 && ay > 0 && (y-ay > 1 || ay-y > 1) {
+		out.Reason = ReasonYearMismatch
+		out.Summary = fmt.Sprintf("the title names no episode and carries the year %d; aid %d first aired in %d, so it is not taken to be a batch of it", y, aid, ay)
 		return out
 	}
 	if r.Parsed.HasSeason && r.Parsed.Season > 1 {
@@ -101,6 +133,16 @@ func Resolve(r *release.Release, sc *identify.Context, ix *mapping.Index, titles
 	}
 	rec, ok := ix.Anime(aid)
 	last := rec.Last[domain.KindRegular]
+	// The size, when the indexer gave one, is evidence by itself: divided
+	// by the regular episodes it must be what one episode can weigh.
+	plausible := last > 0 && r.Size > 0 && r.Size/int64(last) >= MinEpisodeBytes && r.Size/int64(last) <= MaxEpisodeBytes
+	if !marked {
+		// Nothing says "batch". The size may: only for an anime of several
+		// episodes, and not for a title that names one volume or disc.
+		if !ok || last < 2 || !plausible || r.Parsed.Volume > 0 {
+			return out
+		}
+	}
 	if !ok || last < 1 {
 		out.Reason = "batch_of_unknown_length"
 		return out
@@ -108,10 +150,45 @@ func Resolve(r *release.Release, sc *identify.Context, ix *mapping.Index, titles
 	for n := 1; n <= last; n++ {
 		out.Coverage = append(out.Coverage, domain.EpisodeRef{AID: aid, Kind: domain.KindRegular, Number: n})
 	}
-	out.AID, out.Confidence, out.Assumed, out.Reason = aid, 0.50, true, "batch_without_numbers"
+	// Two independent signs make the batch reading good enough to grab: a
+	// plausible size, and either a batch marker or a size no single episode
+	// reaches.
+	large := r.Size >= WholeRunFactor*MaxEpisodeBytes
+	conf := ConfBatchAssumed
+	if plausible && (marked || large) {
+		conf = ConfBatchSized
+	}
+	out.AID, out.Confidence, out.Assumed, out.Reason = aid, conf, true, "batch_without_numbers"
 	out.OffTarget = other([]int{aid})
-	out.Summary = fmt.Sprintf("the title names no episode and is marked as a batch: taken to hold regular episodes 1-%d of aid %d", last, aid)
+	per := "the indexer gave no size"
+	if r.Size > 0 {
+		per = fmt.Sprintf("%.0f MB per episode", float64(r.Size)/float64(last)/(1<<20))
+		if !plausible {
+			per += fmt.Sprintf(", outside the plausible %d MB to %d GB", MinEpisodeBytes>>20, MaxEpisodeBytes>>30)
+		}
+	}
+	var why string
+	switch {
+	case marked && conf == ConfBatchSized:
+		why = "it is marked as a batch and its size fits the whole run (" + per + ")"
+	case marked:
+		why = "it is marked as a batch; the size does not confirm it (" + per + ")"
+	case conf == ConfBatchSized:
+		why = fmt.Sprintf("nothing marks it as a batch, but its size fits the whole run (%s) and is more than %d times what one episode can weigh", per, WholeRunFactor)
+	default:
+		why = "nothing marks it as a batch; only its size fits the whole run (" + per + ")"
+	}
+	out.Summary = fmt.Sprintf("the title names no episode: taken to hold regular episodes 1-%d of aid %d, because %s", last, aid, why)
 	return out
+}
+
+// animeYear is the year an anime first aired: the dataset record's, else
+// what a metadata source stored; 0 when neither states one.
+func animeYear(ix *mapping.Index, titles *identify.TitleIndex, aid int) int {
+	if rec, ok := ix.Anime(aid); ok && rec.Year > 0 {
+		return rec.Year
+	}
+	return titles.Year(aid)
 }
 
 func has[T comparable](list []T, v T) bool {

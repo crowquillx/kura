@@ -111,3 +111,23 @@ func TestUnavailable(t *testing.T) {
 		t.Errorf("defaults %+v", def)
 	}
 }
+
+// TestRecord: the record of an info hash is the one that lists files, the
+// best-marked when two share the hash; a redacted record is never returned.
+func TestRecord(t *testing.T) {
+	files := []File{{Name: "a - 01.mkv", Length: 10}}
+	l := Listing{AID: 1, Entries: []Entry{{Found: true, Torrents: []Torrent{
+		{InfoHash: hash('a'), Group: "alt", Files: files},
+		{InfoHash: hash('a'), Group: "best", IsBest: true, Files: files},
+		{InfoHash: hash('b'), Group: "empty", IsBest: true, Files: []File{}},
+		{Redacted: true, Group: "private", IsBest: true, Files: files},
+	}}}}
+	if tr, ok := l.Record(strings.ToUpper(hash('a'))); !ok || tr.Group != "best" {
+		t.Errorf("record %+v %v", tr, ok)
+	}
+	for _, h := range []string{hash('b'), hash('c'), "", "not a hash"} {
+		if tr, ok := l.Record(h); ok {
+			t.Errorf("%q: unexpected record %+v", h, tr)
+		}
+	}
+}

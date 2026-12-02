@@ -267,8 +267,12 @@ func (e *Engine) wake(ctx context.Context, id int64) {
 // and DownloadURL are the payload; DownloadURL can carry an indexer key and
 // is never returned by the API or logged.
 type Candidate struct {
-	Key          string              `json:"key"`
-	Title        string              `json:"title"`
+	Key   string `json:"key"`
+	Title string `json:"title"`
+	// DisplayTitle is set when the indexer's title describes the release
+	// badly and a better name is known. Title stays what the payload and
+	// the backend job are named by.
+	DisplayTitle string              `json:"display_title,omitempty"`
 	Protocol     string              `json:"protocol"`
 	InfoHash     string              `json:"info_hash,omitempty"`
 	Magnet       string              `json:"magnet,omitempty"`
@@ -289,6 +293,14 @@ type Candidate struct {
 	// Outcome is what became of the candidate once the acquisition
 	// reached it; nil while it was not reached.
 	Outcome *Outcome `json:"outcome,omitempty"`
+}
+
+// Shown is the name to show a person: DisplayTitle when there is one.
+func (c Candidate) Shown() string {
+	if c.DisplayTitle != "" {
+		return c.DisplayTitle
+	}
+	return c.Title
 }
 
 func (c Candidate) blockKeys() []string {

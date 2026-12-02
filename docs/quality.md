@@ -89,6 +89,8 @@ A group's reputation depends on the source: the same group can be in the first t
 
 A release is a SeaDex pick by info hash. When SeaDex redacts the hash (private trackers), by an exact match of the file list: names and byte lengths.
 
+A pick matched by info hash is also described from the SeaDex record instead of from the indexer's title: size, file count, coverage and attributes ([acquisition.md](acquisition.md#seadex-records-as-the-description-of-a-result)).
+
 ## Cutoff and upgrades
 
 The cutoff is a predicate, not a number: a rung of the source ladder and a resolution, both from a known value. An episode at the cutoff is not upgraded.
@@ -120,6 +122,21 @@ Consequences:
 - Four missing episodes, four singles and one comparable batch: the batch (cost 9 against 40).
 - Eleven episodes at the cutoff, one missing, a single and a batch of all twelve: the single (cost 10 against 53). The batch would replace a complete collection to add one episode.
 - A batch far below the singles in score: the singles.
+
+### One release instead of a patchwork
+
+The bar is set per episode, so a few releases that are a little better for a few episodes each can keep a complete release out of those episodes, and the plan becomes several releases from several groups. A last pass replaces such a plan by one release when all of these hold:
+
+- the plan has more than one release, and the profile does not avoid batches;
+- the release is accepted and useful for every episode the plan covers;
+- it has no needless episode;
+- the weakest release of the plan is not a source rung above it. Both scores are compared on the source band and the curated band above it; resolution, group and preferences are left out.
+
+A patchwork is judged by its weakest part: it keeps its episodes only when every release in it is at least one source rung (or a SeaDex mark) above the complete release. Of several complete releases the highest score is taken, then the lower cost, the smaller size, the key. The explanation says `took "…" whole instead of N releases`.
+
+- Two remux singles, two Blu-ray encode parts and a complete Blu-ray encode batch: the batch. The encode parts are on its rung.
+- Remux singles for every episode and a complete Blu-ray encode batch: the singles.
+- A complete 720p Blu-ray batch against 1080p Blu-ray singles from a better group: the batch, when the profile's resolution range accepts 720p. Raise `resolution.min` to rule that out.
 
 The cover is built greedily, cheapest cost per newly covered episode first; ties go to the higher score, a group already chosen or in the library, the wider coverage, the smaller size, the candidate key. It is deterministic, every choice is explained in `plan.explanation`, and it is not always the optimum.
 

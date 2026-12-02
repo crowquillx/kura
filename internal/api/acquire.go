@@ -981,7 +981,7 @@ func foundDTO(f acquire.Found) M {
 	for _, flag := range f.Flags {
 		owned = owned || flag == "owned_elsewhere"
 	}
-	return M{"key": f.Key, "title": rel.Title, "protocol": rel.Protocol, "indexer": rel.Indexer, "indexer_id": rel.IndexerID, "info_hash": rel.InfoHash,
+	return M{"key": f.Key, "title": rel.Title, "display_title": rel.DisplayTitle, "protocol": rel.Protocol, "indexer": rel.Indexer, "indexer_id": rel.IndexerID, "info_hash": rel.InfoHash,
 		"info_url": rel.InfoURL, "size": rel.Size, "files": rel.Files, "seeders": rel.Seeders, "leechers": rel.Leechers, "published_at": rel.PublishedAt,
 		"source_ids": rel.SourceIDs, "attrs": rel.Attrs, "coverage": f.Resolution.Coverage, "confidence": f.Resolution.Confidence,
 		"resolution": f.Resolution, "queries": f.Queries, "flags": f.Flags, "decision": f.Decision, "verdict": f.Verdict, "chosen": f.Chosen,
@@ -1145,7 +1145,7 @@ func (s *Server) acquisitionDTO(ctx context.Context, a db.Acquisition, detail bo
 	// Candidates without their payload: a download URL can hold a key.
 	list := make([]M, 0, len(cands))
 	for i, c := range cands {
-		list = append(list, M{"index": i, "current": int64(i) == a.CandidateIndex, "title": c.Title, "indexer": c.Indexer, "protocol": c.Protocol, "info_hash": c.InfoHash,
+		list = append(list, M{"index": i, "current": int64(i) == a.CandidateIndex, "title": c.Title, "display_title": c.DisplayTitle, "indexer": c.Indexer, "protocol": c.Protocol, "info_hash": c.InfoHash,
 			"info_url": c.InfoURL, "size": c.Size, "seadex": c.SeaDex, "score": c.Score, "coverage": c.Coverage, "confidence": c.Confidence, "attrs": c.Attrs, "decision": c.Decision,
 			// What became of the candidate: {state, reason, at}, or null
 			// while the acquisition has not reached it.
