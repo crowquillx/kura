@@ -190,6 +190,16 @@ Added on 2026-11-30. On by default; see [deployment.md](deployment.md#outbound-s
 - **A copy, not a link.** Images are written into the published tree as regular files by the publisher, inside the library root, like every other sidecar.
 - Not done: the image hosts' certificates are checked by Go's default verification only; there is no pinning. A compromised allow-listed host could serve a large number of valid images; the queue is bounded by the library's episodes.
 
+### File records from ani.zip
+
+Added on 2026-12-01 ([ADR 0023](adr/0023-anizip-first-anidb-gap-filler.md)). On by default while ani.zip is on; `metadata.anizip.file_lookups` switches it off.
+
+- **A new outbound host: `files.ani.zip`** (`metadata.anizip.files_url`). It is an unofficial service without published terms.
+- **What leaves Kura:** the ED2K hash of a release file, in the path of a `GET`, and a `User-Agent` of `Kura/<version>`. No account, key, cookie, file name, path or size is sent. The hash came from the external index, so the index's operator knows it already; ani.zip's operator learns which releases this installation holds, tied to its address.
+- **The reply is untrusted.** It is capped at 256 KiB and parsed into a fixed shape by fuzz-tested code. It is believed only as far as its `fileSize` equals the file's size and its `ed2k` the hash asked for; then its file ID, anime ID and episode IDs become an identification of tier `verified`. A service that answered with a wrong record of the right size and hash would be believed. The claim is labelled as coming from ani.zip, a person's decision is never replaced, and a claim that contradicts the names goes to review.
+- **Nothing from the reply reaches a path, a URL or a shell.** Episode IDs are numbers that are looked up; the group tag is stored as evidence text.
+- The address guard of `internal/netguard` applies, a redirect is not followed, nothing is retried inside a call, and a back-off reason stored for the status holds a status code and no address.
+
 ### Outbound webhooks
 
 Added on 2026-12-01; tested against an `httptest` receiver only ([notifications.md](notifications.md)).

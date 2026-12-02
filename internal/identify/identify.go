@@ -158,6 +158,12 @@ type ExternalFile struct {
 // from the file. content_verified stays false.
 const LabelHashFromIndex = "hash from index"
 
+// LabelRecordFromAniZip is the label of a "verified" claim whose AniDB file
+// record Kura did not get from AniDB: ani.zip's file API returned it for the
+// index's hash. Two parties stand between the file and the claim, and the
+// label names both.
+const LabelRecordFromAniZip = "hash from index, file record from ani.zip"
+
 // ExternalEpisode is one episode an AniDB file record covers, with the
 // percentage of the episode the file holds (100 for a whole episode).
 // AniDB states no position inside the episode.
@@ -183,6 +189,18 @@ type ExternalMatch struct {
 	Deprecated bool   `json:"deprecated,omitempty"`
 	Version    int    `json:"version,omitempty"`
 	Group      string `json:"group,omitempty"`
+	// Label is the wording the claim is shown with; "" means
+	// LabelHashFromIndex. A record that came through a relay (ani.zip)
+	// says so here.
+	Label string `json:"label,omitempty"`
+}
+
+// label returns the wording the claim is shown with.
+func (x *ExternalMatch) label() string {
+	if x.Label != "" {
+		return x.Label
+	}
+	return LabelHashFromIndex
 }
 
 // ExternalIndex is the contract for sources of content hashes that Kura does

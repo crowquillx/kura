@@ -31,7 +31,7 @@ const (
 // SettingDef describes one typed setting.
 type SettingDef struct {
 	Key         string  `json:"key"`
-	Type        string  `json:"type"` // "bool", "int", "number", "url", "enum", "path_map", "lang_list", "word_list"
+	Type        string  `json:"type"` // "bool", "int", "number", "url", "enum", "path_map", "lang_list", "word_list", "source_list"
 	Default     any     `json:"default"`
 	Description string  `json:"description"`
 	Min, Max    float64 `json:"-"`
@@ -185,6 +185,39 @@ func (d SettingDef) normalise(raw json.RawMessage) (any, error) {
 			return nil, errors.New("must name at most 32 relation types")
 		}
 		return out, nil
+	case "source_list":
+		// An ordered list of metadata sources, or the same as one
+		// comma-separated string. A source left out is read last.
+		var v []string
+		if err := json.Unmarshal(raw, &v); err != nil {
+			var one string
+			if err := json.Unmarshal(raw, &one); err != nil {
+				return nil, errors.New("must be a list of sources, such as [\"anizip\", \"anilist\", \"anidb\"]")
+			}
+			v = strings.Split(one, ",")
+		}
+		var named []string
+		seen := map[string]bool{}
+		for _, w := range v {
+			w = strings.ToLower(strings.TrimSpace(w))
+			if w == "ani.zip" {
+				w = MetaSourceAniZip
+			}
+			switch {
+			case w == "":
+				continue
+			case w != MetaSourceAniZip && w != MetaSourceAniList && w != MetaSourceAniDB:
+				return nil, fmt.Errorf("%q is not a metadata source; the sources are %s, %s and %s", w, MetaSourceAniZip, MetaSourceAniList, MetaSourceAniDB)
+			case seen[w]:
+				return nil, fmt.Errorf("%q is named twice", w)
+			}
+			seen[w] = true
+			named = append(named, w)
+		}
+		if len(named) == 0 {
+			return nil, errors.New("must name at least one source")
+		}
+		return completeSourceOrder(named), nil
 	case "path_map":
 		var v []fsmeta.Mapping
 		if err := json.Unmarshal(raw, &v); err != nil {

@@ -128,6 +128,7 @@ Fields added to existing answers, all optional for a client:
 - `GET /settings` and `PATCH /settings`: the keys `metadata.title_language_order` (type `lang_list`) and `metadata.anidb_images`.
 - `GET /metrics`: `kura_anidb_requests_total{channel,outcome}`, `kura_anidb_cache_hits_total{channel}`, `kura_anidb_backoffs_total{channel,kind}`, `kura_anidb_backoff_active{channel}`, `kura_anidb_banned{channel}`, `kura_anidb_budget_used{channel}`, `kura_anidb_queue_length`.
 - Job kinds `anidb_metadata`, `anidb_file_lookups`, `anidb_keepalive`; events `anidb.metadata_stored`, `anidb.file_found`.
+- Since 2026-12-01 (ADR 0023): `GET /anidb/status` has `anizip_files` (ani.zip's file-record channel: `enabled`, `state`, the budget, the back-off, `lookups` by what ani.zip said), `file_lookups_found_by` and `metadata.due_covered`; `file_lookups.due` counts what the UDP API would be asked. `GET /metadata/status` has `source_order`. Settings `metadata.source_order` (type `source_list`), `metadata.anizip.file_lookups`, `metadata.anizip.files_url`, `metadata.anizip.files_daily_budget`. An `anidb_file` evidence row from ani.zip has provenance `anizip-files` and `detail.label` "hash from index, file record from ani.zip"; the event `anidb.file_found` carries `source`. `tier_label` is unchanged. `GET /health` does not report the ani.zip channel.
 
 Tests: `TestAniDBThroughTheAPI`, `TestAniDBRoutesNeedAnAnimeWithAnID`, and the route, auth and OpenAPI tests, which read the route table.
 
@@ -146,7 +147,7 @@ Tests: `TestAniDBThroughTheAPI`, `TestAniDBRoutesNeedAnAnimeWithAnID`, and the r
 | `GET /metadata/status` | Sources enabled, library anime with metadata, due, images per state |
 | `POST /anime/{id}/refresh-metadata` | Also queues `metadata_refresh` when AniList or ani.zip is enabled; `sources` says what will be asked |
 
-Anime objects gained `poster_url` and `metadata_sources`, and `preferred_title`, `description`, `start_date` and `end_date` are now filled from the merged metadata (AniDB first, then AniList and ani.zip); `metadata` stays the provenance of AniDB's own record and is null without one.
+Anime objects gained `poster_url` and `metadata_sources`, and `preferred_title`, `description`, `start_date` and `end_date` are now filled from the merged metadata (in the order of `metadata.source_order`: ani.zip, AniList, AniDB by default; AniDB first before 2026-12-01); `metadata` stays the provenance of AniDB's own record and is null without one.
 
 The three layout actions change the stored layout and nothing on disk; the interface re-runs the plan after each. `layoutError` in `franchise.go` maps the application's errors: `not_franchise`, `not_placed`, `season_taken`, `folder_taken` (409), an unknown show or anime (404), an invalid value (422).
 

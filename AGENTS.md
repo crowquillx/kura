@@ -14,13 +14,14 @@ These are decided. Each has an ADR in [docs/adr/](docs/adr/). Do not reopen one 
 4. **Parser.** Kura has its own deterministic release-name parser. It reports numbers as written and never decides what a number means. (ADR 0004)
 5. **Zero content reads.** All media access goes through `fsmeta.FS`, which has `ReadDir`, `Lstat`, `Stat` and `Readlink` and nothing else. `fsmeta.AssertNoContentReads` lints the source. (ADR 0005)
 6. **Published library.** Kura owns a symlink tree on local disk. A presentation is in mode `franchise` (the default: one show per franchise, one season per AniDB anime in it) or `anidb` (one show folder per AniDB anime). Whatever a path is made of (show folder, season number, the title in a file name) is assigned once, stored, and never changed automatically; renumbering a show, renaming it and converting a presentation are explicit actions that move links. One leaf symlink per episode, named with AniDB numbering and no release details. An upgrade retargets the same path atomically. No `{tvdb-N}`-style tags in any path, and no TVDB, TMDB or IMDb ID in any NFO unless a show's ID mode asks for one: `none` is the default, `synthetic_imdb` writes a stored ID no real title has, `tmdb` the first member's TMDB series and is refused for a franchise a reference library holds. A show's synthetic ID is assigned once, stored and never built again. (ADRs 0006, 0015, 0022)
-7. **Identification.** A match is a claim with evidence and a tier: `verified`, `matched`, `inferred`, `weak`. `verified` means an AniDB file record matched exact size and an ED2K supplied by an external index; it is labelled "hash from index" with `content_verified=false`. Ambiguity goes to the review queue. (ADR 0007)
+7. **Identification.** A match is a claim with evidence and a tier: `verified`, `matched`, `inferred`, `weak`. `verified` means an AniDB file record matched exact size and an ED2K supplied by an external index; it is labelled "hash from index" with `content_verified=false`, and "hash from index, file record from ani.zip" when ani.zip's file API relayed the record. Ambiguity goes to the review queue. (ADRs 0007, 0023)
 8. **Silo boundary.** Any Silo plugin is limited to metadata-type capabilities (`metadata_provider.v1`, `request_router.v1`, `watch_sync_provider.v1`). It never creates, moves or serves media files or symlinks. Kura itself calls `POST /api/v2/scan`. No `scan_source.v1` plugin. (ADR 0008)
 9. **Licence.** `AGPL-3.0-only`. No GPL code is imported or ported. Ideas only. (ADR 0009)
 10. **Acquisition.** Decypharr through its qBittorrent-compatible and SABnzbd-compatible APIs with one fixed Kura category. The add is the cache check. Kura reads Decypharr's symlinks with `readlink`, publishes its own, and keeps reference counts itself. (ADR 0010)
 11. **Quality.** A release is typed attributes with provenance (`confirmed`, `declared`, `parsed`, `inferred`); no rule reads a title. Typed rejections, then a banded additive score in which every point belongs to a rule. An inferred or unknown value never satisfies a requirement. (ADR 0012)
 12. **Cache misses and removal.** A `torrent_not_cached` answer is the acquisition state `not_cached`, followed by the next candidate; a backend instance marked `uncached` replaces a second download client. Removal at a backend is off by default (`acquire.remove_replaced`), only for `managed` acquisitions nothing references, always the backend's API, and always audited. (ADR 0013)
 13. **AniDB conduct.** `internal/anidb` is the only package that talks to AniDB, and every request passes its limiter: four seconds between requests, a daily budget, a persistent cache with a 24-hour floor per anime, a persisted 24-hour stop after a ban reply. No caller can override any of it, and nothing retries. Both clients are disabled until an operator registers a client at AniDB. (ADR 0014)
+14. **ani.zip first, AniDB as the gap filler.** Metadata is merged per field in the order of `metadata.source_order`, by default ani.zip, AniList, AniDB, with the dataset title last. A file lookup asks ani.zip's file API (`files.ani.zip`, unofficial, never run against by Kura's client) before AniDB's UDP API, and AniDB only about what ani.zip has no record for. An AniDB episode ID from a file record is translated, never guessed. (ADR 0023)
 
 ## Never
 
@@ -39,7 +40,8 @@ These are decided. Each has an ADR in [docs/adr/](docs/adr/). Do not reopen one 
 - Never pick automatically between two real episodes. Send the file to review.
 - Never present an external or filename-derived checksum as verified content.
 - Never store secrets, API tokens, hostnames, IP addresses or personal names in the repository, including in tests, fixtures, documents and commit messages.
-- Never vendor or commit a mapping dataset or real AniDB data. Fixtures shaped like AniDB data are synthetic.
+- Never vendor or commit a mapping dataset or real AniDB data. Fixtures shaped like AniDB data are synthetic, including the file record of the `files.ani.zip` fake.
+- Never pass a file lookup to AniDB that ani.zip's file API holds a record for, and never turn an AniDB episode ID into an episode by anything but a lookup.
 - Never import or port GPL code (Sonarr, Seanime, habari, Riven, Scryer, seadexarr).
 - Never add a `scan_source.v1` capability, or any file-handling capability, to a Silo plugin in this repository.
 - Never claim a Silo behaviour as validated unless it was tested against a running server.
@@ -68,7 +70,7 @@ These are decided. Each has an ADR in [docs/adr/](docs/adr/). Do not reopen one 
 | `internal/extindex` | AnimeTosho-successor client by info hash: manifest evidence, and `AniDBFile` through a lookup the application installs. Off by default. | Exists; not validated live |
 | `internal/anidb` | AniDB HTTP and UDP clients, the limiter, the poster downloader. Disabled until configured. | Exists; never run against AniDB |
 | `internal/anilist` | AniList GraphQL client: show metadata and the relations that form a franchise, without an account; and the account part (OAuth code exchange, viewer, lists, the unused progress mutation). | Exists; the anonymous part run by hand against the live API once, the account part never |
-| `internal/anizip` | ani.zip client: episode metadata by AniDB ID. Unofficial, undocumented service; one setting switches it off. | Exists; run by hand against the live service once |
+| `internal/anizip` | ani.zip clients: episode metadata by AniDB ID, and AniDB file records by ED2K (`files.ani.zip`). Unofficial, undocumented service; one setting switches it off, and the file channel has its own. | Exists; the metadata client run by hand against the live service once, the file client never |
 | `internal/artwork` | Image cache under the data directory: https only, allow-listed hosts, type and size checked. | Exists |
 | `internal/secretbox` | Envelope encryption (AES-256-GCM) of the secrets stored in SQLite; the key file. Standard library only. | Exists |
 | `internal/backup` | The backup archive: write, extract, verify. Reads and writes Kura's own files only. | Exists |
@@ -82,7 +84,7 @@ These are decided. Each has an ADR in [docs/adr/](docs/adr/). Do not reopen one 
 | `web` | Embed of the built web interface (`web/dist`). | Placeholder only |
 | `cmd/kura` | Command-line entry point, `serve`, `healthcheck`. | Exists |
 
-Checked on 2026-12-01, after webhooks, the AniList account and the store pass were added. Check the tree.
+Checked on 2026-12-01, after webhooks, the AniList account, the store pass and the ani.zip file channel were added. Check the tree.
 
 ### Dependency direction
 

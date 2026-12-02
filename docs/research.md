@@ -112,7 +112,7 @@ The reports recommend designs. The lead's decisions are final. These are the dif
 | "Kura probes each release itself before linking it" and a read cache in front of the mount. (Silo, "No scan-time probing") | Kura reads zero content. Bounded analysis is a later, explicit opt-in. (ADR 0005) |
 | Store segments, cross-references and an effective table in SQL. (Mappings, section 6.2) | Raw files plus an in-memory index. SQL holds import metadata and overrides only. (ADR 0003) |
 | "Verify required attributes by probe" before an upgrade switches. (Prior art, "Recommendations for Kura") | Verification in the default mode is manifest and `Lstat` size only. Attributes stay `declared` or `parsed` unless the user opts into analysis. |
-| Consult `files.ani.zip` first when enabled, UDP as the authority. (AniDB, "Order of operations") | Planned order is the index by info hash, then AniDB UDP `FILE`, then heuristics. The mirror is not in the planned path. |
+| Consult `files.ani.zip` first when enabled, UDP as the authority. (AniDB, "Order of operations") | Planned order was the index by info hash, then AniDB UDP `FILE`, then heuristics, with the mirror out of the path. **Changed on 2026-12-01 by ADR 0023:** the mirror is asked first and AniDB only for what it lacks, which is the research's order without "UDP as the authority" for a hit. |
 
 ## Corrections between reports
 

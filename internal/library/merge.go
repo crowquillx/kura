@@ -47,51 +47,35 @@ func pickTitle(titles map[string]string, order []string) string {
 
 // Merge combines the sources of one anime into a Meta, field by field: the
 // first source that has a value supplies it. base is the AniDB metadata
-// (nil when AniDB is not configured or was not fetched) and always comes
-// first; layers follow in the order given, which is AniList for the facts
-// of the show, ani.zip for the episodes, and the dataset title last. The
-// result records in Sources where each field came from. Merge returns nil
-// when no source says anything.
+// (nil when AniDB is not configured or was not fetched) and comes first;
+// layers follow in the order given. It is MergeOrdered with nothing ahead
+// of AniDB.
 func Merge(base *Meta, order []string, layers ...Facts) *Meta {
-	var m Meta
+	return MergeOrdered(base, order, nil, layers)
+}
+
+// MergeOrdered combines the sources of one anime into a Meta, field by
+// field: the first source that has a value for a field supplies it, and a
+// source that has none leaves the field to the next one. The sources are
+// read in this order: before, then base, then after. base is the stored
+// AniDB metadata (nil when AniDB is not configured or was not fetched); the
+// application puts the other sources ahead of it or behind it as the
+// setting metadata.source_order says, and the dataset title last. order is
+// the title language preference. The result records in Sources where each
+// field came from. MergeOrdered returns nil when no source says anything.
+//
+// Tags come from AniDB only, whatever the order: no other source has them.
+func MergeOrdered(base *Meta, order []string, before, after []Facts) *Meta {
+	m := Meta{Episodes: map[EpisodeKey]EpisodeMeta{}, Sources: map[string]string{}}
 	any := base != nil
-	if base != nil {
-		m = *base
-		m.Episodes = make(map[EpisodeKey]EpisodeMeta, len(base.Episodes))
-		for k, e := range base.Episodes {
-			e.Sources = episodeSources(e, "anidb")
-			m.Episodes[k] = e
-		}
-	} else {
-		m.Episodes = map[EpisodeKey]EpisodeMeta{}
-	}
-	m.Sources = map[string]string{}
-	mark := func(field string, has bool) {
-		if has {
-			m.Sources[field] = "anidb"
-		}
-	}
-	mark("title", m.Title != "")
-	mark("original_title", m.OriginalTitle != "")
-	mark("plot", m.Plot != "")
-	mark("start_date", m.StartDate != "")
-	mark("end_date", m.EndDate != "")
-	mark("status", m.Status != "")
-	mark("genres", len(m.Genres) > 0)
-	mark("studios", len(m.Studios) > 0)
-	mark("rating", m.Rating > 0)
-	mark("poster", m.PosterURL != "" || len(m.Poster) > 0)
-	if m.Rating > 0 && m.RatingSource == "" {
-		m.RatingSource = "anidb"
-	}
 	str := func(field string, dst *string, v, source string) {
 		if *dst == "" && v != "" {
 			*dst, m.Sources[field] = v, source
 		}
 	}
-	for _, l := range layers {
+	apply := func(l Facts) {
 		if l.Source == "" {
-			continue
+			return
 		}
 		any = true
 		str("title", &m.Title, pickTitle(l.Titles, order), l.Source)
@@ -100,7 +84,13 @@ func Merge(base *Meta, order []string, layers ...Facts) *Meta {
 		str("start_date", &m.StartDate, l.StartDate, l.Source)
 		str("end_date", &m.EndDate, l.EndDate, l.Source)
 		str("status", &m.Status, l.Status, l.Source)
-		str("poster", &m.PosterURL, l.PosterURL, l.Source)
+		if len(m.Poster) == 0 {
+			// A poster already in hand (AniDB's, ahead of this source) is
+			// not replaced; the URL is still recorded below it.
+			str("poster", &m.PosterURL, l.PosterURL, l.Source)
+		} else if m.PosterURL == "" {
+			m.PosterURL = l.PosterURL
+		}
 		str("fanart", &m.FanartURL, l.FanartURL, l.Source)
 		str("banner", &m.BannerURL, l.BannerURL, l.Source)
 		if len(m.Genres) == 0 && len(l.Genres) > 0 {
@@ -138,27 +128,78 @@ func Merge(base *Meta, order []string, layers ...Facts) *Meta {
 			m.Episodes[k] = e
 		}
 	}
+	for _, l := range before {
+		apply(l)
+	}
+	if base != nil {
+		const src = "anidb"
+		str("title", &m.Title, base.Title, src)
+		str("original_title", &m.OriginalTitle, base.OriginalTitle, src)
+		str("plot", &m.Plot, base.Plot, src)
+		str("start_date", &m.StartDate, base.StartDate, src)
+		str("end_date", &m.EndDate, base.EndDate, src)
+		str("status", &m.Status, base.Status, src)
+		m.Tags = base.Tags
+		if len(m.Genres) == 0 && len(base.Genres) > 0 {
+			m.Genres, m.Sources["genres"] = base.Genres, src
+		}
+		if len(m.Studios) == 0 && len(base.Studios) > 0 {
+			m.Studios, m.Sources["studios"] = base.Studios, src
+		}
+		if m.Rating == 0 && base.Rating > 0 {
+			m.Rating, m.RatingSource, m.Sources["rating"] = base.Rating, base.RatingSource, src
+			if m.RatingSource == "" {
+				m.RatingSource = src
+			}
+		}
+		// The poster the application read from its AniDB image cache. It
+		// is kept in any case, so that there is a poster while the one a
+		// source ahead of AniDB names is not downloaded yet; Sources says
+		// which of the two is meant to be shown.
+		m.Poster, m.PosterExt = base.Poster, base.PosterExt
+		if m.PosterURL == "" && (len(base.Poster) > 0 || base.PosterURL != "") {
+			m.PosterURL, m.Sources["poster"] = base.PosterURL, src
+		}
+		m.Fanart, m.Banner = base.Fanart, base.Banner
+		str("fanart", &m.FanartURL, base.FanartURL, src)
+		str("banner", &m.BannerURL, base.BannerURL, src)
+		for k, b := range base.Episodes {
+			e := m.Episodes[k]
+			if e.Sources == nil {
+				e.Sources = map[string]string{}
+			}
+			// The episode ID is AniDB's own.
+			if b.EID != 0 {
+				e.EID = b.EID
+			}
+			if e.Title == "" && b.Title != "" {
+				e.Title, e.Sources["title"] = b.Title, src
+			}
+			if e.AirDate == "" && b.AirDate != "" {
+				e.AirDate, e.Sources["air_date"] = b.AirDate, src
+			}
+			if e.Plot == "" && b.Plot != "" {
+				e.Plot, e.Sources["plot"] = b.Plot, src
+			}
+			if e.Runtime == 0 && b.Runtime > 0 {
+				e.Runtime, e.Sources["runtime"] = b.Runtime, src
+			}
+			if e.ThumbURL == "" && b.ThumbURL != "" {
+				e.ThumbURL, e.Sources["thumb"] = b.ThumbURL, src
+			}
+			if len(e.Thumb.Data) == 0 {
+				e.Thumb = b.Thumb
+			}
+			m.Episodes[k] = e
+		}
+	}
+	for _, l := range after {
+		apply(l)
+	}
 	if !any {
 		return nil
 	}
 	return &m
-}
-
-func episodeSources(e EpisodeMeta, source string) map[string]string {
-	out := map[string]string{}
-	if e.Title != "" {
-		out["title"] = source
-	}
-	if e.AirDate != "" {
-		out["air_date"] = source
-	}
-	if e.Plot != "" {
-		out["plot"] = source
-	}
-	if e.Runtime > 0 {
-		out["runtime"] = source
-	}
-	return out
 }
 
 var (

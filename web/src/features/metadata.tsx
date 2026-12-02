@@ -305,6 +305,10 @@ const TEXT: Record<string, SettingText> = {
   // The one-line description of each service is the server's own, shown under the switch.
   "metadata.anilist.enabled": { title: "Use AniList" },
   "metadata.anizip.enabled": { title: "Use ani.zip" },
+  "metadata.source_order": { title: "Source order" },
+  "metadata.anizip.file_lookups": { title: "Ask ani.zip for file records before AniDB" },
+  "metadata.anizip.files_url": { title: "ani.zip file-record API" },
+  "metadata.anizip.files_daily_budget": { title: "ani.zip file-record requests per day" },
   "metadata.title_language_order": { title: "Title language order" },
   "metadata.images": { title: "Download artwork" },
   "metadata.episode_thumbnails": { title: "Download episode stills" },
@@ -312,7 +316,7 @@ const TEXT: Record<string, SettingText> = {
   "metadata.franchise_relations": { title: "Relations that make a franchise" },
 };
 
-const SOURCES = ["metadata.anilist.enabled", "metadata.anizip.enabled"];
+const SOURCES = ["metadata.anilist.enabled", "metadata.anizip.enabled", "metadata.source_order", "metadata.anizip.file_lookups", "metadata.anizip.files_url", "metadata.anizip.files_daily_budget"];
 const TITLES = ["metadata.title_language_order", "metadata.franchise_relations"];
 const IMAGES = ["metadata.images", "metadata.episode_thumbnails", "metadata.anidb_images"];
 
@@ -334,11 +338,11 @@ export function MetadataScreen() {
               Sources
             </h2>
             <p className="max-w-[80ch] text-sm text-muted">
-              Titles, descriptions, dates, artwork and episode details come from these two services, merged per field behind AniDB when that is configured (
+              Titles, descriptions, dates, artwork and episode details come from these two services and from AniDB when that is configured (
               <Link to="/settings/$section" params={{ section: "anidb" }} className="underline underline-offset-2 hover:text-fg">
                 Settings → AniDB
               </Link>
-              ). Neither needs an account. Kura sends them AniDB and AniList IDs and nothing about your files.
+              ), merged per field in the source order below: the first source that has a value supplies it. Neither service needs an account. Kura sends them AniDB and AniList IDs; with file records on, it also sends ani.zip the ED2K hash an index supplied for a file, and nothing else about your files.
             </p>
             <SettingsForm data={settings.data} names={SOURCES} label="Metadata sources" text={TEXT} />
           </section>

@@ -89,18 +89,25 @@ type AnidbEpisodeTitle struct {
 }
 
 type AnidbFileLookup struct {
-	Ed2k          string
-	Size          int64
-	State         string
-	Attempts      int64
-	LastAttemptAt sql.NullString
-	NextAttemptAt sql.NullString
-	Fid           sql.NullInt64
-	Deprecated    int64
-	Record        string
-	Match         string
-	CreatedAt     string
-	UpdatedAt     string
+	Ed2k                string
+	Size                int64
+	State               string
+	Attempts            int64
+	LastAttemptAt       sql.NullString
+	NextAttemptAt       sql.NullString
+	Fid                 sql.NullInt64
+	Deprecated          int64
+	Record              string
+	Match               string
+	CreatedAt           string
+	UpdatedAt           string
+	AnizipState         string
+	AnizipAttempts      int64
+	AnizipLastAttemptAt sql.NullString
+	AnizipNextAttemptAt sql.NullString
+	AnizipRecord        string
+	AnizipNote          string
+	Source              string
 }
 
 type AnidbHttpCache struct {

@@ -384,3 +384,133 @@ func (f *ImageHost) Put(path string, body []byte) string {
 	f.Files[path] = body
 	return fmt.Sprintf("%s%s", f.URL, path)
 }
+
+// AniZipFileSample is a reply of ani.zip's file-record API
+// (GET /file/ed2k/{ED2K}, GET /file/{file ID}). Its shape is that of a real
+// reply to a request by file ID, read by hand on 2026-12-01: the same
+// fields in the same order with the same types, the nulls and the empty
+// "relations" included. Every value is synthetic,
+// because the repository holds no real AniDB data. Nothing documents the
+// API; a fake built from one reply proves little about the service.
+const AniZipFileSample = `{"id":9900003,"animeId":800001,"episodeId":8100003,"fileSize":734003200,"md5":"0123456789ABCDEF0123456789ABCDEF","crc32":"ABCD1234","ed2k":"000000000000000000000000000A0003","extension":"mkv","releasedAt":1587686400,"qualityType":"UNKNOWN","sourceType":"UNKNOWN","notes":"","createdAt":1588351745,"updatedAt":1588368487,"userCount":2,"sha1":"0123456789ABCDEF0123456789ABCDEF01234567","length":0,"type":"VIDEO","avdumpVerified":true,"group":{"id":7001,"name":"Fake Subs & Friends","tag":"FakeSubs","website":"","email":"","ircServer":"","ircChannel":"","description":"","createdAt":1445241038,"updatedAt":1544823653,"rating":8.98,"votes":1},"relations":[],"version":1,"crcMatches":null,"hasChapters":false,"isCensored":null}`
+
+// AniZipFileRelation is one entry of a fake reply's "relations": a further
+// episode the file covers. The field names are the ones the Shoko plugin
+// that uses the API reads; no real reply with a relation was seen.
+type AniZipFileRelation struct {
+	AnimeID, EpisodeID int
+	Start, End         float64
+}
+
+// AniZipFileReply builds a reply from AniZipFileSample with the given file
+// ID, anime ID, episode ID, size and ED2K.
+func AniZipFileReply(fid, aid, eid int, size int64, ed2k string, relations ...AniZipFileRelation) string {
+	var m map[string]any
+	if err := json.Unmarshal([]byte(AniZipFileSample), &m); err != nil {
+		panic(err)
+	}
+	m["id"], m["animeId"], m["episodeId"], m["fileSize"], m["ed2k"] = fid, aid, eid, size, strings.ToUpper(ed2k)
+	rels := []any{}
+	for _, r := range relations {
+		rels = append(rels, map[string]any{"fileId": fid, "animeId": r.AnimeID, "episodeId": r.EpisodeID, "startPercentage": r.Start, "endPercentage": r.End})
+	}
+	m["relations"] = rels
+	b, _ := json.Marshal(m)
+	return string(b)
+}
+
+// AniZipFiles is a fake of ani.zip's file-record API. A hash or a file ID
+// it holds no record for is answered 404, as the service does.
+type AniZipFiles struct {
+	*httptest.Server
+	mu sync.Mutex
+	// Records holds the reply body per upper-case ED2K.
+	Records map[string]string
+	// Hits counts the requests per upper-case ED2K (or per file ID path).
+	Hits map[string]int
+	// UserAgents and Accepts record the headers of every request.
+	UserAgents, Accepts []string
+	// Status, when not 0, is the status every request is answered with;
+	// RetryAfter is then sent as the Retry-After header when not "".
+	Status     int
+	RetryAfter string
+}
+
+// NewAniZipFiles starts the fake.
+func NewAniZipFiles() *AniZipFiles {
+	f := &AniZipFiles{Records: map[string]string{}, Hits: map[string]int{}}
+	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.UserAgents, f.Accepts = append(f.UserAgents, r.UserAgent()), append(f.Accepts, r.Header.Get("Accept"))
+		var body string
+		var ok bool
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/file/ed2k/"):
+			key := strings.ToUpper(strings.TrimPrefix(r.URL.Path, "/file/ed2k/"))
+			f.Hits[key]++
+			body, ok = f.Records[key]
+		case strings.HasPrefix(r.URL.Path, "/file/"):
+			id := strings.TrimPrefix(r.URL.Path, "/file/")
+			f.Hits[id]++
+			for _, b := range f.Records {
+				var rec struct {
+					ID int `json:"id"`
+				}
+				if json.Unmarshal([]byte(b), &rec) == nil && strconv.Itoa(rec.ID) == id {
+					body, ok = b, true
+				}
+			}
+		}
+		if f.Status != 0 {
+			if f.RetryAfter != "" {
+				w.Header().Set("Retry-After", f.RetryAfter)
+			}
+			http.Error(w, "unavailable", f.Status)
+			return
+		}
+		if !ok {
+			http.Error(w, `{"error":"not found"}`, http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "public, max-age=900")
+		_, _ = io.WriteString(w, body)
+	}))
+	return f
+}
+
+// Add stores a record under its ED2K.
+func (f *AniZipFiles) Add(ed2k, body string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Records[strings.ToUpper(ed2k)] = body
+}
+
+// Set changes the status every request is answered with (0: normal).
+func (f *AniZipFiles) Set(status int, retryAfter string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Status, f.RetryAfter = status, retryAfter
+}
+
+// Total is the number of requests the fake has seen.
+func (f *AniZipFiles) Total() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, v := range f.Hits {
+		n += v
+	}
+	return n
+}
+
+// LastUserAgent returns the User-Agent of the last request.
+func (f *AniZipFiles) LastUserAgent() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.UserAgents) == 0 {
+		return ""
+	}
+	return f.UserAgents[len(f.UserAgents)-1]
+}

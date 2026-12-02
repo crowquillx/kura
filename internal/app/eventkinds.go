@@ -16,7 +16,7 @@ var eventKindText = map[string]string{
 	"acquisition.imported":              "The files of an acquisition were imported into the library.",
 	"acquisition.owned_elsewhere":       "A grab was refused or allowed with a warning because a reference library holds the franchise.",
 	"acquisition.transition":            "An acquisition moved from one lifecycle state to another.",
-	"anidb.file_found":                  "AniDB answered a file lookup with a file record.",
+	"anidb.file_found":                  "A file lookup was answered with an AniDB file record, by ani.zip's file API or by AniDB.",
 	"anidb.metadata_stored":             "AniDB metadata of an anime was stored.",
 	"anilist.connected":                 "An AniList account was connected.",
 	"anilist.disconnected":              "The AniList account was disconnected and its token removed.",

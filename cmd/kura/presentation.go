@@ -264,6 +264,7 @@ func (a *env) cmdMetadata(args []string) error {
 			return a.printJSON(st)
 		}
 		fmt.Fprintf(a.out, "sources: AniList %v, ani.zip %v, images %v, episode stills %v\n", st.AniList, st.AniZip, st.Images, st.EpisodeThumbnails)
+		fmt.Fprintf(a.out, "source order: %s\n", strings.Join(st.SourceOrder, ", "))
 		fmt.Fprintf(a.out, "library anime %d, with metadata %d, due %d\n", st.LibraryAnime, st.WithMetadata, st.Due)
 		fmt.Fprintf(a.out, "stored: %d AniList records, %d ani.zip replies\n", st.AniListRecords, st.AniZipReplies)
 		fmt.Fprintf(a.out, "images: %v\n", st.ImageStates)

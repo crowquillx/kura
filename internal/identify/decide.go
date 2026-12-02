@@ -813,8 +813,11 @@ func withAniDBFile(names Result, x *ExternalMatch) Result {
 		}
 		cover = append(cover, Coverage{Ref: r, PercentStart: 0, PercentEnd: end})
 	}
-	detail := map[string]any{"fid": x.FID, "ed2k": x.ED2K, "size": x.Size, "label": LabelHashFromIndex, "content_verified": false,
+	detail := map[string]any{"fid": x.FID, "ed2k": x.ED2K, "size": x.Size, "label": x.label(), "content_verified": false,
 		"note": "the AniDB file record matches this file's exact size and an ED2K hash supplied by an external index; Kura did not read the file"}
+	if x.Label != "" && x.Label != LabelHashFromIndex {
+		detail["note"] = "the AniDB file record, as " + x.Provider + " returned it, matches this file's exact size and an ED2K hash supplied by an external index; Kura did not read the file and did not ask AniDB"
+	}
 	if x.Deprecated {
 		detail["deprecated"] = true
 		detail["deprecated_note"] = "AniDB marks this file record as deprecated: a newer record replaced it"
@@ -842,14 +845,14 @@ func withAniDBFile(names Result, x *ExternalMatch) Result {
 		}
 		cands := []Candidate{
 			{Refs: names.Refs, SupportedBy: []string{"the names (" + string(names.Tier) + ")"}},
-			{Refs: refs, SupportedBy: []string{fmt.Sprintf("AniDB file record %d (%s)", x.FID, LabelHashFromIndex)}},
+			{Refs: refs, SupportedBy: []string{fmt.Sprintf("AniDB file record %d (%s)", x.FID, x.label())}},
 		}
 		return Result{Status: StatusReview, Tier: domain.TierWeak, Reason: ReasonAniDBDisagrees, Candidates: cands, Evidence: evidence,
 			Summary: fmt.Sprintf("the names say %s; AniDB file record %d, matched by exact size and a hash from %s, says %s",
 				RefsLabel(names.Refs), x.FID, x.Provider, RefsLabel(refs))}
 	}
 	summary := fmt.Sprintf("%s: AniDB file record %d matches the exact size and the ED2K hash from %s (%s; content not read)",
-		RefsLabel(refs), x.FID, x.Provider, LabelHashFromIndex)
+		RefsLabel(refs), x.FID, x.Provider, x.label())
 	if x.Deprecated {
 		summary += "; AniDB marks the record as deprecated"
 	}

@@ -107,7 +107,7 @@ func TestAniDBThroughTheAPI(t *testing.T) {
 	if part["http_daily_budget"] != float64(60) || part["password_set"] != true || part["username"] != udp.User || part["enabled"] != true {
 		t.Errorf("partial update: %v", part)
 	}
-	if all := h.want(h.do("GET", "/settings", nil), 200); strings.Contains(string(all.Raw), anidbSecret) || strings.Contains(string(all.Raw), `"anidb"`) {
+	if all := h.want(h.do("GET", "/settings", nil), 200); strings.Contains(string(all.Raw), anidbSecret) || strings.Contains(string(all.Raw), `"anidb":`) {
 		t.Error("GET /settings shows the AniDB configuration")
 	}
 

@@ -162,8 +162,8 @@ export function SettingControl({ name, entry, value, onChange, error, text }: { 
       </div>
     );
   }
-  if (entry.type === "lang_list" || entry.type === "word_list") {
-    const ordered = entry.type === "lang_list";
+  if (entry.type === "lang_list" || entry.type === "word_list" || entry.type === "source_list") {
+    const ordered = entry.type !== "word_list";
     return (
       <fieldset className="flex flex-col gap-2" data-setting={name}>
         <legend className="text-xs font-medium text-muted">
@@ -174,7 +174,7 @@ export function SettingControl({ name, entry, value, onChange, error, text }: { 
           {description}
           {ordered ? " The first entry is the most wanted." : ""}
         </p>
-        <WordListEditor label={title} values={asWords(value)} onChange={onChange} ordered={ordered} placeholder={ordered ? "a language code, e.g. de" : "a relation type"} />
+        <WordListEditor label={title} values={asWords(value)} onChange={onChange} ordered={ordered} placeholder={entry.type === "source_list" ? "anizip, anilist or anidb" : ordered ? "a language code, e.g. de" : "a relation type"} />
         {error ? <p className="text-xs text-danger">{error}</p> : null}
         <div>{reset}</div>
       </fieldset>

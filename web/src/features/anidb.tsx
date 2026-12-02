@@ -131,6 +131,14 @@ export function AniDBStatusPanel({ status }: { status: AniDBStatus }) {
         <Stat label="Queue" value={<span data-testid="anidb-queue">{num(status.queue_length)}</span>} hint="anime and files waiting to be asked about" />
         <Stat label="Metadata stored" value={num(status.metadata.anime)} hint={`${num(status.metadata.due)} due`} />
         <Stat label="File lookups due" value={num(status.file_lookups.due ?? 0)} hint={lookups.length > 0 ? lookups.map(([k, n]) => `${num(n)} ${k.replace(/_/g, " ")}`).join(", ") : "none recorded"} />
+        {status.anizip_files ? (
+          <Stat
+            label="ani.zip file records"
+            value={<span className="text-lg">{status.anizip_files.state}</span>}
+            tone={status.anizip_files.state === "backoff" ? "warn" : undefined}
+            hint={status.anizip_files.enabled ? `asked first; ${num(status.anizip_files.used_today)} of ${num(status.anizip_files.daily_budget)} requests today, ${num(status.anizip_files.lookups.found ?? 0)} found` : "off; file lookups go to AniDB alone"}
+          />
+        ) : null}
         <Stat label="UDP session" value={<span className="text-lg">{status.udp_session ? "logged in" : "none"}</span>} />
         <Stat label="Cache" value={num(status.cache.entries)} hint={`${bytes(status.cache.bytes)} of stored answers`} />
         <Stat label="Back-offs since start" value={num((status.backoffs ?? []).reduce((n, c) => n + c.n, 0))} tone={(status.backoffs ?? []).length > 0 ? "warn" : undefined} hint={(status.backoffs ?? []).map((c) => `${c.channel} ${c.label} ${c.n}`).join(", ") || "none"} />
@@ -341,7 +349,7 @@ export function AniDBForm({ initial }: { initial: AniDBSettings }) {
         <p className="rounded-md border border-warn/30 bg-warn-soft px-3 py-2 text-xs">
           The user name and password travel to AniDB unencrypted over UDP: Kura does not implement the API's optional encryption. Use a password you use nowhere else.
         </p>
-        <Checkbox label="Ask for file records on a schedule" hint="Up to 10 files every 5 minutes. A file a person identified by hand is not asked about." checked={d.file_lookups} onChange={(e) => set("file_lookups", e.target.checked)} />
+        <Checkbox label="Ask for file records on a schedule" hint="Up to 10 files every 5 minutes. While ani.zip's file-record channel is on (Settings → Metadata), only files ani.zip has no record for are asked about here. A file a person identified by hand is not asked about." checked={d.file_lookups} onChange={(e) => set("file_lookups", e.target.checked)} />
         <Checkbox label="Keep the UDP session alive" hint="A ping on a quiet session, to keep a NAT mapping. Rarely needed." checked={d.udp_keepalive} onChange={(e) => set("udp_keepalive", e.target.checked)} />
       </fieldset>
 

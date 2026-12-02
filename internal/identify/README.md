@@ -25,7 +25,7 @@ Each returns `Evidence{Kind, Provenance, Verdict, Weight, Detail, Readings}`. A 
 | `release_numbering` | release | the number in the release name | with `SxxEyy`: `FromProvider`. Otherwise both readings: AniDB-relative regular episode N of each candidate anime, and series-absolute N through `FromAbsolute`; also `FromProvider` when a season was written some other way. With an `EpisodeKind` (NCOP, SP, OVA, Movie, PV, …) the number is read as that AniDB kind (`C`, `S`, `T`, `O`), plus regular episode N of a candidate anime whose type is not TV for OVA, ONA and Movie |
 | `release_tags` | — | CRC32, version and group in the name | none; always `neutral` |
 | `size_plausibility` | — | `Input.Size` against the number of regular episodes the chosen set claims | none; `neutral` or `conflicts`, never `supports` |
-| `anidb_file` | — | `Input.External` | the episodes of the AniDB file record. Detail carries `label: "hash from index"` and `content_verified: false`. (Called `external_file` before 2026-11-30; nothing ever stored a row of that kind.) |
+| `anidb_file` | — | `Input.External` | the episodes of the AniDB file record. Detail carries `label: "hash from index"` (or `ExternalMatch.Label` when the caller set one: "hash from index, file record from ani.zip") and `content_verified: false`. (Called `external_file` before 2026-11-30; nothing ever stored a row of that kind.) |
 
 A reading is kept only when every episode in it is real: the number is at most the anime's known episode count (`AnimeRecord.Last`). An anime without counts is accepted for mapping lookups and, for the AniDB-relative reading, only when it is pinned. A range or multi-episode name gives one reading with several episodes. A fractional number (`11.5`) or a range of more than 100 numbers gives no reading.
 
@@ -136,7 +136,7 @@ Added on 2026-11-30. `ExternalIndex` is implemented by `internal/extindex`: the 
 
 A manual decision never reaches `Identify`: the importer does not identify an asset a person decided.
 
-`Result.Coverage` holds, per episode, the part of it the file covers. AniDB gives a percentage and no position, so a partial file is recorded from 0 to the percentage. The summary and the evidence detail say "hash from index" (`LabelHashFromIndex`); a deprecated record is noted in both.
+`Result.Coverage` holds, per episode, the part of it the file covers. AniDB gives a percentage and no position, so a partial file is recorded from 0 to the percentage. The summary and the evidence detail say "hash from index" (`LabelHashFromIndex`); a deprecated record is noted in both. A record that reached Kura through a relay carries `ExternalMatch.Label` (`LabelRecordFromAniZip` for ani.zip's file API) and its own `Provider`; the label replaces the default wording in the summary, the candidate and the evidence, and the evidence note says that AniDB was not asked. The decision is the same whoever supplied the record.
 
 `NewTitleIndexWith(records, extra)` adds AniDB's own titles of an anime (main, official, synonym; not short) to the dataset titles.
 

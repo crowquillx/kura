@@ -21,6 +21,32 @@ res, err := c.Get(ctx, 239, false) // res.Mapping.Episodes, res.Mapping.Image("F
 
 `Parse` is tolerant, because nothing documents the reply: a number written as a string, a timestamp where a date is expected, `null`, or a field of another type is read as empty; an episode entry that cannot be read is counted in `Mapping.Skipped`; only a body that is not a JSON object is an error. `overview` is used before `summary`, `airDate` before `airdate`, `runtime` before `length`. There is a fuzz test.
 
+## The file-record API (`files.go`)
+
+`Files.ByED2K(ctx, ed2k)` asks `GET https://files.ani.zip/file/ed2k/{ED2K}` for AniDB's record of the file with that hash: file ID, anime ID, **episode ID** (AniDB's eid, not an episode number), size, hashes, version, group, and `relations` for the further episodes a multi-episode file covers. `internal/app` asks it before AniDB's UDP API and decides what a record is worth ([ADR 0023](../../docs/adr/0023-anizip-first-anidb-gap-filler.md)); this package only fetches and parses.
+
+**This API is less known than the mapping API.** The one program known to use it (a Shoko plugin) calls it "semi-private". Kura's knowledge of the reply is three replies read by hand, none with a relation, and the field names that plugin reads. **The client has never been run against the service.**
+
+```go
+c := anizip.NewFiles(anizip.FilesConfig{BaseURL: anizip.DefaultFilesURL, Version: "1.2.3"}, state)
+rec, err := c.ByED2K(ctx, "000000000000000000000000000A0003") // rec.ID, rec.AnimeID, rec.EpisodeID, rec.FileSize
+```
+
+| Rule | Value |
+|---|---|
+| `User-Agent` | `Kura/<version> (anime library manager; file record lookup)`: Kura's own name, never another program's |
+| Spacing | 1 s between requests (`FilesInterval`) |
+| Daily budget, per UTC day | 500 unless configured (`FilesConfig.DailyBudget`); a request over it is `ErrFilesBudget` and is not sent |
+| A 404 | `ErrFileNotFound`. The caller keeps the negative cache and its schedule |
+| Any status but 200 and 404, a reply over 256 KiB, no reply | The channel stops (`*FilesBackoffError`): for the time `Retry-After` names (1 minute to 24 hours), else 15 minutes, doubling with each failure in a row up to 24 hours. A success ends the doubling |
+| Retries | None |
+| State | Day, requests used, back-off: read before every decision and stored after every change through `FilesState`; a state that cannot be stored refuses the request |
+| A 200 that is not a record | `ErrFileReply` |
+
+`ParseFile` is tolerant like `Parse`: a number as a string, a missing group, a relation in snake case or without percentages are read; a relation without an episode ID is dropped; an empty or reversed percentage range is read as the whole episode. A reply without a file ID is an error. There is a fuzz test. The stored back-off reason holds a status code and never an address.
+
+A client without a base URL is disabled (`ErrDisabled`).
+
 ## What is and is not validated
 
-The tests run against `testfakes.AniZip`, whose replies were shaped after real ones seen by hand. The client was run against the live service once, by hand, on 2026-11-30 (six anime; see `docs/development-status.md`). The image URLs of those replies were all on `artworks.thetvdb.com`. No automated test contacts ani.zip.
+The tests run against `testfakes.AniZip`, whose replies were shaped after real ones seen by hand. The client was run against the live service once, by hand, on 2026-11-30 (six anime; see `docs/development-status.md`). The image URLs of those replies were all on `artworks.thetvdb.com`. No automated test contacts ani.zip. The file client is tested against `testfakes.AniZipFiles`, whose record has the shape of a real reply and synthetic values; it was never run against the live service.

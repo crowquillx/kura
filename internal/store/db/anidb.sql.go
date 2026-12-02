@@ -83,16 +83,100 @@ func (q *Queries) CountAniDBFileLookupsByState(ctx context.Context) ([]CountAniD
 	return items, nil
 }
 
-const countDueAniDBFileLookups = `-- name: CountDueAniDBFileLookups :one
-SELECT COUNT(*) FROM anidb_file_lookups
-WHERE state = 'pending' OR (state = 'not_found' AND next_attempt_at IS NOT NULL AND next_attempt_at <= ?1)
+const countAniZipFileLookupsByState = `-- name: CountAniZipFileLookupsByState :many
+SELECT anizip_state, COUNT(*) AS n FROM anidb_file_lookups GROUP BY anizip_state ORDER BY anizip_state
 `
 
-func (q *Queries) CountDueAniDBFileLookups(ctx context.Context, now sql.NullString) (int64, error) {
-	row := q.queryRow(ctx, q.countDueAniDBFileLookupsStmt, countDueAniDBFileLookups, now)
+type CountAniZipFileLookupsByStateRow struct {
+	AnizipState string
+	N           int64
+}
+
+func (q *Queries) CountAniZipFileLookupsByState(ctx context.Context) ([]CountAniZipFileLookupsByStateRow, error) {
+	rows, err := q.query(ctx, q.countAniZipFileLookupsByStateStmt, countAniZipFileLookupsByState)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountAniZipFileLookupsByStateRow{}
+	for rows.Next() {
+		var i CountAniZipFileLookupsByStateRow
+		if err := rows.Scan(&i.AnizipState, &i.N); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const countDueAniDBFileLookups = `-- name: CountDueAniDBFileLookups :one
+SELECT COUNT(*) FROM anidb_file_lookups
+WHERE (state = 'pending' OR (state = 'not_found' AND next_attempt_at IS NOT NULL AND next_attempt_at <= ?1))
+  AND (CAST(?2 AS INTEGER) = 0 OR anizip_state IN ('not_found', 'no_record', 'mismatch'))
+`
+
+type CountDueAniDBFileLookupsParams struct {
+	Now         sql.NullString
+	AnizipFirst int64
+}
+
+func (q *Queries) CountDueAniDBFileLookups(ctx context.Context, arg CountDueAniDBFileLookupsParams) (int64, error) {
+	row := q.queryRow(ctx, q.countDueAniDBFileLookupsStmt, countDueAniDBFileLookups, arg.Now, arg.AnizipFirst)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const countDueAniZipFileLookups = `-- name: CountDueAniZipFileLookups :one
+SELECT COUNT(*) FROM anidb_file_lookups
+WHERE state <> 'found'
+  AND (anizip_state = 'pending'
+    OR (anizip_state IN ('not_found', 'unresolved') AND anizip_next_attempt_at IS NOT NULL AND anizip_next_attempt_at <= ?1))
+`
+
+func (q *Queries) CountDueAniZipFileLookups(ctx context.Context, now sql.NullString) (int64, error) {
+	row := q.queryRow(ctx, q.countDueAniZipFileLookupsStmt, countDueAniZipFileLookups, now)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countFoundAniDBFileLookupsBySource = `-- name: CountFoundAniDBFileLookupsBySource :many
+SELECT source, COUNT(*) AS n FROM anidb_file_lookups WHERE state = 'found' GROUP BY source ORDER BY source
+`
+
+type CountFoundAniDBFileLookupsBySourceRow struct {
+	Source string
+	N      int64
+}
+
+func (q *Queries) CountFoundAniDBFileLookupsBySource(ctx context.Context) ([]CountFoundAniDBFileLookupsBySourceRow, error) {
+	rows, err := q.query(ctx, q.countFoundAniDBFileLookupsBySourceStmt, countFoundAniDBFileLookupsBySource)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountFoundAniDBFileLookupsBySourceRow{}
+	for rows.Next() {
+		var i CountFoundAniDBFileLookupsBySourceRow
+		if err := rows.Scan(&i.Source, &i.N); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const deleteAniDBEpisodes = `-- name: DeleteAniDBEpisodes :exec
@@ -182,7 +266,7 @@ func (q *Queries) GetAniDBEpisode(ctx context.Context, eid int64) (AnidbEpisode,
 }
 
 const getAniDBFileLookup = `-- name: GetAniDBFileLookup :one
-SELECT ed2k, size, state, attempts, last_attempt_at, next_attempt_at, fid, deprecated, record, "match", created_at, updated_at FROM anidb_file_lookups WHERE ed2k = ? AND size = ?
+SELECT ed2k, size, state, attempts, last_attempt_at, next_attempt_at, fid, deprecated, record, "match", created_at, updated_at, anizip_state, anizip_attempts, anizip_last_attempt_at, anizip_next_attempt_at, anizip_record, anizip_note, source FROM anidb_file_lookups WHERE ed2k = ? AND size = ?
 `
 
 type GetAniDBFileLookupParams struct {
@@ -206,6 +290,13 @@ func (q *Queries) GetAniDBFileLookup(ctx context.Context, arg GetAniDBFileLookup
 		&i.Match,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AnizipState,
+		&i.AnizipAttempts,
+		&i.AnizipLastAttemptAt,
+		&i.AnizipNextAttemptAt,
+		&i.AnizipRecord,
+		&i.AnizipNote,
+		&i.Source,
 	)
 	return i, err
 }
@@ -740,19 +831,23 @@ func (q *Queries) ListAssetsWithHints(ctx context.Context) ([]ListAssetsWithHint
 }
 
 const listDueAniDBFileLookups = `-- name: ListDueAniDBFileLookups :many
-SELECT ed2k, size, state, attempts, last_attempt_at, next_attempt_at, fid, deprecated, record, "match", created_at, updated_at FROM anidb_file_lookups
-WHERE state = 'pending' OR (state = 'not_found' AND next_attempt_at IS NOT NULL AND next_attempt_at <= ?1)
+SELECT ed2k, size, state, attempts, last_attempt_at, next_attempt_at, fid, deprecated, record, "match", created_at, updated_at, anizip_state, anizip_attempts, anizip_last_attempt_at, anizip_next_attempt_at, anizip_record, anizip_note, source FROM anidb_file_lookups
+WHERE (state = 'pending' OR (state = 'not_found' AND next_attempt_at IS NOT NULL AND next_attempt_at <= ?1))
+  AND (CAST(?2 AS INTEGER) = 0 OR anizip_state IN ('not_found', 'no_record', 'mismatch'))
 ORDER BY CASE state WHEN 'pending' THEN 0 ELSE 1 END, created_at, ed2k
-LIMIT ?2
+LIMIT ?3
 `
 
 type ListDueAniDBFileLookupsParams struct {
-	Now sql.NullString
-	Max int64
+	Now         sql.NullString
+	AnizipFirst int64
+	Max         int64
 }
 
+// The lookups AniDB's UDP API may be asked about now. With anizip_first set,
+// a row waits until ani.zip has said it holds no usable record.
 func (q *Queries) ListDueAniDBFileLookups(ctx context.Context, arg ListDueAniDBFileLookupsParams) ([]AnidbFileLookup, error) {
-	rows, err := q.query(ctx, q.listDueAniDBFileLookupsStmt, listDueAniDBFileLookups, arg.Now, arg.Max)
+	rows, err := q.query(ctx, q.listDueAniDBFileLookupsStmt, listDueAniDBFileLookups, arg.Now, arg.AnizipFirst, arg.Max)
 	if err != nil {
 		return nil, err
 	}
@@ -773,6 +868,72 @@ func (q *Queries) ListDueAniDBFileLookups(ctx context.Context, arg ListDueAniDBF
 			&i.Match,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.AnizipState,
+			&i.AnizipAttempts,
+			&i.AnizipLastAttemptAt,
+			&i.AnizipNextAttemptAt,
+			&i.AnizipRecord,
+			&i.AnizipNote,
+			&i.Source,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDueAniZipFileLookups = `-- name: ListDueAniZipFileLookups :many
+SELECT ed2k, size, state, attempts, last_attempt_at, next_attempt_at, fid, deprecated, record, "match", created_at, updated_at, anizip_state, anizip_attempts, anizip_last_attempt_at, anizip_next_attempt_at, anizip_record, anizip_note, source FROM anidb_file_lookups
+WHERE state <> 'found'
+  AND (anizip_state = 'pending'
+    OR (anizip_state IN ('not_found', 'unresolved') AND anizip_next_attempt_at IS NOT NULL AND anizip_next_attempt_at <= ?1))
+ORDER BY CASE anizip_state WHEN 'unresolved' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END, created_at, ed2k
+LIMIT ?2
+`
+
+type ListDueAniZipFileLookupsParams struct {
+	Now sql.NullString
+	Max int64
+}
+
+// The lookups ani.zip's file API may be asked about now, and the kept
+// records whose episodes are to be translated again.
+func (q *Queries) ListDueAniZipFileLookups(ctx context.Context, arg ListDueAniZipFileLookupsParams) ([]AnidbFileLookup, error) {
+	rows, err := q.query(ctx, q.listDueAniZipFileLookupsStmt, listDueAniZipFileLookups, arg.Now, arg.Max)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AnidbFileLookup{}
+	for rows.Next() {
+		var i AnidbFileLookup
+		if err := rows.Scan(
+			&i.Ed2k,
+			&i.Size,
+			&i.State,
+			&i.Attempts,
+			&i.LastAttemptAt,
+			&i.NextAttemptAt,
+			&i.Fid,
+			&i.Deprecated,
+			&i.Record,
+			&i.Match,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.AnizipState,
+			&i.AnizipAttempts,
+			&i.AnizipLastAttemptAt,
+			&i.AnizipNextAttemptAt,
+			&i.AnizipRecord,
+			&i.AnizipNote,
+			&i.Source,
 		); err != nil {
 			return nil, err
 		}
@@ -890,7 +1051,7 @@ func (q *Queries) ListMonitoredAIDsOutsideLibrary(ctx context.Context) ([]int64,
 }
 
 const setAniDBFileLookupFound = `-- name: SetAniDBFileLookupFound :exec
-UPDATE anidb_file_lookups SET state = 'found', attempts = attempts + 1, last_attempt_at = ?1, next_attempt_at = NULL,
+UPDATE anidb_file_lookups SET state = 'found', source = 'anidb-udp', attempts = attempts + 1, last_attempt_at = ?1, next_attempt_at = NULL,
     fid = ?2, deprecated = ?3, record = ?4, match = ?5, updated_at = ?1
 WHERE ed2k = ?6 AND size = ?7
 `
@@ -958,6 +1119,68 @@ func (q *Queries) SetAniDBFileLookupRecord(ctx context.Context, arg SetAniDBFile
 	_, err := q.exec(ctx, q.setAniDBFileLookupRecordStmt, setAniDBFileLookupRecord,
 		arg.Record,
 		arg.UpdatedAt,
+		arg.Ed2k,
+		arg.Size,
+	)
+	return err
+}
+
+const setAniZipFileLookupFound = `-- name: SetAniZipFileLookupFound :exec
+UPDATE anidb_file_lookups SET state = 'found', source = 'anizip-files', next_attempt_at = NULL,
+    fid = ?1, deprecated = 0, match = ?2,
+    anizip_state = 'found', anizip_attempts = anizip_attempts + ?3, anizip_last_attempt_at = ?4, anizip_next_attempt_at = NULL,
+    anizip_record = ?5, anizip_note = '', updated_at = ?4
+WHERE ed2k = ?6 AND size = ?7 AND state <> 'found'
+`
+
+type SetAniZipFileLookupFoundParams struct {
+	Fid    sql.NullInt64
+	Match  string
+	Asked  int64
+	Now    sql.NullString
+	Record string
+	Ed2k   string
+	Size   int64
+}
+
+func (q *Queries) SetAniZipFileLookupFound(ctx context.Context, arg SetAniZipFileLookupFoundParams) error {
+	_, err := q.exec(ctx, q.setAniZipFileLookupFoundStmt, setAniZipFileLookupFound,
+		arg.Fid,
+		arg.Match,
+		arg.Asked,
+		arg.Now,
+		arg.Record,
+		arg.Ed2k,
+		arg.Size,
+	)
+	return err
+}
+
+const setAniZipFileLookupOutcome = `-- name: SetAniZipFileLookupOutcome :exec
+UPDATE anidb_file_lookups SET anizip_state = ?1, anizip_attempts = anizip_attempts + ?2, anizip_last_attempt_at = ?3,
+    anizip_next_attempt_at = ?4, anizip_record = ?5, anizip_note = ?6, updated_at = ?3
+WHERE ed2k = ?7 AND size = ?8 AND state <> 'found'
+`
+
+type SetAniZipFileLookupOutcomeParams struct {
+	State         string
+	Asked         int64
+	Now           sql.NullString
+	NextAttemptAt sql.NullString
+	Record        string
+	Note          string
+	Ed2k          string
+	Size          int64
+}
+
+func (q *Queries) SetAniZipFileLookupOutcome(ctx context.Context, arg SetAniZipFileLookupOutcomeParams) error {
+	_, err := q.exec(ctx, q.setAniZipFileLookupOutcomeStmt, setAniZipFileLookupOutcome,
+		arg.State,
+		arg.Asked,
+		arg.Now,
+		arg.NextAttemptAt,
+		arg.Record,
+		arg.Note,
 		arg.Ed2k,
 		arg.Size,
 	)

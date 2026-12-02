@@ -361,6 +361,12 @@ type AniDBStatus struct {
 	CacheSize   AniDBCacheSize      `json:"cache"`
 	Metadata    AniDBMetadataCounts `json:"metadata"`
 	FileLookups map[string]int64    `json:"file_lookups"`
+	// FoundBy counts the found lookups by who supplied the record:
+	// "anizip-files" or "anidb-udp".
+	FoundBy map[string]int64 `json:"file_lookups_found_by"`
+	// AniZipFiles is ani.zip's file-record channel, which is asked before
+	// the UDP API.
+	AniZipFiles AniZipFilesStatus `json:"anizip_files"`
 	// QueueLength is the work waiting for a turn: anime whose metadata is
 	// due plus file lookups that are due.
 	QueueLength int64         `json:"queue_length"`
@@ -379,6 +385,9 @@ type AniDBCacheSize struct {
 type AniDBMetadataCounts struct {
 	Anime int64 `json:"anime"`
 	Due   int64 `json:"due"`
+	// DueCovered is how many of the due anime ani.zip already covers; the
+	// backfill takes them last.
+	DueCovered int64 `json:"due_covered"`
 }
 
 // AniDBStatus reports the limiters, the cache and the queues. It sends
@@ -422,6 +431,11 @@ func (a *App) AniDBStatus(ctx context.Context) (AniDBStatus, error) {
 		return out, err
 	}
 	out.Metadata.Due = int64(len(cands))
+	for _, cand := range cands {
+		if cand.Covered {
+			out.Metadata.DueCovered++
+		}
+	}
 	rows, err := q.CountAniDBFileLookupsByState(ctx)
 	if err != nil {
 		return out, err
@@ -429,12 +443,25 @@ func (a *App) AniDBStatus(ctx context.Context) (AniDBStatus, error) {
 	for _, r := range rows {
 		out.FileLookups[r.State] = r.N
 	}
-	due, err := q.CountDueAniDBFileLookups(ctx, store.NullString(a.Store.Now()))
+	srcs, err := q.CountFoundAniDBFileLookupsBySource(ctx)
+	if err != nil {
+		return out, err
+	}
+	out.FoundBy = map[string]int64{}
+	for _, r := range srcs {
+		out.FoundBy[r.Source] = r.N
+	}
+	if out.AniZipFiles, err = a.AniZipFilesStatus(ctx); err != nil {
+		return out, err
+	}
+	// "due" is what AniDB's UDP API would be asked now: with the ani.zip
+	// channel on, only what ani.zip holds no record for.
+	due, err := q.CountDueAniDBFileLookups(ctx, db.CountDueAniDBFileLookupsParams{Now: store.NullString(a.Store.Now()), AnizipFirst: store.Bool(out.AniZipFiles.Enabled)})
 	if err != nil {
 		return out, err
 	}
 	out.FileLookups["due"] = due
-	out.QueueLength = out.Metadata.Due + due
+	out.QueueLength = out.Metadata.Due + due + out.AniZipFiles.Lookups["due"]
 	out.Requests, out.CacheHits, out.Backoffs = a.AniDBMetrics()
 	return out, nil
 }

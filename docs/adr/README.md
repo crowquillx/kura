@@ -26,6 +26,7 @@ One record per significant decision: context, decision, consequences. A record i
 | [0020](0020-anilist-lists-never-delete.md) | An AniList list creates monitors and never deletes anything | Accepted |
 | [0021](0021-compact-stored-parses-evidence-and-capped-events.md) | Stored parses and evidence are compact, and bulk runs cap per-file events | Accepted |
 | [0022](0022-show-id-modes.md) | A show may carry a provider ID, by an explicit mode (`none`, `synthetic_imdb`, `tmdb`); amends "no provider IDs in NFOs" of 0006 and 0015 | Accepted |
+| [0023](0023-anizip-first-anidb-gap-filler.md) | ani.zip is read first for metadata and for file records (`files.ani.zip`, unofficial); AniDB fills the gaps. Changes the merge order and the lookup order | Accepted |
 
 ## Writing a new record
 

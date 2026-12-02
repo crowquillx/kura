@@ -42,8 +42,15 @@ func (a *env) cmdAniDB(args []string) error {
 		if err := w.Flush(); err != nil {
 			return err
 		}
-		fmt.Fprintf(a.out, "cache: %d replies, %d bytes\nmetadata: %d anime stored, %d due\nfile lookups: %v\nqueue length: %d\n",
-			st.CacheSize.Entries, st.CacheSize.Bytes, st.Metadata.Anime, st.Metadata.Due, st.FileLookups, st.QueueLength)
+		az := st.AniZipFiles
+		azUntil := "-"
+		if az.BackoffUntil != nil {
+			azUntil = az.BackoffUntil.UTC().Format("2006-01-02T15:04:05Z") + " (" + az.BackoffReason + ")"
+		}
+		fmt.Fprintf(a.out, "ani.zip file records (asked before the UDP API): %s, %d of %d used today, back-off until %s, lookups %v\n",
+			az.State, az.UsedToday, az.DailyBudget, azUntil, az.Lookups)
+		fmt.Fprintf(a.out, "cache: %d replies, %d bytes\nmetadata: %d anime stored, %d due (%d of them covered by ani.zip, taken last)\nfile lookups (UDP side): %v\nfound by: %v\nqueue length: %d\n",
+			st.CacheSize.Entries, st.CacheSize.Bytes, st.Metadata.Anime, st.Metadata.Due, st.Metadata.DueCovered, st.FileLookups, st.FoundBy, st.QueueLength)
 		return nil
 	case "test":
 		fs := a.flags("anidb test")

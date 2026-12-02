@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/crowquillx/kura/internal/anidb"
+	"github.com/crowquillx/kura/internal/anizip"
 	"github.com/crowquillx/kura/internal/datasets"
 	"github.com/crowquillx/kura/internal/domain"
 	"github.com/crowquillx/kura/internal/identify"
@@ -61,13 +62,79 @@ type anidbMetadataPayload struct {
 // metadataCandidate is an anime whose metadata is due.
 type metadataCandidate struct {
 	AID int
+	// Covered is true when ani.zip is read ahead of AniDB and already
+	// covers the anime (anizipCovers): AniDB could add its title list, its
+	// tags and its relations, and no episode data that is missing.
+	Covered bool
+}
+
+// anizipCovers reports whether a stored ani.zip reply leaves AniDB nothing
+// to fill in about an anime's episodes: it has a show title, at least one
+// regular episode, and a title for every regular episode that has aired
+// (an episode without an air date counts as aired). today is a date as
+// YYYY-MM-DD.
+func anizipCovers(z *anizip.Mapping, today string) bool {
+	if z == nil {
+		return false
+	}
+	titled := func(titles map[string]string) bool {
+		for _, v := range titles {
+			if strings.TrimSpace(v) != "" {
+				return true
+			}
+		}
+		return false
+	}
+	if !titled(z.Titles) {
+		return false
+	}
+	regular := 0
+	for _, e := range z.Episodes {
+		if e.Kind != "R" {
+			continue
+		}
+		regular++
+		if (e.AirDate == "" || e.AirDate <= today) && !titled(e.Titles) {
+			return false
+		}
+	}
+	return regular > 0
 }
 
 // metadataCandidates lists the anime whose metadata would be requested
 // now, in the order the backfill takes them: library anime first, never
 // fetched before oldest fetch, then monitored anime that are not in the
-// library yet.
+// library yet. While ani.zip is read ahead of AniDB (metadata.source_order)
+// and is enabled, the anime ani.zip already covers come after all the
+// others, in the same order among themselves: the daily budget goes to the
+// gaps first. They are not skipped, because AniDB alone has the full title
+// list the identifier and the search planner read, the tags and AniDB's own
+// relations.
 func (a *App) metadataCandidates(ctx context.Context, c *anidbClients) ([]metadataCandidate, error) {
+	out, err := a.dueAniDBMetadata(ctx, c)
+	if err != nil || len(out) == 0 {
+		return out, err
+	}
+	if _, az := a.MetadataSources(ctx); !az || !sourceAhead(a.sourceOrder(ctx), MetaSourceAniZip, MetaSourceAniDB) {
+		return out, nil
+	}
+	today := a.Store.Clock().UTC().Format("2006-01-02")
+	var gaps, covered []metadataCandidate
+	for _, cand := range out {
+		// One cached reply at a time: only the due anime are read.
+		if e, ok, err := (anizipCache{a.Store}).Get(ctx, cand.AID); err == nil && ok && !e.NotFound {
+			if z, err := anizip.Parse(e.Body); err == nil && anizipCovers(z, today) {
+				cand.Covered = true
+				covered = append(covered, cand)
+				continue
+			}
+		}
+		gaps = append(gaps, cand)
+	}
+	return append(gaps, covered...), nil
+}
+
+func (a *App) dueAniDBMetadata(ctx context.Context, c *anidbClients) ([]metadataCandidate, error) {
 	q := a.Store.Q()
 	rows, err := q.ListAniDBMetadataCandidates(ctx)
 	if err != nil {

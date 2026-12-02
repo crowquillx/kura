@@ -994,8 +994,20 @@ export interface AniDBStatus {
   images: AniDBLimiter;
   udp_session: boolean;
   cache: { entries: number; bytes: number };
-  metadata: { anime: number; due: number };
+  metadata: { anime: number; due: number; due_covered?: number };
   file_lookups: Record<string, number>;
+  /** Found lookups by who supplied the record: `anizip-files` or `anidb-udp`. */
+  file_lookups_found_by?: Record<string, number>;
+  /** ani.zip's file-record channel, asked before the UDP API. */
+  anizip_files?: {
+    enabled: boolean;
+    state: "disabled" | "ok" | "backoff";
+    daily_budget: number;
+    used_today: number;
+    backoff_until: string | null;
+    backoff_reason?: string;
+    lookups: Record<string, number>;
+  };
   queue_length: number;
   requests: AniDBCount[] | null;
   cache_hits: AniDBCount[] | null;

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/crowquillx/kura/internal/anidb"
+	"github.com/crowquillx/kura/internal/anizip"
 	"github.com/crowquillx/kura/internal/datasets"
 	"github.com/crowquillx/kura/internal/extindex"
 	"github.com/crowquillx/kura/internal/fsmeta"
@@ -63,6 +64,9 @@ type Options struct {
 	// TuneAniDB adjusts the AniDB clients as they are built: tests point
 	// them at fakes and replace the limiter clock. Nothing else should.
 	TuneAniDB func(*anidb.HTTPConfig, *anidb.UDPConfig, *anidb.ImagesConfig, *anidb.Deps)
+	// TuneAniZipFiles adjusts the client of ani.zip's file API as it is
+	// built: tests remove its waits.
+	TuneAniZipFiles func(*anizip.Files)
 	// TuneWebhooks adjusts the client that sends webhook messages: tests
 	// give it the client of an httptest server. Nothing else should.
 	TuneWebhooks func(*netguard.Client)
@@ -96,6 +100,7 @@ type App struct {
 	notified map[int64]map[string]bool // job ID -> directories already accepted
 	acquire  *acquireState
 	anidbSt  anidbState
+	azFiles  anizipFilesState
 	// imgIdx caches which image belongs to which anime and episode for
 	// the routes that serve images (imageIndex).
 	imgIdx  atomic.Pointer[imageIndex]

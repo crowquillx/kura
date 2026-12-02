@@ -105,14 +105,52 @@ ON CONFLICT (ed2k, size) DO NOTHING;
 SELECT * FROM anidb_file_lookups WHERE ed2k = ? AND size = ?;
 
 -- name: ListDueAniDBFileLookups :many
+-- The lookups AniDB's UDP API may be asked about now. With anizip_first set,
+-- a row waits until ani.zip has said it holds no usable record.
 SELECT * FROM anidb_file_lookups
-WHERE state = 'pending' OR (state = 'not_found' AND next_attempt_at IS NOT NULL AND next_attempt_at <= sqlc.arg(now))
+WHERE (state = 'pending' OR (state = 'not_found' AND next_attempt_at IS NOT NULL AND next_attempt_at <= sqlc.arg(now)))
+  AND (CAST(sqlc.arg(anizip_first) AS INTEGER) = 0 OR anizip_state IN ('not_found', 'no_record', 'mismatch'))
 ORDER BY CASE state WHEN 'pending' THEN 0 ELSE 1 END, created_at, ed2k
 LIMIT sqlc.arg(max);
 
 -- name: CountDueAniDBFileLookups :one
 SELECT COUNT(*) FROM anidb_file_lookups
-WHERE state = 'pending' OR (state = 'not_found' AND next_attempt_at IS NOT NULL AND next_attempt_at <= sqlc.arg(now));
+WHERE (state = 'pending' OR (state = 'not_found' AND next_attempt_at IS NOT NULL AND next_attempt_at <= sqlc.arg(now)))
+  AND (CAST(sqlc.arg(anizip_first) AS INTEGER) = 0 OR anizip_state IN ('not_found', 'no_record', 'mismatch'));
+
+-- name: ListDueAniZipFileLookups :many
+-- The lookups ani.zip's file API may be asked about now, and the kept
+-- records whose episodes are to be translated again.
+SELECT * FROM anidb_file_lookups
+WHERE state <> 'found'
+  AND (anizip_state = 'pending'
+    OR (anizip_state IN ('not_found', 'unresolved') AND anizip_next_attempt_at IS NOT NULL AND anizip_next_attempt_at <= sqlc.arg(now)))
+ORDER BY CASE anizip_state WHEN 'unresolved' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END, created_at, ed2k
+LIMIT sqlc.arg(max);
+
+-- name: CountDueAniZipFileLookups :one
+SELECT COUNT(*) FROM anidb_file_lookups
+WHERE state <> 'found'
+  AND (anizip_state = 'pending'
+    OR (anizip_state IN ('not_found', 'unresolved') AND anizip_next_attempt_at IS NOT NULL AND anizip_next_attempt_at <= sqlc.arg(now)));
+
+-- name: CountAniZipFileLookupsByState :many
+SELECT anizip_state, COUNT(*) AS n FROM anidb_file_lookups GROUP BY anizip_state ORDER BY anizip_state;
+
+-- name: CountFoundAniDBFileLookupsBySource :many
+SELECT source, COUNT(*) AS n FROM anidb_file_lookups WHERE state = 'found' GROUP BY source ORDER BY source;
+
+-- name: SetAniZipFileLookupFound :exec
+UPDATE anidb_file_lookups SET state = 'found', source = 'anizip-files', next_attempt_at = NULL,
+    fid = sqlc.arg(fid), deprecated = 0, match = sqlc.arg(match),
+    anizip_state = 'found', anizip_attempts = anizip_attempts + sqlc.arg(asked), anizip_last_attempt_at = sqlc.arg(now), anizip_next_attempt_at = NULL,
+    anizip_record = sqlc.arg(record), anizip_note = '', updated_at = sqlc.arg(now)
+WHERE ed2k = sqlc.arg(ed2k) AND size = sqlc.arg(size) AND state <> 'found';
+
+-- name: SetAniZipFileLookupOutcome :exec
+UPDATE anidb_file_lookups SET anizip_state = sqlc.arg(state), anizip_attempts = anizip_attempts + sqlc.arg(asked), anizip_last_attempt_at = sqlc.arg(now),
+    anizip_next_attempt_at = sqlc.arg(next_attempt_at), anizip_record = sqlc.arg(record), anizip_note = sqlc.arg(note), updated_at = sqlc.arg(now)
+WHERE ed2k = sqlc.arg(ed2k) AND size = sqlc.arg(size) AND state <> 'found';
 
 -- name: CountAniDBFileLookupsByState :many
 SELECT state, COUNT(*) AS n FROM anidb_file_lookups GROUP BY state ORDER BY state;
@@ -121,7 +159,7 @@ SELECT state, COUNT(*) AS n FROM anidb_file_lookups GROUP BY state ORDER BY stat
 SELECT ed2k, size, fid, deprecated, match FROM anidb_file_lookups WHERE state = 'found' ORDER BY ed2k, size;
 
 -- name: SetAniDBFileLookupFound :exec
-UPDATE anidb_file_lookups SET state = 'found', attempts = attempts + 1, last_attempt_at = sqlc.arg(now), next_attempt_at = NULL,
+UPDATE anidb_file_lookups SET state = 'found', source = 'anidb-udp', attempts = attempts + 1, last_attempt_at = sqlc.arg(now), next_attempt_at = NULL,
     fid = sqlc.arg(fid), deprecated = sqlc.arg(deprecated), record = sqlc.arg(record), match = sqlc.arg(match), updated_at = sqlc.arg(now)
 WHERE ed2k = sqlc.arg(ed2k) AND size = sqlc.arg(size);
 

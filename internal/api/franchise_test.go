@@ -106,7 +106,7 @@ func TestFranchiseThroughTheAPI(t *testing.T) {
 	animeID := an["id"].(float64)
 	posterURL, _ := an["poster_url"].(string)
 	if an["preferred_title"] != "Naruto" || !strings.Contains(fmt.Sprint(an["description"]), "The story of NARUTO") || an["start_date"] != "2002-10-03" ||
-		posterURL != fmt.Sprintf("/api/v1/anime/%v/poster", animeID) || an["metadata_sources"].(map[string]any)["title"] != "anilist" || an["metadata"] != nil {
+		posterURL != fmt.Sprintf("/api/v1/anime/%v/poster", animeID) || an["metadata_sources"].(map[string]any)["title"] != "ani.zip" || an["metadata_sources"].(map[string]any)["plot"] != "anilist" || an["metadata"] != nil {
 		t.Errorf("anime: %v", an)
 	}
 	req, _ := http.NewRequest("GET", h.ts.URL+posterURL, nil)

@@ -55,6 +55,10 @@ func newMetaRig(t *testing.T, mode string) *metaRig {
 				images.HTTP.HTTP = m.img.Client()
 			}}
 	})
+	// The tests on this rig were written around AniList's titles and covers.
+	// They keep AniList ahead of ani.zip on purpose; the default order
+	// (ani.zip, AniList, AniDB) has its own tests in sourceorder_test.go.
+	m.must(m.a.SetSettingText(m.ctx, SettingSourceOrder, "anilist,anizip,anidb"))
 	if mode != library.ModeAniDB {
 		m.must(m.a.Store.Q().SetPresentationMode(m.ctx, db.SetPresentationModeParams{Mode: mode, ID: m.pres.ID}))
 		m.pres.Mode = mode

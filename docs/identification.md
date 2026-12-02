@@ -2,7 +2,7 @@
 
 Kura identifies a file as one or more AniDB episodes without opening it. This page describes the pipeline, the evidence, what each tier label may claim, the decision rule, review, and the plan for external evidence.
 
-**State.** The parser (`internal/parse`), the mapping resolver (`internal/mapping`), the identifier (`internal/identify`) and the schema (`identifications`, `identification_evidence`, `asset_episodes`, `match_rules`, `asset_source_findings`) exist and are tested. The constants and names quoted below were checked against the code on 2026-11-30, after the rule changes of that day (origins, source findings, size plausibility, `unknown_anime`). Where this page and that package disagree, the package and its README are right. The external index and the AniDB file lookup exist since 2026-11-30 (`internal/extindex`, `internal/anidb`, the `anidb_file_lookups` job of `internal/app`), so tier `verified` can be produced. **Neither has been run against a live service**: both are tested against fakes, and the AniDB clients are off until an operator registers a client at AniDB ([anidb.md](anidb.md)).
+**State.** The parser (`internal/parse`), the mapping resolver (`internal/mapping`), the identifier (`internal/identify`) and the schema (`identifications`, `identification_evidence`, `asset_episodes`, `match_rules`, `asset_source_findings`) exist and are tested. The constants and names quoted below were checked against the code on 2026-11-30, after the rule changes of that day (origins, source findings, size plausibility, `unknown_anime`). Where this page and that package disagree, the package and its README are right. The external index and the AniDB file lookup exist since 2026-11-30 (`internal/extindex`, `internal/anidb`, the `anidb_file_lookups` job of `internal/app`), so tier `verified` can be produced. **Neither has been run against a live service**: both are tested against fakes, and the AniDB clients are off until an operator registers a client at AniDB ([anidb.md](anidb.md)). Since 2026-12-01 a file record is asked for at ani.zip's file API first and at AniDB only when ani.zip has none (ADR 0023); that client has met only a fake as well.
 
 ## Principles
 
@@ -61,7 +61,7 @@ asset (path, size, link target)
 | Exact file size | (input, not a kind) | No (confirms a candidate file record) | `Lstat` | Recorded in Phase 1; used in Phase 4 |
 | Search context: the anime a search was for | `search_context` | No. It names an anime, never an episode | Kura's own record of the search | Exists |
 | Manifest match: a catalogue's file list holds a file of this exact base name and byte length | `manifest_match` | No. It names the catalogue's anime | SeaDex; the AnimeTosho-successor index (opt-in) | Exists; tested against fakes only |
-| AniDB file record for an exact size and an ED2K supplied by an external index | `anidb_file` | Yes, authoritative | External index plus AniDB UDP `FILE` | Exists, opt-in; tested against fakes only. Shown with the label "hash from index" |
+| AniDB file record for an exact size and an ED2K supplied by an external index | `anidb_file` | Yes, authoritative | External index, plus ani.zip's file API or, for what it lacks, AniDB UDP `FILE` | Exists; tested against fakes only. Shown with the label "hash from index", or "hash from index, file record from ani.zip" |
 | Manual identification | (a claim with `manual = 1`) | Yes, final | The user | Phase 1 |
 
 ### Origins
@@ -99,12 +99,12 @@ The synthetic fixture for both cases is in the tests of `internal/identify`, `in
 
 | Tier | Requires | The label may say | The label may not say |
 |---|---|---|---|
-| `verified` | An AniDB file record matched this file's exact size and an ED2K hash that an external index supplied for this file by torrent info hash. | "Verified by AniDB file record (hash from index)". | "Content verified", "hash checked", or anything that implies Kura read the bytes. `content_verified` stays false. |
+| `verified` | An AniDB file record matched this file's exact size and an ED2K hash that an external index supplied for this file by torrent info hash. The record came from AniDB, or from ani.zip's file API, which relays AniDB's records. | "Verified by AniDB file record (hash from index)"; when ani.zip relayed the record, the summary and the evidence add "file record from ani.zip". | "Content verified", "hash checked", or anything that implies Kura read the bytes. `content_verified` stays false. |
 | `matched` | A candidate AniDB file or episode confirmed by at least two independent facts, for example exact size and file-name CRC32 against a candidate file record. | "Matched to AniDB file record by size and CRC" or the facts actually used. | "Verified". The link from the local file to the record is an inference. |
 | `inferred` | Derived from mappings, ID tags or a clean title parse. | "Inferred from mapping", "from tag", "from file name", with the sources. | Any reference to an AniDB file record. |
 | `weak` | A guess: a lone parse inside a batch, position in a sorted list. | "Unconfirmed guess". | Anything else. Never applied automatically. |
 
-What `verified` rests on: Kura grabbed torrent H; the index lists file F in H with exact size S and ED2K E; AniDB has a record for (S, E). The assumption is that the backend serves the bytes of H for that path, and Kura never checks it. (`research/anidb-identification.md`, section 4.1)
+What `verified` rests on: Kura grabbed torrent H; the index lists file F in H with exact size S and ED2K E; AniDB has a record for (S, E). The assumption is that the backend serves the bytes of H for that path, and Kura never checks it. When the record came through ani.zip, there is a second assumption: that ani.zip relays AniDB's record as it is. (`research/anidb-identification.md`, section 4.1)
 
 Without AniDB configured every automatic claim is `inferred` at best. `verified` is reachable since 2026-11-30 (below); `matched` is not: nothing looks for a candidate record by anime, group and episode.
 
@@ -296,14 +296,15 @@ The same code resolves a search result before anything is downloaded: `indexer.R
 
 ### The verified tier
 
-Implemented on 2026-11-30. **Tested end to end on fakes; never run against AniDB or the index.**
+Implemented on 2026-11-30; ani.zip's file API was put ahead of AniDB on 2026-12-01 ([ADR 0023](adr/0023-anizip-first-anidb-gap-filler.md)). **Tested end to end on fakes; never run against AniDB, the index or `files.ani.zip`.**
 
 1. **The hash.** A catalogue's file list (the AnimeTosho-successor index, by info hash) names a file of exactly this base name and byte length and gives its ED2K. The manifest entry is stored with the asset (`media_assets.ident_hints`).
-2. **The queue.** The job `anidb_file_lookups` (every 5 minutes while the UDP client is configured) creates one row in `anidb_file_lookups` per `(ED2K, exact size)` pair. A pair that belongs only to files a person identified by hand is not queued: the answer could change nothing.
-3. **The lookup.** Up to 10 due rows per run are asked with UDP `FILE size=…&ed2k=…`, through the limiter: four seconds per packet, a daily budget, a stop on a ban. The job is small and ends, so it never holds a worker slot for long; the worker has no priorities, and this is what keeps the lookups behind other work.
-4. **The record.** A hit is stored for good and never asked again: file ID, anime, episode, group, state bits (CRC ok, version, censored), size, hashes, quality, source, languages, length, "other episodes", the deprecated flag. The episode IDs are turned into coordinates from stored metadata, the library's rows, the datasets or the record's own episode number; one `EPISODE` packet is spent on an ID none of them knows.
-5. **A miss** is asked again after 1 hour, 6 hours, 1 day, 3 days and 1 week, then marked `no_record` and never asked again.
-6. **The claim.** The affected assets are identified again. The identifier decides from the names first and then applies the record:
+2. **The queue.** The job `anidb_file_lookups` (every 5 minutes while the ani.zip file channel is on or the UDP client is configured) creates one row in `anidb_file_lookups` per `(ED2K, exact size)` pair. A pair that belongs only to files a person identified by hand is not queued: the answer could change nothing.
+3. **ani.zip first.** Up to 20 due rows per run are asked at `files.ani.zip` (`GET /file/ed2k/<hash>`), one second apart, within a daily budget. A record counts only when its `fileSize` is the file's size and its `ed2k` the hash asked for; another size is recorded as a mismatch and is not a match. The record names its episodes by AniDB episode ID: each is turned into a coordinate from stored AniDB metadata, the library's rows or the datasets, and otherwise from ani.zip's mapping of the anime, fetched on demand. A record with an ID nothing translates is kept and tried again every hour; nothing is guessed. A hit ends the lookup, and AniDB is never asked about that file. Details and the outcomes table: [anidb.md](anidb.md#anizip-comes-first).
+4. **Then AniDB, for what ani.zip has no record for** (a 404 or a mismatch), or for everything while the ani.zip channel is off. Up to 10 due rows per run are asked with UDP `FILE size=…&ed2k=…`, through the limiter: four seconds per packet, a daily budget, a stop on a ban. The job is small and ends, so it never holds a worker slot for long; the worker has no priorities, and this is what keeps the lookups behind other work.
+5. **The record.** A hit is stored for good and never asked again: file ID, anime, episode, group, state bits (CRC ok, version, censored), size, hashes, quality, source, languages, length, "other episodes", the deprecated flag. The episode IDs are turned into coordinates from stored metadata, the library's rows, the datasets or the record's own episode number; one `EPISODE` packet is spent on an ID none of them knows.
+6. **A miss at AniDB** is asked again after 1 hour, 6 hours, 1 day, 3 days and 1 week, then marked `no_record` and never asked again.
+7. **The claim.** The affected assets are identified again. The identifier decides from the names first and then applies the record:
 
 | The names alone gave | Outcome |
 |---|---|
@@ -313,7 +314,7 @@ Implemented on 2026-11-30. **Tested end to end on fakes; never run against AniDB
 | ignored by a match rule | unchanged |
 | a person's decision | never touched: such an asset is not identified at all |
 
-A `verified` claim says "hash from index" in its summary, in the `anidb_file` evidence (`label`, with `content_verified: false`), and in the API's `tier_label`. `content_verified` stays false in the schema: Kura read nothing. A deprecated file record still verifies, and the summary and the evidence say that AniDB marks it deprecated.
+A `verified` claim says "hash from index" in its summary, in the `anidb_file` evidence (`label`, with `content_verified: false`), and in the API's `tier_label`. When the record came from ani.zip the summary and the evidence label read "hash from index, file record from ani.zip", the evidence's provenance is `anizip-files` instead of `anidb-udp`, and its note says that AniDB was not asked. `content_verified` stays false in the schema: Kura read nothing. A deprecated file record still verifies, and the summary and the evidence say that AniDB marks it deprecated.
 
 Why a disagreement goes to review instead of letting AniDB win: the research says "AniDB wins and the change is logged" (section 6). Kura sends the case to a person because the chain has a link Kura cannot check (the index's word that this hash belongs to this file of this torrent), and because an applied claim may already be published. When the names gave nothing to contradict, AniDB does win.
 
@@ -323,14 +324,14 @@ Why a disagreement goes to review instead of letting AniDB win: the research say
 
 What it returns is a file list: name, exact size, ED2K, CRC32. Kura uses it for one thing: when the backend's file and the index's file have the same base name and the same byte length, that is a `manifest_match`. It raises confidence to 0.90, and the ED2K and CRC32 are written into the evidence (`ed2k_from_index`) for a later AniDB lookup.
 
-**By itself it does not produce tier `verified`.** `verified` means an AniDB file record matched the exact size and an ED2K; the index supplies the ED2K and the AniDB lookup above does the rest. `extindex.Client.AniDBFile` is that lookup behind the `identify.ExternalIndex` interface; it fails with a typed error while AniDB is off or unconfigured. The index's own `anidb_aid` is the index's claim about the torrent and is used only as the anime of the manifest match. Nothing in Kura compares an ED2K or a CRC32 with file content.
+**By itself it does not produce tier `verified`.** `verified` means an AniDB file record matched the exact size and an ED2K; the index supplies the ED2K and the lookup above (ani.zip, then AniDB) does the rest. **The index is the only source of an ED2K.** While it is off, which is the default, no file has one and neither lookup channel has anything to ask about. `extindex.Client.AniDBFile` is that lookup behind the `identify.ExternalIndex` interface; it fails with a typed error while AniDB is off or unconfigured. The index's own `anidb_aid` is the index's claim about the torrent and is used only as the anime of the manifest match. Nothing in Kura compares an ED2K or a CRC32 with file content.
 
 ## External evidence plan
 
-Steps 1 and 2 exist (see above); step 3 is not started. Each source is behind its own setting. The order is fixed:
+Steps 1 and 2 exist (see above); step 3 is not started. Each source is behind its own setting. The order is fixed, with one change since 2026-12-01: step 2 asks `files.ani.zip` before AniDB (ADR 0023).
 
 1. **Index lookup by info hash.** The successor to AnimeTosho serves a JSON API: `show=torrent&btih=<hash>` returns each file's name, exact size and ED2K. Kura joins files on name and size. Hashes for a completed torrent never change and are cached permanently.
-2. **AniDB UDP `FILE` by `size + ed2k`.** Returns the authoritative file record: `fid`, `aid`, `eid`, other episodes with percentages, version, group. A hit makes the claim `verified` and replaces anything inferred. A disagreement with the earlier claim is logged.
+2. **The file record by ED2K: `files.ani.zip`, then AniDB UDP `FILE` by `size + ed2k`.** Either returns the file record; AniDB's is the authoritative one: `fid`, `aid`, `eid`, other episodes with percentages, version, group. A hit makes the claim `verified` and replaces anything inferred. A disagreement with the earlier claim is logged.
 3. **Heuristics.** For a file with no index entry: a candidate record from `FILE aid+gid+epno`, confirmed by exact size and file-name CRC32, gives `matched`.
 
 A provisional claim is made first from the release name, and the stronger sources are asked on a backoff that ends. After the last attempt the file is marked "no AniDB record" and is not asked about again. (`research/anidb-identification.md`, section 6)
@@ -341,7 +342,7 @@ A provisional claim is made first from the release name, and the stronger source
 |---|---|
 | AnimeTosho successor | **No published terms, no documented rate limits, one operator, closed software.** Off by default; the user enables it. Its own `anidb_aid` and `anidb_eid` are title-parse guesses and count only as `inferred` evidence. It skips most torrents over about 25 GB. Treat it as replaceable. |
 | AniDB UDP API | **Needs a client the operator registers** (Kura ships none) and the operator's own AniDB account. One packet every 2 seconds in bursts, one every 4 seconds sustained; a 12-file batch takes about 48 seconds. Clients that exceed limits or re-ask for known data can be banned. Kura must never reuse another project's client name. Whether AniDB accepts lookups with hashes the user did not compute has not been asked. |
-| `files.ani.zip` | **Unofficial mirror** of AniDB file records. Its client author calls it "semi-private"; no terms were found. It was used in the research to check two samples without calling AniDB. It is not in the planned path. If it is ever offered, it is off by default and labelled "via mirror". |
+| `files.ani.zip` | **Unofficial mirror** of AniDB file records. Its client author calls it "semi-private"; no terms, no rate limit and no statement of completeness were found. Three replies were read by hand (two in the research, one on 2026-12-01), none with a `relations` entry; Kura's client has never been run against it. **Since 2026-12-01 it is asked before AniDB, on by default while ani.zip is on** (`metadata.anizip.file_lookups`), by the owner's decision; an earlier version of this page kept it out of the path and off by default. Its claims are labelled "hash from index, file record from ani.zip". Kura sends it ED2K hashes of releases the library holds. |
 | The UDP `FILE size+ed2k` call itself | Not made during research, and not made since: Kura's client has only met a fake. Its masks (`fmask=77F8C0E000`, `amask=00008040`) are built from the documented table and untested. Parts of the protocol are not in the research at all; `internal/anidb/README.md` lists them. |
 | ED2K variants | Files whose size is an exact multiple of 9,728,000 bytes have two historical ED2K variants. Which one the index stores and AniDB expects is unchecked. |
 | Usenet | Only NZBs that the index itself posted link back to its per-file hashes. Other NZBs fall back to name and size. |
@@ -358,7 +359,9 @@ The UDP client uses one global queue with four seconds between packets, keeps ev
 - The release-folder consensus takes the folder as the names describe it. A decision a person made on a neighbouring file is not an input.
 - No test drives a real tie between anime through the metadata fetch and the tie-break in one run, and the live AniList has not been asked for the reference library's tie.
 
-- The external index and the AniDB lookup are opt-in and untested live. Until an operator has registered a client at AniDB and both have run for real, `verified` is a tier Kura can produce only in its tests.
+- The external index, the ani.zip file lookup and the AniDB lookup are untested live. Until the index is enabled and one of the two lookups has run for real, `verified` is a tier Kura can produce only in its tests.
+- A lookup ani.zip has not answered (its channel is stopped, or its budget is used up) is not passed to AniDB meanwhile, and a record ani.zip holds whose episode IDs never translate keeps its file from AniDB for good.
+- The direct lookup behind `identify.ExternalIndex.AniDBFile` asks ani.zip first as well, and does not store what it learns: only the scheduled job does.
 - Tier `matched` (a candidate record from `FILE aid+gid+epno` confirmed by size and file-name CRC32) is not started.
 - A `verified` claim is not withdrawn when AniDB later deprecates or removes the record: a found record is never asked for again.
 - A lookup whose only files were later decided by a person stays `pending` and is counted as due without ever being asked.

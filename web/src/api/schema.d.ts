@@ -1139,6 +1139,8 @@ export interface paths {
                             library_anime?: number;
                             with_metadata?: number;
                             due?: number;
+                            /** @description The order the sources are read in (`metadata.source_order`), every source named. */
+                            source_order?: ("anizip" | "anilist" | "anidb")[];
                             anilist_records?: number;
                             anizip_replies?: number;
                             /** @description Number of images per state (`pending`, `ok`, `failed`, `refused`). */
@@ -1288,7 +1290,8 @@ export interface paths {
         };
         /**
          * State of the AniDB integration. Sends nothing to AniDB.
-         * @description Per channel (`http`, `udp`, `images`): the spacing between requests,
+         * @description `anizip_files` is ani.zip's file-record channel, which file lookups
+         *     ask first. Per AniDB channel (`http`, `udp`, `images`): the spacing between requests,
          *     the daily budget and how much of it is used, the time of the last
          *     request, and the back-off in force with its kind (`banned`,
          *     `server`, `timeout`, `auth`, `client`). Also the size of the HTTP
@@ -3917,6 +3920,20 @@ export interface paths {
                         "metadata.anilist.enabled"?: boolean;
                         /** @description Ask ani.zip, an unofficial and undocumented community service, for episode metadata. On by default. Off sends nothing; stored data stays in use. */
                         "metadata.anizip.enabled"?: boolean;
+                        /** @description Ask ani.zip's file-record API for the AniDB file record of a hash an index supplied, before AniDB's UDP API. On by default; needs `metadata.anizip.enabled`. The API is unofficial and its terms are unknown. */
+                        "metadata.anizip.file_lookups"?: boolean;
+                        /** @description Base URL of ani.zip's file-record API. Default `https://files.ani.zip`. */
+                        "metadata.anizip.files_url"?: string;
+                        /** @description Most requests to ani.zip's file-record API per UTC day (1 to 5000). Default 500. */
+                        "metadata.anizip.files_daily_budget"?: number;
+                        /**
+                         * @description The order the metadata sources are read in: `anizip`,
+                         *     `anilist`, `anidb`. Per field the first source that has a
+                         *     value supplies it. A list, or one comma-separated string;
+                         *     a source left out is read after the ones named. Default
+                         *     `["anizip", "anilist", "anidb"]`.
+                         */
+                        "metadata.source_order"?: ("anizip" | "anilist" | "anidb")[] | string;
                         /** @description Download posters, backdrops and banners into Kura's image cache and publish them as regular files. On by default. */
                         "metadata.images"?: boolean;
                         /** @description Also download a still per episode the library holds. On by default; needs `metadata.images`. */
@@ -6965,6 +6982,27 @@ export interface components {
             backoff_reason?: string;
             banned?: boolean;
         };
+        /**
+         * @description ani.zip's file-record channel, which is asked before AniDB's UDP
+         *     API. Reading it sends nothing.
+         */
+        AniZipFilesStatus: {
+            /** @description True when `metadata.anizip.enabled` and `metadata.anizip.file_lookups` are on. */
+            enabled?: boolean;
+            /** @enum {string} */
+            state?: "disabled" | "ok" | "backoff";
+            min_interval_seconds?: number;
+            daily_budget?: number;
+            used_today?: number;
+            day?: string;
+            last_request_at?: string | null;
+            backoff_until?: string | null;
+            backoff_reason?: string;
+            /** @description Lookups by what ani.zip said (`pending`, `found`, `not_found`, `no_record`, `mismatch`, `unresolved`) and `due`. */
+            lookups?: {
+                [key: string]: number;
+            };
+        };
         AniDBCount: {
             channel?: string;
             label?: string;
@@ -6989,11 +7027,24 @@ export interface components {
             metadata?: {
                 anime?: number;
                 due?: number;
+                /** @description How many of the due anime ani.zip already covers. The backfill takes them last while `anizip` is ahead of `anidb` in `metadata.source_order`. */
+                due_covered?: number;
             };
-            /** @description Lookups by state (`pending`, `found`, `not_found`, `no_record`) and `due`. */
+            /**
+             * @description Lookups by state (`pending`, `found`, `not_found`, `no_record`)
+             *     and `due`. The states other than `found` are the UDP API's side
+             *     of a lookup; `due` is what the UDP API would be asked now, which
+             *     with the ani.zip channel on is only what ani.zip holds no record
+             *     for.
+             */
             file_lookups?: {
                 [key: string]: number;
             };
+            /** @description Found lookups by who supplied the record: `anizip-files` or `anidb-udp`. */
+            file_lookups_found_by?: {
+                [key: string]: number;
+            };
+            anizip_files?: components["schemas"]["AniZipFilesStatus"];
             queue_length?: number;
             requests?: components["schemas"]["AniDBCount"][];
             cache_hits?: components["schemas"]["AniDBCount"][];

@@ -166,7 +166,7 @@ func (a *App) SetSettingText(ctx context.Context, key, text string) error {
 	if d, ok := settingDef(key); ok {
 		asString := d.Type == "enum" || d.Type == "url"
 		raw := textValue(text, asString)
-		if (d.Type == "lang_list" || d.Type == "word_list") && !json.Valid([]byte(strings.TrimSpace(text))) {
+		if (d.Type == "lang_list" || d.Type == "word_list" || d.Type == "source_list") && !json.Valid([]byte(strings.TrimSpace(text))) {
 			raw = textValue(text, true) // "en,ja" is the comma-separated form
 		}
 		invalid, err := a.SetSettings(ctx, map[string]json.RawMessage{key: raw})

@@ -33,7 +33,22 @@ const (
 	SettingMetadataImages     = "metadata.images"
 	SettingEpisodeThumbnails  = "metadata.episode_thumbnails"
 	SettingFranchiseRelations = "metadata.franchise_relations"
+	// SettingSourceOrder is the order the metadata sources are read in:
+	// for each field the first source in the list that has a value
+	// supplies it (ADR 0023).
+	SettingSourceOrder = "metadata.source_order"
 )
+
+// Names of the metadata sources in SettingSourceOrder.
+const (
+	MetaSourceAniZip  = "anizip"
+	MetaSourceAniList = "anilist"
+	MetaSourceAniDB   = "anidb"
+)
+
+// DefaultSourceOrder puts ani.zip first and AniDB last: AniDB fills what
+// the other two leave empty.
+var DefaultSourceOrder = []string{MetaSourceAniZip, MetaSourceAniList, MetaSourceAniDB}
 
 // DefaultFranchiseRelations are the AniList relation types that tie two
 // anime into one franchise. They are the counterparts of the AniDB types in
@@ -82,6 +97,8 @@ func init() {
 			Description: "Ask AniList's public GraphQL API (graphql.anilist.co, no account) for titles, descriptions, dates, covers, genres, studios and the relations that group anime into franchises. Off sends nothing; what is already stored stays in use."},
 		SettingDef{Key: SettingAniZipEnabled, Type: "bool", Default: true,
 			Description: "Ask ani.zip (api.ani.zip) for episode titles, air dates, overviews and stills. It is an unofficial, undocumented community service with no published terms. Off sends nothing; what is already stored stays in use."},
+		SettingDef{Key: SettingSourceOrder, Type: "source_list", Default: DefaultSourceOrder,
+			Description: "The order the metadata sources (anizip, anilist, anidb) are read in, for titles, descriptions, dates, images and everything about an episode: for each field the first source in the list that has a value supplies it, so a later source fills only what the earlier ones leave empty. A source left out is read after the ones named. Tags come from AniDB whatever the order. With anizip ahead of anidb, the AniDB metadata backfill takes the anime ani.zip already covers last. It takes effect at the next publish or metadata refresh."},
 		SettingDef{Key: SettingMetadataImages, Type: "bool", Default: true,
 			Description: "Download posters, backdrops and banners named by the metadata sources into Kura's image cache and publish them as regular files."},
 		SettingDef{Key: SettingEpisodeThumbnails, Type: "bool", Default: true,
@@ -105,6 +122,10 @@ type MetadataServices struct {
 	AniListAuthorizeURL string
 	AniListTokenURL     string
 	AniZipURL           string
+	// AniZipFilesURL is ani.zip's file-record API. Empty, the file channel
+	// is off whatever the settings say; set, the setting
+	// metadata.anizip.files_url may name another host.
+	AniZipFilesURL string
 	// ImageHosts is the allow-list of image hosts; nil means
 	// artwork.DefaultHosts.
 	ImageHosts []string
@@ -116,7 +137,7 @@ type MetadataServices struct {
 // DefaultMetadataServices are the real services.
 func DefaultMetadataServices() MetadataServices {
 	return MetadataServices{AniListEndpoint: anilist.DefaultEndpoint, AniListAuthorizeURL: anilist.DefaultAuthorizeURL, AniListTokenURL: anilist.DefaultTokenURL,
-		AniZipURL: anizip.DefaultBaseURL}
+		AniZipURL: anizip.DefaultBaseURL, AniZipFilesURL: anizip.DefaultFilesURL}
 }
 
 type metaClients struct {
@@ -372,22 +393,72 @@ func (ext *externalMeta) primary(ids []int) *anilist.Media {
 	return best
 }
 
-// layers returns what AniList and ani.zip say about one anime, in the
-// order Merge reads them.
-func (ext *externalMeta) layers(data *datasets.Loaded, aid int) []library.Facts {
-	var out []library.Facts
-	if m := ext.primary(ext.linksOf(data, aid)); m != nil {
-		out = append(out, anilistFacts(m))
-	}
-	if z := ext.zip[aid]; z != nil {
-		out = append(out, anizipFacts(z))
+// sourceOrder reads the order of the metadata sources. Every source is in
+// the result: one the setting leaves out follows the ones it names.
+func (a *App) sourceOrder(ctx context.Context) []string {
+	list, _ := a.settingValue(ctx, SettingSourceOrder).([]string)
+	return completeSourceOrder(list)
+}
+
+func completeSourceOrder(list []string) []string {
+	out := make([]string, 0, len(DefaultSourceOrder))
+	seen := map[string]bool{}
+	for _, s := range append(append([]string(nil), list...), DefaultSourceOrder...) {
+		if !seen[s] && (s == MetaSourceAniZip || s == MetaSourceAniList || s == MetaSourceAniDB) {
+			seen[s] = true
+			out = append(out, s)
+		}
 	}
 	return out
 }
 
+// sourceAhead reports whether source a is read before source b.
+func sourceAhead(order []string, a, b string) bool {
+	for _, s := range order {
+		switch s {
+		case a:
+			return true
+		case b:
+			return false
+		}
+	}
+	return false
+}
+
+// orderLayers puts what AniList and ani.zip say about one anime where the
+// source order wants it relative to AniDB's stored metadata: before holds
+// the sources read ahead of AniDB, after the ones read behind it. A source
+// that says nothing (nil) is left out.
+func orderLayers(order []string, aniList *anilist.Media, zip *anizip.Mapping) (before, after []library.Facts) {
+	dst := &before
+	for _, s := range order {
+		switch s {
+		case MetaSourceAniDB:
+			dst = &after
+		case MetaSourceAniList:
+			if aniList != nil {
+				*dst = append(*dst, anilistFacts(aniList))
+			}
+		case MetaSourceAniZip:
+			if zip != nil {
+				*dst = append(*dst, anizipFacts(zip))
+			}
+		}
+	}
+	return before, after
+}
+
+// layers returns what AniList and ani.zip say about one anime, split
+// around AniDB's place in the source order.
+func (ext *externalMeta) layers(data *datasets.Loaded, aid int, order []string) (before, after []library.Facts) {
+	return orderLayers(order, ext.primary(ext.linksOf(data, aid)), ext.zip[aid])
+}
+
 // mergeExternal merges the stored AniList and ani.zip data into the
-// planner's inputs. AniDB's metadata, when Kura has it, stays first; the
-// dataset title is last. An anime no source knows keeps a nil Meta.
+// planner's inputs, in the order of metadata.source_order (ani.zip, AniList,
+// AniDB unless the operator changed it): per field the first source that
+// has a value supplies it. The dataset title is last, whatever the order.
+// An anime no source knows keeps a nil Meta.
 func (a *App) mergeExternal(ctx context.Context, in *library.Inputs, data *datasets.Loaded) (*externalMeta, error) {
 	ext, err := a.loadExternal(ctx)
 	if err != nil {
@@ -397,20 +468,21 @@ func (a *App) mergeExternal(ctx context.Context, in *library.Inputs, data *datas
 	if err != nil {
 		return nil, err
 	}
+	sources := a.sourceOrder(ctx)
 	for i := range in.Anime {
 		an := &in.Anime[i]
 		if an.AID == 0 {
 			continue
 		}
-		layers := ext.layers(data, an.AID)
-		if len(layers) == 0 {
+		before, after := ext.layers(data, an.AID, sources)
+		if len(before)+len(after) == 0 {
 			if an.Meta != nil {
 				an.Meta = library.Merge(an.Meta, order)
 			}
 			continue
 		}
-		layers = append(layers, library.Facts{Source: SourceDataset, Titles: map[string]string{"x-jat": an.Title, "ja": an.OriginalTitle}})
-		an.Meta = library.Merge(an.Meta, order, layers...)
+		after = append(after, library.Facts{Source: SourceDataset, Titles: map[string]string{"x-jat": an.Title, "ja": an.OriginalTitle}})
+		an.Meta = library.MergeOrdered(an.Meta, order, before, after)
 	}
 	return ext, nil
 }
@@ -446,8 +518,10 @@ func (a *App) MergedMeta(ctx context.Context) (map[int]*library.Meta, error) {
 		aids[aid] = true
 	}
 	out := map[int]*library.Meta{}
+	sources := a.sourceOrder(ctx)
 	for aid := range aids {
-		if m := library.Merge(base[aid], order, ext.layers(data, aid)...); m != nil {
+		before, after := ext.layers(data, aid, sources)
+		if m := library.MergeOrdered(base[aid], order, before, after); m != nil {
 			out[aid] = m
 		}
 	}
@@ -508,7 +582,10 @@ func (a *App) addImages(ctx context.Context, in *library.Inputs) {
 		if m == nil {
 			continue
 		}
-		if len(m.Poster) == 0 {
+		// AniDB's poster, when it was read from its cache, gives way to
+		// the poster of a source read ahead of AniDB once that one is
+		// downloaded, and stands in for it until then.
+		if len(m.Poster) == 0 || m.Sources["poster"] != SourceAniDB {
 			if img := load(m.PosterURL); len(img.Data) > 0 {
 				m.Poster, m.PosterExt = img.Data, img.Ext
 			}
@@ -638,14 +715,11 @@ func (a *App) RefreshMetadata(ctx context.Context, aid int, force bool) (SourceR
 		}
 	}
 
-	// What the sidecars of this anime are rendered from.
-	var layers []library.Facts
-	if own != nil {
-		layers = append(layers, anilistFacts(own))
-	}
-	if zip != nil {
-		layers = append(layers, anizipFacts(zip))
-	}
+	// What the sidecars of this anime are rendered from, in the order the
+	// sources are read in. The order is part of the hash below, so a refresh
+	// after a change of metadata.source_order counts as a change.
+	before, after := orderLayers(a.sourceOrder(ctx), own, zip)
+	layers := append(append([]library.Facts(nil), before...), after...)
 	// fmt prints a map in key order, whatever the key type: the episode
 	// maps have struct keys, which encoding/json refuses.
 	h := sha256.New()
@@ -1048,16 +1122,18 @@ func (a *App) LibraryAIDs(ctx context.Context) ([]int, error) { return a.library
 
 // MetadataStatus is what the metadata sources hold.
 type MetadataStatus struct {
-	AniList           bool             `json:"anilist_enabled"`
-	AniZip            bool             `json:"anizip_enabled"`
-	Images            bool             `json:"images_enabled"`
-	EpisodeThumbnails bool             `json:"episode_thumbnails_enabled"`
-	LibraryAnime      int              `json:"library_anime"`
-	WithMetadata      int              `json:"with_metadata"`
-	Due               int              `json:"due"`
-	AniListRecords    int              `json:"anilist_records"`
-	AniZipReplies     int              `json:"anizip_replies"`
-	ImageStates       map[string]int64 `json:"images"`
+	AniList           bool `json:"anilist_enabled"`
+	AniZip            bool `json:"anizip_enabled"`
+	Images            bool `json:"images_enabled"`
+	EpisodeThumbnails bool `json:"episode_thumbnails_enabled"`
+	LibraryAnime      int  `json:"library_anime"`
+	WithMetadata      int  `json:"with_metadata"`
+	Due               int  `json:"due"`
+	// SourceOrder is the order the sources are read in.
+	SourceOrder    []string         `json:"source_order"`
+	AniListRecords int              `json:"anilist_records"`
+	AniZipReplies  int              `json:"anizip_replies"`
+	ImageStates    map[string]int64 `json:"images"`
 }
 
 // MetadataStatus reports what is stored and what is due.
@@ -1084,8 +1160,9 @@ func (a *App) MetadataStatus(ctx context.Context) (MetadataStatus, error) {
 	if d, _, err := a.Data(ctx); err == nil {
 		data = d
 	}
+	st.SourceOrder = a.sourceOrder(ctx)
 	for _, aid := range aids {
-		if len(ext.layers(data, aid)) > 0 {
+		if before, after := ext.layers(data, aid, st.SourceOrder); len(before)+len(after) > 0 {
 			st.WithMetadata++
 		}
 	}

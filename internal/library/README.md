@@ -102,14 +102,14 @@ One show folder per AniDB anime.
 
 ## Metadata and its sources
 
-`Anime.Meta` is merged by `Merge` from up to four sources, field by field, the first source that has a value supplying it:
+`Anime.Meta` is merged by `MergeOrdered` from up to four sources, field by field, the first source that has a value supplying it and a source without one leaving the field to the next. The application passes the sources in the order of the setting `metadata.source_order` (ADR 0023): `before` are the ones read ahead of AniDB, `base` is AniDB's stored metadata, `after` the ones read behind it. `Merge(base, order, layers...)` is the same with nothing ahead of AniDB. The default order:
 
-1. **AniDB** (`LoadMeta`), only when its HTTP API is configured. It wins every field it has.
+1. **ani.zip**: the show's titles, poster, backdrop and banner; per episode the titles by language, air date, overview, runtime, still and AniDB episode ID.
 2. **AniList** for the facts of the show: titles (English, romanised, native), description (HTML stripped by `StripHTML`), dates, status, genres, studios, score, cover and banner.
-3. **ani.zip** for the episodes: titles by language, air date, overview, runtime, still, AniDB episode ID; and the show's backdrop.
-4. The **dataset** title, last.
+3. **AniDB** (`LoadMeta`), only when its HTTP API is configured: whatever the two above leave empty. Its tags are kept in any order, because no other source has tags, and an episode's AniDB episode ID is AniDB's when it has one. A poster read from the AniDB image cache is kept as a stand-in while `Sources["poster"]` names another source; the application replaces it once that source's poster is downloaded.
+4. The **dataset** title, last, whatever the order.
 
-`Meta.Sources` and `EpisodeMeta.Sources` record where each field came from (`anidb`, `anilist`, `ani.zip`, `dataset`); the API returns them as `metadata_sources`. `TestMergePrecedence` covers the order. The application does the fetching and fills the images from its cache (`internal/app/metadata.go`); this package reads no file and no network.
+`Meta.Sources` and `EpisodeMeta.Sources` record where each field came from (`anidb`, `anilist`, `ani.zip`, `dataset`); the API returns them as `metadata_sources`. `TestMergePrecedence` covers AniDB first; `TestMergeOrderedDefault` and `TestMergeOrderedCustom` the default and other orders. The application does the fetching and fills the images from its cache (`internal/app/metadata.go`); this package reads no file and no network.
 
 **Metadata changes sidecar files only.** In mode `anidb` no link name, target or folder name is derived from it. In mode `franchise` the title and the start date are read when a show or a season is assigned for the first time; what was assigned is stored, and later metadata changes sidecars only (`TestMetadataChangesSidecarsOnly`, `TestFranchiseSidecars`, `internal/app` `TestMetadataEndToEnd`).
 

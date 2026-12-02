@@ -141,9 +141,18 @@ func (r *eidResolver) matchOf(ctx context.Context, udp *anidb.UDP, rec *anidb.Fi
 
 // AniDBFile returns the AniDB file record for an ED2K hash and an exact
 // size as the match the identifier reads, or nil when AniDB has none. It
-// is the lookup behind identify.ExternalIndex.AniDBFile, and it goes
-// through the UDP client's limiter like every other packet.
+// is the lookup behind identify.ExternalIndex.AniDBFile. ani.zip's file API
+// is asked first when that channel is on; what it has no usable record for
+// goes through the UDP client's limiter like every other packet.
 func (a *App) AniDBFile(ctx context.Context, ed2k string, size int64) (*identify.ExternalMatch, error) {
+	if a.aniZipFilesOn(ctx) {
+		// ani.zip first, as in the scheduled job: a record of this size
+		// and hash is the answer, and AniDB is not asked about the file.
+		ed2k = strings.ToUpper(strings.TrimSpace(ed2k))
+		if rec, err := a.anizipFiles(ctx).ByED2K(ctx, ed2k); err == nil && rec.FileSize == size && rec.ED2K == ed2k {
+			return a.newEIDResolver(ctx).anizipMatch(ctx, rec)
+		}
+	}
 	c := a.anidbClients(ctx)
 	rec, err := c.udp.File(ctx, size, ed2k)
 	if errors.Is(err, anidb.ErrNotFound) {
@@ -167,6 +176,10 @@ type AniDBLookupJobResult struct {
 	Remaining int64   `json:"remaining"`
 	Assets    []int64 `json:"reidentified_assets"`
 	RerunJob  int64   `json:"rerun_job,omitempty"`
+	// AniZip is what ani.zip's file API was asked first; the counters
+	// above are AniDB's UDP API, which is asked only about what ani.zip
+	// holds no record for. Remaining counts both.
+	AniZip AniZipLookupResult `json:"anizip"`
 }
 
 // syncFileLookups creates a pending lookup for every (ED2K, size) pair that
@@ -199,7 +212,8 @@ func (a *App) syncFileLookups(ctx context.Context, targets map[lookupKey][]int64
 func (a *App) runAniDBFileLookups(ctx context.Context, j worker.Job) (any, error) {
 	c := a.anidbClients(ctx)
 	res := AniDBLookupJobResult{Assets: []int64{}}
-	if !c.cfg.UDPConfigured() || !c.cfg.FileLookups {
+	udpOn, zipOn := c.cfg.UDPConfigured() && c.cfg.FileLookups, a.aniZipFilesOn(ctx)
+	if !udpOn && !zipOn {
 		res.Stopped = "not_configured"
 		return res, nil
 	}
@@ -211,12 +225,22 @@ func (a *App) runAniDBFileLookups(ctx context.Context, j worker.Job) (any, error
 		return nil, err
 	}
 	q := a.Store.Q()
-	due, err := q.ListDueAniDBFileLookups(ctx, db.ListDueAniDBFileLookupsParams{Now: store.NullString(a.Store.Now()), Max: anidbLookupBatch})
-	if err != nil {
-		return nil, err
-	}
 	resolver := a.newEIDResolver(ctx)
 	reident := map[int64]bool{}
+	// ani.zip first. What it has a record for never reaches AniDB.
+	if zipOn {
+		if res.AniZip, err = a.runAniZipFileLookups(ctx, j, targets, manualOnly, resolver, reident); err != nil {
+			return nil, err
+		}
+	}
+	var due []db.AnidbFileLookup
+	if udpOn {
+		if due, err = q.ListDueAniDBFileLookups(ctx, db.ListDueAniDBFileLookupsParams{Now: store.NullString(a.Store.Now()), AnizipFirst: store.Bool(zipOn), Max: anidbLookupBatch}); err != nil {
+			return nil, err
+		}
+	} else {
+		res.Stopped = "udp_not_configured"
+	}
 	for _, row := range due {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -301,7 +325,7 @@ func (a *App) runAniDBFileLookups(ctx context.Context, j worker.Job) (any, error
 		}
 		_ = j.Beat(ctx)
 	}
-	if res.Remaining, err = q.CountDueAniDBFileLookups(ctx, store.NullString(a.Store.Now())); err != nil {
+	if res.Remaining, err = a.dueFileLookups(ctx, udpOn, zipOn); err != nil {
 		return nil, err
 	}
 	for id := range reident {
@@ -318,6 +342,27 @@ func (a *App) runAniDBFileLookups(ctx context.Context, j worker.Job) (any, error
 		res.RerunJob = id
 	}
 	return res, nil
+}
+
+// dueFileLookups counts the lookups a channel that is on may ask about now.
+func (a *App) dueFileLookups(ctx context.Context, udpOn, zipOn bool) (int64, error) {
+	q, now := a.Store.Q(), store.NullString(a.Store.Now())
+	var n int64
+	if udpOn {
+		due, err := q.CountDueAniDBFileLookups(ctx, db.CountDueAniDBFileLookupsParams{Now: now, AnizipFirst: store.Bool(zipOn)})
+		if err != nil {
+			return 0, err
+		}
+		n += due
+	}
+	if zipOn {
+		due, err := q.CountDueAniZipFileLookups(ctx, now)
+		if err != nil {
+			return 0, err
+		}
+		n += due
+	}
+	return n, nil
 }
 
 // keepLookupRecord stores a fetched file record on a lookup that stays
@@ -344,13 +389,17 @@ func (a *App) anidbHandlers() map[string]worker.Handler {
 }
 
 // anidbSchedules are the recurring AniDB jobs that apply now. Nothing is
-// scheduled while the integration is off or unconfigured.
+// scheduled while the integration is off or unconfigured, except the file
+// lookups, which also run for ani.zip's file channel alone.
 func (a *App) anidbSchedules(ctx context.Context) []worker.Schedule {
 	cfg, err := a.AniDBSettings(ctx)
 	if err != nil {
 		return nil
 	}
 	var out []worker.Schedule
+	if a.aniZipFilesOn(ctx) && !(cfg.UDPConfigured() && cfg.FileLookups) {
+		out = append(out, worker.Schedule{Kind: KindAniDBFileLookups, DedupeKey: KindAniDBFileLookups, Payload: struct{}{}, Every: AniDBLookupInterval, MaxAttempts: 1})
+	}
 	if cfg.HTTPConfigured() && cfg.MetadataBackfill {
 		out = append(out, worker.Schedule{Kind: KindAniDBMetadata, DedupeKey: KindAniDBMetadata, Payload: anidbMetadataPayload{}, Every: AniDBMetadataInterval, MaxAttempts: 1})
 	}

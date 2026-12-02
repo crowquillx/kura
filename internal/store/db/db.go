@@ -57,6 +57,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.countAniDBFileLookupsByStateStmt, err = db.PrepareContext(ctx, countAniDBFileLookupsByState); err != nil {
 		return nil, fmt.Errorf("error preparing query CountAniDBFileLookupsByState: %w", err)
 	}
+	if q.countAniZipFileLookupsByStateStmt, err = db.PrepareContext(ctx, countAniZipFileLookupsByState); err != nil {
+		return nil, fmt.Errorf("error preparing query CountAniZipFileLookupsByState: %w", err)
+	}
 	if q.countAnimeStmt, err = db.PrepareContext(ctx, countAnime); err != nil {
 		return nil, fmt.Errorf("error preparing query CountAnime: %w", err)
 	}
@@ -72,6 +75,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.countDueAniDBFileLookupsStmt, err = db.PrepareContext(ctx, countDueAniDBFileLookups); err != nil {
 		return nil, fmt.Errorf("error preparing query CountDueAniDBFileLookups: %w", err)
 	}
+	if q.countDueAniZipFileLookupsStmt, err = db.PrepareContext(ctx, countDueAniZipFileLookups); err != nil {
+		return nil, fmt.Errorf("error preparing query CountDueAniZipFileLookups: %w", err)
+	}
 	if q.countEnabledWebhooksStmt, err = db.PrepareContext(ctx, countEnabledWebhooks); err != nil {
 		return nil, fmt.Errorf("error preparing query CountEnabledWebhooks: %w", err)
 	}
@@ -80,6 +86,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.countEventsStmt, err = db.PrepareContext(ctx, countEvents); err != nil {
 		return nil, fmt.Errorf("error preparing query CountEvents: %w", err)
+	}
+	if q.countFoundAniDBFileLookupsBySourceStmt, err = db.PrepareContext(ctx, countFoundAniDBFileLookupsBySource); err != nil {
+		return nil, fmt.Errorf("error preparing query CountFoundAniDBFileLookupsBySource: %w", err)
 	}
 	if q.countIdentificationsByStatusTierStmt, err = db.PrepareContext(ctx, countIdentificationsByStatusTier); err != nil {
 		return nil, fmt.Errorf("error preparing query CountIdentificationsByStatusTier: %w", err)
@@ -657,6 +666,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listDueAniDBFileLookupsStmt, err = db.PrepareContext(ctx, listDueAniDBFileLookups); err != nil {
 		return nil, fmt.Errorf("error preparing query ListDueAniDBFileLookups: %w", err)
 	}
+	if q.listDueAniZipFileLookupsStmt, err = db.PrepareContext(ctx, listDueAniZipFileLookups); err != nil {
+		return nil, fmt.Errorf("error preparing query ListDueAniZipFileLookups: %w", err)
+	}
 	if q.listDueWebhookDeliveriesStmt, err = db.PrepareContext(ctx, listDueWebhookDeliveries); err != nil {
 		return nil, fmt.Errorf("error preparing query ListDueWebhookDeliveries: %w", err)
 	}
@@ -869,6 +881,12 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.setAniListRuleMonitorStoppedStmt, err = db.PrepareContext(ctx, setAniListRuleMonitorStopped); err != nil {
 		return nil, fmt.Errorf("error preparing query SetAniListRuleMonitorStopped: %w", err)
+	}
+	if q.setAniZipFileLookupFoundStmt, err = db.PrepareContext(ctx, setAniZipFileLookupFound); err != nil {
+		return nil, fmt.Errorf("error preparing query SetAniZipFileLookupFound: %w", err)
+	}
+	if q.setAniZipFileLookupOutcomeStmt, err = db.PrepareContext(ctx, setAniZipFileLookupOutcome); err != nil {
+		return nil, fmt.Errorf("error preparing query SetAniZipFileLookupOutcome: %w", err)
 	}
 	if q.setAnimeFolderNameStmt, err = db.PrepareContext(ctx, setAnimeFolderName); err != nil {
 		return nil, fmt.Errorf("error preparing query SetAnimeFolderName: %w", err)
@@ -1098,6 +1116,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing countAniDBFileLookupsByStateStmt: %w", cerr)
 		}
 	}
+	if q.countAniZipFileLookupsByStateStmt != nil {
+		if cerr := q.countAniZipFileLookupsByStateStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing countAniZipFileLookupsByStateStmt: %w", cerr)
+		}
+	}
 	if q.countAnimeStmt != nil {
 		if cerr := q.countAnimeStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing countAnimeStmt: %w", cerr)
@@ -1123,6 +1146,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing countDueAniDBFileLookupsStmt: %w", cerr)
 		}
 	}
+	if q.countDueAniZipFileLookupsStmt != nil {
+		if cerr := q.countDueAniZipFileLookupsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing countDueAniZipFileLookupsStmt: %w", cerr)
+		}
+	}
 	if q.countEnabledWebhooksStmt != nil {
 		if cerr := q.countEnabledWebhooksStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing countEnabledWebhooksStmt: %w", cerr)
@@ -1136,6 +1164,11 @@ func (q *Queries) Close() error {
 	if q.countEventsStmt != nil {
 		if cerr := q.countEventsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing countEventsStmt: %w", cerr)
+		}
+	}
+	if q.countFoundAniDBFileLookupsBySourceStmt != nil {
+		if cerr := q.countFoundAniDBFileLookupsBySourceStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing countFoundAniDBFileLookupsBySourceStmt: %w", cerr)
 		}
 	}
 	if q.countIdentificationsByStatusTierStmt != nil {
@@ -2098,6 +2131,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listDueAniDBFileLookupsStmt: %w", cerr)
 		}
 	}
+	if q.listDueAniZipFileLookupsStmt != nil {
+		if cerr := q.listDueAniZipFileLookupsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listDueAniZipFileLookupsStmt: %w", cerr)
+		}
+	}
 	if q.listDueWebhookDeliveriesStmt != nil {
 		if cerr := q.listDueWebhookDeliveriesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listDueWebhookDeliveriesStmt: %w", cerr)
@@ -2453,6 +2491,16 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing setAniListRuleMonitorStoppedStmt: %w", cerr)
 		}
 	}
+	if q.setAniZipFileLookupFoundStmt != nil {
+		if cerr := q.setAniZipFileLookupFoundStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setAniZipFileLookupFoundStmt: %w", cerr)
+		}
+	}
+	if q.setAniZipFileLookupOutcomeStmt != nil {
+		if cerr := q.setAniZipFileLookupOutcomeStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setAniZipFileLookupOutcomeStmt: %w", cerr)
+		}
+	}
 	if q.setAnimeFolderNameStmt != nil {
 		if cerr := q.setAnimeFolderNameStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing setAnimeFolderNameStmt: %w", cerr)
@@ -2783,14 +2831,17 @@ type Queries struct {
 	countAcquisitionsOfBackendStmt         *sql.Stmt
 	countAniDBAnimeStmt                    *sql.Stmt
 	countAniDBFileLookupsByStateStmt       *sql.Stmt
+	countAniZipFileLookupsByStateStmt      *sql.Stmt
 	countAnimeStmt                         *sql.Stmt
 	countAssetSourcesStmt                  *sql.Stmt
 	countAssetsByStateStmt                 *sql.Stmt
 	countAssetsInRootStmt                  *sql.Stmt
 	countDueAniDBFileLookupsStmt           *sql.Stmt
+	countDueAniZipFileLookupsStmt          *sql.Stmt
 	countEnabledWebhooksStmt               *sql.Stmt
 	countEpisodesStmt                      *sql.Stmt
 	countEventsStmt                        *sql.Stmt
+	countFoundAniDBFileLookupsBySourceStmt *sql.Stmt
 	countIdentificationsByStatusTierStmt   *sql.Stmt
 	countJobsByStateStmt                   *sql.Stmt
 	countMonitorsOfProfileStmt             *sql.Stmt
@@ -2983,6 +3034,7 @@ type Queries struct {
 	listCurrentIdentificationsStmt         *sql.Stmt
 	listDatasetImportsStmt                 *sql.Stmt
 	listDueAniDBFileLookupsStmt            *sql.Stmt
+	listDueAniZipFileLookupsStmt           *sql.Stmt
 	listDueWebhookDeliveriesStmt           *sql.Stmt
 	listEpisodeAssetsStmt                  *sql.Stmt
 	listEpisodesStmt                       *sql.Stmt
@@ -3054,6 +3106,8 @@ type Queries struct {
 	setAniDBFileLookupMissedStmt           *sql.Stmt
 	setAniDBFileLookupRecordStmt           *sql.Stmt
 	setAniListRuleMonitorStoppedStmt       *sql.Stmt
+	setAniZipFileLookupFoundStmt           *sql.Stmt
+	setAniZipFileLookupOutcomeStmt         *sql.Stmt
 	setAnimeFolderNameStmt                 *sql.Stmt
 	setAnimeMainTitleStmt                  *sql.Stmt
 	setAssetAcquiredStmt                   *sql.Stmt
@@ -3127,14 +3181,17 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		countAcquisitionsOfBackendStmt:         q.countAcquisitionsOfBackendStmt,
 		countAniDBAnimeStmt:                    q.countAniDBAnimeStmt,
 		countAniDBFileLookupsByStateStmt:       q.countAniDBFileLookupsByStateStmt,
+		countAniZipFileLookupsByStateStmt:      q.countAniZipFileLookupsByStateStmt,
 		countAnimeStmt:                         q.countAnimeStmt,
 		countAssetSourcesStmt:                  q.countAssetSourcesStmt,
 		countAssetsByStateStmt:                 q.countAssetsByStateStmt,
 		countAssetsInRootStmt:                  q.countAssetsInRootStmt,
 		countDueAniDBFileLookupsStmt:           q.countDueAniDBFileLookupsStmt,
+		countDueAniZipFileLookupsStmt:          q.countDueAniZipFileLookupsStmt,
 		countEnabledWebhooksStmt:               q.countEnabledWebhooksStmt,
 		countEpisodesStmt:                      q.countEpisodesStmt,
 		countEventsStmt:                        q.countEventsStmt,
+		countFoundAniDBFileLookupsBySourceStmt: q.countFoundAniDBFileLookupsBySourceStmt,
 		countIdentificationsByStatusTierStmt:   q.countIdentificationsByStatusTierStmt,
 		countJobsByStateStmt:                   q.countJobsByStateStmt,
 		countMonitorsOfProfileStmt:             q.countMonitorsOfProfileStmt,
@@ -3327,6 +3384,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listCurrentIdentificationsStmt:         q.listCurrentIdentificationsStmt,
 		listDatasetImportsStmt:                 q.listDatasetImportsStmt,
 		listDueAniDBFileLookupsStmt:            q.listDueAniDBFileLookupsStmt,
+		listDueAniZipFileLookupsStmt:           q.listDueAniZipFileLookupsStmt,
 		listDueWebhookDeliveriesStmt:           q.listDueWebhookDeliveriesStmt,
 		listEpisodeAssetsStmt:                  q.listEpisodeAssetsStmt,
 		listEpisodesStmt:                       q.listEpisodesStmt,
@@ -3398,6 +3456,8 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		setAniDBFileLookupMissedStmt:           q.setAniDBFileLookupMissedStmt,
 		setAniDBFileLookupRecordStmt:           q.setAniDBFileLookupRecordStmt,
 		setAniListRuleMonitorStoppedStmt:       q.setAniListRuleMonitorStoppedStmt,
+		setAniZipFileLookupFoundStmt:           q.setAniZipFileLookupFoundStmt,
+		setAniZipFileLookupOutcomeStmt:         q.setAniZipFileLookupOutcomeStmt,
 		setAnimeFolderNameStmt:                 q.setAnimeFolderNameStmt,
 		setAnimeMainTitleStmt:                  q.setAnimeMainTitleStmt,
 		setAssetAcquiredStmt:                   q.setAssetAcquiredStmt,
