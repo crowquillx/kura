@@ -2,7 +2,9 @@
 
 Kura's release-preference model for anime. The user-facing description is [docs/quality.md](../../docs/quality.md); the decision behind it is [ADR 0012](../../docs/adr/0012-anime-native-quality-model.md).
 
-It is not a port of Sonarr's quality ladder and custom formats. There is no regular expression over a title anywhere in it: a release is a set of typed attributes with provenance (`internal/release`), and a profile is a set of typed rules.
+Its own model is not a port of Sonarr's quality ladder and custom formats: a release is a set of typed attributes with provenance (`internal/release`), and a profile is a set of typed rules, with no regular expression over a title.
+
+`arr.go` is the exception ([ADR 0024](../../docs/adr/0024-sonarr-profile-as-scoring-source.md)): a profile with an `arr` section takes its allowed qualities and its ranking from a copy of a Sonarr quality profile and its custom formats. `Arr.Match` implements Sonarr's match rule (conditions grouped by type; no required condition of a group fails and one holds; `negate` per condition) over .NET patterns run by `regexp2` with a timeout; `ArrQualityOf` maps Kura's attributes to a Sonarr source and resolution; `arrEvaluate` rejects (`quality_not_allowed`, `format_rejected`, `format_score_too_low`, `format_timeout`) and scores in the bands `arr_quality` and `arr_format`; `arrMeetsCutoff` and `arrUpgrade` are Sonarr's cutoff and upgrade rules. The typed rejections still run. `Profile.Margin` and `wholeBelow` give the optimiser's two thresholds their meaning for such a profile. Nothing here fetches anything: `internal/arr` reads the instance and builds the section. Tests: `arr_test.go`, and `internal/arr` `TestAnimeRemuxProfile` against a real profile.
 
 Everything is a pure function: no clock, no randomness, no I/O.
 

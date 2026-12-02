@@ -1,0 +1,409 @@
+[
+ {
+  "name": "Anime Remux",
+  "upgradeAllowed": true,
+  "cutoff": 1001,
+  "items": [
+   {
+    "quality": {
+     "id": 17,
+     "name": "WEBRip-2160p",
+     "source": "webRip",
+     "resolution": 2160
+    },
+    "items": [],
+    "allowed": false
+   },
+   {
+    "quality": {
+     "id": 18,
+     "name": "WEBDL-2160p",
+     "source": "web",
+     "resolution": 2160
+    },
+    "items": [],
+    "allowed": false
+   },
+   {
+    "quality": {
+     "id": 0,
+     "name": "Unknown",
+     "source": "unknown",
+     "resolution": 0
+    },
+    "items": [],
+    "allowed": false
+   },
+   {
+    "quality": {
+     "id": 10,
+     "name": "Raw-HD",
+     "source": "televisionRaw",
+     "resolution": 1080
+    },
+    "items": [],
+    "allowed": false
+   },
+   {
+    "quality": {
+     "id": 16,
+     "name": "HDTV-2160p",
+     "source": "television",
+     "resolution": 2160
+    },
+    "items": [],
+    "allowed": false
+   },
+   {
+    "quality": {
+     "id": 22,
+     "name": "Bluray-576p",
+     "source": "bluray",
+     "resolution": 576
+    },
+    "items": [],
+    "allowed": false
+   },
+   {
+    "quality": {
+     "id": 19,
+     "name": "Bluray-2160p",
+     "source": "bluray",
+     "resolution": 2160
+    },
+    "items": [],
+    "allowed": false
+   },
+   {
+    "quality": {
+     "id": 1,
+     "name": "SDTV",
+     "source": "television",
+     "resolution": 480
+    },
+    "items": [],
+    "allowed": true
+   },
+   {
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "source": "dvd",
+     "resolution": 480
+    },
+    "items": [],
+    "allowed": true
+   },
+   {
+    "name": "480p",
+    "items": [
+     {
+      "quality": {
+       "id": 13,
+       "name": "Bluray-480p",
+       "source": "bluray",
+       "resolution": 480
+      },
+      "items": [],
+      "allowed": true
+     },
+     {
+      "quality": {
+       "id": 12,
+       "name": "WEBRip-480p",
+       "source": "webRip",
+       "resolution": 480
+      },
+      "items": [],
+      "allowed": true
+     },
+     {
+      "quality": {
+       "id": 8,
+       "name": "WEBDL-480p",
+       "source": "web",
+       "resolution": 480
+      },
+      "items": [],
+      "allowed": true
+     }
+    ],
+    "allowed": true,
+    "id": 1002
+   },
+   {
+    "name": "Remux + 720p/1080p",
+    "items": [
+     {
+      "quality": {
+       "id": 21,
+       "name": "Bluray-2160p Remux",
+       "source": "blurayRaw",
+       "resolution": 2160
+      },
+      "items": [],
+      "allowed": true
+     },
+     {
+      "quality": {
+       "id": 20,
+       "name": "Bluray-1080p Remux",
+       "source": "blurayRaw",
+       "resolution": 1080
+      },
+      "items": [],
+      "allowed": true
+     },
+     {
+      "quality": {
+       "id": 7,
+       "name": "Bluray-1080p",
+       "source": "bluray",
+       "resolution": 1080
+      },
+      "items": [],
+      "allowed": true
+     },
+     {
+      "quality": {
+       "id": 15,
+       "name": "WEBRip-1080p",
+       "source": "webRip",
+       "resolution": 1080
+      },
+      "items": [],
+      "allowed": true
+     },
+     {
+      "quality": {
+       "id": 3,
+       "name": "WEBDL-1080p",
+       "source": "web",
+       "resolution": 1080
+      },
+      "items": [],
+      "allowed": true
+     },
+     {
+      "quality": {
+       "id": 9,
+       "name": "HDTV-1080p",
+       "source": "television",
+       "resolution": 1080
+      },
+      "items": [],
+      "allowed": true
+     },
+     {
+      "quality": {
+       "id": 6,
+       "name": "Bluray-720p",
+       "source": "bluray",
+       "resolution": 720
+      },
+      "items": [],
+      "allowed": true
+     },
+     {
+      "quality": {
+       "id": 14,
+       "name": "WEBRip-720p",
+       "source": "webRip",
+       "resolution": 720
+      },
+      "items": [],
+      "allowed": true
+     },
+     {
+      "quality": {
+       "id": 5,
+       "name": "WEBDL-720p",
+       "source": "web",
+       "resolution": 720
+      },
+      "items": [],
+      "allowed": true
+     },
+     {
+      "quality": {
+       "id": 4,
+       "name": "HDTV-720p",
+       "source": "television",
+       "resolution": 720
+      },
+      "items": [],
+      "allowed": true
+     }
+    ],
+    "allowed": true,
+    "id": 1001
+   }
+  ],
+  "minFormatScore": 100,
+  "cutoffFormatScore": 32000,
+  "minUpgradeFormatScore": 10,
+  "formatItems": [
+   {
+    "format": 4,
+    "name": "AV1",
+    "score": -100000
+   },
+   {
+    "format": 6,
+    "name": "Anime BD Tier 01",
+    "score": 1600
+   },
+   {
+    "format": 7,
+    "name": "Anime BD Tier 02",
+    "score": 1500
+   },
+   {
+    "format": 13,
+    "name": "Anime BD Tier 08",
+    "score": 900
+   },
+   {
+    "format": 14,
+    "name": "Anime Baseline Groups",
+    "score": 100
+   },
+   {
+    "format": 15,
+    "name": "Anime Dual Audio",
+    "score": 100
+   },
+   {
+    "format": 16,
+    "name": "Anime LQ",
+    "score": -100000
+   },
+   {
+    "format": 17,
+    "name": "Anime Raws",
+    "score": -100000
+   },
+   {
+    "format": 20,
+    "name": "Anime WEB Tier 01",
+    "score": 800
+   },
+   {
+    "format": 23,
+    "name": "Anime WEB Tier 03",
+    "score": 500
+   },
+   {
+    "format": 27,
+    "name": "Bad Dual Groups",
+    "score": -100000
+   },
+   {
+    "format": 29,
+    "name": "Bad Source",
+    "score": -100000
+   },
+   {
+    "format": 30,
+    "name": "CR",
+    "score": 6
+   },
+   {
+    "format": 32,
+    "name": "Dubs Only",
+    "score": -100000
+   },
+   {
+    "format": 33,
+    "name": "Dumpstarr LQ Groups",
+    "score": -100000
+   },
+   {
+    "format": 36,
+    "name": "Multi-Audio",
+    "score": 101
+   },
+   {
+    "format": 37,
+    "name": "Multi-Sub",
+    "score": 1
+   },
+   {
+    "format": 39,
+    "name": "Russian Dub",
+    "score": -100000
+   },
+   {
+    "format": 49,
+    "name": "SeaDex (alt)",
+    "score": 12000
+   },
+   {
+    "format": 50,
+    "name": "SeaDex (best)",
+    "score": 28000
+   },
+   {
+    "format": 52,
+    "name": "SeaDex Alt",
+    "score": 12000
+   },
+   {
+    "format": 53,
+    "name": "SeaDex Best",
+    "score": 28000
+   },
+   {
+    "format": 54,
+    "name": "SeaDex DL",
+    "score": -8000
+   },
+   {
+    "format": 55,
+    "name": "SeaDex Remux",
+    "score": 4000
+   },
+   {
+    "format": 51,
+    "name": "SeaDex remux",
+    "score": 4000
+   },
+   {
+    "format": 40,
+    "name": "Uncensored",
+    "score": 101
+   },
+   {
+    "format": 41,
+    "name": "VOSTFR",
+    "score": -100000
+   },
+   {
+    "format": 43,
+    "name": "v0",
+    "score": -51
+   },
+   {
+    "format": 44,
+    "name": "v1",
+    "score": 1
+   },
+   {
+    "format": 45,
+    "name": "v2",
+    "score": 2
+   },
+   {
+    "format": 46,
+    "name": "v3",
+    "score": 3
+   },
+   {
+    "format": 47,
+    "name": "v4",
+    "score": 4
+   }
+  ],
+  "id": 7
+ }
+]

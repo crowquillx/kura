@@ -53,6 +53,17 @@ func attrsOfAsset(releaseJSON, hintsJSON string) (release.Attrs, string) {
 	return release.FromParse(p), h.SeaDex
 }
 
+// assetNames are the names the custom formats of an arr-scored profile are
+// tried on for a file in the library: the folder it is in, which is the
+// release name for anything a backend delivered, and the file name.
+func assetNames(relPath string) []string {
+	names := []string{path.Base(relPath)}
+	if dir := path.Base(path.Dir(relPath)); dir != "." && dir != "/" && dir != "" {
+		names = append(names, dir)
+	}
+	return names
+}
+
 // library reads what the library holds for an anime and scores it under a
 // profile. listing may be the zero value.
 func (e *Engine) library(ctx context.Context, aid int, p quality.Profile, listing seadex.Listing) (Library, error) {
@@ -92,7 +103,7 @@ func (e *Engine) library(ctx context.Context, aid int, p quality.Profile, listin
 		if mark == "" && listed {
 			mark = listing.Mark(r.InfoHash, []seadex.File{{Name: path.Base(r.RelPath), Length: r.Size}})
 		}
-		ex := quality.EvaluateExisting(p, r.AssetID, attrs, mark, listed, r.Manual != 0)
+		ex := quality.EvaluateExisting(p, r.AssetID, attrs, assetNames(r.RelPath), mark, listed, r.Manual != 0)
 		cur, has := lib.Have[ref]
 		// The best asset: a pinned one first, then the higher score.
 		if has && !(ex.Manual && !cur.Manual) && !(ex.Manual == cur.Manual && ex.Score > cur.Score) {
@@ -260,7 +271,14 @@ func (e *Engine) Judge(ctx context.Context, aid int, results []indexer.Result, w
 		if rel.DisplayTitle != "" {
 			shown = rel.DisplayTitle
 		}
-		qc := quality.Candidate{Key: f.Key, Title: shown, Attrs: rel.Attrs, Size: rel.Size, Indexer: rel.Indexer,
+		// The custom formats of an arr-scored profile are tried on the
+		// indexer's title and on the file name the release was described
+		// from; never on the display title, which Kura wrote.
+		matchTitles := []string{rel.Title}
+		if rel.FileName != "" {
+			matchTitles = append(matchTitles, rel.FileName)
+		}
+		qc := quality.Candidate{Key: f.Key, Title: shown, MatchTitles: matchTitles, Attrs: rel.Attrs, Size: rel.Size, Indexer: rel.Indexer,
 			Coverage: res.Coverage, SeaDex: mark, SeaDexListed: out.SeaDex.Listed}
 		switch mark {
 		case seadex.MarkBest:

@@ -692,7 +692,7 @@ func (e *Engine) scoreSiblings(ctx context.Context, a db.Acquisition, rep import
 		if mark == "" && listing.Listed() {
 			mark = listing.Mark(r.InfoHash, []seadex.File{{Name: path.Base(r.RelPath), Length: r.Size}})
 		}
-		ex := quality.EvaluateExisting(p, r.AssetID, attrs, mark, listing.Listed(), r.Manual != 0)
+		ex := quality.EvaluateExisting(p, r.AssetID, attrs, assetNames(r.RelPath), mark, listing.Listed(), r.Manual != 0)
 		if err := q.SetAssetQualityScore(ctx, db.SetAssetQualityScoreParams{QualityScore: sql.NullInt64{Int64: int64(ex.Score), Valid: true}, ID: r.AssetID}); err != nil {
 			return err
 		}

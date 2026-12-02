@@ -63,6 +63,9 @@ type Decision struct {
 	// MeetsCutoff reports whether the release, once in the library, would
 	// be at or above the profile's cutoff.
 	MeetsCutoff bool `json:"meets_cutoff"`
+	// Arr is set for a profile that takes its scoring from a Sonarr
+	// profile: the Sonarr quality, and the custom formats that match.
+	Arr *ArrDecision `json:"arr,omitempty"`
 }
 
 // SeaDex marks.
@@ -76,8 +79,13 @@ type Candidate struct {
 	// Key identifies the candidate; it is the last tie-breaker.
 	Key   string
 	Title string
-	Attrs release.Attrs
-	Size  int64
+	// MatchTitles are the names the custom-format patterns of an
+	// arr-scored profile are tried on: the indexer's title and, when the
+	// release is described from somewhere else, the file name it was
+	// described from. Empty means Title.
+	MatchTitles []string
+	Attrs       release.Attrs
+	Size        int64
 	// Indexer is the name PreferredIndexers is matched against.
 	Indexer  string
 	Coverage []domain.EpisodeRef
@@ -106,6 +114,11 @@ func (e *eval) reject(code, attr string, prov release.Provenance, format string,
 }
 
 func (e *eval) add(band, rule, attr string, prov release.Provenance, points int, note string) {
+	if e.p.Arr != nil && band != BandTieBreak && band != BandArrQuality {
+		// The Sonarr profile replaces Kura's own bands; the typed rules
+		// that still run reject, and add nothing.
+		return
+	}
 	e.d.Contributions = append(e.d.Contributions, Contribution{Rule: rule, Points: points, Attr: attr, Provenance: prov, Band: band, Note: note})
 	e.d.Score += points
 }
@@ -183,44 +196,11 @@ func meetsCutoff(p Profile, a release.Attrs, seadex string, listed bool) bool {
 	return true
 }
 
-// Evaluate judges one candidate against a profile: hard rejections first,
-// then the score. The score is computed even for a rejected release, so two
-// rejected releases can still be compared in an explanation.
-func Evaluate(p Profile, c Candidate) Decision {
-	p.Normalize()
-	e := &eval{p: p}
-	a := c.Attrs
-
-	// Phase 1 and 2 are interleaved per attribute, so each attribute is
-	// read once; rejections never depend on the score.
-	if c.Blocklisted {
-		e.reject("blocklisted", "", "", "the release is on the blocklist: %s", c.BlockReason)
-	}
-	if c.NotGrabbable != "" {
-		e.reject("not_grabbable", "", "", "%s", c.NotGrabbable)
-	}
-	if c.OffTarget {
-		e.reject("off_target", "", "", "the release resolves to another anime than the one searched")
-	}
-	if len(c.Coverage) == 0 {
-		e.reject("no_coverage", "", "", "the release resolves to no episode")
-	}
-
-	// Curated band.
-	switch p.SeaDex {
-	case SeaDexPrefer, SeaDexUpgradeTarget, SeaDexRequire:
-		switch c.SeaDex {
-		case SeaDexBest:
-			e.add(BandCurated, "seadex_best", "seadex", release.Declared, pointsSeaDexBest, "")
-		case SeaDexAlt:
-			e.add(BandCurated, "seadex_alt", "seadex", release.Declared, pointsSeaDexAlt, "")
-		default:
-			if p.SeaDex == SeaDexRequire && c.SeaDexListed {
-				e.reject("not_seadex", "seadex", release.Declared, "SeaDex lists this anime and the release is not one of its picks")
-			}
-		}
-	}
-
+// native is the part of Kura's own model that an arr section replaces: the
+// source ladder, the resolution bounds, the group tiers and the video
+// preferences.
+func (e *eval) native(c Candidate) {
+	p, a := e.p, c.Attrs
 	// Source.
 	tier := a.SourceTier()
 	rank := sourceRank(p.Sources, tier)
@@ -290,6 +270,51 @@ func Evaluate(p Profile, c Candidate) Decision {
 		e.add(BandPreference, "hdr", "hdr", a.HDR.Provenance, pointsPreference, "")
 	case p.Video.HDR == Avoid && hdr:
 		e.add(BandPreference, "hdr_avoided", "hdr", a.HDR.Provenance, -pointsPreference, "")
+	}
+}
+
+// Evaluate judges one candidate against a profile: hard rejections first,
+// then the score. The score is computed even for a rejected release, so two
+// rejected releases can still be compared in an explanation.
+func Evaluate(p Profile, c Candidate) Decision {
+	p.Normalize()
+	e := &eval{p: p}
+	a := c.Attrs
+
+	// Phase 1 and 2 are interleaved per attribute, so each attribute is
+	// read once; rejections never depend on the score.
+	if c.Blocklisted {
+		e.reject("blocklisted", "", "", "the release is on the blocklist: %s", c.BlockReason)
+	}
+	if c.NotGrabbable != "" {
+		e.reject("not_grabbable", "", "", "%s", c.NotGrabbable)
+	}
+	if c.OffTarget {
+		e.reject("off_target", "", "", "the release resolves to another anime than the one searched")
+	}
+	if len(c.Coverage) == 0 {
+		e.reject("no_coverage", "", "", "the release resolves to no episode")
+	}
+
+	// Curated band.
+	switch p.SeaDex {
+	case SeaDexPrefer, SeaDexUpgradeTarget, SeaDexRequire:
+		switch c.SeaDex {
+		case SeaDexBest:
+			e.add(BandCurated, "seadex_best", "seadex", release.Declared, pointsSeaDexBest, "")
+		case SeaDexAlt:
+			e.add(BandCurated, "seadex_alt", "seadex", release.Declared, pointsSeaDexAlt, "")
+		default:
+			if p.SeaDex == SeaDexRequire && c.SeaDexListed {
+				e.reject("not_seadex", "seadex", release.Declared, "SeaDex lists this anime and the release is not one of its picks")
+			}
+		}
+	}
+
+	if p.Arr != nil {
+		e.arrEvaluate(c)
+	} else {
+		e.native(c)
 	}
 
 	// Audio.
@@ -413,6 +438,9 @@ func Evaluate(p Profile, c Candidate) Decision {
 	}
 	e.d.Accepted = len(e.d.Rejections) == 0
 	e.d.MeetsCutoff = meetsCutoff(p, a, c.SeaDex, c.SeaDexListed)
+	if p.Arr != nil && !(p.SeaDex == SeaDexUpgradeTarget && c.SeaDexListed) {
+		e.d.MeetsCutoff = arrMeetsCutoff(p.Arr, e.d.Arr)
+	}
 	return e.d
 }
 
@@ -428,15 +456,26 @@ type Existing struct {
 	// Manual is true when a person pinned the asset to the episode; a
 	// pinned episode is never upgraded automatically.
 	Manual bool `json:"manual,omitempty"`
+	// QualityRank and FormatScore are set under an arr-scored profile.
+	QualityRank int `json:"quality_rank,omitempty"`
+	FormatScore int `json:"format_score,omitempty"`
 }
 
 // EvaluateExisting scores an asset the library already holds from its
 // attributes. Rejections do not apply to something already owned; the score
 // and the cutoff do.
-func EvaluateExisting(p Profile, assetID int64, a release.Attrs, seadex string, listed, manual bool) Existing {
-	d := Evaluate(p, Candidate{Attrs: a, SeaDex: seadex, SeaDexListed: listed, Coverage: []domain.EpisodeRef{{}}})
-	return Existing{AssetID: assetID, Score: d.Score, MeetsCutoff: d.MeetsCutoff, Group: a.Group.Value, SourceTier: a.SourceTier(),
+//
+// names are what the asset is called: the title of the release it came
+// from when that is known, and its file name. Only an arr-scored profile
+// reads them, for the custom formats that match on a title.
+func EvaluateExisting(p Profile, assetID int64, a release.Attrs, names []string, seadex string, listed, manual bool) Existing {
+	d := Evaluate(p, Candidate{Attrs: a, MatchTitles: names, SeaDex: seadex, SeaDexListed: listed, Coverage: []domain.EpisodeRef{{}}})
+	ex := Existing{AssetID: assetID, Score: d.Score, MeetsCutoff: d.MeetsCutoff, Group: a.Group.Value, SourceTier: a.SourceTier(),
 		Version: a.Version.Value, Manual: manual}
+	if d.Arr != nil {
+		ex.QualityRank, ex.FormatScore = d.Arr.QualityRank, d.Arr.FormatScore
+	}
+	return ex
 }
 
 // Actions of a verdict.
@@ -483,11 +522,19 @@ func Compare(p Profile, c Candidate, d Decision, wanted map[domain.EpisodeRef]bo
 		case ex.MeetsCutoff:
 			v.Needless = append(v.Needless, ref)
 			why = append(why, "episode "+ref.Label()+" is at the cutoff already")
-		case !p.Upgrades.Allowed:
+		case !p.UpgradesAllowed():
 			v.Needless = append(v.Needless, ref)
 			why = append(why, "the profile does not allow upgrades")
 		case ex.Group != "" && strings.EqualFold(ex.Group, c.Attrs.Group.Value) && ex.SourceTier == c.Attrs.SourceTier() && c.Attrs.Version.Value > ex.Version:
 			v.Upgrade = append(v.Upgrade, ref) // a higher version of the same release
+		case p.Arr != nil:
+			// Sonarr's rule: quality rank first, then the format score.
+			if ok, reason := arrUpgrade(p.Arr, d, ex); ok {
+				v.Upgrade = append(v.Upgrade, ref)
+			} else {
+				v.Needless = append(v.Needless, ref)
+				why = append(why, reason+" for episode "+ref.Label())
+			}
 		case d.Score >= ex.Score+inc:
 			v.Upgrade = append(v.Upgrade, ref)
 		default:

@@ -26,6 +26,7 @@ const (
 	UseMediaServerKey     = "media_server.api_key"
 	UseAniDBPassword      = "anidb.password"
 	UseAcquisitionPayload = "acquisition.payload"
+	// UseArrKey ("arr.api_key") is declared with the Arr sources.
 )
 
 // ErrSecretsLocked reports that the key file is not the one this database's
@@ -237,6 +238,23 @@ func (a *App) sealExisting(ctx context.Context) (int, error) {
 			}
 			n++
 		}
+		arrs, err := q.ListArrSources(ctx)
+		if err != nil {
+			return err
+		}
+		for _, r := range arrs {
+			if r.ApiKey == "" || secretbox.IsSealed(r.ApiKey) {
+				continue
+			}
+			sealed, err := a.SealSecret(UseArrKey, r.ApiKey)
+			if err != nil {
+				return err
+			}
+			if err := q.SetArrSourceAPIKey(ctx, db.SetArrSourceAPIKeyParams{ApiKey: sealed, ID: r.ID}); err != nil {
+				return err
+			}
+			n++
+		}
 		acqs, err := q.ListAcquisitionCandidates(ctx)
 		if err != nil {
 			return err
@@ -318,6 +336,18 @@ func (a *App) ResetSecrets(ctx context.Context) (int, error) {
 		for _, r := range backends {
 			if secretbox.IsSealed(r.Secret) {
 				if err := q.SetBackendSecret(ctx, db.SetBackendSecretParams{Secret: "", ID: r.ID}); err != nil {
+					return err
+				}
+				n++
+			}
+		}
+		arrs, err := q.ListArrSources(ctx)
+		if err != nil {
+			return err
+		}
+		for _, r := range arrs {
+			if secretbox.IsSealed(r.ApiKey) {
+				if err := q.SetArrSourceAPIKey(ctx, db.SetArrSourceAPIKeyParams{ApiKey: "", ID: r.ID}); err != nil {
 					return err
 				}
 				n++

@@ -1310,6 +1310,39 @@ export interface ProfileDocument {
   upgrades: { allowed: boolean; min_increment: number };
   uncached: "never" | "fallback" | "prefer_best";
   comparable_margin: number;
+  /** Present when the profile takes its scoring from a Sonarr profile. Written by a sync, never by the editor. */
+  arr?: ArrSection | null;
+}
+
+/** A Sonarr quality profile and its custom formats (internal/quality/arr.go). */
+export interface ArrSection {
+  source: { instance: string; kind: string; url: string; profile_id: number; profile_name: string; synced_at: string; hash: string };
+  upgrade_allowed: boolean;
+  min_format_score: number;
+  cutoff_format_score: number;
+  min_upgrade_format_score: number;
+  cutoff: number;
+  qualities: { id: number; name: string; allowed: boolean; qualities: { id: number; name: string; source: string; resolution: number }[] | null }[] | null;
+  formats: { id: number; name: string; score: number; specifications: unknown[] | null }[] | null;
+  skipped: { name: string; score: number; reason: string }[] | null;
+  seadex?: { best: string[] | null; alt: string[] | null; remux: string[] | null };
+}
+
+/** The sync state of a profile that is linked to an Arr source. */
+export interface ArrSyncStatus {
+  source_id: number;
+  source: string;
+  arr_profile: string;
+  last_attempt_at?: string | null;
+  last_success_at?: string | null;
+  last_changed_at?: string | null;
+  last_error: string;
+  state: "ok" | "failing" | "never";
+}
+
+export interface ArrSyncResponse {
+  result: { stored: boolean; dry_run: boolean; summary: string[]; diff: { changed: boolean; formats: number } };
+  profile: QualityProfile | null;
 }
 
 export interface QualityProfile {
@@ -1319,6 +1352,7 @@ export interface QualityProfile {
   document: ProfileDocument;
   created_at: string;
   updated_at: string;
+  arr_sync?: ArrSyncStatus | null;
 }
 
 export interface ProfileDefault {
@@ -1366,6 +1400,19 @@ export interface Decision {
   score: number;
   contributions: Contribution[] | null;
   meets_cutoff: boolean;
+  /** Set under a profile that takes its scoring from a Sonarr profile. */
+  arr?: ArrDecision | null;
+}
+
+export interface ArrDecision {
+  quality: string;
+  quality_item: string;
+  quality_rank: number;
+  quality_allowed: boolean;
+  format_score: number;
+  min_format_score: number;
+  cutoff_format_score: number;
+  formats: { name: string; score: number; via?: string }[] | null;
 }
 
 export interface ExplainInput {

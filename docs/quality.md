@@ -2,7 +2,7 @@
 
 Status: 2026-11-30. Implemented in `internal/release` and `internal/quality` as pure functions with table tests. The decision is [ADR 0012](adr/0012-anime-native-quality-model.md).
 
-How Kura decides whether a release is acceptable, how good it is, and which releases to take. It is not Sonarr's model: there are no custom formats and no regular expressions over titles.
+How Kura decides whether a release is acceptable, how good it is, and which releases to take. By default it is not Sonarr's model: there are no custom formats and no regular expressions over titles. Since 2026-12-01 a profile may instead take its scoring from a Sonarr quality profile and its custom formats ([Scoring from a Sonarr profile](#scoring-from-a-sonarr-profile), [ADR 0024](adr/0024-sonarr-profile-as-scoring-source.md)).
 
 ## Attributes and provenance
 
@@ -85,6 +85,7 @@ Each has a code, a sentence, and the attribute and provenance that caused it.
 | `subtitle_format_not_ass`, `unconfirmed_subtitle_format` | ASS required |
 | `signs_only` | Subtitles are signs and songs only |
 | `size_too_small`, `size_too_large` | Per episode, or per minute when the runtime is known (it never is today) |
+| `quality_not_allowed`, `format_rejected`, `format_score_too_low`, `format_timeout` | Only under a profile that takes its scoring from Sonarr ([below](#scoring-from-a-sonarr-profile)) |
 
 ## The score
 
@@ -167,6 +168,105 @@ A patchwork is judged by its weakest part: it keeps its episodes only when every
 
 The cover is built greedily, cheapest cost per newly covered episode first; ties go to the higher score, a group already chosen or in the library, the wider coverage, the smaller size, the candidate key. It is deterministic, every choice is explained in `plan.explanation`, and it is not always the optimum.
 
+## Scoring from a Sonarr profile
+
+A profile may carry a copy of a Sonarr quality profile in its `arr` section ([ADR 0024](adr/0024-sonarr-profile-as-scoring-source.md)). The copy is made and refreshed by a sync ([acquisition.md](acquisition.md#taking-the-scoring-from-sonarr)); it is not edited in Kura. With the section:
+
+- Sonarr's allowed qualities and custom-format scores decide what is accepted and what ranks higher.
+- `sources`, `source_strict`, `resolution`, `video`, `groups`, `audio.codec_ranks`, `cutoff` and `upgrades.min_increment` are **not read**. One exception: the groups table still vouches for a web season pack that is a batch by its title alone (`batch_unvouched`).
+- Every other typed rule still rejects on top: blocklist, coverage, confidence, `off_target`, languages, `foreign_release`, dual audio, ASS, `signs_only`, sizes, and the SeaDex modes `require` and `upgrade_target`. A release must pass both.
+
+### The match rule
+
+It is Sonarr's, read from Sonarr's source (`develop`, 2026-12-01) and written again; no code is copied.
+
+- A custom format has conditions ("specifications"). They are grouped by type. The format matches when **every group** passes. A group passes unless a `required` condition in it fails, or all of its conditions fail. So within one type: every required condition must hold, and at least one condition must hold. (`CustomFormatCalculationService.ParseCustomFormat`, `SpecificationMatchesGroup.DidMatch`.)
+- `negate` inverts the result of one condition before the group is judged (`CustomFormatSpecificationBase.IsSatisfiedBy`).
+- A pattern is a .NET regular expression, case-insensitive (`RegexSpecificationBase`). Kura runs it with `regexp2`, a port of that engine, compiled once, with a match timeout of 250 ms.
+- The format score of a release is the sum of the scores of every matching format.
+
+| Condition | Sonarr reads | Kura reads |
+|---|---|---|
+| `ReleaseTitleSpecification` | The release title, or the file name | The indexer's title. For a SeaDex pick described from its record, also the name of its largest video file. For a library file, the file name and its folder's name. A video extension is cut off, as Sonarr's titles have none |
+| `ReleaseGroupSpecification` | Sonarr's parsed group | **Kura's** parsed group. No group: no match |
+| `SourceSpecification` | Sonarr's parsed source | Kura's source and processing, mapped (below) |
+| `ResolutionSpecification` | Sonarr's parsed resolution | Kura's height, mapped |
+| `LanguageSpecification` | Sonarr's parsed languages; the series' original language when none | Kura's **audio** languages; Japanese when none is stated. `Original` is Japanese. `Any` matches always |
+| `IndexerFlagSpecification` | The indexer's flags | Never matches: Kura reads no flags |
+| Any other (`SizeSpecification`, `ReleaseTypeSpecification`, ...) | | The whole format is left out and listed under `arr.skipped` |
+
+### Qualities
+
+Kura's source, processing, remux flag and height become a Sonarr source and resolution, and the profile's quality with that pair is the release's quality (`quality.ArrQualityOf`, after Sonarr's `QualityParser.ParseQualityName`):
+
+| Kura | Sonarr quality |
+|---|---|
+| `bd`, remux, 1080 or 2160, or no height | Bluray-1080p Remux / Bluray-2160p Remux |
+| `bd` | Bluray-2160p, -1080p, -720p, -576p, -480p. No height: Bluray-720p, which is Sonarr's own default |
+| `web`, WEB-DL | WEBDL-2160p, -1080p, -720p; otherwise WEBDL-480p |
+| `web`, WEBRip | WEBRip-2160p, -1080p, -720p; otherwise WEBRip-480p |
+| `dvd` | DVD |
+| `tv` | HDTV-2160p, -1080p, -720p; otherwise SDTV |
+| no source, a height | HDTV-2160p, -1080p, -720p; below that SDTV (Sonarr's fallback) |
+| no source, no height | Unknown |
+
+A quality the profile does not allow rejects with `quality_not_allowed`. So does Unknown, unless the profile allows Unknown, with one exception: a release Kura marks as a SeaDex pick by info hash whose title states nothing is taken at the lowest allowed quality instead of being refused.
+
+### Rejections and the score
+
+| Code | When |
+|---|---|
+| `quality_not_allowed` | The Sonarr quality is not allowed by the profile, or is Unknown |
+| `format_rejected` | The format score is below `min_format_score` and a matching format has a score of -10000 or lower. One rejection per such format, naming it: `custom format "Anime LQ" (score -10000) matches` |
+| `format_score_too_low` | The format score is below `min_format_score` and no such format matches. The sentence lists what did match |
+| `format_timeout` | A pattern did not finish in 250 ms on this title. The release is rejected rather than scored without the format |
+
+The score has two bands and Kura's tie-breakers below them. Every matching format is one contribution (`format:<name>`), negative ones too.
+
+| Band | Points | What |
+|---|---|---|
+| `arr_quality` | 1,000,000,000 per position | The position of the quality's item in the profile's list. Qualities grouped in one item rank equal, as in Sonarr |
+| `arr_format` | 1,000 per format point | The format score, capped at ±999,999 points |
+| tie-break | under 1,000 | As before: version, batch preference, preferred indexer |
+
+This is Sonarr's order (`DownloadDecisionComparer`): quality first, then format score. The curated, source, resolution, group and preference bands add nothing under such a profile.
+
+### SeaDex
+
+Kura recognises a SeaDex pick by info hash; the Sonarr formats recognise one by a tag in the title, if at all. For a release Kura marks, the profile's SeaDex format is added once, unless its own conditions already matched. Which formats those are is `arr.seadex`: `best` (default `SeaDex (best)`, `SeaDex Best`), `alt` (`SeaDex (alt)`, `SeaDex Alt`) and `remux` (`SeaDex Remux`), the first name that exists in the profile. The `remux` format is added as well to a marked pick whose quality is a Blu-ray remux; in the TRaSH profile the cutoff score is only reachable with both. Such a contribution carries the note that the mark added it.
+
+The profile's `seadex` mode keeps its meaning: `ignore` adds nothing, `require` rejects everything else when SeaDex lists the anime, `upgrade_target` keeps an episode upgradable until the best pick is in the library.
+
+### Cutoff and upgrades
+
+- An episode is at the cutoff when its quality item is at or above the profile's cutoff item **and** its format score is at or above `cutoff_format_score` (`UpgradableSpecification.CutoffNotMet`).
+- A release upgrades an episode below the cutoff when its quality item ranks higher, or, within the same item, when its format score is higher by at least `min_upgrade_format_score` and the library's is below `cutoff_format_score`. A lower quality item never upgrades (`UpgradableSpecification.IsUpgradable`).
+- Upgrades happen only when **both** Sonarr's `upgradeAllowed` and Kura's `upgrades.allowed` are on. A pinned asset is never replaced.
+- A higher version of the same group still replaces a lower one (`prefer_higher_version`). Sonarr's own proper and repack rules are not implemented.
+- The library's side is scored from the file name and its folder's name, with the same formats.
+
+### The optimiser under such a profile
+
+- `comparable_margin`, when 0, is **100 format points**: two releases in the same quality item that differ by up to 100 points are comparable, and the cheaper plan wins between them. That is one TRaSH group tier. A different quality item is never comparable. A value above 0 is in score units: 1,000 per format point.
+- "A whole band below" in [One release instead of a patchwork](#one-release-instead-of-a-patchwork) means: a lower quality item, or within one item a format score lower by **1,000 points or more**. That is more than the spread of the group tiers of one source and less than a SeaDex format. So a complete release replaces a patchwork of slightly better-grouped singles, and does not replace a patchwork of SeaDex picks or of a higher quality.
+
+### Where Kura differs from Sonarr
+
+The same profile can accept in Kura what Sonarr refuses, and the reverse. Known places:
+
+- **The parser is Kura's.** Group, source, height and languages come from `internal/parse`. A group Sonarr reads differently matches differently. A release-title condition is not affected.
+- **Languages are audio languages.** Sonarr's language is one list per release; `VOSTFR` makes it French there. In Kura that release has Japanese audio and French subtitles, so a "language is French" condition does not match it, and Kura's subtitle rule rejects it instead. A title that states no language is Japanese in Kura and the series' original language in Sonarr.
+- **Indexer flags never match.**
+- **Heights.** Kura buckets an unusual height down to the next standard one (1040 is 720 for a Blu-ray). Sonarr's resolution fallbacks from a pixel size or from a codec alone, and its Raw-HD quality, are not reproduced. VHS and laserdisc are Unknown.
+- **Kura's typed rejections are added**, as listed above. Sonarr has no rule about subtitle languages or scripts.
+- **SeaDex formats come from the info hash**, not from the title. "SeaDex DL" and other SeaDex formats without a mapping match only by their own conditions.
+- **A SeaDex pick of unknown quality is accepted** at the lowest allowed quality.
+- **Formats with a score of 0 are not stored**; they cannot change a decision. Formats that cannot be evaluated are skipped and listed.
+- **A pattern that times out rejects.**
+- **No revision logic**: no proper or repack preference beyond Kura's version rule; no delay profiles, release profiles, indexer priorities or protocol preferences of Sonarr.
+- **The plan is Kura's.** Sonarr decides per release; Kura then chooses the fewest releases that cover the wanted episodes.
+- **Radarr is not supported.**
+
 ## The profile document
 
 Stored in `quality_profiles` as JSON with `schema_version` 1. `GET /api/v1/quality-profiles/default` returns the default; `POST /api/v1/quality-profiles/validate` checks a document without storing it. An unknown field is refused.
@@ -190,11 +290,13 @@ Stored in `quality_profiles` as JSON with `schema_version` 1. `GET /api/v1/quali
 | `upgrades` | `allowed`, `min_increment` |
 | `uncached` | `never`, `fallback`, `prefer_best` ([acquisition.md](acquisition.md#not-cached)) |
 | `comparable_margin` | See above |
+| `arr` | A copy of a Sonarr quality profile, written by a sync and kept when a saved document leaves it out ([Scoring from a Sonarr profile](#scoring-from-a-sonarr-profile)). `source`, `upgrade_allowed`, `min_format_score`, `cutoff_format_score`, `min_upgrade_format_score`, `cutoff`, `qualities` (worst first), `formats`, `skipped`, `seadex` |
 
 ## Not done
 
 - Nothing confirms an attribute. A probe of the file, or an AniDB match, would; Kura does neither.
 - No per-anime overrides.
+- Custom formats cannot be edited in Kura, and an Arr instance cannot be registered in the web interface (command line and API only). Nothing of the Sonarr sync has run against a live Sonarr.
 - Runtime is unknown, so the per-minute size bounds never apply.
 - A library file imported by a scan is scored from its stored name parse, which no longer tells WEBRip from WEB-DL.
 - The interface does not show any of this yet; the API returns it.

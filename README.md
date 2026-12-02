@@ -123,6 +123,7 @@ Kura does not ship third-party datasets. It downloads them into the user's own i
 | anime-offline-database (continuation) | ODbL-1.0 | Planned. Downloaded at run time. |
 | AniDB | Registered client required; rate limits; data reported as CC BY-NC-SA (unverified) | Planned. Test fixtures shaped like AniDB data are synthetic. |
 | TRaSH Guides anime group tiers | MIT | Planned default tier data, with the notice kept. |
+| TRaSH Guides and Dumpstarr custom formats, as held by a Sonarr instance | TRaSH Guides: MIT. Dumpstarr: not checked | Read at run time from the user's own Sonarr when a quality profile is linked to it ([docs/quality.md](docs/quality.md#scoring-from-a-sonarr-profile)). Not shipped in the binary. A test fixture holds 32 such formats as one Sonarr instance returned them (`internal/testfakes/testdata/sonarr/`). |
 | SeaDex | No published terms | Planned, optional. |
 
 The full table, with evidence, is in [docs/research.md](docs/research.md#licensing).

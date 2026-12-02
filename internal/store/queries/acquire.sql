@@ -241,3 +241,49 @@ SELECT * FROM backend_audit WHERE acquisition_id = ? ORDER BY id;
 SELECT COUNT(*) FROM media_assets
 WHERE info_hash = sqlc.arg(info_hash) AND state <> 'retired'
   AND (acquisition_id IS NULL OR acquisition_id <> sqlc.arg(acquisition_id));
+
+-- name: InsertArrSource :one
+INSERT INTO arr_sources (name, kind, base_url, api_key, profile, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?)
+RETURNING id;
+
+-- name: UpdateArrSource :execrows
+UPDATE arr_sources SET name = ?, kind = ?, base_url = ?, api_key = ?, profile = ?, updated_at = ? WHERE id = ?;
+
+-- name: GetArrSource :one
+SELECT * FROM arr_sources WHERE id = ?;
+
+-- name: GetArrSourceByName :one
+SELECT * FROM arr_sources WHERE name = ?;
+
+-- name: ListArrSources :many
+SELECT * FROM arr_sources ORDER BY name;
+
+-- name: DeleteArrSource :execrows
+DELETE FROM arr_sources WHERE id = ?;
+
+-- name: SetArrSourceAPIKey :exec
+UPDATE arr_sources SET api_key = ? WHERE id = ?;
+
+-- name: CountArrLinksOfSource :one
+SELECT COUNT(*) FROM quality_profile_arr WHERE source_id = ?;
+
+-- name: UpsertArrLink :exec
+INSERT INTO quality_profile_arr (profile_id, source_id, arr_profile) VALUES (?, ?, ?)
+ON CONFLICT (profile_id) DO UPDATE SET source_id = excluded.source_id, arr_profile = excluded.arr_profile;
+
+-- name: GetArrLink :one
+SELECT * FROM quality_profile_arr WHERE profile_id = ?;
+
+-- name: ListArrLinks :many
+SELECT * FROM quality_profile_arr ORDER BY profile_id;
+
+-- name: DeleteArrLink :execrows
+DELETE FROM quality_profile_arr WHERE profile_id = ?;
+
+-- name: SetArrLinkResult :exec
+UPDATE quality_profile_arr SET last_attempt_at = sqlc.arg(last_attempt_at),
+    last_success_at = COALESCE(sqlc.narg(last_success_at), last_success_at),
+    last_changed_at = COALESCE(sqlc.narg(last_changed_at), last_changed_at),
+    last_error = sqlc.arg(last_error)
+WHERE profile_id = sqlc.arg(profile_id);

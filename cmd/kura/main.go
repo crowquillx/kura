@@ -72,6 +72,13 @@ Commands:
   restore --from FILE [--force]      put a backup into the data directory (which must be empty without --force)
   library rebuild --presentation NAME
                                      re-create the published tree from the database on an empty root
+  arr add --name NAME --url URL --api-key-file PATH [--profile NAME|ID]
+                                     register a Sonarr instance whose quality profile and custom formats a
+                                     Kura profile can take its scoring from; also list, test, remove, status, sync
+  profile sync-arr --profile NAME|ID [--source NAME] [--arr-profile NAME|ID] [--dry-run]
+                                     replace the Sonarr section of a Kura profile with the instance's current one
+  profile from-arr --source NAME [--arr-profile NAME|ID] [--name NAME]
+                                     create a Kura profile from a Sonarr profile; also list, unlink-arr, explain
   secrets status | reset --yes       encryption of stored secrets; reset removes what cannot be read
   report                             counts and I/O counters
   anidb status                       limiters, budgets, back-off, cache and queues of the AniDB integration
@@ -164,6 +171,8 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		"acquisition":  a.cmdAcquisition,
 		"library":      a.cmdLibrary,
 		"secrets":      a.cmdSecrets,
+		"arr":          a.cmdArr,
+		"profile":      a.cmdProfile,
 		"serve":        a.cmdServe,
 	}
 	// restore replaces the database: it runs before anything opens it.

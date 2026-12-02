@@ -144,7 +144,7 @@ func (a *env) cmdSecrets(args []string) error {
 		return nil
 	case "reset":
 		if !*yes {
-			return errors.New("secrets reset removes every stored secret (indexer keys, backend secrets, the media-server key, the AniDB password, stored download links) so that they can be entered again; pass --yes to do it")
+			return errors.New("secrets reset removes every stored secret (indexer keys, backend secrets, Arr API keys, the media-server key, the AniDB password, stored download links) so that they can be entered again; pass --yes to do it")
 		}
 		n, err := a.app.ResetSecrets(a.ctx)
 		if err != nil {

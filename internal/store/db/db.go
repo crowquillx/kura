@@ -63,6 +63,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.countAnimeStmt, err = db.PrepareContext(ctx, countAnime); err != nil {
 		return nil, fmt.Errorf("error preparing query CountAnime: %w", err)
 	}
+	if q.countArrLinksOfSourceStmt, err = db.PrepareContext(ctx, countArrLinksOfSource); err != nil {
+		return nil, fmt.Errorf("error preparing query CountArrLinksOfSource: %w", err)
+	}
 	if q.countAssetSourcesStmt, err = db.PrepareContext(ctx, countAssetSources); err != nil {
 		return nil, fmt.Errorf("error preparing query CountAssetSources: %w", err)
 	}
@@ -143,6 +146,12 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.deleteAniListEntriesStmt, err = db.PrepareContext(ctx, deleteAniListEntries); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteAniListEntries: %w", err)
+	}
+	if q.deleteArrLinkStmt, err = db.PrepareContext(ctx, deleteArrLink); err != nil {
+		return nil, fmt.Errorf("error preparing query DeleteArrLink: %w", err)
+	}
+	if q.deleteArrSourceStmt, err = db.PrepareContext(ctx, deleteArrSource); err != nil {
+		return nil, fmt.Errorf("error preparing query DeleteArrSource: %w", err)
 	}
 	if q.deleteAssetEpisodesStmt, err = db.PrepareContext(ctx, deleteAssetEpisodes); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteAssetEpisodes: %w", err)
@@ -294,6 +303,15 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.getAnimeByAIDStmt, err = db.PrepareContext(ctx, getAnimeByAID); err != nil {
 		return nil, fmt.Errorf("error preparing query GetAnimeByAID: %w", err)
 	}
+	if q.getArrLinkStmt, err = db.PrepareContext(ctx, getArrLink); err != nil {
+		return nil, fmt.Errorf("error preparing query GetArrLink: %w", err)
+	}
+	if q.getArrSourceStmt, err = db.PrepareContext(ctx, getArrSource); err != nil {
+		return nil, fmt.Errorf("error preparing query GetArrSource: %w", err)
+	}
+	if q.getArrSourceByNameStmt, err = db.PrepareContext(ctx, getArrSourceByName); err != nil {
+		return nil, fmt.Errorf("error preparing query GetArrSourceByName: %w", err)
+	}
 	if q.getAssetStmt, err = db.PrepareContext(ctx, getAsset); err != nil {
 		return nil, fmt.Errorf("error preparing query GetAsset: %w", err)
 	}
@@ -434,6 +452,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.insertAnimeTitleStmt, err = db.PrepareContext(ctx, insertAnimeTitle); err != nil {
 		return nil, fmt.Errorf("error preparing query InsertAnimeTitle: %w", err)
+	}
+	if q.insertArrSourceStmt, err = db.PrepareContext(ctx, insertArrSource); err != nil {
+		return nil, fmt.Errorf("error preparing query InsertArrSource: %w", err)
 	}
 	if q.insertAssetStmt, err = db.PrepareContext(ctx, insertAsset); err != nil {
 		return nil, fmt.Errorf("error preparing query InsertAsset: %w", err)
@@ -620,6 +641,12 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listAnimeTitlesStmt, err = db.PrepareContext(ctx, listAnimeTitles); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAnimeTitles: %w", err)
+	}
+	if q.listArrLinksStmt, err = db.PrepareContext(ctx, listArrLinks); err != nil {
+		return nil, fmt.Errorf("error preparing query ListArrLinks: %w", err)
+	}
+	if q.listArrSourcesStmt, err = db.PrepareContext(ctx, listArrSources); err != nil {
+		return nil, fmt.Errorf("error preparing query ListArrSources: %w", err)
 	}
 	if q.listAssetEpisodesStmt, err = db.PrepareContext(ctx, listAssetEpisodes); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAssetEpisodes: %w", err)
@@ -900,6 +927,12 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.setAnimeMainTitleStmt, err = db.PrepareContext(ctx, setAnimeMainTitle); err != nil {
 		return nil, fmt.Errorf("error preparing query SetAnimeMainTitle: %w", err)
 	}
+	if q.setArrLinkResultStmt, err = db.PrepareContext(ctx, setArrLinkResult); err != nil {
+		return nil, fmt.Errorf("error preparing query SetArrLinkResult: %w", err)
+	}
+	if q.setArrSourceAPIKeyStmt, err = db.PrepareContext(ctx, setArrSourceAPIKey); err != nil {
+		return nil, fmt.Errorf("error preparing query SetArrSourceAPIKey: %w", err)
+	}
 	if q.setAssetAcquiredStmt, err = db.PrepareContext(ctx, setAssetAcquired); err != nil {
 		return nil, fmt.Errorf("error preparing query SetAssetAcquired: %w", err)
 	}
@@ -984,6 +1017,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.touchSessionStmt, err = db.PrepareContext(ctx, touchSession); err != nil {
 		return nil, fmt.Errorf("error preparing query TouchSession: %w", err)
 	}
+	if q.updateArrSourceStmt, err = db.PrepareContext(ctx, updateArrSource); err != nil {
+		return nil, fmt.Errorf("error preparing query UpdateArrSource: %w", err)
+	}
 	if q.updateAssetObservedStmt, err = db.PrepareContext(ctx, updateAssetObserved); err != nil {
 		return nil, fmt.Errorf("error preparing query UpdateAssetObserved: %w", err)
 	}
@@ -1037,6 +1073,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.upsertAniZipCacheStmt, err = db.PrepareContext(ctx, upsertAniZipCache); err != nil {
 		return nil, fmt.Errorf("error preparing query UpsertAniZipCache: %w", err)
+	}
+	if q.upsertArrLinkStmt, err = db.PrepareContext(ctx, upsertArrLink); err != nil {
+		return nil, fmt.Errorf("error preparing query UpsertArrLink: %w", err)
 	}
 	if q.upsertFranchiseOverrideStmt, err = db.PrepareContext(ctx, upsertFranchiseOverride); err != nil {
 		return nil, fmt.Errorf("error preparing query UpsertFranchiseOverride: %w", err)
@@ -1130,6 +1169,11 @@ func (q *Queries) Close() error {
 	if q.countAnimeStmt != nil {
 		if cerr := q.countAnimeStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing countAnimeStmt: %w", cerr)
+		}
+	}
+	if q.countArrLinksOfSourceStmt != nil {
+		if cerr := q.countArrLinksOfSourceStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing countArrLinksOfSourceStmt: %w", cerr)
 		}
 	}
 	if q.countAssetSourcesStmt != nil {
@@ -1265,6 +1309,16 @@ func (q *Queries) Close() error {
 	if q.deleteAniListEntriesStmt != nil {
 		if cerr := q.deleteAniListEntriesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing deleteAniListEntriesStmt: %w", cerr)
+		}
+	}
+	if q.deleteArrLinkStmt != nil {
+		if cerr := q.deleteArrLinkStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing deleteArrLinkStmt: %w", cerr)
+		}
+	}
+	if q.deleteArrSourceStmt != nil {
+		if cerr := q.deleteArrSourceStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing deleteArrSourceStmt: %w", cerr)
 		}
 	}
 	if q.deleteAssetEpisodesStmt != nil {
@@ -1517,6 +1571,21 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing getAnimeByAIDStmt: %w", cerr)
 		}
 	}
+	if q.getArrLinkStmt != nil {
+		if cerr := q.getArrLinkStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getArrLinkStmt: %w", cerr)
+		}
+	}
+	if q.getArrSourceStmt != nil {
+		if cerr := q.getArrSourceStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getArrSourceStmt: %w", cerr)
+		}
+	}
+	if q.getArrSourceByNameStmt != nil {
+		if cerr := q.getArrSourceByNameStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getArrSourceByNameStmt: %w", cerr)
+		}
+	}
 	if q.getAssetStmt != nil {
 		if cerr := q.getAssetStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getAssetStmt: %w", cerr)
@@ -1750,6 +1819,11 @@ func (q *Queries) Close() error {
 	if q.insertAnimeTitleStmt != nil {
 		if cerr := q.insertAnimeTitleStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing insertAnimeTitleStmt: %w", cerr)
+		}
+	}
+	if q.insertArrSourceStmt != nil {
+		if cerr := q.insertArrSourceStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing insertArrSourceStmt: %w", cerr)
 		}
 	}
 	if q.insertAssetStmt != nil {
@@ -2060,6 +2134,16 @@ func (q *Queries) Close() error {
 	if q.listAnimeTitlesStmt != nil {
 		if cerr := q.listAnimeTitlesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listAnimeTitlesStmt: %w", cerr)
+		}
+	}
+	if q.listArrLinksStmt != nil {
+		if cerr := q.listArrLinksStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listArrLinksStmt: %w", cerr)
+		}
+	}
+	if q.listArrSourcesStmt != nil {
+		if cerr := q.listArrSourcesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listArrSourcesStmt: %w", cerr)
 		}
 	}
 	if q.listAssetEpisodesStmt != nil {
@@ -2527,6 +2611,16 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing setAnimeMainTitleStmt: %w", cerr)
 		}
 	}
+	if q.setArrLinkResultStmt != nil {
+		if cerr := q.setArrLinkResultStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setArrLinkResultStmt: %w", cerr)
+		}
+	}
+	if q.setArrSourceAPIKeyStmt != nil {
+		if cerr := q.setArrSourceAPIKeyStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setArrSourceAPIKeyStmt: %w", cerr)
+		}
+	}
 	if q.setAssetAcquiredStmt != nil {
 		if cerr := q.setAssetAcquiredStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing setAssetAcquiredStmt: %w", cerr)
@@ -2667,6 +2761,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing touchSessionStmt: %w", cerr)
 		}
 	}
+	if q.updateArrSourceStmt != nil {
+		if cerr := q.updateArrSourceStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing updateArrSourceStmt: %w", cerr)
+		}
+	}
 	if q.updateAssetObservedStmt != nil {
 		if cerr := q.updateAssetObservedStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing updateAssetObservedStmt: %w", cerr)
@@ -2755,6 +2854,11 @@ func (q *Queries) Close() error {
 	if q.upsertAniZipCacheStmt != nil {
 		if cerr := q.upsertAniZipCacheStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing upsertAniZipCacheStmt: %w", cerr)
+		}
+	}
+	if q.upsertArrLinkStmt != nil {
+		if cerr := q.upsertArrLinkStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing upsertArrLinkStmt: %w", cerr)
 		}
 	}
 	if q.upsertFranchiseOverrideStmt != nil {
@@ -2849,6 +2953,7 @@ type Queries struct {
 	countAniDBFileLookupsByStateStmt       *sql.Stmt
 	countAniZipFileLookupsByStateStmt      *sql.Stmt
 	countAnimeStmt                         *sql.Stmt
+	countArrLinksOfSourceStmt              *sql.Stmt
 	countAssetSourcesStmt                  *sql.Stmt
 	countAssetsByStateStmt                 *sql.Stmt
 	countAssetsInRootStmt                  *sql.Stmt
@@ -2876,6 +2981,8 @@ type Queries struct {
 	deleteAniDBRelationsStmt               *sql.Stmt
 	deleteAniDBTitlesStmt                  *sql.Stmt
 	deleteAniListEntriesStmt               *sql.Stmt
+	deleteArrLinkStmt                      *sql.Stmt
+	deleteArrSourceStmt                    *sql.Stmt
 	deleteAssetEpisodesStmt                *sql.Stmt
 	deleteBackendStmt                      *sql.Stmt
 	deleteBlockStmt                        *sql.Stmt
@@ -2926,6 +3033,9 @@ type Queries struct {
 	getAniZipCacheStmt                     *sql.Stmt
 	getAnimeStmt                           *sql.Stmt
 	getAnimeByAIDStmt                      *sql.Stmt
+	getArrLinkStmt                         *sql.Stmt
+	getArrSourceStmt                       *sql.Stmt
+	getArrSourceByNameStmt                 *sql.Stmt
 	getAssetStmt                           *sql.Stmt
 	getAssetByPathStmt                     *sql.Stmt
 	getBackendStmt                         *sql.Stmt
@@ -2973,6 +3083,7 @@ type Queries struct {
 	insertAnimeStmt                        *sql.Stmt
 	insertAnimeLinkStmt                    *sql.Stmt
 	insertAnimeTitleStmt                   *sql.Stmt
+	insertArrSourceStmt                    *sql.Stmt
 	insertAssetStmt                        *sql.Stmt
 	insertAssetEpisodeStmt                 *sql.Stmt
 	insertAssetSourceStmt                  *sql.Stmt
@@ -3035,6 +3146,8 @@ type Queries struct {
 	listAniZipCacheStmt                    *sql.Stmt
 	listAnimeStmt                          *sql.Stmt
 	listAnimeTitlesStmt                    *sql.Stmt
+	listArrLinksStmt                       *sql.Stmt
+	listArrSourcesStmt                     *sql.Stmt
 	listAssetEpisodesStmt                  *sql.Stmt
 	listAssetEpisodesOfStmt                *sql.Stmt
 	listAssetHintsStmt                     *sql.Stmt
@@ -3128,6 +3241,8 @@ type Queries struct {
 	setAniZipFileLookupOutcomeStmt         *sql.Stmt
 	setAnimeFolderNameStmt                 *sql.Stmt
 	setAnimeMainTitleStmt                  *sql.Stmt
+	setArrLinkResultStmt                   *sql.Stmt
+	setArrSourceAPIKeyStmt                 *sql.Stmt
 	setAssetAcquiredStmt                   *sql.Stmt
 	setAssetEpisodePercentStmt             *sql.Stmt
 	setAssetQualityScoreStmt               *sql.Stmt
@@ -3156,6 +3271,7 @@ type Queries struct {
 	touchAniDBAnimeStmt                    *sql.Stmt
 	touchDatasetImportStmt                 *sql.Stmt
 	touchSessionStmt                       *sql.Stmt
+	updateArrSourceStmt                    *sql.Stmt
 	updateAssetObservedStmt                *sql.Stmt
 	updateAssetSourceStmt                  *sql.Stmt
 	updateBackendStmt                      *sql.Stmt
@@ -3174,6 +3290,7 @@ type Queries struct {
 	upsertAniDBStateStmt                   *sql.Stmt
 	upsertAniListMediaStmt                 *sql.Stmt
 	upsertAniZipCacheStmt                  *sql.Stmt
+	upsertArrLinkStmt                      *sql.Stmt
 	upsertFranchiseOverrideStmt            *sql.Stmt
 	upsertMatchRuleStmt                    *sql.Stmt
 	upsertMetadataStateStmt                *sql.Stmt
@@ -3201,6 +3318,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		countAniDBFileLookupsByStateStmt:       q.countAniDBFileLookupsByStateStmt,
 		countAniZipFileLookupsByStateStmt:      q.countAniZipFileLookupsByStateStmt,
 		countAnimeStmt:                         q.countAnimeStmt,
+		countArrLinksOfSourceStmt:              q.countArrLinksOfSourceStmt,
 		countAssetSourcesStmt:                  q.countAssetSourcesStmt,
 		countAssetsByStateStmt:                 q.countAssetsByStateStmt,
 		countAssetsInRootStmt:                  q.countAssetsInRootStmt,
@@ -3228,6 +3346,8 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		deleteAniDBRelationsStmt:               q.deleteAniDBRelationsStmt,
 		deleteAniDBTitlesStmt:                  q.deleteAniDBTitlesStmt,
 		deleteAniListEntriesStmt:               q.deleteAniListEntriesStmt,
+		deleteArrLinkStmt:                      q.deleteArrLinkStmt,
+		deleteArrSourceStmt:                    q.deleteArrSourceStmt,
 		deleteAssetEpisodesStmt:                q.deleteAssetEpisodesStmt,
 		deleteBackendStmt:                      q.deleteBackendStmt,
 		deleteBlockStmt:                        q.deleteBlockStmt,
@@ -3278,6 +3398,9 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		getAniZipCacheStmt:                     q.getAniZipCacheStmt,
 		getAnimeStmt:                           q.getAnimeStmt,
 		getAnimeByAIDStmt:                      q.getAnimeByAIDStmt,
+		getArrLinkStmt:                         q.getArrLinkStmt,
+		getArrSourceStmt:                       q.getArrSourceStmt,
+		getArrSourceByNameStmt:                 q.getArrSourceByNameStmt,
 		getAssetStmt:                           q.getAssetStmt,
 		getAssetByPathStmt:                     q.getAssetByPathStmt,
 		getBackendStmt:                         q.getBackendStmt,
@@ -3325,6 +3448,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		insertAnimeStmt:                        q.insertAnimeStmt,
 		insertAnimeLinkStmt:                    q.insertAnimeLinkStmt,
 		insertAnimeTitleStmt:                   q.insertAnimeTitleStmt,
+		insertArrSourceStmt:                    q.insertArrSourceStmt,
 		insertAssetStmt:                        q.insertAssetStmt,
 		insertAssetEpisodeStmt:                 q.insertAssetEpisodeStmt,
 		insertAssetSourceStmt:                  q.insertAssetSourceStmt,
@@ -3387,6 +3511,8 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listAniZipCacheStmt:                    q.listAniZipCacheStmt,
 		listAnimeStmt:                          q.listAnimeStmt,
 		listAnimeTitlesStmt:                    q.listAnimeTitlesStmt,
+		listArrLinksStmt:                       q.listArrLinksStmt,
+		listArrSourcesStmt:                     q.listArrSourcesStmt,
 		listAssetEpisodesStmt:                  q.listAssetEpisodesStmt,
 		listAssetEpisodesOfStmt:                q.listAssetEpisodesOfStmt,
 		listAssetHintsStmt:                     q.listAssetHintsStmt,
@@ -3480,6 +3606,8 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		setAniZipFileLookupOutcomeStmt:         q.setAniZipFileLookupOutcomeStmt,
 		setAnimeFolderNameStmt:                 q.setAnimeFolderNameStmt,
 		setAnimeMainTitleStmt:                  q.setAnimeMainTitleStmt,
+		setArrLinkResultStmt:                   q.setArrLinkResultStmt,
+		setArrSourceAPIKeyStmt:                 q.setArrSourceAPIKeyStmt,
 		setAssetAcquiredStmt:                   q.setAssetAcquiredStmt,
 		setAssetEpisodePercentStmt:             q.setAssetEpisodePercentStmt,
 		setAssetQualityScoreStmt:               q.setAssetQualityScoreStmt,
@@ -3508,6 +3636,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		touchAniDBAnimeStmt:                    q.touchAniDBAnimeStmt,
 		touchDatasetImportStmt:                 q.touchDatasetImportStmt,
 		touchSessionStmt:                       q.touchSessionStmt,
+		updateArrSourceStmt:                    q.updateArrSourceStmt,
 		updateAssetObservedStmt:                q.updateAssetObservedStmt,
 		updateAssetSourceStmt:                  q.updateAssetSourceStmt,
 		updateBackendStmt:                      q.updateBackendStmt,
@@ -3526,6 +3655,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		upsertAniDBStateStmt:                   q.upsertAniDBStateStmt,
 		upsertAniListMediaStmt:                 q.upsertAniListMediaStmt,
 		upsertAniZipCacheStmt:                  q.upsertAniZipCacheStmt,
+		upsertArrLinkStmt:                      q.upsertArrLinkStmt,
 		upsertFranchiseOverrideStmt:            q.upsertFranchiseOverrideStmt,
 		upsertMatchRuleStmt:                    q.upsertMatchRuleStmt,
 		upsertMetadataStateStmt:                q.upsertMetadataStateStmt,

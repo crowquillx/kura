@@ -129,6 +129,7 @@ func (a *App) Handlers() map[string]worker.Handler {
 		KindBackup:         a.runBackup,
 		KindWebhooks:       a.runWebhooks,
 		KindAniListSync:    a.runAniListSync,
+		KindArrSync:        a.runArrSync,
 	}
 	for k, h := range a.acquireHandlers() {
 		out[k] = h
@@ -605,6 +606,7 @@ func (a *App) Schedules(ctx context.Context) ([]worker.Schedule, error) {
 	out = append(out, a.backupSchedules(ctx)...)
 	out = append(out, a.webhookSchedules(ctx)...)
 	out = append(out, a.aniListSchedules(ctx)...)
+	out = append(out, a.arrSchedules(ctx)...)
 	out = append(out, a.anidbSchedules(ctx)...)
 	out = append(out, a.metadataSchedules(ctx)...)
 	if more, err := a.acquireSchedules(ctx); err != nil {

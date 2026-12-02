@@ -222,6 +222,20 @@ All additive.
 
 The first two routes, `GET /mapping/lookup`, `GET /presentations/{id}/shows` and `GET /health` carry the scope `read:mapping` in the route table. Tests: `showid_test.go`.
 
+## Arr sources and synced profiles (added 2026-12-01, ADR 0024)
+
+| Route | Body | Answer |
+|---|---|---|
+| `GET /arr-sources` | | `{items, total}`; a source has `api_key_set`, never the key, and `linked_profiles` |
+| `POST /arr-sources` | `{name, kind?: sonarr, base_url, api_key, profile?}` | `201` ArrSource. Another kind is `422` |
+| `GET`, `PATCH`, `DELETE /arr-sources/{id}` | A patch without `api_key` keeps the key | `DELETE` is `409` while profiles are linked |
+| `POST /arr-sources/{id}/test` | | `200` `{ok, app_name, version, profiles, code, detail}`; a failure is `ok: false` with `code` (`auth`, `unavailable`, `bad_response`, `blocked_address`, `not_found`), not an HTTP error |
+| `POST /quality-profiles/from-arr` | `{source, arr_profile?, name?, dry_run?}` | `201` `{result, profile}`; `200` with `profile: null` for a dry run |
+| `POST /quality-profiles/{id}/sync-arr` | `{source?, arr_profile?, dry_run?}`; all optional once the profile is linked | `{result, profile}`; `result` has `stored`, `diff`, `summary`. An instance that cannot be read is `502 arr_<code>` |
+| `DELETE /quality-profiles/{id}/arr-link` | `?remove=true` also drops the section | The profile |
+
+A quality profile carries `arr_sync` (`source`, `arr_profile`, the three times, `last_error`, `state`: `ok`, `failing`, `never`) when it is linked. `PUT /quality-profiles/{id}` with a document that has no `arr` keeps the stored section, so the editor cannot lose it; a document that has one replaces it (this is how `arr.seadex` is changed), and `"arr": null` removes it. A decision under such a profile has `arr`: `quality`, `quality_item`, `quality_rank`, `quality_allowed`, `format_score`, `min_format_score`, `cutoff_format_score` and `formats` (`name`, `score`, `via`). `GET /health` has `arr` (`synced_profiles`, `failing`); a failing sync does not change the status. `TestArrSyncFlow`.
+
 ## Events
 
 `GET /events/stream` is Server-Sent Events over the `events` table. Each stream has its own cursor and reads the table itself; the in-process broadcaster (`hub`) only tells the streams that the table has grown, on a 500 ms poll and at once after a request that changed state. So an event written by any code path, in any transaction, also by the command line in another process, reaches the stream in ID order.

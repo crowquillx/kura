@@ -1,4 +1,4 @@
-import type { Attr, Contribution, Decision, Provenance, Rejection, ReleaseAttrs } from "../../api/types";
+import type { ArrDecision, Attr, Contribution, Decision, Provenance, Rejection, ReleaseAttrs } from "../../api/types";
 import { cx, humanize, num } from "../../lib/format";
 import { Badge, type Tone } from "../../ui/primitives";
 
@@ -179,6 +179,38 @@ export function ScoreBreakdown({ contributions, score }: { contributions: Contri
   );
 }
 
+/** The Sonarr side of a decision: the quality the release maps to, and the custom formats that match with their scores. */
+export function ArrFormats({ arr }: { arr: ArrDecision }) {
+  const formats = arr.formats ?? [];
+  return (
+    <div className="flex flex-col gap-1.5 text-sm" data-testid="arr-decision">
+      <p className="flex flex-wrap items-center gap-2">
+        <Badge tone={arr.quality_allowed ? "info" : "danger"}>{arr.quality || "Unknown"}</Badge>
+        {arr.quality_item && arr.quality_item !== arr.quality ? <span className="text-xs text-muted">in {arr.quality_item}</span> : null}
+        <span data-testid="arr-format-score">
+          Format score <strong className="tnum">{num(arr.format_score)}</strong>
+        </span>
+        <span className="text-xs text-muted">
+          minimum {num(arr.min_format_score)} · cutoff {num(arr.cutoff_format_score)}
+        </span>
+      </p>
+      {formats.length === 0 ? (
+        <p className="text-xs text-muted">No custom format matches.</p>
+      ) : (
+        <ul className="flex flex-wrap gap-1.5" aria-label="Matching custom formats">
+          {formats.map((f) => (
+            <li key={f.name}>
+              <Badge tone={f.score < 0 ? "danger" : "neutral"} title={f.via === "seadex_mark" ? "Added for Kura's SeaDex mark, which comes from the info hash." : undefined}>
+                {f.name} {signed(f.score)}
+              </Badge>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 /** Accepted or rejected, the rejections with their codes, and the score by contribution. */
 export function DecisionView({ decision }: { decision: Decision }) {
   const rejections = decision.rejections ?? [];
@@ -190,6 +222,7 @@ export function DecisionView({ decision }: { decision: Decision }) {
         {!decision.accepted ? <span className="text-xs text-muted">The score is computed for a rejected release too.</span> : null}
       </p>
       {rejections.length > 0 ? <RejectionList rejections={rejections} /> : null}
+      {decision.arr ? <ArrFormats arr={decision.arr} /> : null}
       <ScoreBreakdown contributions={decision.contributions ?? []} score={decision.score} />
     </div>
   );

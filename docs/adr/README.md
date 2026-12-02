@@ -27,6 +27,7 @@ One record per significant decision: context, decision, consequences. A record i
 | [0021](0021-compact-stored-parses-evidence-and-capped-events.md) | Stored parses and evidence are compact, and bulk runs cap per-file events | Accepted |
 | [0022](0022-show-id-modes.md) | A show may carry a provider ID, by an explicit mode (`none`, `synthetic_imdb`, `tmdb`); amends "no provider IDs in NFOs" of 0006 and 0015 | Accepted |
 | [0023](0023-anizip-first-anidb-gap-filler.md) | ani.zip is read first for metadata and for file records (`files.ani.zip`, unofficial); AniDB fills the gaps. Changes the merge order and the lookup order | Accepted |
+| [0024](0024-sonarr-profile-as-scoring-source.md) | A quality profile may carry a synced copy of a Sonarr quality profile (qualities, custom formats, scores) that replaces the typed ranking; adds `regexp2` (MIT); amends 0012 | Accepted |
 
 ## Writing a new record
 

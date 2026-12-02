@@ -208,7 +208,12 @@ type Release struct {
 	// the indexer's title is kept for the payload, and is known to describe
 	// the release badly (see acquire's SeaDex overlay).
 	DisplayTitle string `json:"display_title,omitempty"`
-	Protocol     string `json:"protocol"`
+	// FileName, when set, is the name of the file the attributes were read
+	// from instead of Title (acquire's SeaDex overlay: the largest video
+	// file of the record). The custom formats of an arr-scored profile are
+	// tried on it as well as on Title.
+	FileName string `json:"file_name,omitempty"`
+	Protocol string `json:"protocol"`
 	// InfoHash is the lower-case hex v1 info hash; empty for usenet and
 	// for a torrent whose indexer gave none.
 	InfoHash string `json:"info_hash,omitempty"`

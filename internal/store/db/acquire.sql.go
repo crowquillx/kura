@@ -50,6 +50,17 @@ func (q *Queries) CountAcquisitionsOfBackend(ctx context.Context, backendID sql.
 	return count, err
 }
 
+const countArrLinksOfSource = `-- name: CountArrLinksOfSource :one
+SELECT COUNT(*) FROM quality_profile_arr WHERE source_id = ?
+`
+
+func (q *Queries) CountArrLinksOfSource(ctx context.Context, sourceID int64) (int64, error) {
+	row := q.queryRow(ctx, q.countArrLinksOfSourceStmt, countArrLinksOfSource, sourceID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countMonitorsOfProfile = `-- name: CountMonitorsOfProfile :one
 SELECT COUNT(*) FROM monitors WHERE profile_id = ?
 `
@@ -89,6 +100,30 @@ func (q *Queries) CountPublishedLinksTo(ctx context.Context, target string) (int
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const deleteArrLink = `-- name: DeleteArrLink :execrows
+DELETE FROM quality_profile_arr WHERE profile_id = ?
+`
+
+func (q *Queries) DeleteArrLink(ctx context.Context, profileID int64) (int64, error) {
+	result, err := q.exec(ctx, q.deleteArrLinkStmt, deleteArrLink, profileID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const deleteArrSource = `-- name: DeleteArrSource :execrows
+DELETE FROM arr_sources WHERE id = ?
+`
+
+func (q *Queries) DeleteArrSource(ctx context.Context, id int64) (int64, error) {
+	result, err := q.exec(ctx, q.deleteArrSourceStmt, deleteArrSource, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const deleteBackend = `-- name: DeleteBackend :execrows
@@ -193,6 +228,65 @@ func (q *Queries) GetAcquisition(ctx context.Context, id int64) (Acquisition, er
 		&i.MissingChecks,
 		&i.Errors,
 		&i.LastError,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getArrLink = `-- name: GetArrLink :one
+SELECT profile_id, source_id, arr_profile, last_attempt_at, last_success_at, last_changed_at, last_error FROM quality_profile_arr WHERE profile_id = ?
+`
+
+func (q *Queries) GetArrLink(ctx context.Context, profileID int64) (QualityProfileArr, error) {
+	row := q.queryRow(ctx, q.getArrLinkStmt, getArrLink, profileID)
+	var i QualityProfileArr
+	err := row.Scan(
+		&i.ProfileID,
+		&i.SourceID,
+		&i.ArrProfile,
+		&i.LastAttemptAt,
+		&i.LastSuccessAt,
+		&i.LastChangedAt,
+		&i.LastError,
+	)
+	return i, err
+}
+
+const getArrSource = `-- name: GetArrSource :one
+SELECT id, name, kind, base_url, api_key, profile, created_at, updated_at FROM arr_sources WHERE id = ?
+`
+
+func (q *Queries) GetArrSource(ctx context.Context, id int64) (ArrSource, error) {
+	row := q.queryRow(ctx, q.getArrSourceStmt, getArrSource, id)
+	var i ArrSource
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Kind,
+		&i.BaseUrl,
+		&i.ApiKey,
+		&i.Profile,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getArrSourceByName = `-- name: GetArrSourceByName :one
+SELECT id, name, kind, base_url, api_key, profile, created_at, updated_at FROM arr_sources WHERE name = ?
+`
+
+func (q *Queries) GetArrSourceByName(ctx context.Context, name string) (ArrSource, error) {
+	row := q.queryRow(ctx, q.getArrSourceByNameStmt, getArrSourceByName, name)
+	var i ArrSource
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Kind,
+		&i.BaseUrl,
+		&i.ApiKey,
+		&i.Profile,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -482,6 +576,37 @@ func (q *Queries) InsertAcquisitionHistory(ctx context.Context, arg InsertAcquis
 		arg.Detail,
 	)
 	return err
+}
+
+const insertArrSource = `-- name: InsertArrSource :one
+INSERT INTO arr_sources (name, kind, base_url, api_key, profile, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?)
+RETURNING id
+`
+
+type InsertArrSourceParams struct {
+	Name      string
+	Kind      string
+	BaseUrl   string
+	ApiKey    string
+	Profile   string
+	CreatedAt string
+	UpdatedAt string
+}
+
+func (q *Queries) InsertArrSource(ctx context.Context, arg InsertArrSourceParams) (int64, error) {
+	row := q.queryRow(ctx, q.insertArrSourceStmt, insertArrSource,
+		arg.Name,
+		arg.Kind,
+		arg.BaseUrl,
+		arg.ApiKey,
+		arg.Profile,
+		arg.CreatedAt,
+		arg.UpdatedAt,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
 }
 
 const insertBackend = `-- name: InsertBackend :one
@@ -1018,6 +1143,77 @@ func (q *Queries) ListActiveBlocks(ctx context.Context, now sql.NullString) ([]B
 			&i.AcquisitionID,
 			&i.CreatedAt,
 			&i.ExpiresAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listArrLinks = `-- name: ListArrLinks :many
+SELECT profile_id, source_id, arr_profile, last_attempt_at, last_success_at, last_changed_at, last_error FROM quality_profile_arr ORDER BY profile_id
+`
+
+func (q *Queries) ListArrLinks(ctx context.Context) ([]QualityProfileArr, error) {
+	rows, err := q.query(ctx, q.listArrLinksStmt, listArrLinks)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []QualityProfileArr{}
+	for rows.Next() {
+		var i QualityProfileArr
+		if err := rows.Scan(
+			&i.ProfileID,
+			&i.SourceID,
+			&i.ArrProfile,
+			&i.LastAttemptAt,
+			&i.LastSuccessAt,
+			&i.LastChangedAt,
+			&i.LastError,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listArrSources = `-- name: ListArrSources :many
+SELECT id, name, kind, base_url, api_key, profile, created_at, updated_at FROM arr_sources ORDER BY name
+`
+
+func (q *Queries) ListArrSources(ctx context.Context) ([]ArrSource, error) {
+	rows, err := q.query(ctx, q.listArrSourcesStmt, listArrSources)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ArrSource{}
+	for rows.Next() {
+		var i ArrSource
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Kind,
+			&i.BaseUrl,
+			&i.ApiKey,
+			&i.Profile,
+			&i.CreatedAt,
+			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1756,6 +1952,47 @@ func (q *Queries) SetAcquisitionMissingChecks(ctx context.Context, arg SetAcquis
 	return err
 }
 
+const setArrLinkResult = `-- name: SetArrLinkResult :exec
+UPDATE quality_profile_arr SET last_attempt_at = ?1,
+    last_success_at = COALESCE(?2, last_success_at),
+    last_changed_at = COALESCE(?3, last_changed_at),
+    last_error = ?4
+WHERE profile_id = ?5
+`
+
+type SetArrLinkResultParams struct {
+	LastAttemptAt sql.NullString
+	LastSuccessAt sql.NullString
+	LastChangedAt sql.NullString
+	LastError     string
+	ProfileID     int64
+}
+
+func (q *Queries) SetArrLinkResult(ctx context.Context, arg SetArrLinkResultParams) error {
+	_, err := q.exec(ctx, q.setArrLinkResultStmt, setArrLinkResult,
+		arg.LastAttemptAt,
+		arg.LastSuccessAt,
+		arg.LastChangedAt,
+		arg.LastError,
+		arg.ProfileID,
+	)
+	return err
+}
+
+const setArrSourceAPIKey = `-- name: SetArrSourceAPIKey :exec
+UPDATE arr_sources SET api_key = ? WHERE id = ?
+`
+
+type SetArrSourceAPIKeyParams struct {
+	ApiKey string
+	ID     int64
+}
+
+func (q *Queries) SetArrSourceAPIKey(ctx context.Context, arg SetArrSourceAPIKeyParams) error {
+	_, err := q.exec(ctx, q.setArrSourceAPIKeyStmt, setArrSourceAPIKey, arg.ApiKey, arg.ID)
+	return err
+}
+
 const setAssetAcquired = `-- name: SetAssetAcquired :exec
 UPDATE media_assets SET info_hash = ?, acquisition_id = ?, quality_score = ?, ident_hints = ?, unreferenced = 0 WHERE id = ?
 `
@@ -1880,6 +2117,36 @@ type SetMonitorSearchedParams struct {
 func (q *Queries) SetMonitorSearched(ctx context.Context, arg SetMonitorSearchedParams) error {
 	_, err := q.exec(ctx, q.setMonitorSearchedStmt, setMonitorSearched, arg.LastSearchAt, arg.LastSearch, arg.ID)
 	return err
+}
+
+const updateArrSource = `-- name: UpdateArrSource :execrows
+UPDATE arr_sources SET name = ?, kind = ?, base_url = ?, api_key = ?, profile = ?, updated_at = ? WHERE id = ?
+`
+
+type UpdateArrSourceParams struct {
+	Name      string
+	Kind      string
+	BaseUrl   string
+	ApiKey    string
+	Profile   string
+	UpdatedAt string
+	ID        int64
+}
+
+func (q *Queries) UpdateArrSource(ctx context.Context, arg UpdateArrSourceParams) (int64, error) {
+	result, err := q.exec(ctx, q.updateArrSourceStmt, updateArrSource,
+		arg.Name,
+		arg.Kind,
+		arg.BaseUrl,
+		arg.ApiKey,
+		arg.Profile,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const updateBackend = `-- name: UpdateBackend :execrows
@@ -2014,4 +2281,20 @@ func (q *Queries) UpdateQualityProfile(ctx context.Context, arg UpdateQualityPro
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const upsertArrLink = `-- name: UpsertArrLink :exec
+INSERT INTO quality_profile_arr (profile_id, source_id, arr_profile) VALUES (?, ?, ?)
+ON CONFLICT (profile_id) DO UPDATE SET source_id = excluded.source_id, arr_profile = excluded.arr_profile
+`
+
+type UpsertArrLinkParams struct {
+	ProfileID  int64
+	SourceID   int64
+	ArrProfile string
+}
+
+func (q *Queries) UpsertArrLink(ctx context.Context, arg UpsertArrLinkParams) error {
+	_, err := q.exec(ctx, q.upsertArrLinkStmt, upsertArrLink, arg.ProfileID, arg.SourceID, arg.ArrProfile)
+	return err
 }

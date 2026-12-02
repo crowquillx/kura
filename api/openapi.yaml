@@ -3620,6 +3620,180 @@ paths:
           $ref: "#/components/responses/Error"
         "422":
           $ref: "#/components/responses/Error"
+  /quality-profiles/from-arr:
+    post:
+      tags: [acquisition]
+      summary: "Create a quality profile from a Sonarr quality profile."
+      description: |
+        Reads the quality profile and every custom format of a registered Arr source and stores a new Kura profile: Kura's default for the typed fields, and the `arr` section with the formats, their scores and the allowed qualities. The profile is linked to the source and synced again on a schedule. With `dry_run` nothing is stored. See docs/quality.md, "Scoring from a Sonarr profile".
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ArrCreateInput"
+      responses:
+        "200":
+          description: "A dry run: the summary; `profile` is null."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArrSyncResponse"
+        "201":
+          description: "The new profile and the summary."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArrSyncResponse"
+        "422":
+          $ref: "#/components/responses/Error"
+        "502":
+          $ref: "#/components/responses/Error"
+  /quality-profiles/{id}/sync-arr:
+    post:
+      tags: [acquisition]
+      summary: "Sync a quality profile from its Arr source now."
+      description: |
+        Replaces the `arr` section of the profile with the current quality profile and custom formats of the instance. Every typed field of the profile keeps its value. The first sync of a profile names the source (and optionally the instance's profile) and links the two; later syncs need no body. A failure is a 502 with a code `arr_auth`, `arr_unavailable`, `arr_bad_response`, `arr_blocked_address` or `arr_not_found`; the stored section stays as it was.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ArrSyncInput"
+      responses:
+        "200":
+          description: "The summary of what changed, and the profile."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArrSyncResponse"
+        "404":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+        "502":
+          $ref: "#/components/responses/Error"
+  /quality-profiles/{id}/arr-link:
+    delete:
+      tags: [acquisition]
+      summary: "Stop syncing a quality profile from its Arr source."
+      description: |
+        Without `remove` the profile keeps the last synced section and is not refreshed any more. With `remove=true` the section is removed and the profile is scored by Kura's own model again.
+      parameters:
+        - $ref: "#/components/parameters/id"
+        - name: remove
+          in: query
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: "The profile."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QualityProfile"
+        "404":
+          $ref: "#/components/responses/Error"
+  /arr-sources:
+    get:
+      tags: [acquisition]
+      summary: "List Arr sources. An API key is never returned."
+      responses:
+        "200":
+          description: "The registered instances, by name."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArrSourceList"
+    post:
+      tags: [acquisition]
+      summary: "Register a Sonarr instance to take quality profiles from."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ArrSourceInput"
+      responses:
+        "201":
+          description: "The source."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArrSource"
+        "422":
+          $ref: "#/components/responses/Error"
+  /arr-sources/{id}:
+    get:
+      tags: [acquisition]
+      summary: "One Arr source."
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200":
+          description: "The source."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArrSource"
+        "404":
+          $ref: "#/components/responses/Error"
+    patch:
+      tags: [acquisition]
+      summary: "Change an Arr source."
+      description: |
+        `api_key` is write-only. Leaving it out, or sending an empty string, keeps the stored key.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ArrSourceInput"
+      responses:
+        "200":
+          description: "The source."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArrSource"
+        "404":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+    delete:
+      tags: [acquisition]
+      summary: "Remove an Arr source."
+      description: |
+        Refused with 409 `arr_source_in_use` while a quality profile is synced from it.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "204":
+          description: "Removed."
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+  /arr-sources/{id}/test:
+    post:
+      tags: [acquisition]
+      summary: "Test an Arr source and list its quality profiles."
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200":
+          description: "The outcome. `ok` false is a completed test that failed."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArrSourceTest"
+        "404":
+          $ref: "#/components/responses/Error"
   /monitors:
     get:
       tags: [acquisition]
@@ -4430,6 +4604,14 @@ components:
             backoff_until:
               type: [string, "null"]
               format: date-time
+        arr:
+          type: object
+          description: Quality profiles synced from an Arr instance, and how many of them failed their last sync. A failing sync does not make the server unhealthy; the last good copy stays in use.
+          properties:
+            synced_profiles:
+              type: integer
+            failing:
+              type: integer
     User:
       type: object
       properties:
@@ -6591,6 +6773,383 @@ components:
           enum: [never, fallback, prefer_best]
         comparable_margin:
           type: integer
+          description: Score difference inside which two releases are comparable for the batch optimiser. 0 means one group tier (10000), or 100 custom-format points (100999) for a profile with an `arr` section, where one format point is 1000 score points.
+        arr:
+          $ref: "#/components/schemas/ArrSection"
+    ArrSection:
+      type: object
+      description: |
+        A Sonarr quality profile and its custom formats (ADR 0024). When present, the profile takes its quality allow-list, its ranking and its cutoff from this section; `sources`, `resolution`, `video`, `groups`, `audio.codec_ranks`, `cutoff` and `upgrades.min_increment` are not read. It is written by a sync and replaced as a whole. A PUT whose document has no `arr` keeps the stored section.
+      required: [source, min_format_score, cutoff_format_score, qualities, formats]
+      properties:
+        source:
+          type: object
+          description: Where the section came from. Never a secret.
+          properties:
+            instance:
+              type: string
+            kind:
+              type: string
+              enum: [sonarr]
+            url:
+              type: string
+            profile_id:
+              type: integer
+            profile_name:
+              type: string
+            synced_at:
+              type: string
+              description: When this content was imported; a sync that finds nothing new does not change it.
+            hash:
+              type: string
+              description: SHA-256 of the imported content.
+        upgrade_allowed:
+          type: boolean
+        min_format_score:
+          type: integer
+        cutoff_format_score:
+          type: integer
+        min_upgrade_format_score:
+          type: integer
+        cutoff:
+          type: integer
+          description: ID of the quality item at which the quality is good enough.
+        qualities:
+          type: array
+          description: The items of the profile in Sonarr's order, worst first. The qualities of one item rank the same.
+          items:
+            type: object
+            required: [id, name, allowed, qualities]
+            properties:
+              id:
+                type: integer
+              name:
+                type: string
+              allowed:
+                type: boolean
+              qualities:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:
+                      type: integer
+                    name:
+                      type: string
+                    source:
+                      type: string
+                      enum: [unknown, television, televisionRaw, web, webRip, dvd, bluray, blurayRaw]
+                    resolution:
+                      type: integer
+        formats:
+          type: array
+          items:
+            type: object
+            required: [name, score, specifications]
+            properties:
+              id:
+                type: integer
+              name:
+                type: string
+              score:
+                type: integer
+              specifications:
+                type: array
+                items:
+                  type: object
+                  required: [implementation]
+                  properties:
+                    name:
+                      type: string
+                    implementation:
+                      type: string
+                      enum: [ReleaseTitleSpecification, ReleaseGroupSpecification, SourceSpecification, ResolutionSpecification, LanguageSpecification, IndexerFlagSpecification]
+                    negate:
+                      type: boolean
+                    required:
+                      type: boolean
+                    pattern:
+                      type: string
+                      description: A regular expression in .NET syntax, matched without regard to case.
+                    value:
+                      type: integer
+                    except_language:
+                      type: boolean
+        skipped:
+          type: array
+          description: Formats of the instance that were not imported, with the reason. They add nothing to a score.
+          items:
+            type: object
+            required: [name, score, reason]
+            properties:
+              name:
+                type: string
+              score:
+                type: integer
+              reason:
+                type: string
+        seadex:
+          type: object
+          description: Names of the formats that Kura's SeaDex mark (from the info hash) adds. Of each list the first format that exists is added once, unless one of the list matched by itself.
+          properties:
+            best:
+              type: array
+              items:
+                type: string
+            alt:
+              type: array
+              items:
+                type: string
+            remux:
+              type: array
+              items:
+                type: string
+    ArrSyncStatus:
+      type: object
+      description: The sync state of a profile that is linked to an Arr source.
+      required: [source_id, source, state, last_error]
+      properties:
+        source_id:
+          type: integer
+        source:
+          type: string
+        arr_profile:
+          type: string
+          description: The instance's profile as it was named at the link; empty means the source's own default.
+        last_attempt_at:
+          type: [string, "null"]
+        last_success_at:
+          type: [string, "null"]
+        last_changed_at:
+          type: [string, "null"]
+        last_error:
+          type: string
+        state:
+          type: string
+          enum: [ok, failing, never]
+          description: "`failing`: the last attempt failed and the last good copy is in use."
+    ArrSource:
+      type: object
+      required: [id, name, kind, base_url, api_key_set]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        kind:
+          type: string
+          enum: [sonarr]
+        base_url:
+          type: string
+        api_key_set:
+          type: boolean
+        profile:
+          type: string
+          description: The instance's quality profile to take when a sync names none; its name or its ID.
+        linked_profiles:
+          type: integer
+        created_at:
+          type: string
+        updated_at:
+          type: string
+    ArrSourceInput:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+        kind:
+          type: string
+          enum: [sonarr]
+        base_url:
+          type: string
+        api_key:
+          type: string
+          writeOnly: true
+        profile:
+          type: string
+    ArrSourceList:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ArrSource"
+        total:
+          type: integer
+    ArrSourceTest:
+      type: object
+      required: [ok, profiles]
+      properties:
+        ok:
+          type: boolean
+        app_name:
+          type: string
+        version:
+          type: string
+        profiles:
+          type: array
+          items:
+            type: string
+        code:
+          type: string
+        detail:
+          type: string
+    ArrSyncInput:
+      type: object
+      additionalProperties: false
+      properties:
+        source:
+          type: string
+          description: Name of the Arr source. Empty means the one the profile is linked to, or the only one registered.
+        arr_profile:
+          type: string
+          description: The instance's quality profile, by name or ID. Empty means the linked one, or the source's own.
+        dry_run:
+          type: boolean
+    ArrCreateInput:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          description: Name of the new profile. Empty means the name of the Sonarr profile.
+        source:
+          type: string
+        arr_profile:
+          type: string
+        dry_run:
+          type: boolean
+    ArrSyncResult:
+      type: object
+      required: [profile, source, dry_run, stored, diff, summary]
+      properties:
+        profile_id:
+          type: integer
+        profile:
+          type: string
+        source:
+          type: string
+        arr_profile:
+          type: string
+        arr_profile_id:
+          type: integer
+        dry_run:
+          type: boolean
+        stored:
+          type: boolean
+          description: True when the profile document was rewritten.
+        created:
+          type: boolean
+        summary:
+          type: array
+          description: The diff as lines of text.
+          items:
+            type: string
+        seadex_formats:
+          type: object
+          description: The format each SeaDex mark resolves to; an empty name means the profile has none of the configured ones.
+          additionalProperties:
+            type: string
+        diff:
+          type: object
+          required: [changed, formats]
+          properties:
+            changed:
+              type: boolean
+            first:
+              type: boolean
+            formats_added:
+              type: array
+              items:
+                type: string
+            formats_removed:
+              type: array
+              items:
+                type: string
+            formats_changed:
+              type: array
+              items:
+                type: string
+            score_changes:
+              type: array
+              items:
+                type: object
+                properties:
+                  name:
+                    type: string
+                  from:
+                    type: integer
+                  to:
+                    type: integer
+            settings:
+              type: array
+              items:
+                type: string
+            qualities_changed:
+              type: boolean
+            skipped:
+              type: array
+              items:
+                type: object
+                properties:
+                  name:
+                    type: string
+                  score:
+                    type: integer
+                  reason:
+                    type: string
+            formats:
+              type: integer
+            specifications:
+              type: integer
+            allowed_qualities:
+              type: integer
+    ArrSyncResponse:
+      type: object
+      required: [result]
+      properties:
+        result:
+          $ref: "#/components/schemas/ArrSyncResult"
+        profile:
+          oneOf:
+            - $ref: "#/components/schemas/QualityProfile"
+            - type: "null"
+    ArrDecision:
+      type: object
+      description: The Sonarr side of a decision under a profile with an `arr` section.
+      required: [quality, quality_rank, quality_allowed, format_score, min_format_score, cutoff_format_score, formats]
+      properties:
+        quality:
+          type: string
+          description: The Sonarr quality the release maps to; `Unknown` when neither a source nor a resolution is known.
+        quality_item:
+          type: string
+        quality_rank:
+          type: integer
+          description: Position of the quality item in the profile, 1 for the worst; 0 when the quality is not in the profile.
+        quality_allowed:
+          type: boolean
+        format_score:
+          type: integer
+        min_format_score:
+          type: integer
+        cutoff_format_score:
+          type: integer
+        formats:
+          type: array
+          items:
+            type: object
+            required: [name, score]
+            properties:
+              name:
+                type: string
+              score:
+                type: integer
+              via:
+                type: string
+                description: "`seadex_mark` for a format added because Kura marked the release as a SeaDex pick by its info hash."
     QualityProfile:
       type: object
       required: [id, name, schema_version, document]
@@ -6607,6 +7166,11 @@ components:
           type: string
         updated_at:
           type: string
+        arr_sync:
+          description: The sync state when the profile is linked to an Arr source; null otherwise.
+          oneOf:
+            - $ref: "#/components/schemas/ArrSyncStatus"
+            - type: "null"
     QualityProfileInput:
       type: object
       additionalProperties: false
@@ -6697,11 +7261,13 @@ components:
                 type: string
               band:
                 type: string
-                enum: [curated, source, resolution, group, preference, tie_break]
+                enum: [curated, source, resolution, group, preference, tie_break, arr_quality, arr_format]
               note:
                 type: string
         meets_cutoff:
           type: boolean
+        arr:
+          $ref: "#/components/schemas/ArrDecision"
     ExplainInput:
       type: object
       additionalProperties: false

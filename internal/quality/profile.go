@@ -104,6 +104,34 @@ type Profile struct {
 	// count as comparable for the batch optimiser. 0 means 10000, one
 	// group tier.
 	ComparableMargin int `json:"comparable_margin"`
+	// Arr, when present, is a Sonarr quality profile with its custom
+	// formats (ADR 0024). The profile then takes its quality allow-list,
+	// its ranking and its cutoff from it: sources, resolution, video,
+	// groups, the codec ranks, cutoff and upgrades.min_increment are not
+	// read. Every other typed rule still rejects on top.
+	Arr *Arr `json:"arr,omitempty"`
+}
+
+// UpgradesAllowed reports whether an episode below the cutoff may be
+// replaced. An arr-scored profile needs both switches on: Sonarr's and
+// Kura's own.
+func (p Profile) UpgradesAllowed() bool {
+	return p.Upgrades.Allowed && (p.Arr == nil || p.Arr.UpgradeAllowed)
+}
+
+// Margin is the score difference inside which two releases count as
+// comparable for the batch optimiser: comparable_margin when it is set,
+// else one group tier, or 100 custom-format points for an arr-scored
+// profile.
+func (p Profile) Margin() int {
+	switch {
+	case p.ComparableMargin > 0:
+		return p.ComparableMargin
+	case p.Arr != nil:
+		// 100 format points, and Kura's tie-breakers on top of them.
+		return arrMarginPoints*arrFormatUnit + arrFormatUnit - 1
+	}
+	return stepGroup
 }
 
 // ResolutionRule bounds and prefers a video height.
@@ -266,6 +294,12 @@ func (p *Profile) Normalize() {
 	if p.Groups.Tiers == nil {
 		p.Groups.Tiers = map[string][][]string{}
 	}
+	if p.Arr != nil {
+		// A copy: Normalize runs on profiles passed by value.
+		a := *p.Arr
+		a.normalize()
+		p.Arr = &a
+	}
 }
 
 // Validate checks a profile document. The result maps a field path to what
@@ -362,6 +396,9 @@ func (p Profile) Validate() map[string]string {
 	}
 	if p.ComparableMargin < 0 {
 		bad["comparable_margin"] = "must not be negative"
+	}
+	if p.Arr != nil {
+		p.Arr.validate(bad)
 	}
 	return bad
 }

@@ -703,6 +703,16 @@ func (s *Server) table() []Route {
 		auth(put, "/quality-profiles/{id}", s.handlePutProfile),
 		auth(del, "/quality-profiles/{id}", s.handleDeleteProfile),
 		auth(post, "/quality-profiles/{id}/explain", s.handleExplainRelease),
+		auth(post, "/quality-profiles/from-arr", s.handleCreateProfileFromArr),
+		auth(post, "/quality-profiles/{id}/sync-arr", s.handleSyncArrProfile),
+		auth(del, "/quality-profiles/{id}/arr-link", s.handleUnlinkArrProfile),
+
+		auth(get, "/arr-sources", s.handleListArrSources),
+		auth(post, "/arr-sources", s.handleCreateArrSource),
+		auth(get, "/arr-sources/{id}", s.handleGetArrSource),
+		auth(patch, "/arr-sources/{id}", s.handleUpdateArrSource),
+		auth(del, "/arr-sources/{id}", s.handleDeleteArrSource),
+		auth(post, "/arr-sources/{id}/test", s.handleTestArrSource),
 
 		auth(get, "/monitors", s.handleListMonitors),
 		auth(post, "/monitors", s.handleCreateMonitor),

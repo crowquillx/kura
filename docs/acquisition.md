@@ -214,6 +214,47 @@ From the research ([research/acquisition-and-storage.md](research/acquisition-an
 - Know what `hearsay.publish` and `hearsay.participate` do: by default Decypharr shares cache hits and misses, by content hash, with a public peer network.
 - In Kura: add the mount as a storage root of kind `mount` with sentinel `__all__`; set the backend's `download_dir` to Decypharr's download folder as Kura sees it; if Kura and Decypharr see the mount under different paths, add an `import.path_map` entry.
 
+## Taking the scoring from Sonarr
+
+A Kura quality profile can take its allowed qualities, custom formats and scores from a Sonarr quality profile and keep them in sync ([quality.md](quality.md#scoring-from-a-sonarr-profile), [ADR 0024](adr/0024-sonarr-profile-as-scoring-source.md)). Sonarr only; Radarr is refused. Kura reads three routes of Sonarr with `GET` (`/api/v3/system/status`, `/api/v3/qualityprofile`, `/api/v3/customformat`) and writes nothing there. Tested against a fake built from real replies; **not run against a live Sonarr**.
+
+1. **Register the instance.** The key is read from a file or standard input, never from the command line. When the instance is on a private address, `network.allow_private` must be on, as for every other service.
+
+   ```sh
+   kura arr add --name sonarr --url http://sonarr:8989 --api-key-file /path/to/key --profile "Anime Remux"
+   kura arr test --name sonarr      # who answers, and the quality profiles it has
+   ```
+
+   Through the API: `POST /api/v1/arr-sources` with `{"name": "sonarr", "kind": "sonarr", "base_url": "http://sonarr:8989", "api_key": "...", "profile": "Anime Remux"}`, then `POST /api/v1/arr-sources/{id}/test`. `profile` is the Sonarr profile a sync takes when it names none.
+
+2. **Create a Kura profile from it, or convert one.**
+
+   ```sh
+   kura profile from-arr --source sonarr --arr-profile "Anime Remux" --name "Anime Remux"
+   kura profile sync-arr --profile Default --source sonarr --arr-profile "Anime Remux" --dry-run
+   kura profile sync-arr --profile Default --source sonarr --arr-profile "Anime Remux"
+   ```
+
+   Through the API: `POST /api/v1/quality-profiles/from-arr` with `{"source": "sonarr", "arr_profile": "Anime Remux", "name": "Anime Remux"}`, or `POST /api/v1/quality-profiles/{id}/sync-arr` with `{"source": "sonarr", "arr_profile": "Anime Remux", "dry_run": false}`. A new profile starts from Kura's default document; a converted one keeps every typed field. Either way the profile is then linked: later syncs need no arguments.
+
+   The answer is a summary of the difference: formats added, removed and changed, score changes, changed settings, and the formats that were left out with the reason. With `--dry-run` nothing is stored.
+
+3. **Check it.**
+
+   ```sh
+   kura profile list
+   kura arr status
+   kura profile explain --profile "Anime Remux" --title "[Group] Show - 01 (BD 1080p) [Dual Audio]"
+   ```
+
+   `explain` prints the Sonarr quality, the matching formats with their scores, the format score against the minimum, and every rejection. `--seadex best` treats the title as SeaDex's pick. The profile page of the web interface shows the same origin, the counts and a "Sync now" button; the explain panel and a search result list the matching formats.
+
+After that the job `arr_sync` refreshes every linked profile every `arr.sync_interval_hours` (24; 0 disables it; `kura arr sync` runs it now). A sync that changes a profile writes the event `quality_profile.arr_synced` with the difference. A sync that fails keeps the last good copy, writes `quality_profile.arr_sync_failed` once, and shows in `kura arr status`, on the profile (`arr_sync.state` is `failing`, with `last_error`) and in `GET /api/v1/health` under `arr` (`synced_profiles`, `failing`); it does not make health fail. A custom format with a pattern that does not compile, or with a condition type Kura does not know, is left out, named in the summary and listed in the profile under `arr.skipped`.
+
+`kura profile unlink-arr --profile NAME` (`DELETE /api/v1/quality-profiles/{id}/arr-link`) stops the sync and keeps the copy; with `--remove` (`?remove=true`) the profile goes back to Kura's own model. An instance that profiles are linked to cannot be removed.
+
+Registering an instance has no screen in the web interface yet.
+
 ## Anime another library already holds
 
 Added on 2026-12-01. A storage root of kind `reference` is a library another tool owns (a Shoko-driven symlink tree, for example). Kura lists it, reads the AniDB IDs in its file and folder names (`[AniDB Anime=N]`, `[anidb-N]`, `{anidb-N}`), and never reads a link in it, stats what a link points at, or writes there. An anime is **owned elsewhere** when it, or a member of its franchise, is in a reference root; the franchise is the one a franchise presentation would put it into. The media server would otherwise show the franchise twice.
@@ -249,6 +290,7 @@ Since 2026-12-01 each candidate stored with an acquisition carries what became o
 | `search.floor_minutes` | 30 | Least time between two searches of one monitor |
 | `search.max_queries` | 8 | Queries per search per indexer |
 | `rss.interval_minutes` | 15 | RSS sync interval; 0 disables |
+| `arr.sync_interval_hours` | 24 | How often quality profiles linked to a Sonarr instance are synced; 0 disables |
 | `index.animetosho.enabled` | false | External index lookups |
 | `index.animetosho.base_url` | `https://feed.animetosho.net` | Its host |
 

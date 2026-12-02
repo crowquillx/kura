@@ -145,6 +145,7 @@ func seadexOverlay(rel *release.Release, t seadex.Torrent, aid int, wanted []dom
 		name = "[" + g + "] " + name
 	}
 	rel.DisplayTitle = fmt.Sprintf("%s (SeaDex %s, %d files)", strings.TrimSpace(name), markOf(t), len(t.Files))
+	rel.FileName = path.Base(videos[largest].Name)
 	rel.Attrs, rel.Size, rel.Files = a, total, len(t.Files)
 	return out, true
 }

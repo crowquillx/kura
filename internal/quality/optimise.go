@@ -101,10 +101,10 @@ func wholeInstead(p Profile, cands []Candidate, scored []Scored, useful []map[do
 	if len(chosen) < 2 || p.Batch == BatchAvoid {
 		return 0, 0, false
 	}
-	first := true
+	first, weakest := true, 0
 	for i := range chosen {
 		if s := scored[i].Decision.Score; first || s < floor {
-			floor, first = s, false
+			floor, weakest, first = s, i, false
 		}
 	}
 	best = -1
@@ -113,7 +113,7 @@ func wholeInstead(p Profile, cands []Candidate, scored []Scored, useful []map[do
 			continue
 		}
 		si := scored[i].Decision.Score
-		if rung(si) < rung(floor) {
+		if wholeBelow(p, scored[i].Decision, scored[weakest].Decision) {
 			continue
 		}
 		covers := true
@@ -151,6 +151,24 @@ func wholeInstead(p Profile, cands []Candidate, scored []Scored, useful []map[do
 	return best, floor, best >= 0
 }
 
+// wholeBelow reports whether a complete release is a whole band below the
+// weakest release of a patchwork, so that the patchwork is kept.
+//
+// Under Kura's own model a band is a source rung, or a SeaDex mark. Under
+// an arr-scored profile it is a lower quality item of the Sonarr profile,
+// or, inside one item, a format score that is 1000 points or more lower:
+// more than the whole spread of the group tiers of one source (the TRaSH
+// anime tiers are 100 apart), less than a SeaDex format.
+func wholeBelow(p Profile, whole, weakest Decision) bool {
+	if p.Arr == nil || whole.Arr == nil || weakest.Arr == nil {
+		return rung(whole.Score) < rung(weakest.Score)
+	}
+	if whole.Arr.QualityRank != weakest.Arr.QualityRank {
+		return whole.Arr.QualityRank < weakest.Arr.QualityRank
+	}
+	return whole.Arr.FormatScore <= weakest.Arr.FormatScore-arrWholePoints
+}
+
 // rung is a score cut down to the source band and what is above it.
 func rung(score int) int {
 	if score < 0 {
@@ -186,10 +204,7 @@ func rung(score int) int {
 // A last pass prefers one release to a patchwork: see wholeInstead.
 func Optimise(p Profile, cands []Candidate, wanted []domain.EpisodeRef, have map[domain.EpisodeRef]Existing) Plan {
 	p.Normalize()
-	margin := p.ComparableMargin
-	if margin <= 0 {
-		margin = stepGroup
-	}
+	margin := p.Margin()
 	want := map[domain.EpisodeRef]bool{}
 	for _, w := range wanted {
 		want[w] = true
@@ -383,8 +398,12 @@ func Optimise(p Profile, cands []Candidate, wanted []domain.EpisodeRef, have map
 		}
 		chosen = map[int][]domain.EpisodeRef{whole: sortRefs(all)}
 		order = []int{whole}
-		plan.Explanation = append(plan.Explanation, fmt.Sprintf("took %q whole instead of %d releases: it covers every episode they cover, and the weakest of them (score %d) is not a source rung above its score %d",
-			cands[whole].Title, parts, floor, score(whole)))
+		band := "a source rung"
+		if p.Arr != nil {
+			band = "a quality item or 1000 format points"
+		}
+		plan.Explanation = append(plan.Explanation, fmt.Sprintf("took %q whole instead of %d releases: it covers every episode they cover, and the weakest of them (score %d) is not %s above its score %d",
+			cands[whole].Title, parts, floor, band, score(whole)))
 	}
 
 	for _, i := range order {

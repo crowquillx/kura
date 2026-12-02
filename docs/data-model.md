@@ -68,6 +68,13 @@ Two constraints in the schema enforce design rules directly:
 - `identifications.content_verified` has `CHECK (content_verified = 0)`. Kura never reads content, so nothing in this schema version can claim it did.
 - `identifications` has `CHECK (status <> 'auto' OR tier <> 'weak')`. A weak claim is never applied automatically.
 
+### Added on 2026-12-01 (migration `0019`)
+
+| Entity | Table | Notes |
+|---|---|---|
+| Arr source | `arr_sources` | A Sonarr instance a quality profile can take its scoring from: `name` (unique), `kind` (`sonarr`, by a `CHECK`), `base_url`, `api_key` (sealed, use `arr.api_key`), `profile` (the instance's profile a sync takes when it names none). |
+| Arr link | `quality_profile_arr` | One row per Kura profile that is synced: `profile_id` (primary key, deleted with the profile), `source_id`, `arr_profile`, and how the last sync went: `last_attempt_at`, `last_success_at`, `last_changed_at`, `last_error`. The copy itself is the `arr` section of the profile's document, so a profile keeps scoring when the link or the instance is gone. |
+
 ### Added on 2026-12-01 (migration `0011`)
 
 - `storage_roots.kind` gains `reference`: a library another tool owns, which Kura only lists.

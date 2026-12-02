@@ -5501,6 +5501,347 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/quality-profiles/from-arr": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a quality profile from a Sonarr quality profile.
+         * @description Reads the quality profile and every custom format of a registered Arr source and stores a new Kura profile: Kura's default for the typed fields, and the `arr` section with the formats, their scores and the allowed qualities. The profile is linked to the source and synced again on a schedule. With `dry_run` nothing is stored. See docs/quality.md, "Scoring from a Sonarr profile".
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ArrCreateInput"];
+                };
+            };
+            responses: {
+                /** @description A dry run: the summary; `profile` is null. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ArrSyncResponse"];
+                    };
+                };
+                /** @description The new profile and the summary. */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ArrSyncResponse"];
+                    };
+                };
+                422: components["responses"]["Error"];
+                502: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/quality-profiles/{id}/sync-arr": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sync a quality profile from its Arr source now.
+         * @description Replaces the `arr` section of the profile with the current quality profile and custom formats of the instance. Every typed field of the profile keeps its value. The first sync of a profile names the source (and optionally the instance's profile) and links the two; later syncs need no body. A failure is a 502 with a code `arr_auth`, `arr_unavailable`, `arr_bad_response`, `arr_blocked_address` or `arr_not_found`; the stored section stays as it was.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["ArrSyncInput"];
+                };
+            };
+            responses: {
+                /** @description The summary of what changed, and the profile. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ArrSyncResponse"];
+                    };
+                };
+                404: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+                502: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/quality-profiles/{id}/arr-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Stop syncing a quality profile from its Arr source.
+         * @description Without `remove` the profile keeps the last synced section and is not refreshed any more. With `remove=true` the section is removed and the profile is scored by Kura's own model again.
+         */
+        delete: {
+            parameters: {
+                query?: {
+                    remove?: boolean;
+                };
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The profile. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["QualityProfile"];
+                    };
+                };
+                404: components["responses"]["Error"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/arr-sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Arr sources. An API key is never returned. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The registered instances, by name. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ArrSourceList"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Register a Sonarr instance to take quality profiles from. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ArrSourceInput"];
+                };
+            };
+            responses: {
+                /** @description The source. */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ArrSource"];
+                    };
+                };
+                422: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/arr-sources/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One Arr source. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The source. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ArrSource"];
+                    };
+                };
+                404: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        /**
+         * Remove an Arr source.
+         * @description Refused with 409 `arr_source_in_use` while a quality profile is synced from it.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Removed. */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+            };
+        };
+        options?: never;
+        head?: never;
+        /**
+         * Change an Arr source.
+         * @description `api_key` is write-only. Leaving it out, or sending an empty string, keeps the stored key.
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ArrSourceInput"];
+                };
+            };
+            responses: {
+                /** @description The source. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ArrSource"];
+                    };
+                };
+                404: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+            };
+        };
+        trace?: never;
+    };
+    "/arr-sources/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Test an Arr source and list its quality profiles. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The outcome. `ok` false is a completed test that failed. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ArrSourceTest"];
+                    };
+                };
+                404: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/monitors": {
         parameters: {
             query?: never;
@@ -6772,6 +7113,11 @@ export interface components {
                 /** Format: date-time */
                 backoff_until?: string | null;
             };
+            /** @description Quality profiles synced from an Arr instance, and how many of them failed their last sync. A failing sync does not make the server unhealthy; the last good copy stays in use. */
+            arr?: {
+                synced_profiles?: number;
+                failing?: number;
+            };
         };
         User: {
             id?: number;
@@ -7949,7 +8295,196 @@ export interface components {
             upgrades?: Record<string, never>;
             /** @enum {string} */
             uncached?: "never" | "fallback" | "prefer_best";
+            /** @description Score difference inside which two releases are comparable for the batch optimiser. 0 means one group tier (10000), or 100 custom-format points (100999) for a profile with an `arr` section, where one format point is 1000 score points. */
             comparable_margin?: number;
+            arr?: components["schemas"]["ArrSection"];
+        };
+        /** @description A Sonarr quality profile and its custom formats (ADR 0024). When present, the profile takes its quality allow-list, its ranking and its cutoff from this section; `sources`, `resolution`, `video`, `groups`, `audio.codec_ranks`, `cutoff` and `upgrades.min_increment` are not read. It is written by a sync and replaced as a whole. A PUT whose document has no `arr` keeps the stored section. */
+        ArrSection: {
+            /** @description Where the section came from. Never a secret. */
+            source: {
+                instance?: string;
+                /** @enum {string} */
+                kind?: "sonarr";
+                url?: string;
+                profile_id?: number;
+                profile_name?: string;
+                /** @description When this content was imported; a sync that finds nothing new does not change it. */
+                synced_at?: string;
+                /** @description SHA-256 of the imported content. */
+                hash?: string;
+            };
+            upgrade_allowed?: boolean;
+            min_format_score: number;
+            cutoff_format_score: number;
+            min_upgrade_format_score?: number;
+            /** @description ID of the quality item at which the quality is good enough. */
+            cutoff?: number;
+            /** @description The items of the profile in Sonarr's order, worst first. The qualities of one item rank the same. */
+            qualities: {
+                id: number;
+                name: string;
+                allowed: boolean;
+                qualities: {
+                    id?: number;
+                    name?: string;
+                    /** @enum {string} */
+                    source?: "unknown" | "television" | "televisionRaw" | "web" | "webRip" | "dvd" | "bluray" | "blurayRaw";
+                    resolution?: number;
+                }[];
+            }[];
+            formats: {
+                id?: number;
+                name: string;
+                score: number;
+                specifications: {
+                    name?: string;
+                    /** @enum {string} */
+                    implementation: "ReleaseTitleSpecification" | "ReleaseGroupSpecification" | "SourceSpecification" | "ResolutionSpecification" | "LanguageSpecification" | "IndexerFlagSpecification";
+                    negate?: boolean;
+                    required?: boolean;
+                    /** @description A regular expression in .NET syntax, matched without regard to case. */
+                    pattern?: string;
+                    value?: number;
+                    except_language?: boolean;
+                }[];
+            }[];
+            /** @description Formats of the instance that were not imported, with the reason. They add nothing to a score. */
+            skipped?: {
+                name: string;
+                score: number;
+                reason: string;
+            }[];
+            /** @description Names of the formats that Kura's SeaDex mark (from the info hash) adds. Of each list the first format that exists is added once, unless one of the list matched by itself. */
+            seadex?: {
+                best?: string[];
+                alt?: string[];
+                remux?: string[];
+            };
+        };
+        /** @description The sync state of a profile that is linked to an Arr source. */
+        ArrSyncStatus: {
+            source_id: number;
+            source: string;
+            /** @description The instance's profile as it was named at the link; empty means the source's own default. */
+            arr_profile?: string;
+            last_attempt_at?: string | null;
+            last_success_at?: string | null;
+            last_changed_at?: string | null;
+            last_error: string;
+            /**
+             * @description `failing`: the last attempt failed and the last good copy is in use.
+             * @enum {string}
+             */
+            state: "ok" | "failing" | "never";
+        };
+        ArrSource: {
+            id: number;
+            name: string;
+            /** @enum {string} */
+            kind: "sonarr";
+            base_url: string;
+            api_key_set: boolean;
+            /** @description The instance's quality profile to take when a sync names none; its name or its ID. */
+            profile?: string;
+            linked_profiles?: number;
+            created_at?: string;
+            updated_at?: string;
+        };
+        ArrSourceInput: {
+            name?: string;
+            /** @enum {string} */
+            kind?: "sonarr";
+            base_url?: string;
+            api_key?: string;
+            profile?: string;
+        };
+        ArrSourceList: {
+            items: components["schemas"]["ArrSource"][];
+            total: number;
+        };
+        ArrSourceTest: {
+            ok: boolean;
+            app_name?: string;
+            version?: string;
+            profiles: string[];
+            code?: string;
+            detail?: string;
+        };
+        ArrSyncInput: {
+            /** @description Name of the Arr source. Empty means the one the profile is linked to, or the only one registered. */
+            source?: string;
+            /** @description The instance's quality profile, by name or ID. Empty means the linked one, or the source's own. */
+            arr_profile?: string;
+            dry_run?: boolean;
+        };
+        ArrCreateInput: {
+            /** @description Name of the new profile. Empty means the name of the Sonarr profile. */
+            name?: string;
+            source?: string;
+            arr_profile?: string;
+            dry_run?: boolean;
+        };
+        ArrSyncResult: {
+            profile_id?: number;
+            profile: string;
+            source: string;
+            arr_profile?: string;
+            arr_profile_id?: number;
+            dry_run: boolean;
+            /** @description True when the profile document was rewritten. */
+            stored: boolean;
+            created?: boolean;
+            /** @description The diff as lines of text. */
+            summary: string[];
+            /** @description The format each SeaDex mark resolves to; an empty name means the profile has none of the configured ones. */
+            seadex_formats?: {
+                [key: string]: string;
+            };
+            diff: {
+                changed: boolean;
+                first?: boolean;
+                formats_added?: string[];
+                formats_removed?: string[];
+                formats_changed?: string[];
+                score_changes?: {
+                    name?: string;
+                    from?: number;
+                    to?: number;
+                }[];
+                settings?: string[];
+                qualities_changed?: boolean;
+                skipped?: {
+                    name?: string;
+                    score?: number;
+                    reason?: string;
+                }[];
+                formats: number;
+                specifications?: number;
+                allowed_qualities?: number;
+            };
+        };
+        ArrSyncResponse: {
+            result: components["schemas"]["ArrSyncResult"];
+            profile?: components["schemas"]["QualityProfile"] | null;
+        };
+        /** @description The Sonarr side of a decision under a profile with an `arr` section. */
+        ArrDecision: {
+            /** @description The Sonarr quality the release maps to; `Unknown` when neither a source nor a resolution is known. */
+            quality: string;
+            quality_item?: string;
+            /** @description Position of the quality item in the profile, 1 for the worst; 0 when the quality is not in the profile. */
+            quality_rank: number;
+            quality_allowed: boolean;
+            format_score: number;
+            min_format_score: number;
+            cutoff_format_score: number;
+            formats: {
+                name: string;
+                score: number;
+                /** @description `seadex_mark` for a format added because Kura marked the release as a SeaDex pick by its info hash. */
+                via?: string;
+            }[];
         };
         QualityProfile: {
             id: number;
@@ -7958,6 +8493,8 @@ export interface components {
             document: components["schemas"]["QualityProfileDocument"];
             created_at?: string;
             updated_at?: string;
+            /** @description The sync state when the profile is linked to an Arr source; null otherwise. */
+            arr_sync?: components["schemas"]["ArrSyncStatus"] | null;
         };
         QualityProfileInput: {
             name?: string;
@@ -8001,10 +8538,11 @@ export interface components {
                 attr: string;
                 provenance: string;
                 /** @enum {string} */
-                band: "curated" | "source" | "resolution" | "group" | "preference" | "tie_break";
+                band: "curated" | "source" | "resolution" | "group" | "preference" | "tie_break" | "arr_quality" | "arr_format";
                 note?: string;
             }[];
             meets_cutoff?: boolean;
+            arr?: components["schemas"]["ArrDecision"];
         };
         ExplainInput: {
             title: string;

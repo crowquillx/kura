@@ -219,6 +219,17 @@ type ApiKey struct {
 	Scopes     string
 }
 
+type ArrSource struct {
+	ID        int64
+	Name      string
+	Kind      string
+	BaseUrl   string
+	ApiKey    string
+	Profile   string
+	CreatedAt string
+	UpdatedAt string
+}
+
 type AssetEpisode struct {
 	AssetID          int64
 	EpisodeID        int64
@@ -587,6 +598,16 @@ type QualityProfile struct {
 	Document      string
 	CreatedAt     string
 	UpdatedAt     string
+}
+
+type QualityProfileArr struct {
+	ProfileID     int64
+	SourceID      int64
+	ArrProfile    string
+	LastAttemptAt sql.NullString
+	LastSuccessAt sql.NullString
+	LastChangedAt sql.NullString
+	LastError     string
 }
 
 type ReferenceEntry struct {

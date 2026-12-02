@@ -506,8 +506,26 @@ func (s *Server) handleBackendCaps(w http.ResponseWriter, r *http.Request) error
 
 // --- Quality profiles ---
 
-func profileDTO(r db.QualityProfile) M {
-	return M{"id": r.ID, "name": r.Name, "schema_version": r.SchemaVersion, "document": rawJSON(r.Document), "created_at": r.CreatedAt, "updated_at": r.UpdatedAt}
+// profileDTO carries the sync state of a profile that takes its scoring
+// from an Arr instance as arr_sync; null for any other profile.
+func (s *Server) profileDTO(ctx context.Context, r db.QualityProfile) M {
+	out := M{"id": r.ID, "name": r.Name, "schema_version": r.SchemaVersion, "document": rawJSON(r.Document), "created_at": r.CreatedAt, "updated_at": r.UpdatedAt,
+		"arr_sync": nil}
+	if l, err := s.app.Store.R().GetArrLink(ctx, r.ID); err == nil {
+		st := M{"source_id": l.SourceID, "source": "", "arr_profile": l.ArrProfile, "last_attempt_at": nullStr(l.LastAttemptAt), "last_success_at": nullStr(l.LastSuccessAt),
+			"last_changed_at": nullStr(l.LastChangedAt), "last_error": l.LastError, "state": "ok"}
+		switch {
+		case l.LastError != "":
+			st["state"] = "failing"
+		case !l.LastSuccessAt.Valid:
+			st["state"] = "never"
+		}
+		if src, err := s.app.Store.R().GetArrSource(ctx, l.SourceID); err == nil {
+			st["source"] = src.Name
+		}
+		out["arr_sync"] = st
+	}
+	return out
 }
 
 type profileInput struct {
@@ -563,7 +581,7 @@ func (s *Server) handleListProfiles(w http.ResponseWriter, r *http.Request) erro
 	}
 	items := make([]M, 0, len(rows))
 	for _, row := range rows {
-		items = append(items, profileDTO(row))
+		items = append(items, s.profileDTO(r.Context(), row))
 	}
 	return writeJSON(w, http.StatusOK, M{"items": items, "total": len(items)})
 }
@@ -597,7 +615,7 @@ func (s *Server) handleCreateProfile(w http.ResponseWriter, r *http.Request) err
 	if err := s.app.Store.Emit(r.Context(), s.app.Store.Q(), "quality_profile.changed", M{"profile_id": id, "name": row.Name, "change": "created"}); err != nil {
 		return err
 	}
-	return writeJSON(w, http.StatusCreated, profileDTO(row))
+	return writeJSON(w, http.StatusCreated, s.profileDTO(r.Context(), row))
 }
 
 func (s *Server) handleGetProfile(w http.ResponseWriter, r *http.Request) error {
@@ -605,7 +623,7 @@ func (s *Server) handleGetProfile(w http.ResponseWriter, r *http.Request) error 
 	if err != nil {
 		return err
 	}
-	return writeJSON(w, http.StatusOK, profileDTO(row))
+	return writeJSON(w, http.StatusOK, s.profileDTO(r.Context(), row))
 }
 
 func (s *Server) handlePutProfile(w http.ResponseWriter, r *http.Request) error {
@@ -617,6 +635,7 @@ func (s *Server) handlePutProfile(w http.ResponseWriter, r *http.Request) error 
 	if err := decode(r, &in); err != nil {
 		return err
 	}
+	in.Document = keepArrSection(row.Document, in.Document)
 	p, doc, err := parseProfileInput(in, true)
 	if err != nil {
 		return err
@@ -634,7 +653,7 @@ func (s *Server) handlePutProfile(w http.ResponseWriter, r *http.Request) error 
 	if err := s.app.Store.Emit(r.Context(), s.app.Store.Q(), "quality_profile.changed", M{"profile_id": row.ID, "name": row.Name, "change": "updated"}); err != nil {
 		return err
 	}
-	return writeJSON(w, http.StatusOK, profileDTO(row))
+	return writeJSON(w, http.StatusOK, s.profileDTO(r.Context(), row))
 }
 
 func (s *Server) handleDeleteProfile(w http.ResponseWriter, r *http.Request) error {

@@ -1,10 +1,12 @@
 # Development status
 
-Last updated: 2026-12-01 (ani.zip-first session).
+Last updated: 2026-12-01 (Sonarr profile session).
 
 This file is the hand-over between sessions. It is updated in the same commit as any behaviour change. If you are starting cold, read [AGENTS.md](../AGENTS.md), then this file, then go to "Next steps for a cold start" at the bottom.
 
-**Summary of the ani.zip-first session of 2026-12-01 (latest).** The owner registered AniDB clients, switched AniDB on, and asked for ani.zip to come before AniDB for metadata and for file lookups ([ADR 0023](adr/0023-anizip-first-anidb-gap-filler.md)). Added: the setting `metadata.source_order` (default ani.zip, AniList, AniDB) that every merge follows per field; the AniDB metadata backfill takes the anime ani.zip covers last; a client for ani.zip's file-record API (`files.ani.zip`), asked before AniDB's UDP API in the job `anidb_file_lookups`, with its own budget, back-off and negative cache; migration `0018`. **Nothing of it has run against a live service**, and the file channel does nothing until the external index is enabled, because only the index supplies an ED2K. Details under "ani.zip first, added on 2026-12-01".
+**Summary of the Sonarr profile session of 2026-12-01 (latest).** The owner's release taste lives in a Sonarr quality profile ("Anime Remux", Profilarr, TRaSH and Dumpstarr custom formats), and Kura's own groups table had grabbed what that profile refuses. Added: a quality profile may carry a synced copy of a Sonarr profile that decides what is allowed and what ranks higher ([ADR 0024](adr/0024-sonarr-profile-as-scoring-source.md)); Arr sources, a sync by command, API and schedule; the dependency `regexp2`; migration `0019`. **Not run against a live Sonarr**: tested against a fake that serves two saved replies of one. Details under "Scoring from a Sonarr profile, added on 2026-12-01".
+
+**Summary of the ani.zip-first session of 2026-12-01.** The owner registered AniDB clients, switched AniDB on, and asked for ani.zip to come before AniDB for metadata and for file lookups ([ADR 0023](adr/0023-anizip-first-anidb-gap-filler.md)). Added: the setting `metadata.source_order` (default ani.zip, AniList, AniDB) that every merge follows per field; the AniDB metadata backfill takes the anime ani.zip covers last; a client for ani.zip's file-record API (`files.ani.zip`), asked before AniDB's UDP API in the job `anidb_file_lookups`, with its own budget, back-off and negative cache; migration `0018`. **Nothing of it has run against a live service**, and the file channel does nothing until the external index is enabled, because only the index supplies an ED2K. Details under "ani.zip first, added on 2026-12-01".
 
 **Summary of the show ID session of 2026-12-01.** Silo asks marker providers only about shows that carry a TMDB, TVDB or IMDb ID; Kura's shows carried none, so the owner's marker plugin was never asked. Added: a show ID mode per franchise presentation with an override per show (`none`, the default; `synthetic_imdb`, an IMDb-shaped ID no real title has, assigned once and stored; `tmdb`, refused for a franchise a reference library holds), in the planner, the API, the command line and the Shows view; `GET /episodes/resolve`, a normalised placement of an AniDB episode at TMDB and TVDB as a pure function over the mapping index; `GET /presentations/resolve-episode`, from a synthetic show ID and a media server's numbers to the AniDB episode; and API key scopes with one scope, `read:mapping`. Migration `0016`, ADR 0022, 153 API operations. **Nothing in it was published to, or read by, a running Silo**: what Silo does with an ID in `tvshow.nfo` was read in its source. See "Show IDs, episode resolution and key scopes" below.
 
@@ -321,6 +323,36 @@ Seen on a live library: two content files disappeared from the mount and the ext
   - "Covered" is decided from ani.zip alone. An anime ani.zip covers still lacks AniDB's title list until the backfill reaches it, so a release under a title only AniDB lists is found later than before.
   - The UDP path does not use ani.zip's mapping to translate an episode ID; it still spends an `EPISODE` packet.
   - The show title now follows ani.zip, whose titles are not the ones AniList shows. Whether the owner prefers them was not asked; the setting turns it.
+
+### Scoring from a Sonarr profile, added on 2026-12-01
+
+[ADR 0024](adr/0024-sonarr-profile-as-scoring-source.md), [quality.md](quality.md#scoring-from-a-sonarr-profile), [acquisition.md](acquisition.md#taking-the-scoring-from-sonarr).
+
+| Part | Where | Tests |
+|---|---|---|
+| The `arr` section, Sonarr's match rule, quality mapping, rejections, score bands, cutoff and upgrade, optimiser thresholds | `internal/quality/arr.go`; `evaluate.go`, `profile.go`, `optimise.go` | `internal/quality` `TestArrFormatMatching`, `TestArrRegexTimeout`, `TestArrUncompilablePattern`, `TestArrQualityOf`, `TestArrScoreOrder`, `TestArrCutoffAndUpgrade`, `TestArrOptimiserMargins` |
+| Sonarr client, building the section, hash and difference | `internal/arr` | `TestAnimeRemuxProfile` (real profile, real titles), `TestJudasInAnimeLQ`, `TestLocalCorpus` (skipped without the files under `local/`) |
+| Sources, links, sync, job `arr_sync`, setting `arr.sync_interval_hours`, events, health | `internal/app/arr.go`; migration `0019` | `internal/api` `TestArrSyncFlow` |
+| Routes | `internal/api/arr.go`; `api/openapi.yaml` | the same; `TestOpenAPIMatchesRoutes` |
+| Commands `kura arr`, `kura profile` | `cmd/kura/arr.go` | `TestArrCLI` |
+| A second title for title conditions: the file name of a SeaDex record; file and folder name of a library file | `release.Release.FileName`; `internal/acquire` | covered by the table tests of `internal/quality` |
+| Profile page panel with "Sync now", list badge, matching formats in a decision | `web/src/features/quality` | `ArrPanel.test.tsx` |
+| Fake | `internal/testfakes/sonarr.go`, `testdata/sonarr/` | |
+
+**Checked offline against the 1,096 saved results of the first live search** (995 distinct titles; `TestLocalCorpus`, files not committed) with the owner's real profile: 55 formats, 747 conditions, none skipped, 15 allowed qualities, minimum 100, cutoff 32000. Profile rules only, without coverage, size or SeaDex marks: 140 accepted, 855 rejected. Codes (a release can have several): `format_score_too_low` 681, `quality_not_allowed` 236, `format_rejected` 167, `audio_language_missing` 119, `subtitle_language_missing` 60, `foreign_release` 24. Formats that rejected by name: Anime LQ 46, Bad Source 32, Anime Raws 28, Bad Dual Groups 16, VOSTFR 14, Dubs Only 11, Russian Dub 11, AV1 4, Dumpstarr LQ Title 4, Accessibility 1. 199 titles have no quality Sonarr would know.
+
+**A finding the owner should know.** In that profile the group Judas is **not** in "Anime LQ". Its only patterns are in "Anime BD Tier 08" (+900) and "Remux (vetted)" (+600). A faithful copy therefore accepts `[Judas] ... [BD 1080p][HEVC x265 10bit][Dual-Audio][Multi-Subs]` with a format score of 1001, and Sonarr would too. `TestAnimeRemuxProfile` pins that; `TestJudasInAnimeLQ` shows the rejection naming "Anime LQ" once a Judas pattern is added to that format. To block the group, add it to "Anime LQ" in Profilarr (or give Tier 08 a score below the minimum); the next sync brings it over.
+
+**Not done, and weak.**
+
+- Never run against a live Sonarr. The API shapes are from two saved replies of Sonarr 4.
+- No screen registers an Arr instance; command line and API only. Custom formats are not shown one by one, only counted, and are not edited in Kura.
+- Kura's parser is not Sonarr's. The known differences are in [quality.md](quality.md#where-kura-differs-from-sonarr); nobody has compared decisions of the two on the same releases.
+- Indexer-flag conditions never match. Formats with a condition type Kura does not know (size, release type) are skipped whole and listed.
+- `regexp2` backtracks. The 250 ms timeout bounds one match; nothing measures what a search over a thousand titles with 55 formats costs in production.
+- The SeaDex mapping is by format name, with defaults for the TRaSH names; a profile that names them differently needs `arr.seadex` edited through the API (`PUT /quality-profiles/{id}` with the section), which no command does.
+- A profile's `arr` section is large (the owner's is 747 conditions) and is sent with every profile read.
+- Radarr is refused.
 
 ### First live search, 2026-12-01
 

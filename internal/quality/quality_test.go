@@ -173,7 +173,7 @@ func TestBandsDoNotLeak(t *testing.T) {
 
 func existing(p Profile, title string, id int64) Existing {
 	c := cand(title, eps(1))
-	return EvaluateExisting(p, id, c.Attrs, "", false, false)
+	return EvaluateExisting(p, id, c.Attrs, nil, "", false, false)
 }
 
 func TestCompare(t *testing.T) {
@@ -254,7 +254,7 @@ func TestSeaDexModes(t *testing.T) {
 			if got := codes(plan.Scored[1].Decision); !reflect.DeepEqual(got, c.otherCodes) {
 				t.Errorf("non-SeaDex rejections %v, want %v", got, c.otherCodes)
 			}
-			have := map[domain.EpisodeRef]Existing{eps(3)[0]: EvaluateExisting(p, 9, cands[1].Attrs, "", true, false)}
+			have := map[domain.EpisodeRef]Existing{eps(3)[0]: EvaluateExisting(p, 9, cands[1].Attrs, nil, "", true, false)}
 			v := Compare(p, cands[0], Evaluate(p, cands[0]), map[domain.EpisodeRef]bool{eps(3)[0]: true}, have)
 			if v.Action != c.overExisting {
 				t.Errorf("the SeaDex pick over an existing BD episode: %q (%s), want %q", v.Action, v.Reason, c.overExisting)

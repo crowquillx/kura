@@ -10,6 +10,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/crowquillx/kura/internal/arr"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -61,6 +62,8 @@ type Options struct {
 	TuneIndexerClient func(*indexer.Client)
 	TuneSeaDex        func(*seadex.Client)
 	TuneExtIndex      func(*extindex.Client)
+	// TuneArr adjusts the client of an Arr instance as it is built.
+	TuneArr func(*arr.Client)
 	// TuneAniDB adjusts the AniDB clients as they are built: tests point
 	// them at fakes and replace the limiter clock. Nothing else should.
 	TuneAniDB func(*anidb.HTTPConfig, *anidb.UDPConfig, *anidb.ImagesConfig, *anidb.Deps)

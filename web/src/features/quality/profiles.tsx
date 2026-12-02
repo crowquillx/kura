@@ -2,8 +2,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { api, ApiError } from "../../api/client";
 import { monitorsQuery, profileDefaultQuery, profilesQuery, qk } from "../../api/queries";
-import type { ProfileDocument, ProfileValidation, QualityProfile } from "../../api/types";
-import { relative } from "../../lib/format";
+import type { ArrSyncResponse, ProfileDocument, ProfileValidation, QualityProfile } from "../../api/types";
+import { num, relative } from "../../lib/format";
 import { Dialog } from "../../ui/Dialog";
 import { IconCheck, IconChevronLeft, IconPlus, IconTrash } from "../../ui/icons";
 import { Badge, Button, Card, CardHeader, EmptyState, ErrorState, Field, Input, Loading, Spinner } from "../../ui/primitives";
@@ -24,8 +24,29 @@ function useDebounced<T>(value: T, ms: number): T {
   return v;
 }
 
+/**
+ * The typed part of a document: the editor's state. The Sonarr section is
+ * owned by the sync and can be large; the server keeps the stored one when a
+ * saved document has none.
+ */
+export function typedDocument(d: ProfileDocument): ProfileDocument {
+  const { arr: _arr, ...typed } = d;
+  return normalizeDocument(typed);
+}
+
 /** One line that says what a profile asks for. */
 export function profileSummary(d: ProfileDocument): string {
+  if (d.arr) {
+    const allowed = (d.arr.qualities ?? []).filter((q) => q.allowed).reduce((n, q) => n + (q.qualities?.length ?? 0), 0);
+    return [
+      `scoring from Sonarr profile ${d.arr.source.profile_name}`,
+      `${num(d.arr.formats?.length ?? 0)} custom formats`,
+      `${allowed} allowed qualities`,
+      `minimum format score ${num(d.arr.min_format_score)}`,
+      `SeaDex ${d.seadex.replace(/_/g, " ")}`,
+      `uncached ${d.uncached.replace(/_/g, " ")}`,
+    ].join(" · ");
+  }
   const top = d.sources[0];
   const parts = [
     top ? `best source ${SOURCE_NAMES[top] ?? top}` : "",
@@ -35,6 +56,113 @@ export function profileSummary(d: ProfileDocument): string {
     `uncached ${d.uncached.replace(/_/g, " ")}`,
   ];
   return parts.filter(Boolean).join(" · ");
+}
+
+/** A profile whose scoring is a Sonarr profile: where it came from, when it was synced, and a button to sync it now. */
+export function ArrPanel({ profile }: { profile: QualityProfile }) {
+  const client = useQueryClient();
+  const arr = profile.document.arr;
+  const sync = useMutation({
+    mutationFn: () => api.post<ArrSyncResponse>("/quality-profiles/{id}/sync-arr", { params: { id: profile.id } }),
+    onSuccess: (r) => {
+      toast.ok(r.result.stored ? "Synced: the profile changed" : "Synced: nothing changed", r.result.summary.slice(0, 4).join(" · "));
+      void client.invalidateQueries({ queryKey: qk.profiles });
+    },
+    onError: (e) => {
+      toast.error("The sync failed; the last good copy stays in use", e);
+      void client.invalidateQueries({ queryKey: qk.profiles });
+    },
+  });
+  if (!arr) return null;
+  const link = profile.arr_sync;
+  const formats = arr.formats ?? [];
+  const skipped = arr.skipped ?? [];
+  const allowed = (arr.qualities ?? []).filter((q) => q.allowed);
+  const specs = formats.reduce((n, f) => n + (f.specifications?.length ?? 0), 0);
+  return (
+    <Card data-testid="arr-panel">
+      <CardHeader
+        title={`Scoring from Sonarr: ${arr.source.profile_name}`}
+        description="The allowed qualities, their order, the custom formats and their scores come from this Sonarr quality profile. They are changed there (Profilarr), not here. The source ladder, resolution, groups, video preferences and cutoff below are not read while this is in place; languages, sizes, batches, SeaDex mode and the other rules still reject on top."
+        actions={
+          link ? (
+            <Button busy={sync.isPending} onClick={() => sync.mutate()}>
+              Sync now
+            </Button>
+          ) : undefined
+        }
+      />
+      <dl className="grid grid-cols-[repeat(auto-fit,minmax(11rem,1fr))] gap-x-4 gap-y-3 p-4 text-sm">
+        <div>
+          <dt className="text-xs text-muted">Instance</dt>
+          <dd className="wrap-anywhere">
+            {arr.source.instance} <span className="text-xs text-faint">{arr.source.url}</span>
+          </dd>
+        </div>
+        <div>
+          <dt className="text-xs text-muted">Sync</dt>
+          <dd className="flex flex-wrap items-center gap-1.5">
+            {link ? (
+              <>
+                <Badge tone={link.state === "ok" ? "ok" : link.state === "failing" ? "danger" : "warn"}>{link.state}</Badge>
+                <span className="text-xs text-muted">last checked {relative(link.last_success_at)}</span>
+              </>
+            ) : (
+              <Badge tone="warn">not linked: never refreshed</Badge>
+            )}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-xs text-muted">Content last changed</dt>
+          <dd>{relative(arr.source.synced_at)}</dd>
+        </div>
+        <div>
+          <dt className="text-xs text-muted">Custom formats</dt>
+          <dd data-testid="arr-counts">
+            {num(formats.length)} <span className="text-xs text-muted">with {num(specs)} conditions</span>
+          </dd>
+        </div>
+        <div>
+          <dt className="text-xs text-muted">Format score</dt>
+          <dd>
+            minimum {num(arr.min_format_score)} · cutoff {num(arr.cutoff_format_score)}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-xs text-muted">Upgrades</dt>
+          <dd>{arr.upgrade_allowed ? `allowed, by ${num(arr.min_upgrade_format_score)} or more` : "not allowed"}</dd>
+        </div>
+        <div className="col-span-full">
+          <dt className="text-xs text-muted">Allowed qualities, best first</dt>
+          <dd className="wrap-anywhere">
+            {[...allowed]
+              .reverse()
+              .map((q) => ((q.qualities?.length ?? 0) > 1 ? `${q.name} (${(q.qualities ?? []).map((m) => m.name).join(", ")})` : q.name))
+              .join(" › ")}
+          </dd>
+        </div>
+      </dl>
+      {link?.last_error ? (
+        <p role="alert" className="border-t border-line bg-danger-soft px-4 py-3 text-sm wrap-anywhere">
+          The last sync failed {relative(link.last_attempt_at)}: {link.last_error}. The copy shown here is the last good one.
+        </p>
+      ) : null}
+      {skipped.length > 0 ? (
+        <div className="border-t border-line px-4 py-3 text-sm" data-testid="arr-skipped">
+          <p className="font-medium">
+            {skipped.length} {skipped.length === 1 ? "format was" : "formats were"} not taken over and add nothing to a score
+          </p>
+          <ul className="mt-1 flex flex-col gap-1 text-xs text-muted">
+            {skipped.map((s) => (
+              <li key={s.name} className="wrap-anywhere">
+                <strong>{s.name}</strong> (score {num(s.score)}): {s.reason}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+    </Card>
+  );
 }
 
 export interface ProfileFormProps {
@@ -52,8 +180,8 @@ export interface ProfileFormProps {
 export function ProfileForm({ profile, initial, sourceTiers, view, onView, onSaved, onDeleted, onBack }: ProfileFormProps) {
   const client = useQueryClient();
   const [name, setName] = useState(profile?.name ?? "");
-  const [doc, setDoc] = useState(() => normalizeDocument(initial));
-  const [saved, setSaved] = useState(() => JSON.stringify(normalizeDocument(initial)));
+  const [doc, setDoc] = useState(() => typedDocument(initial));
+  const [saved, setSaved] = useState(() => JSON.stringify(typedDocument(initial)));
   const [removing, setRemoving] = useState(false);
   const dirty = JSON.stringify(doc) !== saved || name !== (profile?.name ?? "");
 
@@ -76,7 +204,7 @@ export function ProfileForm({ profile, initial, sourceTiers, view, onView, onSav
     },
     onSuccess: (p) => {
       toast.ok(profile ? "Profile saved" : "Profile created", p.name);
-      const next = normalizeDocument(p.document);
+      const next = typedDocument(p.document);
       setDoc(next);
       setSaved(JSON.stringify(next));
       setName(p.name);
@@ -172,6 +300,8 @@ export function ProfileForm({ profile, initial, sourceTiers, view, onView, onSav
           </div>
         ) : null}
       </Card>
+
+      {profile?.document.arr ? <ArrPanel profile={profile} /> : null}
 
       <Tabs
         label="Profile"
@@ -291,8 +421,13 @@ export function QualityProfiles({ selected, view, onSelect }: QualityProfilesPro
                   <p className="flex flex-wrap items-center gap-2">
                     <span className="font-semibold">{p.name}</span>
                     {n > 0 ? <Badge tone="accent">{n === 1 ? "1 monitor" : `${n} monitors`}</Badge> : <Badge>not used</Badge>}
+                    {p.document.arr ? (
+                      <Badge tone={p.arr_sync?.state === "failing" ? "danger" : "info"} title={p.arr_sync?.last_error || undefined}>
+                        {p.arr_sync?.state === "failing" ? "Sonarr sync failing" : `from Sonarr: ${p.document.arr.source.instance}`}
+                      </Badge>
+                    ) : null}
                   </p>
-                  <p className="mt-0.5 text-xs text-muted wrap-anywhere">{profileSummary(normalizeDocument(p.document))}</p>
+                  <p className="mt-0.5 text-xs text-muted wrap-anywhere">{profileSummary(p.document)}</p>
                   <p className="mt-0.5 text-xs text-faint">changed {relative(p.updated_at)}</p>
                 </div>
                 <div className="flex gap-2">
