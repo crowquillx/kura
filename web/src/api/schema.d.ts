@@ -7688,6 +7688,7 @@ export interface components {
             enabled: boolean;
             rss?: boolean;
             priority?: number;
+            /** @description Newznab category IDs sent with every search. An empty list sends 5000 (TV) and 5070 (TV/Anime). */
             categories?: number[];
             rate_per_minute?: number;
             rss_last_at?: string | null;
@@ -7707,6 +7708,7 @@ export interface components {
             enabled?: boolean;
             rss?: boolean;
             priority?: number;
+            /** @description Newznab category IDs sent with every search. An empty list sends 5000 (TV) and 5070 (TV/Anime). */
             categories?: number[];
             rate_per_minute?: number;
         };
@@ -7965,7 +7967,10 @@ export interface components {
             /** @description A reference library holds the anime this release resolves to, or its franchise. Grabbing it needs `override_owned_elsewhere` while `acquire.owned_elsewhere` is `refuse`. */
             owned_elsewhere: boolean;
             key: string;
+            /** @description The title the indexer gave. The download is named by it. */
             title: string;
+            /** @description Set (not empty) when the indexer's title describes the release badly and a better name is known, for example `[JySzE] Cowboy Bebop (SeaDex best, 274 files)` for a result matched to a SeaDex record by info hash. Show it instead of `title`; an acquisition made from the candidate carries it as its `title`. */
+            display_title?: string;
             /** @enum {string} */
             protocol: "torrent" | "usenet";
             indexer: string;
@@ -7980,7 +7985,18 @@ export interface components {
             };
             coverage: components["schemas"]["EpisodeRef"][];
             confidence: number;
-            resolution: Record<string, never>;
+            /** @description How the release was placed on AniDB episodes. For a result whose info hash is a SeaDex torrent record with a file list, the coverage, `size` and `files` come from that record, not from the indexer. */
+            resolution: {
+                coverage?: components["schemas"]["EpisodeRef"][];
+                /** @description 0.95 from a SeaDex record; 0.75 for an assumed batch whose size fits the run and that a marker or its sheer size supports; 0.50 for any other assumed batch. */
+                confidence?: number;
+                aid?: number;
+                off_target?: boolean;
+                coverage_assumed?: boolean;
+                /** @description Empty when the title named its episodes. Otherwise an identification reason (`no_episode_number`, `unknown_anime`, `ambiguous_anime`, `ambiguous_episode`, `unmapped_numbering`, `implausible_range`, ...) or one of `batch_without_numbers`, `batch_of_unknown_length`, `season_batch_unmapped`, `year_mismatch` (the title names no episode and carries a year that is not the anime's), `seadex_file_list`, `seadex_file_count`. */
+                reason?: string;
+                summary?: string;
+            };
             queries: string[];
             flags: ("seadex_best" | "seadex_alt" | "off_target" | "blocklisted" | "in_library" | "coverage_assumed" | "low_confidence" | "no_payload" | "owned_elsewhere" | "chosen")[];
             decision: components["schemas"]["Decision"];
@@ -8068,6 +8084,8 @@ export interface components {
                 index: number;
                 current: boolean;
                 title: string;
+                /** @description See `Candidate.display_title`. Empty for most candidates. */
+                display_title?: string;
                 indexer: string;
                 indexer_id: string;
                 protocol: string;

@@ -1477,6 +1477,8 @@ export interface CandidateVerdict {
 
 /** One release of POST /search. The magnet and the download URL never leave the server. */
 export interface SearchCandidate {
+  /** A better name than the indexer title, when one is known (a SeaDex record matched by info hash). */
+  display_title?: string;
   key: string;
   title: string;
   protocol: string;

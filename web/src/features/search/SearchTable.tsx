@@ -210,7 +210,7 @@ export function SearchTable({ candidates, onGrab, grabbing, grabbed = {}, ownedP
                 <tr data-testid="candidate-row" data-key={c.key} data-off-target={off || undefined} data-accepted={c.decision.accepted}>
                   <td data-label="Release">
                     <div className="min-w-0">
-                    <span className="block font-mono text-xs wrap-anywhere">{c.title}</span>
+                    <span className="block font-mono text-xs wrap-anywhere">{c.display_title || c.title}</span>{c.display_title ? <span className="block font-mono text-[11px] text-muted wrap-anywhere">indexer title: {c.title}</span> : null}
                     {flags.length > 0 || rejections.length > 0 ? (
                       <span className="mt-1 flex flex-wrap gap-1" data-testid="candidate-flags">
                         <FlagBadges flags={flags} />
