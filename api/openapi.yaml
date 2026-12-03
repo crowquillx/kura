@@ -435,6 +435,10 @@ paths:
                         type: array
                         items:
                           $ref: "#/components/schemas/EpisodeAvailability"
+                      quality:
+                        oneOf:
+                          - $ref: "#/components/schemas/AnimeQuality"
+                          - type: "null"
         "404":
           $ref: "#/components/responses/Error"
   /anime/by-aid/{aid}:
@@ -489,6 +493,38 @@ paths:
                         type: array
                         items:
                           $ref: "#/components/schemas/EpisodeAvailability"
+        "404":
+          $ref: "#/components/responses/Error"
+  /anime/{id}/history:
+    get:
+      tags: [library]
+      summary: What happened to an anime, newest first.
+      description: |
+        Two sources merged by time: the history of the anime's acquisitions
+        (`source: acquisition`, kept as long as the acquisition), and the
+        events whose payload names the anime (`aid` or `anime_id`) or one of
+        its acquisitions (`source: event`, kept as long as event retention
+        allows). An event of kind `acquisition.transition` repeats a history
+        row and is left out. Each source contributes at most its 2000 newest
+        rows.
+      parameters:
+        - $ref: "#/components/parameters/id"
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/offset"
+      responses:
+        "200":
+          description: One page of history.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/AnimeHistoryEntry"
         "404":
           $ref: "#/components/responses/Error"
   /anime/{id}/promote:
@@ -5761,10 +5797,24 @@ components:
           type: [string, "null"]
         available:
           type: boolean
+        upgrade_wanted:
+          type: boolean
+          description: The anime's monitor wants a better file of the episode.
         assets:
           type: array
           items:
             type: object
+            properties:
+              release_group:
+                type: [string, "null"]
+              source:
+                type: [string, "null"]
+                description: The source tier (`bd`, `web_dl`, …) the release attributes say.
+              quality_score:
+                type: [integer, "null"]
+                description: The score under the profile in `quality`; null for a file no profile judged (missing, or of a provisional anime).
+              meets_cutoff:
+                type: [boolean, "null"]
         published:
           type: array
           description: Published links whose target is one of the assets.
@@ -5775,6 +5825,56 @@ components:
           description: IDs of usable assets that are not the published one.
           items:
             type: integer
+    AnimeQuality:
+      type: object
+      description: The profile that judges an anime's files; the monitor's, or the default profile when nothing monitors the anime.
+      required: [profile_id, profile_name, monitored, cutoff, arr_scored, upgrades_allowed]
+      properties:
+        profile_id:
+          type: [integer, "null"]
+        profile_name:
+          type: string
+        monitored:
+          type: boolean
+        cutoff:
+          type: object
+          required: [source, resolution]
+          properties:
+            source:
+              type: string
+            resolution:
+              type: integer
+        arr_scored:
+          type: boolean
+          description: The profile scores as an arr does; its cutoff is then a quality rank and a format score.
+        upgrades_allowed:
+          type: boolean
+    AnimeHistoryEntry:
+      type: object
+      required: [source, id, ts, kind, acquisition_id, acquisition_title, from, to, cause, detail, payload]
+      properties:
+        source:
+          type: string
+          enum: [acquisition, event]
+        id:
+          type: integer
+          description: The history row's ID or the event's ID, by `source`.
+        ts:
+          type: string
+        kind:
+          type: string
+        acquisition_id:
+          type: [integer, "null"]
+        acquisition_title:
+          type: [string, "null"]
+        from:
+          type: [string, "null"]
+        to:
+          type: [string, "null"]
+        cause:
+          type: [string, "null"]
+        detail: {}
+        payload: {}
     StorageRoot:
       type: object
       properties:

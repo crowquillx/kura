@@ -51,6 +51,8 @@ failed -> pending (retry)
 
 `Engine.Advance(id)` moves one acquisition as far as it can go now and may be interrupted anywhere. `Engine.Hook` is called at named points between steps; the tests stop there, reopen the application and check that it converges. `Engine.Observed`, when set, is told every answer of the backend status poll the engine makes anyway (`stepPoll`); the application keeps the last one per acquisition to show progress, so showing progress asks the backend nothing more.
 
+`Engine.LibraryOf(aid, profileID, seaDex)` is the library view `WantedOf` builds, for any anime and profile (the default one when `profileID` is null); `Library.ByAsset` holds every present asset scored, not only the best one of each episode. With `seaDex` false no SeaDex listing is asked for, so it reads the database only; the anime page uses it that way for an unmonitored anime.
+
 What "searching" means here: choosing the next candidate release of the acquisition and a backend for it. The search of the indexers happens before the acquisition exists, in `RunMonitorSearch`, `RSSSync` or an interactive search.
 
 Restart: a job that was submitted and not recorded is found again with `List(category)`, by info hash for a torrent and by name for an NZB (`adopt`), before anything is submitted.

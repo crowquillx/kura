@@ -35,6 +35,9 @@ type Library struct {
 	AcquisitionOf map[domain.EpisodeRef]int64
 	InFlight      map[domain.EpisodeRef]bool
 	Hashes        map[string]bool // info hashes of assets in the library
+	// ByAsset is every present asset, scored, the best one of an episode
+	// and the others alike.
+	ByAsset map[int64]quality.Existing
 }
 
 // attrsOfAsset returns the release attributes of an asset: the ones stored
@@ -68,7 +71,7 @@ func assetNames(relPath string) []string {
 // profile. listing may be the zero value.
 func (e *Engine) library(ctx context.Context, aid int, p quality.Profile, listing seadex.Listing) (Library, error) {
 	lib := Library{Have: map[domain.EpisodeRef]quality.Existing{}, State: map[domain.EpisodeRef]monitor.Have{},
-		AcquisitionOf: map[domain.EpisodeRef]int64{}, InFlight: map[domain.EpisodeRef]bool{}, Hashes: map[string]bool{}}
+		AcquisitionOf: map[domain.EpisodeRef]int64{}, InFlight: map[domain.EpisodeRef]bool{}, Hashes: map[string]bool{}, ByAsset: map[int64]quality.Existing{}}
 	q := e.Store.Q()
 	rows, err := q.ListEpisodeAssets(ctx, sql.NullInt64{Int64: int64(aid), Valid: true})
 	if err != nil {
@@ -104,6 +107,7 @@ func (e *Engine) library(ctx context.Context, aid int, p quality.Profile, listin
 			mark = listing.Mark(r.InfoHash, []seadex.File{{Name: path.Base(r.RelPath), Length: r.Size}})
 		}
 		ex := quality.EvaluateExisting(p, r.AssetID, attrs, assetNames(r.RelPath), mark, listed, r.Manual != 0)
+		lib.ByAsset[r.AssetID] = ex
 		cur, has := lib.Have[ref]
 		// The best asset: a pinned one first, then the higher score.
 		if has && !(ex.Manual && !cur.Manual) && !(ex.Manual == cur.Manual && ex.Score > cur.Score) {
@@ -129,6 +133,20 @@ func (e *Engine) library(ctx context.Context, aid int, p quality.Profile, listin
 		lib.InFlight[domain.EpisodeRef{AID: aid, Kind: domain.EpKind(f.Kind), Number: int(f.Number)}] = true
 	}
 	return lib, nil
+}
+
+// LibraryOf is what the library holds of an anime, scored under a profile
+// (the default one when profileID is not valid). Without seaDex no SeaDex
+// listing is asked for, so the answer comes from the database alone and a
+// profile's SeaDex preference does not count.
+func (e *Engine) LibraryOf(ctx context.Context, aid int, profileID sql.NullInt64, seaDex bool) (Library, quality.Profile, error) {
+	p := e.profileOf(ctx, profileID)
+	listing := seadex.Listing{AID: aid}
+	if seaDex {
+		listing, _ = e.listing(ctx, aid, p)
+	}
+	lib, err := e.library(ctx, aid, p, listing)
+	return lib, p, err
 }
 
 func (e *Engine) listing(ctx context.Context, aid int, p quality.Profile) (seadex.Listing, bool) {

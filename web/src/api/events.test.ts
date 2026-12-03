@@ -16,7 +16,7 @@ describe("invalidationKeys", () => {
     expect(invalidationKeys("storage_root.created")).toContainEqual(qk.storage);
     expect(invalidationKeys("source_finding.detected")).toContainEqual(qk.findings);
     expect(invalidationKeys("match_rule.deleted")).toContainEqual(qk.rules);
-    expect(invalidationKeys("something.new")).toEqual([qk.events, qk.dashboard]);
+    expect(invalidationKeys("something.new")).toEqual([qk.events, qk.dashboard, qk.animeHistory]);
   });
   it("refreshes acquisitions and what monitors want when an acquisition moves", () => {
     const keys = invalidationKeys("acquisition.transition");

@@ -628,6 +628,7 @@ export interface paths {
                             titles?: Record<string, never>[];
                             links?: Record<string, never>[];
                             episodes?: components["schemas"]["EpisodeAvailability"][];
+                            quality?: components["schemas"]["AnimeQuality"] | null;
                         };
                     };
                 };
@@ -719,6 +720,59 @@ export interface paths {
                     content: {
                         "application/json": components["schemas"]["Page"] & {
                             items?: components["schemas"]["EpisodeAvailability"][];
+                        };
+                    };
+                };
+                404: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/anime/{id}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What happened to an anime, newest first.
+         * @description Two sources merged by time: the history of the anime's acquisitions
+         *     (`source: acquisition`, kept as long as the acquisition), and the
+         *     events whose payload names the anime (`aid` or `anime_id`) or one of
+         *     its acquisitions (`source: event`, kept as long as event retention
+         *     allows). An event of kind `acquisition.transition` repeats a history
+         *     row and is left out. Each source contributes at most its 2000 newest
+         *     rows.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    limit?: components["parameters"]["limit"];
+                    offset?: components["parameters"]["offset"];
+                };
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description One page of history. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Page"] & {
+                            items?: components["schemas"]["AnimeHistoryEntry"][];
                         };
                     };
                 };
@@ -7975,11 +8029,48 @@ export interface components {
             length_minutes?: number | null;
             summary?: string | null;
             available: boolean;
-            assets: Record<string, never>[];
+            /** @description The anime's monitor wants a better file of the episode. */
+            upgrade_wanted?: boolean;
+            assets: {
+                release_group?: string | null;
+                /** @description The source tier (`bd`, `web_dl`, …) the release attributes say. */
+                source?: string | null;
+                /** @description The score under the profile in `quality`; null for a file no profile judged (missing, or of a provisional anime). */
+                quality_score?: number | null;
+                meets_cutoff?: boolean | null;
+            }[];
             /** @description Published links whose target is one of the assets. */
             published: Record<string, never>[];
             /** @description IDs of usable assets that are not the published one. */
             alternates: number[];
+        };
+        /** @description The profile that judges an anime's files; the monitor's, or the default profile when nothing monitors the anime. */
+        AnimeQuality: {
+            profile_id: number | null;
+            profile_name: string;
+            monitored: boolean;
+            cutoff: {
+                source: string;
+                resolution: number;
+            };
+            /** @description The profile scores as an arr does; its cutoff is then a quality rank and a format score. */
+            arr_scored: boolean;
+            upgrades_allowed: boolean;
+        };
+        AnimeHistoryEntry: {
+            /** @enum {string} */
+            source: "acquisition" | "event";
+            /** @description The history row's ID or the event's ID, by `source`. */
+            id: number;
+            ts: string;
+            kind: string;
+            acquisition_id: number | null;
+            acquisition_title: string | null;
+            from: string | null;
+            to: string | null;
+            cause: string | null;
+            detail: unknown;
+            payload: unknown;
         };
         StorageRoot: {
             id?: number;

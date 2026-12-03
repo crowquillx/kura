@@ -144,6 +144,13 @@ export interface EpisodeAsset {
   resolution: number;
   storage_root: string;
   storage_root_id: number;
+  /** From the release attributes; null when no profile judged the file. */
+  release_group?: string | null;
+  /** The source tier, such as `bd` or `web_dl`. */
+  source?: string | null;
+  /** The score under the profile in `AnimeDetail.quality`. */
+  quality_score?: number | null;
+  meets_cutoff?: boolean | null;
 }
 
 export interface PublishedLink {
@@ -169,15 +176,37 @@ export interface Episode {
   /** The still, from Kura's image cache; null (or absent) until it was downloaded. */
   still_url?: string | null;
   available: boolean;
+  /** The anime's monitor wants a better file of the episode. */
+  upgrade_wanted?: boolean;
   assets: EpisodeAsset[];
   published: PublishedLink[];
   alternates: number[];
 }
 
+/** The profile that judges an anime's files: the monitor's, or the default one. */
+export type AnimeQuality = Req<S["AnimeQuality"]>;
+
 export interface AnimeDetail extends Anime {
   titles: AnimeTitle[];
   links: AnimeLink[];
   episodes: Episode[];
+  /** Null for a provisional anime. */
+  quality?: AnimeQuality | null;
+}
+
+/** GET /anime/{id}/history. */
+export interface AnimeHistoryEntry {
+  source: "acquisition" | "event";
+  id: number;
+  ts: string;
+  kind: string;
+  acquisition_id: number | null;
+  acquisition_title: string | null;
+  from: string | null;
+  to: string | null;
+  cause: string | null;
+  detail: unknown;
+  payload: Record<string, unknown> | null;
 }
 
 /** Where an anime, or a member of its franchise, already lives in a reference library. */

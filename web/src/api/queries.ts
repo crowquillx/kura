@@ -42,6 +42,7 @@ export const qk = {
   webhooks: ["webhooks"] as const,
   anilist: ["anilist"] as const,
   calendar: ["calendar"] as const,
+  animeHistory: ["anime-history"] as const,
 };
 
 export const setupStatusQuery = queryOptions({
@@ -104,6 +105,13 @@ export const animeDetailQuery = (id: number) =>
   queryOptions({
     queryKey: [...qk.anime, "detail", id] as const,
     queryFn: ({ signal }) => api.get<T.AnimeDetail>("/anime/{id}", { params: { id }, signal }),
+  });
+
+export const animeHistoryQuery = (id: number, limit: number, offset: number) =>
+  queryOptions({
+    queryKey: [...qk.animeHistory, id, limit, offset] as const,
+    queryFn: ({ signal }) => api.get<T.Page<T.AnimeHistoryEntry>>("/anime/{id}/history", { params: { id }, query: { limit, offset }, signal }),
+    placeholderData: keepPreviousData,
   });
 
 /**

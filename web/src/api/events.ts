@@ -19,8 +19,9 @@ const LIBRARY: QueryKey[] = [qk.dashboard, qk.anime, qk.assets, qk.identificatio
 
 /** Query families a given event kind makes stale. */
 export function invalidationKeys(kind: string): QueryKey[] {
-  // Every event changes the event log and the dashboard's recent activity.
-  const always: QueryKey[] = [qk.events, qk.dashboard];
+  // Every event changes the event log and the dashboard's recent activity,
+  // and may be part of an anime's history (only a shown one is fetched).
+  const always: QueryKey[] = [qk.events, qk.dashboard, qk.animeHistory];
   const family = kind.split(".")[0] ?? "";
   switch (family) {
     case "asset":

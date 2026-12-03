@@ -3,17 +3,20 @@ import { getRouteApi, Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { api, ApiError } from "../api/client";
 import { animeDetailQuery, qk } from "../api/queries";
-import { type Anime, type AnimeLink, displayTitle, type Episode, type EpisodeAsset } from "../api/types";
+import { type Anime, type AnimeDetail, type AnimeLink, displayTitle, type Episode, type EpisodeAsset } from "../api/types";
 import { RefreshMetadataButton, RelatedPanel, sourceName } from "../features/metadata";
 import { HandoffButton } from "../features/handoff";
 import { MonitorControl } from "../features/monitor";
 import { OwnedBadge, OwnedNote } from "../features/ownership";
+import { AnimeHistory } from "../features/history";
+import { SOURCE_NAMES } from "../features/quality/logic";
 import { WhyDrawer } from "../features/why";
 import { basename, bytes, cx, KIND_NAMES, KIND_ORDER, num, relative } from "../lib/format";
 import { Cover } from "../ui/Cover";
 import { IconChevronLeft, IconExternal, IconHelp, IconLink, IconSearch } from "../ui/icons";
 import { Dialog } from "../ui/Dialog";
-import { Badge, Button, buttonClass, Card, CardHeader, ErrorState, Field, Input, NotAvailable, Select, Skeleton, StateBadge } from "../ui/primitives";
+import { Badge, Button, buttonClass, Card, CardHeader, ErrorState, Field, Input, Select, Skeleton, StateBadge } from "../ui/primitives";
+import { Tabs } from "../ui/Tabs";
 import { toast } from "../ui/Toast";
 import { Completeness } from "./Library";
 
@@ -71,7 +74,20 @@ function AssetLine({ asset, role, onWhy }: { asset: EpisodeAsset; role: "publish
       </span>
       <span className="flex min-w-0 flex-wrap items-center gap-1.5 sm:shrink-0">
         {role === "alternate" ? <Badge>alternate</Badge> : null}
+        {asset.release_group ? <Badge title="Release group">{asset.release_group}</Badge> : null}
+        {asset.source ? <Badge title="Source">{SOURCE_NAMES[asset.source] ?? asset.source}</Badge> : null}
         {asset.resolution > 0 ? <Badge>{asset.resolution}p</Badge> : null}
+        {asset.quality_score !== null && asset.quality_score !== undefined ? (
+          <Badge
+            tone={asset.meets_cutoff ? "ok" : "warn"}
+            title={asset.meets_cutoff ? "Score under the anime's quality profile. The file meets the profile's cutoff." : "Score under the anime's quality profile. The file is below the profile's cutoff."}
+          >
+            <span data-testid="asset-score">
+              score {asset.quality_score}
+              {asset.meets_cutoff ? "" : " · below cutoff"}
+            </span>
+          </Badge>
+        ) : null}
         {asset.release_version > 1 ? <Badge>v{asset.release_version}</Badge> : null}
         {split ? (
           <Badge tone="info" title="This file holds part of the episode">
@@ -125,6 +141,11 @@ export function EpisodeRow({ ep, aid, onWhy, stills = false }: { ep: Episode; ai
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <p className="text-sm" data-testid="episode-title">
+                {ep.upgrade_wanted ? (
+                  <Badge tone="info" className="mr-2" title="The monitor wants a better file of this episode">
+                    upgrade wanted
+                  </Badge>
+                ) : null}
                 {title}
                 {ep.title && title !== ep.title ? <span className="ml-2 text-xs text-faint">{ep.title}</span> : null}
               </p>
@@ -207,12 +228,33 @@ function PromoteDialog({ anime, onClose }: { anime: Anime; onClose: () => void }
 
 type Show = "all" | "have" | "missing";
 
+/** Which profile judges the files, its cutoff, and how many episodes it wants better. */
+export function QualityLine({ a }: { a: AnimeDetail }) {
+  const q = a.quality;
+  if (!q) return <span />;
+  const cutoff = q.arr_scored ? "its quality rank and format score" : [q.cutoff.source ? (SOURCE_NAMES[q.cutoff.source] ?? q.cutoff.source) : "", q.cutoff.resolution ? `${q.cutoff.resolution}p` : ""].filter(Boolean).join(" ") || "none";
+  const upgrades = a.episodes.filter((e) => e.upgrade_wanted).length;
+  return (
+    <p className="text-sm text-muted" data-testid="quality-line">
+      Scored under <span className="font-medium text-fg">{q.profile_name}</span>
+      {q.monitored ? "" : " (nothing monitors this anime, so the default profile)"} · cutoff {cutoff}
+      {upgrades > 0 ? (
+        <>
+          {" "}
+          · <span className="tnum">{num(upgrades)}</span> {upgrades === 1 ? "episode" : "episodes"} to upgrade
+        </>
+      ) : null}
+    </p>
+  );
+}
+
 export function AnimeDetailPage() {
   const { id } = route.useParams();
   const animeId = Number(id);
   const q = useQuery({ ...animeDetailQuery(animeId), enabled: Number.isInteger(animeId) && animeId > 0 });
   const [why, setWhy] = useState<number | null>(null);
   const [show, setShow] = useState<Show>("all");
+  const [tab, setTab] = useState<"episodes" | "history">("episodes");
   const [promoting, setPromoting] = useState(false);
   const navigate = route.useNavigate();
 
@@ -397,55 +439,68 @@ export function AnimeDetailPage() {
         </Card>
       ) : null}
 
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-lg font-semibold">Episodes</h2>
-        <Select aria-label="Show episodes" className="w-auto" value={show} onChange={(e) => setShow(e.target.value as Show)}>
-          <option value="all">All episodes</option>
-          <option value="have">In the library</option>
-          <option value="missing">Missing</option>
-        </Select>
-      </div>
+      <Tabs
+        label="Anime"
+        value={tab}
+        onChange={setTab}
+        items={[
+          { value: "episodes", label: "Episodes" },
+          { value: "history", label: "History" },
+        ]}
+      >
+        {tab === "episodes" ? (
+          <>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <h2 className="sr-only">Episodes</h2>
+              <QualityLine a={a} />
+              <Select aria-label="Show episodes" className="w-auto" value={show} onChange={(e) => setShow(e.target.value as Show)}>
+                <option value="all">All episodes</option>
+                <option value="have">In the library</option>
+                <option value="missing">Missing</option>
+              </Select>
+            </div>
 
-      <div className="mb-4 flex flex-col gap-2">
-        <NotAvailable>
-          Release group and source are not part of the episode list in the API. They are shown in each file's “Why”
-          panel, read from the release name.
-        </NotAvailable>
-        {!anyPublished ? <p className="text-xs text-faint">No published link yet: nothing of this anime has been published to a presentation.</p> : null}
-      </div>
+            <div className="mb-4 flex flex-col gap-2">
+              {!anyPublished ? <p className="text-xs text-faint">No published link yet: nothing of this anime has been published to a presentation.</p> : null}
+            </div>
 
-      {a.episodes.length === 0 ? (
-        <Card>
-          <p className="p-4 text-sm text-muted">The datasets list no episodes for this anime and no file is identified as one.</p>
-        </Card>
-      ) : (
-        <div className="flex flex-col gap-4">
-          {groups.map(([kind, eps]) => {
-            const have = eps.filter((e) => e.available).length;
-            const visible = eps.filter((e) => (show === "all" ? true : show === "have" ? e.available : !e.available));
-            const stills = eps.some((e) => Boolean(e.still_url));
-            return (
-              <Card key={kind} data-testid={`episode-group-${kind}`}>
-                <div className="flex items-baseline justify-between gap-3 border-b border-line px-4 py-2.5">
-                  <h3 className="text-sm font-semibold">{KIND_NAMES[kind] ?? kind}</h3>
-                  <p className="text-xs text-muted tnum">
-                    {num(have)} of {num(eps.length)} in the library
-                  </p>
-                </div>
-                {visible.length === 0 ? (
-                  <p className="px-4 py-3 text-sm text-faint">None.</p>
-                ) : (
-                  <ol className="divide-y divide-line">
-                    {visible.map((e) => (
-                      <EpisodeRow key={`${e.kind}:${e.number}`} ep={e} aid={a.aid} onWhy={setWhy} stills={stills} />
-                    ))}
-                  </ol>
-                )}
+            {a.episodes.length === 0 ? (
+              <Card>
+                <p className="p-4 text-sm text-muted">The datasets list no episodes for this anime and no file is identified as one.</p>
               </Card>
-            );
-          })}
-        </div>
-      )}
+            ) : (
+              <div className="flex flex-col gap-4">
+                {groups.map(([kind, eps]) => {
+                  const have = eps.filter((e) => e.available).length;
+                  const visible = eps.filter((e) => (show === "all" ? true : show === "have" ? e.available : !e.available));
+                  const stills = eps.some((e) => Boolean(e.still_url));
+                  return (
+                    <Card key={kind} data-testid={`episode-group-${kind}`}>
+                      <div className="flex items-baseline justify-between gap-3 border-b border-line px-4 py-2.5">
+                        <h3 className="text-sm font-semibold">{KIND_NAMES[kind] ?? kind}</h3>
+                        <p className="text-xs text-muted tnum">
+                          {num(have)} of {num(eps.length)} in the library
+                        </p>
+                      </div>
+                      {visible.length === 0 ? (
+                        <p className="px-4 py-3 text-sm text-faint">None.</p>
+                      ) : (
+                        <ol className="divide-y divide-line">
+                          {visible.map((e) => (
+                            <EpisodeRow key={`${e.kind}:${e.number}`} ep={e} aid={a.aid} onWhy={setWhy} stills={stills} />
+                          ))}
+                        </ol>
+                      )}
+                    </Card>
+                  );
+                })}
+              </div>
+            )}
+          </>
+        ) : (
+          <AnimeHistory animeId={a.id} />
+        )}
+      </Tabs>
       <WhyDrawer assetId={why} onClose={() => setWhy(null)} />
       {promoting ? <PromoteDialog anime={a} onClose={() => setPromoting(false)} /> : null}
     </>

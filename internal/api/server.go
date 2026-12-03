@@ -603,6 +603,7 @@ func (s *Server) table() []Route {
 		auth(get, "/anime/{id}", s.handleGetAnime),
 		{Method: get, Path: "/anime/by-aid/{aid}", Access: Authenticated, Literal: true, handler: s.handleGetAnimeByAID},
 		auth(get, "/anime/{id}/episodes", s.handleAnimeEpisodes),
+		auth(get, "/anime/{id}/history", s.handleAnimeHistory),
 		auth(post, "/anime/{id}/promote", s.handlePromoteAnime),
 		auth(post, "/anime/{id}/refresh-metadata", s.handleRefreshMetadata),
 		auth(get, "/anime/{id}/related", s.handleRelatedAnime),
