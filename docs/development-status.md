@@ -1,6 +1,6 @@
 # Development status
 
-Last updated: 2026-12-03 (home-network security defaults).
+Last updated: 2026-12-03 (review fixes: security defaults, remote storage, air dates, season order, Sonarr API and import, notifications, interface).
 
 This file is the hand-over between sessions. It is updated in the same commit as any behaviour change. If you are starting cold, read [AGENTS.md](../AGENTS.md), then this file, then go to "Next steps for a cold start" at the bottom.
 
@@ -32,7 +32,9 @@ Eight routes; no migration. **Nothing was checked in a browser.** Details under 
 
 Playwright passed on the synthetic seed. Details under "Interface polish B, added on 2026-12-03".
 
-**Summary of the home-network security change of 2026-12-03 (latest).** The owner got "cross-origin" refusals opening `http://kura` on a phone and did not want a long password. Kura is meant for a home network only, so the defaults now favour use over hardening ([ADR 0025](adr/0025-home-network-security-defaults.md)): no Host check unless `--allowed-host` is given; CSRF refuses only `Sec-Fetch-Site: cross-site` or an `Origin` that names a public host other than this server (scheme and port ignored, local names and addresses always pass, no header passes); any non-empty password; sessions of 90 days idle and 365 days absolute; no setup token from loopback, private, link-local or carrier-grade NAT addresses. Tests: `internal/api` `TestRelaxedCSRF` (15 cases), `TestPasswordRules`, `TestSetupToken`, `TestSessionExpiryAndLogout`, `TestEndToEnd`; `cmd/kura` `TestServe` still covers the strict allow-list through `--allowed-host`. **Not tried from a real phone or browser**: the cause of the owner's refusal was inferred from the code (the Host allow-list's `421`, or the whole-origin comparison behind a proxy), not observed.
+**Summary of interface polish A of 2026-12-03.** Navigation now matches an *arr: Dashboard, Library, Calendar, Wanted, Activity, Review and Settings at the top, everything else under "More", and four pages plus a More sheet on a phone. A search box and keyboard shortcuts (`/`, `g` and a letter, `?`) were added. A new System page shows scheduled tasks with their last and next run and "Run now", the health of every connection, the remote I/O counters and the version (`GET /system/tasks`, `POST /system/tasks/{key}/run`). The dashboard asks for an indexer, a backend and a monitor while one is missing. Setup puts the download steps first and offers a library-only setup. Settings are grouped in a sidebar with plain names, SeaDex has its own page, and a Sonarr instance can be added from the web. Cancelling a job asks first. Playwright passed on the merged branch. Details under "Interface polish A, added on 2026-12-03".
+
+**Summary of the home-network security change of 2026-12-03.** The owner got "cross-origin" refusals opening `http://kura` on a phone and did not want a long password. Kura is meant for a home network only, so the defaults now favour use over hardening ([ADR 0025](adr/0025-home-network-security-defaults.md)): no Host check unless `--allowed-host` is given; CSRF refuses only `Sec-Fetch-Site: cross-site` or an `Origin` that names a public host other than this server (scheme and port ignored, local names and addresses always pass, no header passes); any non-empty password; sessions of 90 days idle and 365 days absolute; no setup token from loopback, private, link-local or carrier-grade NAT addresses. Tests: `internal/api` `TestRelaxedCSRF` (15 cases), `TestPasswordRules`, `TestSetupToken`, `TestSessionExpiryAndLogout`, `TestEndToEnd`; `cmd/kura` `TestServe` still covers the strict allow-list through `--allowed-host`. **Not tried from a real phone or browser**: the cause of the owner's refusal was inferred from the code (the Host allow-list's `421`, or the whole-origin comparison behind a proxy), not observed.
 
 **Summary of the adding anime and hand-off session of 2026-12-02.** Two owner requests: a way to add new shows to the library, and a way to pass a torrent or NZB a person found to Decypharr, linked to the anime it is for. It also fixes missing posters (below). Added: a catalogue search over every title the datasets and stored metadata hold, by AniDB or AniList address or ID, and optionally AniList's own search (`GET /catalog/search`); an "Add anime" page that starts a monitor and a search from a result; and a hand-off (`POST /acquisitions/handoff`) that takes a magnet, a `.torrent`, an NZB link or an `.nzb`, reads it, judges it, and makes it an acquisition whose import identifies the files as the anime named. No migration. **Not run against a live AniList or Decypharr**: the AniList search was tested against the fake only, and the uploads against the Decypharr fake. Details under "Adding anime and hand-off, added on 2026-12-02".
 
@@ -635,6 +637,29 @@ The library had no way to add a show except an AniDB ID typed into the Wanted pa
   - Transition causes are only humanised codes.
   - Bulk Cancel in the queue has no confirmation.
 
+### Interface polish A, added on 2026-12-03
+
+| Problem | Change |
+|---|---|
+| Eight top-level pages, eight on the phone bar, no search, no shortcuts | Top level: Dashboard, Library, Calendar, Wanted, Activity, Review, Settings. Add anime, Import, Mapping, Ownership and System are under "More". On a phone: four pages and a More sheet. A search box covers the library, then the catalogue for adding. Shortcuts `/`, `g` + d/l/c/w/a/r/s and `?`; nothing fires in a field or a dialog, and `?` yields to a page that answers it |
+| Setup asked for the indexer, backend and monitor last, as optional; the dashboard prompted only for storage | Steps: datasets, storage, indexer, backend, presentation, scan, monitor, media server, each marked required, for automatic downloads, or optional. "Only manage the library I have" drops the three download steps. The dashboard prompts while one is missing (`GET /dashboard` `setup`); "I only manage a library" hides the prompt (stored in the browser) |
+| The dashboard showed remote I/O, a proof rather than something to act on | Moved to the System page. The dashboard shows Needs attention, review, the queue, wanted counts (`GET /wanted`), what airs this week (`GET /calendar`) and library counts |
+| Seventeen settings tabs in one strip; General listed dotted keys; SeaDex was inside Quality profiles; Arr sources could not be added in the web | Five groups (a sidebar on desktop, a list on phones), every old address kept. `/settings/seadex`. General is grouped by area with plain names and the key as secondary text. "Add Sonarr instance" uses `POST /arr-sources` |
+| No view of scheduled work | `/system`: tasks with last and next run and Run now (`GET /system/tasks`, `POST /system/tasks/{key}/run`, built from `App.Schedules` and the newest job per dedupe key, nothing stored), health of every connection with Test buttons, remote I/O, version |
+| Job Cancel acted on one click | A confirmation dialog |
+
+- **Tests.**
+  - `internal/api`: `TestSystemTasksThroughTheAPI`, `TestDashboardSetupCounts`.
+  - web: `AppShell.test.tsx`, `System.test.tsx`, `Dashboard.test.tsx`, `Welcome.test.tsx`, `Activity.jobs.test.tsx`, additions to `Settings.test.tsx` and `arr.test.tsx`. 296 vitest tests on the merged branch.
+- **Checked in a browser.** Headless Chromium only. On the merged `review-fixes` branch Playwright passed 9 and skipped 5 by the specs' own conditions, as before. The branch's screenshots of the dashboard, System, Settings (sidebar and phone list), General, search and the More sheet were looked at. No screen reader or other browser was used, and Run now and the health tests were not pressed against a running server.
+- **Weaknesses left.**
+  - On Review, `?` shows Review's own help; the global list is then only on the sidebar's `?` button.
+  - Backends keep no running health, so the System page shows enabled or disabled until Test is pressed.
+  - Run now on a task that is switched off is allowed only for the dataset update, backup, library scan and reference listing.
+  - The task catalogue (`internal/app/systemtasks.go`) and the setting names (`web/src/features/settingsCatalog.ts`) are written by hand; an unknown kind or key appears under its raw name.
+  - The library-only choice is per browser.
+  - The entry chunk is 433 kB (135 kB gzip), up from 123 kB on 2026-11-30.
+
 ### Back-end gaps closed on 2026-11-30
 
 A second session on 2026-11-30 worked through a list of known gaps. The API contract rule for it was: routes and optional response fields may be added, nothing existing is renamed, removed or changed in meaning, because the web interface was being written against the document at the same time. One reason code did change meaning by design, see the first row.
@@ -913,6 +938,13 @@ Do these in order. Do not skip step 1.
    ```
    If Go is not on `PATH`, the Makefile wraps commands in `nix shell`; or run `nix develop` first. Compare the result with "Current work" above and correct this file before doing anything else.
 2. **Read the invariants**: the numbered list and the "Never" list in [AGENTS.md](../AGENTS.md).
+2a. **Check the review-fix sessions of 2026-12-03 live before building on them.** Everything they added was tested against fakes, plus Playwright on the synthetic seed. In this order:
+    1. Open the interface from a phone as `http://<name>` and sign in with a short password (ADR 0025).
+    2. Run one grab through a real Decypharr. Then take its files away and watch `Reconcile`, the brake and the same-hash re-add, and read Decypharr's real `GET /api/repair/health` and `torrents/info` replies.
+    3. Publish a franchise whose seasons are out of release order to a disposable Silo, and record what happens to watch state when the links move (ADR 0026).
+    4. Add Kura to a Seerr as a Sonarr server with a `sonarr_compat` key, and check that Seerr accepts `appName` "Kura" (ADR 0027).
+    5. Send one message to each new notification service.
+    6. Watch an airing anime's episode become wanted at air time plus `monitor.air_delay_hours`.
 3. **Run the server once.** `bin/kura --data-dir /tmp/k serve`, then `curl 127.0.0.1:8484/api/v1/health`. The wiring is in `internal/app`; the route table is `internal/api/server.go`, `table()`; the API description is `api/openapi.yaml`.
 4. **Check the open items in "Outstanding tasks"** that are marked "not re-checked", and fix this file where it is wrong.
 4a. **Settle the live Silo questions of the franchise session first**, if a Silo is at hand: publish a franchise presentation with metadata into a test library whose provider chain is `nfo` only, scan it, and record in [silo-integration.md](silo-integration.md) whether show, season and episode titles, plots, posters, season posters and stills appear; whether a later scan picks up a changed `.nfo`; and what happens to items and watch state when a show is renumbered or a presentation is converted. Use the playback test account, never the admin account, for anything that plays.

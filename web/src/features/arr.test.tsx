@@ -113,3 +113,44 @@ describe("ArrSources", () => {
     expect(screen.queryByTestId("import-table")).not.toBeInTheDocument();
   });
 });
+
+describe("ArrSourceForm", () => {
+  it("adds a Sonarr instance from the web, with a write-only key and the server's field errors", async () => {
+    const sources: ArrSource[] = [];
+    let refuse = true;
+    const calls = stubApi((c: Call) => {
+      if (c.path === "/arr-sources" && c.method === "GET") return { status: 200, body: { items: sources, total: sources.length } };
+      if (c.path === "/arr-sources" && c.method === "POST") {
+        if (refuse) {
+          refuse = false;
+          return refusal(422, "validation_failed", "invalid", { name: "another Arr source has this name" });
+        }
+        const b = c.body as { name: string; base_url: string };
+        const s: ArrSource = { id: 9, name: b.name, kind: "sonarr", base_url: b.base_url, api_key_set: true, profile: "Anime", linked_profiles: 0 };
+        sources.push(s);
+        return { status: 201, body: s };
+      }
+      if (c.path === "/quality-profiles") return { status: 200, body: { items: [], total: 0 } };
+      return undefined;
+    });
+    const user = userEvent.setup();
+    renderWithQuery(<ArrSources />);
+    // With nothing registered the form is open at once.
+    const form = await screen.findByRole("form", { name: "Add Sonarr instance" });
+    await user.type(within(form).getByLabelText("Address"), "http://sonarr.test:8989");
+    await user.type(within(form).getByLabelText("API key"), "the-key");
+    expect(within(form).getByLabelText("API key")).toHaveAttribute("type", "password");
+    await user.type(within(form).getByLabelText("Profile to sync (optional)"), "Anime");
+    await user.click(within(form).getByRole("button", { name: "Add instance" }));
+    expect(await within(form).findByText("another Arr source has this name")).toBeInTheDocument();
+
+    await user.click(within(form).getByRole("button", { name: "Add instance" }));
+    await screen.findByTestId("arr-source-sonarr");
+    const posts = calls.filter((c) => c.method === "POST" && c.path === "/arr-sources");
+    expect(posts[1]?.body).toEqual({ name: "sonarr", kind: "sonarr", base_url: "http://sonarr.test:8989", api_key: "the-key", profile: "Anime" });
+    // Saved: the form closes, and the key is nowhere on the page.
+    expect(screen.queryByRole("form", { name: "Add Sonarr instance" })).toBeNull();
+    expect(document.body.innerHTML).not.toContain("the-key");
+    expect(screen.getByRole("button", { name: "Add Sonarr instance" })).toBeInTheDocument();
+  });
+});

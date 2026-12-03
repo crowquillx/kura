@@ -19,3 +19,6 @@ export function writePref(key: string, value: string | null): void {
     // Nothing to do: the preference lasts for this page only.
   }
 }
+
+/** "1": the person chose a library-only setup, so the dashboard and the setup steps leave out what only downloads need. */
+export const LIBRARY_ONLY_PREF = "kura.dashboard.library-only";

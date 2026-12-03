@@ -2923,6 +2923,65 @@ paths:
                 $ref: "#/components/schemas/Job"
         "409":
           $ref: "#/components/responses/Error"
+  /system/tasks:
+    get:
+      tags: [system]
+      summary: The recurring work, with its last and next run.
+      description: |
+        Read from the scheduler's plan and the jobs table; nothing is stored
+        for it. A task the plan holds now has `scheduled` true and its
+        interval in `every_seconds`; a known task it does not hold has
+        `off_reason`, the sentence that says what would schedule it.
+        `next_run_at` is null while a run is queued or running and while the
+        task is not scheduled; a time in the past or now means due at the
+        scheduler's next tick. One row per library root and per reference
+        root. Searches per monitor (`monitor_search`, off by default) are
+        not listed.
+      responses:
+        "200":
+          description: The tasks.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, total]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/SystemTask"
+                  total:
+                    type: integer
+  /system/tasks/{key}/run:
+    post:
+      tags: [system]
+      summary: Run a task now.
+      description: |
+        Queues the task under the key and with the payload the scheduler
+        uses, so a run already queued or running is answered instead of a
+        second one (`created` false), and the next scheduled run counts from
+        this one. A task that is not scheduled can be run only when it does
+        something useful anyway (`runnable`): the dataset update, a backup,
+        a scan of a library root, a listing of a reference root.
+      parameters:
+        - name: key
+          in: path
+          required: true
+          description: The task's `key`, for example `datasets_update` or `scan_root:1`.
+          schema:
+            type: string
+            maxLength: 128
+      responses:
+        "202":
+          $ref: "#/components/responses/Enqueued"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          description: "`task_off`: the task does not apply now."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /events:
     get:
       tags: [events]
@@ -7201,6 +7260,37 @@ components:
     JobState:
       type: string
       enum: [queued, running, succeeded, failed, cancelled]
+    SystemTask:
+      type: object
+      required: [key, kind, name, description, scheduled, every_seconds, off_reason, runnable, last_job, next_run_at]
+      properties:
+        key:
+          type: string
+          description: The dedupe key the scheduler queues the task under.
+        kind:
+          type: string
+          description: The job kind.
+        name:
+          type: string
+        description:
+          type: string
+        scheduled:
+          type: boolean
+        every_seconds:
+          type: integer
+          description: 0 while the task is not scheduled.
+        off_reason:
+          type: string
+          description: Empty while the task is scheduled.
+        runnable:
+          type: boolean
+        last_job:
+          oneOf:
+            - $ref: "#/components/schemas/Job"
+            - type: "null"
+        next_run_at:
+          type: [string, "null"]
+          format: date-time
     Job:
       type: object
       properties:
@@ -7451,6 +7541,19 @@ components:
         ownership_conflicts:
           type: integer
           description: Library anime that a reference library already holds, itself or through its franchise. See `GET /ownership/conflicts`.
+        setup:
+          type: object
+          description: What automatic downloads need. Indexers, backends and monitors count enabled rows only.
+          required: [indexers, backends, monitors, quality_profiles]
+          properties:
+            indexers:
+              type: integer
+            backends:
+              type: integer
+            monitors:
+              type: integer
+            quality_profiles:
+              type: integer
     BackupList:
       type: object
       required: [items, total, schedule_hours, keep, secrets, with_key]

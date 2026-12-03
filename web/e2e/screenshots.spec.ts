@@ -57,6 +57,28 @@ test("screenshots @screenshots", async ({ browser, server, seedName }) => {
       await expect(page.getByTestId("anime-card").first()).toBeVisible();
       await shot("library-grid", true);
 
+      await page.goto("/system");
+      await expect(page.getByTestId("system-task").first()).toBeVisible();
+      await expect(page.getByTestId("health-root").first()).toBeVisible();
+      await shot("system", true);
+
+      await page.goto("/settings/general");
+      await expect(page.locator("[data-setting='acquire.owned_elsewhere']")).toBeVisible();
+      await shot("settings-general");
+
+      if (device === "phone") {
+        await page.getByTestId("nav-more").click();
+        await expect(page.getByRole("navigation", { name: "More pages" })).toBeVisible();
+        await shot("nav-more");
+        await page.keyboard.press("Escape");
+      } else {
+        await page.keyboard.press("/");
+        await page.keyboard.type("na");
+        await expect(page.getByRole("listbox", { name: "Search results" }).getByRole("option").first()).toBeVisible();
+        await shot("global-search");
+        await page.keyboard.press("Escape");
+      }
+
       await page.goto(`/anime/${animeId}`);
       await expect(page.getByTestId("episode-row").first()).toBeVisible();
       await shot("anime-detail");

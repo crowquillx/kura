@@ -4145,6 +4145,105 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/system/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The recurring work, with its last and next run.
+         * @description Read from the scheduler's plan and the jobs table; nothing is stored
+         *     for it. A task the plan holds now has `scheduled` true and its
+         *     interval in `every_seconds`; a known task it does not hold has
+         *     `off_reason`, the sentence that says what would schedule it.
+         *     `next_run_at` is null while a run is queued or running and while the
+         *     task is not scheduled; a time in the past or now means due at the
+         *     scheduler's next tick. One row per library root and per reference
+         *     root. Searches per monitor (`monitor_search`, off by default) are
+         *     not listed.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The tasks. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: components["schemas"]["SystemTask"][];
+                            total: number;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/system/tasks/{key}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run a task now.
+         * @description Queues the task under the key and with the payload the scheduler
+         *     uses, so a run already queued or running is answered instead of a
+         *     second one (`created` false), and the next scheduled run counts from
+         *     this one. A task that is not scheduled can be run only when it does
+         *     something useful anyway (`runnable`): the dataset update, a backup,
+         *     a scan of a library root, a listing of a reference root.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description The task's `key`, for example `datasets_update` or `scan_root:1`. */
+                    key: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                202: components["responses"]["Enqueued"];
+                404: components["responses"]["Error"];
+                /** @description `task_off`: the task does not apply now. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/events": {
         parameters: {
             query?: never;
@@ -9513,6 +9612,23 @@ export interface components {
         };
         /** @enum {string} */
         JobState: "queued" | "running" | "succeeded" | "failed" | "cancelled";
+        SystemTask: {
+            /** @description The dedupe key the scheduler queues the task under. */
+            key: string;
+            /** @description The job kind. */
+            kind: string;
+            name: string;
+            description: string;
+            scheduled: boolean;
+            /** @description 0 while the task is not scheduled. */
+            every_seconds: number;
+            /** @description Empty while the task is scheduled. */
+            off_reason: string;
+            runnable: boolean;
+            last_job: components["schemas"]["Job"] | null;
+            /** Format: date-time */
+            next_run_at: string | null;
+        };
         Job: {
             id?: number;
             /** @description scan_root, identify_rerun, publish, datasets_update, notify_media_server, prune, the acquisition kinds, anidb_metadata, anidb_file_lookups, anidb_keepalive, or import (run by the command line). */
@@ -9649,6 +9765,13 @@ export interface components {
             secrets?: "ok" | "locked";
             /** @description Library anime that a reference library already holds, itself or through its franchise. See `GET /ownership/conflicts`. */
             ownership_conflicts?: number;
+            /** @description What automatic downloads need. Indexers, backends and monitors count enabled rows only. */
+            setup?: {
+                indexers: number;
+                backends: number;
+                monitors: number;
+                quality_profiles: number;
+            };
         };
         BackupList: {
             items: {

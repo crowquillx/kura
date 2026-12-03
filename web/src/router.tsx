@@ -209,7 +209,7 @@ const activityRoute = createRoute({
   component: lazyRouteComponent(() => import("./routes/Activity"), "ActivityPage"),
 });
 
-export const SETTINGS_SECTIONS = ["storage", "presentations", "datasets", "metadata", "anidb", "anilist", "media-server", "indexers", "backends", "arr", "quality", "notifications", "backups", "general", "api-keys", "account", "appearance"] as const;
+export const SETTINGS_SECTIONS = ["storage", "presentations", "datasets", "metadata", "anidb", "anilist", "media-server", "indexers", "backends", "arr", "quality", "seadex", "notifications", "backups", "general", "api-keys", "account", "appearance"] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 const settingsIndexRoute = createRoute({
@@ -250,7 +250,8 @@ const settingsRoute = createRoute({
   component: lazyRouteComponent(() => import("./routes/Settings"), "SettingsPage"),
 });
 
-export const WELCOME_STEPS = ["datasets", "storage", "presentation", "media-server", "scan", "indexer", "backend", "monitor"] as const;
+/** Essentials first: what everything needs, then what automatic downloads need, then the optional media server. */
+export const WELCOME_STEPS = ["datasets", "storage", "indexer", "backend", "presentation", "scan", "monitor", "media-server"] as const;
 export type WelcomeStep = (typeof WELCOME_STEPS)[number];
 
 const welcomeRoute = createRoute({
@@ -378,6 +379,12 @@ const importRoute = createRoute({
   component: lazyRouteComponent(() => import("./routes/Import"), "ImportPage"),
 });
 
+const systemRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/system",
+  component: lazyRouteComponent(() => import("./routes/System"), "SystemPage"),
+});
+
 const routeTree = rootRoute.addChildren([
   setupRoute,
   loginRoute,
@@ -395,6 +402,7 @@ const routeTree = rootRoute.addChildren([
     acquisitionRoute,
     ownershipRoute,
     importRoute,
+    systemRoute,
     settingsIndexRoute,
     settingsRoute,
     welcomeRoute,

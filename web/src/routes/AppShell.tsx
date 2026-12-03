@@ -1,26 +1,77 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, Outlet, useNavigate } from "@tanstack/react-router";
-import { type ComponentType, useEffect } from "react";
+import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
+import { type ComponentType, useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import { getEventStream, type StreamState, useEventStream } from "../api/events";
 import { dashboardQuery, healthQuery, meQuery } from "../api/queries";
+import { GlobalSearch } from "../features/globalsearch";
 import { cx } from "../lib/format";
+import { GO_KEYS, useGlobalShortcuts } from "../lib/shortcuts";
 import { type ThemeChoice, useTheme } from "../lib/theme";
-import { IconActivity, IconCalendar, IconHome, IconLibrary, IconLogout, IconMap, IconMonitor, IconMoon, IconReview, IconSettings, IconSun, IconWanted } from "../ui/icons";
+import { Dialog } from "../ui/Dialog";
+import {
+  IconActivity,
+  IconCalendar,
+  IconFolder,
+  IconHome,
+  IconInfo,
+  IconLibrary,
+  IconLink,
+  IconLogout,
+  IconMap,
+  IconMenu,
+  IconMonitor,
+  IconMoon,
+  IconPlus,
+  IconReview,
+  IconSearch,
+  IconSettings,
+  IconSun,
+  IconWanted,
+} from "../ui/icons";
 import { IconButton } from "../ui/primitives";
 import { toast } from "../ui/Toast";
 import { Brand } from "./Auth";
 
-const NAV: { to: "/" | "/library" | "/wanted" | "/calendar" | "/review" | "/mapping" | "/activity" | "/settings"; label: string; short?: string; icon: ComponentType<{ size?: number }>; exact?: boolean }[] = [
+type NavPath = "/" | "/library" | "/calendar" | "/wanted" | "/activity" | "/review" | "/settings" | "/add" | "/import" | "/mapping" | "/ownership" | "/system";
+
+export interface NavItem {
+  to: NavPath;
+  label: string;
+  short?: string;
+  icon: ComponentType<{ size?: number }>;
+  exact?: boolean;
+  /** A sentence for the "More" lists, where the label alone may not say enough. */
+  hint?: string;
+}
+
+/** The pages a person uses every day, in the order an *arr user knows. */
+export const PRIMARY_NAV: NavItem[] = [
   { to: "/", label: "Dashboard", short: "Home", icon: IconHome, exact: true },
   { to: "/library", label: "Library", icon: IconLibrary },
-  { to: "/wanted", label: "Wanted", icon: IconWanted },
-  { to: "/calendar", label: "Calendar", icon: IconCalendar },
+  { to: "/calendar", label: "Calendar", icon: IconCalendar, hint: "Episodes airing soon and recently" },
+  { to: "/wanted", label: "Wanted", icon: IconWanted, hint: "Missing episodes and upgrades" },
+  { to: "/activity", label: "Activity", icon: IconActivity, hint: "The download queue, jobs and events" },
   { to: "/review", label: "Review", icon: IconReview },
-  { to: "/mapping", label: "Mapping", icon: IconMap },
-  { to: "/activity", label: "Activity", icon: IconActivity },
-  { to: "/settings", label: "Settings", icon: IconSettings },
+  { to: "/settings", label: "Settings", icon: IconSettings, hint: "Storage, indexers, downloads, metadata" },
 ];
+
+/** Reachable, but not every day. */
+export const MORE_NAV: NavItem[] = [
+  { to: "/add", label: "Add anime", icon: IconPlus, hint: "Find an anime by title and monitor it" },
+  { to: "/import", label: "Import", icon: IconFolder, hint: "Bring in a folder Kura did not download" },
+  { to: "/mapping", label: "Mapping", icon: IconMap, hint: "How AniDB episodes line up with TVDB" },
+  { to: "/ownership", label: "Ownership", icon: IconLink, hint: "Anime a reference library already holds" },
+  { to: "/system", label: "System", icon: IconInfo, hint: "Scheduled tasks, health, version" },
+];
+
+/** The phone's bottom bar: four pages and "More", never more than five. */
+export const MOBILE_NAV: NavPath[] = ["/", "/library", "/activity", "/review"];
+export const MOBILE_MORE: NavItem[] = [...PRIMARY_NAV.filter((n) => !MOBILE_NAV.includes(n.to)), ...MORE_NAV];
+
+function isActive(path: string, n: NavItem): boolean {
+  return n.exact ? path === n.to : path === n.to || path.startsWith(`${n.to}/`);
+}
 
 const STREAM_TEXT: Record<StreamState, string> = {
   idle: "Live updates off",
@@ -73,17 +124,110 @@ function ReviewCount() {
   );
 }
 
+function SideLink({ n }: { n: NavItem }) {
+  return (
+    <Link
+      to={n.to}
+      activeOptions={{ exact: n.exact ?? false }}
+      className="flex h-9 items-center gap-2.5 rounded-md px-2.5 text-sm text-muted transition-colors hover:bg-hover hover:text-fg"
+      activeProps={{ className: "bg-raised !text-fg font-medium", "aria-current": "page" }}
+    >
+      <n.icon />
+      <span className="flex-1">{n.label}</span>
+      {n.to === "/review" ? <ReviewCount /> : null}
+    </Link>
+  );
+}
+
+/** The list of keyboard shortcuts, opened with `?`. */
+export function ShortcutHelp({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const row = "flex items-center justify-between gap-4 py-1.5";
+  const kbd = "rounded border border-line bg-raised px-1.5 py-0.5 font-mono text-xs";
+  return (
+    <Dialog open={open} onClose={onClose} size="sm" title="Keyboard shortcuts" description="They do nothing while you type in a field.">
+      <dl className="divide-y divide-line text-sm" data-testid="shortcut-list">
+        <div className={row}>
+          <dt>Search anime</dt>
+          <dd>
+            <kbd className={kbd}>/</kbd>
+          </dd>
+        </div>
+        {GO_KEYS.map((g) => (
+          <div key={g.key} className={row}>
+            <dt>Go to {g.label}</dt>
+            <dd className="flex items-center gap-1">
+              <kbd className={kbd}>g</kbd>
+              <span className="text-faint">then</span>
+              <kbd className={kbd}>{g.key}</kbd>
+            </dd>
+          </div>
+        ))}
+        <div className={row}>
+          <dt>Show this list</dt>
+          <dd>
+            <kbd className={kbd}>?</kbd>
+          </dd>
+        </div>
+      </dl>
+      <p className="mt-3 text-xs text-muted">The review queue has keys of its own; press ? there to see them.</p>
+    </Dialog>
+  );
+}
+
+/** The phone's "More" sheet: every page that is not on the bottom bar. */
+export function MoreSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+  return (
+    <Dialog open={open} onClose={onClose} size="sm" title="More">
+      <nav aria-label="More pages">
+        <ul className="grid grid-cols-1 gap-1">
+          {MOBILE_MORE.map((n) => (
+            <li key={n.to}>
+              <Link
+                to={n.to}
+                onClick={onClose}
+                className="flex items-center gap-3 rounded-md px-2.5 py-2 text-sm hover:bg-hover"
+                activeProps={{ className: "bg-raised font-medium", "aria-current": "page" }}
+              >
+                <n.icon />
+                <span className="min-w-0 flex-1">
+                  <span className="block">{n.label}</span>
+                  {n.hint ? <span className="block text-xs text-muted">{n.hint}</span> : null}
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </nav>
+    </Dialog>
+  );
+}
+
 export function AppShell() {
   const client = useQueryClient();
   const navigate = useNavigate();
+  const path = useRouterState({ select: (s) => s.location.pathname });
   const me = useQuery(meQuery);
   const health = useQuery(healthQuery);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
 
   useEffect(() => {
     const stream = getEventStream(client);
     stream.start();
     return () => stream.stop();
   }, [client]);
+
+  useGlobalShortcuts({
+    onSearch: () => {
+      // The sidebar's field on a wide screen; the search dialog on a phone.
+      const wide = typeof window.matchMedia === "function" ? window.matchMedia("(min-width: 64rem)").matches : true;
+      if (wide && searchRef.current) searchRef.current.focus();
+      else setSearchOpen(true);
+    },
+    onHelp: () => setHelpOpen(true),
+  });
 
   const logout = useMutation({
     mutationFn: () => api.post("/auth/logout"),
@@ -94,6 +238,8 @@ export function AppShell() {
     },
     onError: (e) => toast.error("Sign-out did not reach the server", e),
   });
+
+  const moreActive = MOBILE_MORE.some((n) => isActive(path, n));
 
   return (
     <div className="min-h-dvh lg:grid lg:grid-cols-[13.5rem_minmax(0,1fr)]">
@@ -108,25 +254,35 @@ export function AppShell() {
             <Brand className="text-lg" />
           </Link>
         </div>
-        <nav aria-label="Main" className="flex flex-1 flex-col gap-0.5 px-2">
-          {NAV.map((n) => (
-            <Link
-              key={n.to}
-              to={n.to}
-              activeOptions={{ exact: n.exact ?? false }}
-              className="flex h-9 items-center gap-2.5 rounded-md px-2.5 text-sm text-muted transition-colors hover:bg-hover hover:text-fg"
-              activeProps={{ className: "bg-raised !text-fg font-medium", "aria-current": "page" }}
-            >
-              <n.icon />
-              <span className="flex-1">{n.label}</span>
-              {n.to === "/review" ? <ReviewCount /> : null}
-            </Link>
+        <div className="px-2 pb-3">
+          <GlobalSearch inputRef={searchRef} />
+        </div>
+        <nav aria-label="Main" className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2">
+          {PRIMARY_NAV.map((n) => (
+            <SideLink key={n.to} n={n} />
           ))}
+          <p className="mt-4 px-2.5 pb-1 text-2xs font-medium uppercase tracking-wide text-faint" id="nav-more">
+            More
+          </p>
+          <ul aria-labelledby="nav-more" className="flex flex-col gap-0.5">
+            {MORE_NAV.map((n) => (
+              <li key={n.to}>
+                <SideLink n={n} />
+              </li>
+            ))}
+          </ul>
         </nav>
         <div className="flex flex-col gap-2 border-t border-line p-3">
           <div className="flex items-center justify-between">
             <ConnectionState />
-            <ThemeToggle />
+            <div className="flex items-center">
+              <IconButton label="Keyboard shortcuts" onClick={() => setHelpOpen(true)}>
+                <span aria-hidden="true" className="text-sm font-semibold">
+                  ?
+                </span>
+              </IconButton>
+              <ThemeToggle />
+            </div>
           </div>
           <div className="flex items-center justify-between gap-2">
             <span className="min-w-0 truncate text-sm" title={me.data?.user.username}>
@@ -136,7 +292,9 @@ export function AppShell() {
               <IconLogout />
             </IconButton>
           </div>
-          <p className="text-2xs text-faint">Kura {health.data?.version ?? ""}</p>
+          <Link to="/system" className="text-2xs text-faint hover:text-muted">
+            Kura {health.data?.version ?? ""}
+          </Link>
         </div>
       </aside>
 
@@ -147,6 +305,9 @@ export function AppShell() {
         </Link>
         <div className="flex items-center gap-1">
           <ConnectionState compact />
+          <IconButton label="Search anime" onClick={() => setSearchOpen(true)} aria-haspopup="dialog">
+            <IconSearch />
+          </IconButton>
           <ThemeToggle />
           <IconButton label="Sign out" onClick={() => logout.mutate()} disabled={logout.isPending}>
             <IconLogout />
@@ -160,29 +321,50 @@ export function AppShell() {
         </div>
       </main>
 
-      {/* Phone and tablet bottom navigation */}
-      <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-8 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] lg:hidden">
-        {NAV.map((n) => (
-          <Link
-            key={n.to}
-            to={n.to}
-            activeOptions={{ exact: n.exact ?? false }}
-            className="relative flex h-14 min-w-0 flex-col items-center justify-center gap-1 text-2xs text-muted"
-            activeProps={{ className: "!text-accent font-medium", "aria-current": "page" }}
-          >
-            <n.icon size={18} />
-            <span className="max-w-full truncate px-0.5" aria-hidden={n.short ? true : undefined}>
-              {n.short ?? n.label}
-            </span>
-            {n.short ? <span className="sr-only">{n.label}</span> : null}
-            {n.to === "/review" ? (
-              <span className="absolute right-[calc(50%-1.5rem)] top-1.5">
-                <ReviewCount />
+      {/* Phone and tablet bottom navigation: four pages and More. */}
+      <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] lg:hidden">
+        {MOBILE_NAV.map((to) => {
+          const n = PRIMARY_NAV.find((x) => x.to === to) as NavItem;
+          return (
+            <Link
+              key={n.to}
+              to={n.to}
+              activeOptions={{ exact: n.exact ?? false }}
+              className="relative flex h-14 min-w-0 flex-col items-center justify-center gap-1 text-2xs text-muted"
+              activeProps={{ className: "!text-accent font-medium", "aria-current": "page" }}
+            >
+              <n.icon size={18} />
+              <span className="max-w-full truncate px-0.5" aria-hidden={n.short ? true : undefined}>
+                {n.short ?? n.label}
               </span>
-            ) : null}
-          </Link>
-        ))}
+              {n.short ? <span className="sr-only">{n.label}</span> : null}
+              {n.to === "/review" ? (
+                <span className="absolute right-[calc(50%-1.5rem)] top-1.5">
+                  <ReviewCount />
+                </span>
+              ) : null}
+            </Link>
+          );
+        })}
+        <button
+          type="button"
+          onClick={() => setMoreOpen(true)}
+          aria-haspopup="dialog"
+          data-testid="nav-more"
+          className={cx("flex h-14 min-w-0 flex-col items-center justify-center gap-1 text-2xs", moreActive ? "font-medium text-accent" : "text-muted")}
+        >
+          <IconMenu size={18} />
+          <span>More</span>
+        </button>
       </nav>
+
+      <MoreSheet open={moreOpen} onClose={() => setMoreOpen(false)} />
+      <Dialog open={searchOpen} onClose={() => setSearchOpen(false)} size="md" title="Search anime" description="In the library, or every AniDB title to add one.">
+        <div className="min-h-64">
+          <GlobalSearch autoFocus onDone={() => setSearchOpen(false)} />
+        </div>
+      </Dialog>
+      <ShortcutHelp open={helpOpen} onClose={() => setHelpOpen(false)} />
     </div>
   );
 }

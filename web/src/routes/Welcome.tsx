@@ -11,6 +11,7 @@ import { MODE, MonitorForm, useCreateDefaultProfile } from "../features/monitor"
 import { PresentationForm } from "../features/presentations";
 import { ProbeResult, RootForm, useRootScan, useRootTest } from "../features/storage";
 import { cx, relative } from "../lib/format";
+import { LIBRARY_ONLY_PREF, readPref, writePref } from "../lib/prefs";
 import { WELCOME_STEPS, type WelcomeStep } from "../router";
 import { IconCheck, IconPlay } from "../ui/icons";
 import { Badge, Button, buttonClass, Card, Field, Loading, Select, StateBadge } from "../ui/primitives";
@@ -28,7 +29,32 @@ const TITLES: Record<WelcomeStep, string> = {
   monitor: "First monitor",
 };
 
-const OPTIONAL: ReadonlySet<WelcomeStep> = new Set(["indexer", "backend", "monitor"]);
+/**
+ * What each step is for. `required`: Kura does nothing useful without it.
+ * `downloads`: needed for Kura to find and download new episodes by itself,
+ * and only for that. `optional`: a convenience.
+ */
+export const STEP_KIND: Record<WelcomeStep, "required" | "downloads" | "optional"> = {
+  datasets: "required",
+  storage: "required",
+  indexer: "downloads",
+  backend: "downloads",
+  presentation: "required",
+  scan: "required",
+  monitor: "downloads",
+  "media-server": "optional",
+};
+
+const KIND_BADGE = {
+  required: { text: "required", tone: "accent" },
+  downloads: { text: "for automatic downloads", tone: "info" },
+  optional: { text: "optional", tone: "neutral" },
+} as const;
+
+/** The steps a setup goes through: a library-only setup leaves out what only downloads need. */
+export function stepsFor(libraryOnly: boolean): WelcomeStep[] {
+  return WELCOME_STEPS.filter((s) => !(libraryOnly && STEP_KIND[s] === "downloads"));
+}
 
 /**
  * What is done is read from the server on every visit: a dataset is loaded,
@@ -164,7 +190,7 @@ function IndexerStep() {
   return (
     <div className="flex flex-col gap-4">
       <p className="text-sm text-muted">
-        Optional. An indexer is where Kura looks for releases: a Prowlarr instance, or one Torznab or Newznab indexer. Without one, Kura still manages the library you have; it just cannot find anything new.
+        Needed for automatic downloads. An indexer is where Kura looks for releases: a Prowlarr instance, or one Torznab or Newznab indexer. Without one, Kura still manages the library you have; it just cannot find anything new.
       </p>
       {items.length > 0 ? (
         <ul className="flex flex-col gap-2">
@@ -218,7 +244,7 @@ function BackendStep() {
   return (
     <div className="flex flex-col gap-4">
       <p className="text-sm text-muted">
-        Optional. A download backend is where Kura sends a release it decided to take: Decypharr, qBittorrent, SABnzbd, or a directory you fill by hand. A second instance can be marked “uncached”: {UNCACHED_SENTENCE.charAt(0).toLowerCase() + UNCACHED_SENTENCE.slice(1)}
+        Needed for automatic downloads. A download backend is where Kura sends a release it decided to take: Decypharr, qBittorrent, SABnzbd, or a directory you fill by hand. A second instance can be marked “uncached”: {UNCACHED_SENTENCE.charAt(0).toLowerCase() + UNCACHED_SENTENCE.slice(1)}
       </p>
       {items.length > 0 ? (
         <ul className="flex flex-col gap-2">
@@ -277,7 +303,11 @@ function MonitorStep() {
   return (
     <div className="flex flex-col gap-4">
       <p className="text-sm text-muted">
-        Optional. A monitor makes Kura look for one anime's episodes by itself, under a quality profile. Start with one; the rest can be added from each anime's page or from the Wanted page.
+        Needed for automatic downloads. A monitor makes Kura look for one anime's episodes by itself, under a quality profile. Start with one here, or{" "}
+        <Link to="/add" className="text-accent underline underline-offset-2">
+          find any anime by title
+        </Link>{" "}
+        and monitor it from there; more can be added from each anime's page.
       </p>
       {(monitors.data?.items ?? []).length > 0 ? (
         <ul className="flex flex-col gap-2" data-testid="welcome-monitors">
@@ -300,7 +330,7 @@ function MonitorStep() {
           </Button>
         </div>
       ) : choices.length === 0 || chosen === null ? (
-        <p className="text-sm text-muted">{(anime.data?.items ?? []).length === 0 ? "The library holds no anime yet. Run a scan first, or monitor an anime by its AniDB ID from the Wanted page." : "Every anime in the library is monitored."}</p>
+        <p className="text-sm text-muted">{(anime.data?.items ?? []).length === 0 ? "The library holds no anime yet. Run a scan first, or add an anime by its title from the Add page." : "Every anime in the library is monitored."}</p>
       ) : (
         <div className="flex flex-col gap-3 rounded-md border border-line p-3">
           <Field label="Anime" hint="From the library. An anime that is not in it can be monitored from the Wanted page.">
@@ -321,25 +351,69 @@ function MonitorStep() {
   );
 }
 
+/** The two goals a setup can have. The choice is a convenience kept in this browser; the dashboard reads the same one. */
+function GoalChoice({ libraryOnly, onChange }: { libraryOnly: boolean; onChange: (v: boolean) => void }) {
+  const options: [boolean, string, string][] = [
+    [false, "Download new episodes automatically", "Kura finds releases on your indexers, sends them to a download backend and files them, as Sonarr does. Needs an indexer, a backend and a monitor."],
+    [true, "Only manage the library I have", "Kura identifies and publishes what is already on your storage. The three download steps are left out; they can be done later."],
+  ];
+  return (
+    <div role="radiogroup" aria-label="What should Kura do?" className="mb-5 grid gap-2 sm:grid-cols-2" data-testid="welcome-goal">
+      {options.map(([value, label, hint]) => (
+        <button
+          key={label}
+          type="button"
+          role="radio"
+          aria-checked={libraryOnly === value}
+          onClick={() => onChange(value)}
+          className={cx("flex flex-col gap-1 rounded-lg border p-3 text-left transition-colors", libraryOnly === value ? "border-accent bg-accent-soft" : "border-line hover:border-line-strong")}
+        >
+          <span className="text-sm font-medium">{label}</span>
+          <span className="text-xs text-muted">{hint}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function WelcomePage() {
   const search = route.useSearch();
   const navigate = route.useNavigate();
   const { done, loaded, roots } = useProgress();
-  const firstOpen = WELCOME_STEPS.find((s) => !done[s]);
-  const step: WelcomeStep = search.step ?? firstOpen ?? "monitor";
-  const index = WELCOME_STEPS.indexOf(step);
-  const next = WELCOME_STEPS[index + 1];
+  const [libraryOnly, setLibraryOnly] = useState(() => readPref(LIBRARY_ONLY_PREF) === "1");
+  const steps = stepsFor(libraryOnly);
+  const firstOpen = steps.find((s) => !done[s]);
+  const step: WelcomeStep = search.step ?? firstOpen ?? (steps[steps.length - 1] as WelcomeStep);
+  // A step can be opened by its address even when the goal leaves it out.
+  const shown = steps.includes(step) ? steps : WELCOME_STEPS.filter((s) => steps.includes(s) || s === step);
+  const index = shown.indexOf(step);
+  const next = shown[index + 1];
   const go = (s: WelcomeStep) => void navigate({ search: { step: s } });
+  const kind = STEP_KIND[step];
 
   return (
     <div className="mx-auto max-w-3xl">
-      <header className="mb-6">
+      <header className="mb-4">
         <h1 className="text-2xl font-semibold tracking-tight">Welcome to Kura</h1>
-        <p className="mt-1 text-sm text-muted">Eight short steps: five to connect the library you have, three optional ones to let Kura find new releases. Each can be skipped and done later under Settings; what is done is read from the server.</p>
+        <p className="mt-1 text-sm text-muted">
+          Kura needs its mapping datasets and your storage before anything else. An indexer, a download backend and a monitor make it download new episodes by itself; leave those out if you only want it to manage the library you have. Each step can be done later under Settings; what is done is read from the server.
+        </p>
       </header>
 
-      <ol className="mb-5 grid grid-cols-4 gap-1.5 lg:grid-cols-8" aria-label="Setup steps">
-        {WELCOME_STEPS.map((s, i) => (
+      <GoalChoice
+        libraryOnly={libraryOnly}
+        onChange={(v) => {
+          writePref(LIBRARY_ONLY_PREF, v ? "1" : null);
+          setLibraryOnly(v);
+          if (v && STEP_KIND[step] === "downloads") {
+            const after = stepsFor(true).find((s) => WELCOME_STEPS.indexOf(s) > WELCOME_STEPS.indexOf(step));
+            if (after) go(after);
+          }
+        }}
+      />
+
+      <ol className={cx("mb-5 grid grid-cols-4 gap-1.5", shown.length > 5 ? "lg:grid-cols-8" : "lg:grid-cols-5")} aria-label="Setup steps">
+        {shown.map((s, i) => (
           <li key={s} className="min-w-0">
             <button
               type="button"
@@ -356,6 +430,9 @@ export function WelcomePage() {
                 <span className="sr-only">{loaded && done[s] ? ", done" : ""}</span>
               </span>
               <span className="w-full truncate text-xs font-medium sm:text-sm">{TITLES[s]}</span>
+              <span className={cx("text-2xs", STEP_KIND[s] === "downloads" ? "text-info" : STEP_KIND[s] === "required" ? "text-accent" : "text-faint")}>
+                {STEP_KIND[s] === "downloads" ? "downloads" : STEP_KIND[s]}
+              </span>
             </button>
           </li>
         ))}
@@ -364,7 +441,7 @@ export function WelcomePage() {
       <Card data-testid={`welcome-${step}`}>
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3">
           <h2 className="text-lg font-semibold">{TITLES[step]}</h2>
-          {OPTIONAL.has(step) ? <Badge>optional</Badge> : null}
+          <Badge tone={KIND_BADGE[kind].tone}>{libraryOnly && kind === "downloads" ? "not needed for a library-only setup" : KIND_BADGE[kind].text}</Badge>
           {loaded && done[step] ? <Badge tone="ok">done</Badge> : null}
         </div>
         <div className="p-4">
@@ -400,12 +477,12 @@ export function WelcomePage() {
           )}
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-3">
-          <Button variant="ghost" disabled={index === 0} onClick={() => { const prev = WELCOME_STEPS[index - 1]; if (prev) go(prev); }}>
+          <Button variant="ghost" disabled={index === 0} onClick={() => { const prev = shown[index - 1]; if (prev) go(prev); }}>
             Back
           </Button>
           {next ? (
             <Button variant={done[step] ? "primary" : "secondary"} onClick={() => go(next)}>
-              {done[step] ? "Continue" : "Skip for now"}
+              {done[step] ? "Continue" : kind === "required" ? "Skip for now" : "Skip"}
             </Button>
           ) : (
             <Link to="/" className={buttonClass("primary")}>

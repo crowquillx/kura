@@ -39,7 +39,11 @@ export interface Health {
   db: "ok" | "error";
   datasets: { loaded: boolean; sources: string[] | null };
   anidb?: { state: AniDBState; banned: boolean; backoff_until: string | null };
+  /** Profiles that take their scoring from a Sonarr instance, and those whose last sync failed. */
+  arr?: { synced_profiles: number; failing: number };
   version: string;
+  commit?: string;
+  build_date?: string;
 }
 
 export interface EventRow {
@@ -1062,7 +1066,12 @@ export interface Dashboard {
   ownership_conflicts: number;
   /** `locked`: the key file does not fit the database, so stored secrets cannot be read. */
   secrets: "ok" | "locked";
+  /** What automatic downloads need; indexers, backends and monitors count enabled rows. Absent from a server older than 2026-12-03. */
+  setup?: { indexers: number; backends: number; monitors: number; quality_profiles: number };
 }
+
+/** GET /system/tasks: one recurring task, from the scheduler's plan and its newest job. */
+export type SystemTask = Omit<S["SystemTask"], "last_job"> & { last_job: Job | null };
 
 /* ---------- AniDB ---------- */
 

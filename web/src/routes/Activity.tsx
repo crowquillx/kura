@@ -13,6 +13,7 @@ import { dateTime, humanize, num, relative } from "../lib/format";
 import type { ActivityTab } from "../router";
 import { Pagination } from "../ui/Pagination";
 import { Button, Card, EmptyState, ErrorState, Loading, PageHeader, Select, StateBadge } from "../ui/primitives";
+import { Dialog } from "../ui/Dialog";
 import { Tabs } from "../ui/Tabs";
 import { toast } from "../ui/Toast";
 import { ConnectionState } from "./AppShell";
@@ -22,12 +23,14 @@ const JOB_STATES: JobState[] = ["queued", "running", "succeeded", "failed", "can
 const JOBS_PAGE = 50;
 const EVENTS_PAGE = 100;
 
-function JobRow({ job }: { job: Job }) {
+export function JobRow({ job }: { job: Job }) {
   const client = useQueryClient();
   const [open, setOpen] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState(false);
   const act = useMutation({
     mutationFn: (what: "retry" | "cancel") => api.post<Job>(what === "retry" ? "/jobs/{id}/retry" : "/jobs/{id}/cancel", { params: { id: job.id } }),
     onSuccess: (_j, what) => {
+      setConfirmCancel(false);
       toast.ok(what === "retry" ? "Job queued again" : "Job cancelled", `Job ${job.id}`);
       void client.invalidateQueries({ queryKey: qk.jobs });
       void client.invalidateQueries({ queryKey: qk.dashboard });
@@ -69,7 +72,7 @@ function JobRow({ job }: { job: Job }) {
               </Button>
             ) : null}
             {canCancel ? (
-              <Button size="sm" variant="danger" busy={act.isPending && act.variables === "cancel"} onClick={() => act.mutate("cancel")}>
+              <Button size="sm" variant="danger" onClick={() => setConfirmCancel(true)}>
                 Cancel
               </Button>
             ) : null}
@@ -79,6 +82,25 @@ function JobRow({ job }: { job: Job }) {
           </div>
         </td>
       </tr>
+      <Dialog
+        open={confirmCancel}
+        onClose={() => setConfirmCancel(false)}
+        size="sm"
+        title={`Cancel ${humanize(job.kind).toLowerCase()} (job ${job.id})?`}
+        description={job.state === "running" ? "The job stops within a few seconds. What it already wrote stays; it is not undone." : "The job will not run. It can be retried later."}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setConfirmCancel(false)}>
+              {job.state === "running" ? "Keep running" : "Keep it queued"}
+            </Button>
+            <Button variant="danger" busy={act.isPending && act.variables === "cancel"} onClick={() => act.mutate("cancel")}>
+              Cancel job
+            </Button>
+          </>
+        }
+      >
+        {job.dedupe_key ? <p className="font-mono text-xs text-muted wrap-anywhere">{job.dedupe_key}</p> : null}
+      </Dialog>
       {open ? (
         <tr>
           <td colSpan={8} data-label="">

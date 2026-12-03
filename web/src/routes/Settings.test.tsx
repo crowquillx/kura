@@ -71,3 +71,55 @@ describe("ApiKeys", () => {
     await waitFor(() => expect(within(screen.getByTestId("api-keys-table")).getByText("Mapping lookups only")).toBeInTheDocument());
   });
 });
+
+describe("settings layout", () => {
+  it("puts every section in exactly one group, so no address is lost", async () => {
+    const { SETTINGS_GROUPS } = await import("./Settings");
+    const { SETTINGS_SECTIONS } = await import("../router");
+    const grouped = SETTINGS_GROUPS.flatMap((g) => g.sections);
+    expect([...grouped].sort()).toEqual([...SETTINGS_SECTIONS].sort());
+    expect(new Set(grouped).size).toBe(grouped.length);
+    expect(SETTINGS_GROUPS.find((g) => g.title === "Downloading")?.sections).toEqual(["indexers", "backends", "quality", "seadex", "arr"]);
+  });
+
+  it("groups the setting keys by area, with names before keys", async () => {
+    const { groupSettings, SETTING_TITLES } = await import("../features/settingsCatalog");
+    const groups = groupSettings(["acquire.min_confidence", "search.max_queries", "scan.interval_minutes", "acquire.owned_elsewhere", "future.thing"]);
+    expect(groups.map((g) => [g.area.id, g.names])).toEqual([
+      ["library", ["scan.interval_minutes"]],
+      ["searching", ["search.max_queries"]],
+      ["downloads", ["acquire.min_confidence", "acquire.owned_elsewhere"]],
+      ["other", ["future.thing"]],
+    ]);
+    expect(SETTING_TITLES["acquire.min_confidence"]).toMatch(/^Confidence/);
+  });
+});
+
+describe("General", () => {
+  it("shows each setting under its area with a human name, and the key only as secondary text", async () => {
+    const { General } = await import("./Settings");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(async () =>
+        new Response(
+          JSON.stringify({
+            settings: {
+              "acquire.min_confidence": { value: 0.7, default: 0.7, type: "number", description: "Lowest confidence of a release's episode coverage." },
+              "scan.interval_minutes": { value: 15, default: 15, type: "int", description: "Minutes between scans." },
+              "metadata.images": { value: true, default: true, type: "bool", description: "Images." },
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      ),
+    );
+    wrap(<General />);
+    const downloads = await screen.findByRole("region", { name: "Downloads" });
+    const field = within(downloads).getByLabelText("Confidence needed to grab a release without a person");
+    expect(field).toHaveValue(0.7);
+    expect(within(downloads).getByText("acquire.min_confidence")).toHaveAttribute("data-setting-key");
+    expect(screen.getByRole("region", { name: "Library and identification" })).toHaveTextContent("Library scan interval (minutes)");
+    // Metadata keys have their own page.
+    expect(screen.queryByText("metadata.images")).toBeNull();
+  });
+});

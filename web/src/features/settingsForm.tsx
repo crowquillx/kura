@@ -129,6 +129,12 @@ export function SettingControl({ name, entry, value, onChange, error, text }: { 
   ) : (
     entry.description
   );
+  // The key is secondary: for the command line (`kura settings`) and the API.
+  const keyLine = (
+    <code className="font-mono text-2xs text-faint" data-setting-key="">
+      {name}
+    </code>
+  );
   const isDefault = same(value, entry.default);
   const reset = isDefault ? null : (
     <button type="button" className="text-xs text-accent underline underline-offset-2" onClick={() => onChange(entry.default)}>
@@ -140,7 +146,10 @@ export function SettingControl({ name, entry, value, onChange, error, text }: { 
       <div className="flex flex-col gap-1" data-setting={name}>
         <Checkbox label={<>{prefix ? <span className="text-faint">{prefix}</span> : null}{title}</>} hint={description} checked={value === true} onChange={(e) => onChange(e.target.checked)} />
         {error ? <p className="pl-6 text-xs text-danger">{error}</p> : null}
-        <div className="pl-6">{reset}</div>
+        <div className="flex flex-wrap items-center gap-x-3 pl-6">
+          {keyLine}
+          {reset}
+        </div>
       </div>
     );
   }
@@ -158,7 +167,10 @@ export function SettingControl({ name, entry, value, onChange, error, text }: { 
             </Select>
           )}
         </Field>
-        <div className="mt-1">{reset}</div>
+        <div className="mt-1 flex flex-wrap items-center gap-x-3">
+          {keyLine}
+          {reset}
+        </div>
       </div>
     );
   }
@@ -176,7 +188,10 @@ export function SettingControl({ name, entry, value, onChange, error, text }: { 
         </p>
         <WordListEditor label={title} values={asWords(value)} onChange={onChange} ordered={ordered} placeholder={entry.type === "source_list" ? "anizip, anilist or anidb" : ordered ? "a language code, e.g. de" : "a relation type"} />
         {error ? <p className="text-xs text-danger">{error}</p> : null}
-        <div>{reset}</div>
+        <div className="flex flex-wrap items-center gap-x-3">
+          {keyLine}
+          {reset}
+        </div>
       </fieldset>
     );
   }
@@ -204,6 +219,7 @@ export function SettingControl({ name, entry, value, onChange, error, text }: { 
           <Button size="sm" icon={<IconPlus />} onClick={() => onChange([...pairs, { From: "", To: "" }])}>
             Add translation
           </Button>
+          {keyLine}
           {reset}
         </div>
       </fieldset>
@@ -215,7 +231,10 @@ export function SettingControl({ name, entry, value, onChange, error, text }: { 
         <Field label={`${prefix}${title}`} hint={<>{description} An http or https address. Default <code>{String(entry.default)}</code>.</>} error={error}>
           {(a) => <Input {...a} type="url" inputMode="url" value={typeof value === "string" ? value : ""} onChange={(e) => onChange(e.target.value.trim())} placeholder={typeof entry.default === "string" ? entry.default : "https://"} autoComplete="off" spellCheck={false} className="max-w-xl font-mono" />}
         </Field>
-        <div className="mt-1">{reset}</div>
+        <div className="mt-1 flex flex-wrap items-center gap-x-3">
+          {keyLine}
+          {reset}
+        </div>
       </div>
     );
   }
@@ -234,7 +253,10 @@ export function SettingControl({ name, entry, value, onChange, error, text }: { 
             />
           )}
         </Field>
-        <div className="mt-1">{reset}</div>
+        <div className="mt-1 flex flex-wrap items-center gap-x-3">
+          {keyLine}
+          {reset}
+        </div>
       </div>
     );
   }
@@ -243,7 +265,10 @@ export function SettingControl({ name, entry, value, onChange, error, text }: { 
       <Field label={`${prefix}${title}`} hint={description} error={error}>
         {(a) => <Input {...a} value={typeof value === "string" ? value : JSON.stringify(value)} onChange={(e) => onChange(e.target.value)} />}
       </Field>
-      <div className="mt-1">{reset}</div>
+      <div className="mt-1 flex flex-wrap items-center gap-x-3">
+          {keyLine}
+          {reset}
+        </div>
     </div>
   );
 }
@@ -253,7 +278,14 @@ export function SettingControl({ name, entry, value, onChange, error, text }: { 
  * validated here: a save is one PATCH and the server's answer is shown field
  * by field.
  */
-export function SettingsForm({ data, names, label, text = {} }: { data: Settings; names: string[]; label: string; text?: Record<string, SettingText> }) {
+export interface SettingsGroup {
+  id: string;
+  title: string;
+  description?: string;
+  names: string[];
+}
+
+export function SettingsForm({ data, names, label, text = {}, groups }: { data: Settings; names: string[]; label: string; text?: Record<string, SettingText>; groups?: SettingsGroup[] }) {
   const client = useQueryClient();
   const [draft, setDraft] = useState<Record<string, unknown>>({});
   const changed = Object.entries(draft).filter(([k, v]) => !same(v, data.settings[k]?.value));
@@ -269,6 +301,15 @@ export function SettingsForm({ data, names, label, text = {} }: { data: Settings
   const fields = save.error instanceof ApiError ? save.error.fields : {};
   const other = save.error && Object.keys(fields).length === 0 ? save.error : null;
   const invalid = changed.some(([, v]) => typeof v === "number" && Number.isNaN(v));
+  function control(name: string) {
+    const entry = data.settings[name];
+    if (!entry) return null;
+    return (
+      <div key={name} className="p-4">
+        <SettingControl name={name} entry={entry} value={name in draft ? draft[name] : entry.value} onChange={(v) => setDraft({ ...draft, [name]: v })} error={fields[name]} text={text[name]} />
+      </div>
+    );
+  }
   function submit(e: FormEvent) {
     e.preventDefault();
     save.mutate();
@@ -276,17 +317,21 @@ export function SettingsForm({ data, names, label, text = {} }: { data: Settings
   return (
     <form onSubmit={submit} aria-label={label}>
       <Card>
-        <div className="flex flex-col divide-y divide-line">
-          {names.map((name) => {
-            const entry = data.settings[name];
-            if (!entry) return null;
-            return (
-              <div key={name} className="p-4">
-                <SettingControl name={name} entry={entry} value={name in draft ? draft[name] : entry.value} onChange={(v) => setDraft({ ...draft, [name]: v })} error={fields[name]} text={text[name]} />
-              </div>
-            );
-          })}
-        </div>
+        {groups ? (
+          groups.map((g) => (
+            <section key={g.id} aria-labelledby={`settings-group-${g.id}`} className="border-b border-line last:border-b-0" data-settings-group={g.id}>
+              <header className="border-b border-line bg-raised/50 px-4 py-3">
+                <h3 id={`settings-group-${g.id}`} className="text-sm font-semibold">
+                  {g.title}
+                </h3>
+                {g.description ? <p className="mt-0.5 text-xs text-muted">{g.description}</p> : null}
+              </header>
+              <div className="flex flex-col divide-y divide-line">{g.names.map(control)}</div>
+            </section>
+          ))
+        ) : (
+          <div className="flex flex-col divide-y divide-line">{names.map(control)}</div>
+        )}
         <div className="flex flex-wrap items-center justify-end gap-3 border-t border-line p-4">
           {other ? <p className="mr-auto text-sm text-danger">{other instanceof Error ? other.message : "The settings were not saved."}</p> : null}
           <span className="text-xs text-faint tnum">{changed.length === 0 ? "No changes" : `${changed.length} unsaved change${changed.length === 1 ? "" : "s"}`}</span>
