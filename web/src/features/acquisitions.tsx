@@ -23,7 +23,7 @@ export const STATE_HELP: Record<AcquisitionState, string> = {
   temporarily_unavailable: "A file was missing once on a healthy mount.",
   mount_unavailable: "The mount is not healthy. This says nothing about the files.",
   auth_failure: "The backend refused the credential. It resumes when the backend answers again.",
-  permanently_removed: "A file was missing in two checks on a healthy mount. The episodes are wanted again.",
+  permanently_removed: "A file was missing in two checks on a healthy mount. The episodes are wanted again. Kura keeps looking for the files and makes it available again if they come back.",
   replacement_pending: "A better release for one of its episodes is on its way.",
   retired: "Replaced and no longer referred to, or removed by a person. The history says which.",
 };

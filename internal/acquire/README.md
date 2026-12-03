@@ -48,8 +48,11 @@ pending -> searching -> submitted -> processing -> available
           not_cached --> submitted (uncached backend) or failed
 available -> temporarily_unavailable | mount_unavailable | auth_failure
            | permanently_removed | replacement_pending | retired | failed
+permanently_removed -> available (files back) | retired (replaced)
 failed -> pending (retry)
 ```
+
+`permanently_removed` is not terminal (since 2026-12-03). `recheckRemoved` (`removed.go`) looks at such an acquisition again every `Settings.RemovedRecheck` (24 h) during `Reconcile`, with the same observation as every other acquisition: a mount that is not healthy concludes nothing; files still gone are noted (`missing_checks`, `updated_at`); every file back makes it `available` again with cause `targets_present_again` and its assets `available`, unless another live acquisition holds the same release (a re-grab will take the files over). When nothing references it any more (other files hold its episodes and no link points at its files, or a re-grab of the same release took its files over), it is retired with cause `removed_and_replaced`; a removal at the backend that follows is refused while another live acquisition holds the same release (`referenced` now asks that also for an acquisition with no asset left).
 
 `Engine.Advance(id)` moves one acquisition as far as it can go now and may be interrupted anywhere. `Engine.Hook` is called at named points between steps; the tests stop there, reopen the application and check that it converges.
 

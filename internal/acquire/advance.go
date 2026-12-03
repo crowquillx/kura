@@ -831,7 +831,10 @@ func (e *Engine) referenced(ctx context.Context, a db.Acquisition) (bool, string
 		return false, "", err
 	}
 	if len(assets) == 0 {
-		return false, "", nil
+		// Its files may have moved to another acquisition of the same
+		// release (a re-grab after they went missing): that one holds the
+		// content at the backend now.
+		return e.sameReleaseLive(ctx, a)
 	}
 	roots, err := q.ListStorageRoots(ctx)
 	if err != nil {
@@ -877,10 +880,23 @@ func (e *Engine) referenced(ctx context.Context, a db.Acquisition) (bool, string
 			}
 		}
 	}
-	if a.InfoHash != "" {
-		if other, err := q.GetLiveAcquisitionByHash(ctx, a.InfoHash); err == nil && other.ID != a.ID {
-			return true, fmt.Sprintf("acquisition %d holds the same release", other.ID), nil
-		}
+	return e.sameReleaseLive(ctx, a)
+}
+
+// sameReleaseLive reports whether another live acquisition holds the same
+// release as a.
+func (e *Engine) sameReleaseLive(ctx context.Context, a db.Acquisition) (bool, string, error) {
+	if a.InfoHash == "" {
+		return false, "", nil
+	}
+	other, err := e.Store.Q().GetLiveAcquisitionByHash(ctx, a.InfoHash)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return false, "", nil
+	case err != nil:
+		return false, "", err
+	case other.ID != a.ID:
+		return true, fmt.Sprintf("acquisition %d holds the same release", other.ID), nil
 	}
 	return false, "", nil
 }

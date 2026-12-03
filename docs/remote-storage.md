@@ -127,7 +127,7 @@ Specification section 10 lists eleven states. Since 2026-11-30 they are implemen
 | `temporarily_unavailable` | A file was missing once on a healthy mount. | One failed observation in a reconciliation pass. |
 | `mount_unavailable` | Nothing can be said about the files: their mount is not healthy. | The mount probe is not `healthy`, or a stat timed out. |
 | `auth_failure` | The backend refused Kura's credential. | A typed error from the adapter. It returns to the state it interrupted when the backend answers again. |
-| `permanently_removed` | A file was missing in two consecutive passes on a healthy mount. | The second failed observation. The assets become `missing`. |
+| `permanently_removed` | A file was missing in two consecutive passes on a healthy mount. Not terminal: looked at again every `acquire.removed_recheck_hours` (24). | The second failed observation. The assets become `missing`. It goes back to `available` when the files are seen again on a healthy mount, and to `retired` when other files hold its episodes. |
 | `replacement_pending` | A better release for one of its episodes is on its way. | An upgrade acquisition was created. |
 | `retired` | Replaced, and nothing references it. | The replacement settled and the reference count is zero. Its assets become `retired`. |
 | `failed` | Gave up; a person can retry. | No candidate or backend left, a cancel, a configuration problem, or 30 runs that ended in an error. |

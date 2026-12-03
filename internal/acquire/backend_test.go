@@ -291,12 +291,16 @@ func TestStateMachine(t *testing.T) {
 			t.Errorf("available -> %s must be allowed", to)
 		}
 	}
-	for _, c := range [][2]string{{StSearching, StNotCached}, {StNotCached, StSearching}, {StNotCached, StSubmitted}, {StNotCached, StFailed}, {StFailed, StPending}} {
+	// permanently_removed is not terminal: the files may come back, or
+	// other files take its episodes over.
+	for _, c := range [][2]string{{StSearching, StNotCached}, {StNotCached, StSearching}, {StNotCached, StSubmitted}, {StNotCached, StFailed}, {StFailed, StPending},
+		{StPermanentlyRemoved, StAvailable}, {StPermanentlyRemoved, StRetired}} {
 		if !CanTransition(c[0], c[1]) {
 			t.Errorf("%s -> %s must be allowed", c[0], c[1])
 		}
 	}
-	for _, c := range [][2]string{{StPending, StAvailable}, {StRetired, StAvailable}, {StPermanentlyRemoved, StAvailable}, {StMountUnavailable, StPermanentlyRemoved}, {StAvailable, StPending}} {
+	for _, c := range [][2]string{{StPending, StAvailable}, {StRetired, StAvailable}, {StPermanentlyRemoved, StTempUnavailable}, {StPermanentlyRemoved, StPending},
+		{StMountUnavailable, StPermanentlyRemoved}, {StAvailable, StPending}} {
 		if CanTransition(c[0], c[1]) {
 			t.Errorf("%s -> %s must not be allowed", c[0], c[1])
 		}

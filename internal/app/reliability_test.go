@@ -361,3 +361,124 @@ func TestSameReleaseFirst(t *testing.T) {
 		}
 	}
 }
+
+// TestPermanentlyRemovedComesBack: a provider outage longer than two
+// reconciliation passes no longer loses the files for good. The removed
+// acquisition is looked at again every acquire.removed_recheck_hours: a
+// mount that is down concludes nothing, files still gone are noted, files
+// back make it available again with its assets, and the history keeps
+// every step.
+func TestPermanentlyRemovedComesBack(t *testing.T) {
+	r := newAcqRig(t)
+	ctx := r.ctx
+	q := r.a.Store.Q()
+	start := time.Now()
+	r.a.Store.Clock = func() time.Time { return start }
+	id := r.permanentlyRemoved()
+	if got := r.a.SettingInt(ctx, SettingRemovedRecheck); got != 24 {
+		t.Fatalf("default recheck %d", got)
+	}
+	assetState := func() string {
+		rows, err := q.ListAssetsOfAcquisition(ctx, sql.NullInt64{Int64: id, Valid: true})
+		r.must(err)
+		return rows[0].State
+	}
+	reconcile := func(at time.Duration) acquire.ReconcileReport {
+		r.a.Store.Clock = func() time.Time { return start.Add(at) }
+		rep, err := r.engine().Reconcile(ctx)
+		r.must(err)
+		return rep
+	}
+	// Not due yet: not looked at.
+	if rep := reconcile(time.Hour); rep.RemovedRechecked != 0 {
+		t.Fatalf("rechecked before the interval: %+v", rep)
+	}
+	// Due, still gone: noted, nothing moves.
+	if rep := reconcile(25 * time.Hour); rep.RemovedRechecked != 1 || rep.RemovedRecovered != 0 {
+		t.Fatalf("still gone: %+v", rep)
+	}
+	// The next check waits for the interval again.
+	if rep := reconcile(26 * time.Hour); rep.RemovedRechecked != 0 {
+		t.Fatalf("rechecked twice within the interval: %+v", rep)
+	}
+	// The provider has it again, but the mount is down: nothing concluded.
+	r.dec.Restore(h40('a'))
+	r.mem.SetDown("/mnt/debrid", fsmeta.DownVanish)
+	if rep := reconcile(50 * time.Hour); rep.RemovedRechecked != 1 || rep.RemovedRecovered != 0 {
+		t.Fatalf("mount down: %+v", rep)
+	}
+	if a, _ := q.GetAcquisition(ctx, id); a.State != acquire.StPermanentlyRemoved || assetState() != "missing" {
+		t.Fatalf("mount down moved it: %s, asset %s", a.State, assetState())
+	}
+	r.mem.SetUp("/mnt/debrid")
+	// Back on a healthy mount: available, with its asset.
+	if rep := reconcile(51 * time.Hour); rep.RemovedRecovered != 1 {
+		t.Fatalf("files back: %+v", rep)
+	}
+	a, _ := q.GetAcquisition(ctx, id)
+	if a.State != acquire.StAvailable || a.MissingChecks != 0 || assetState() != "available" {
+		t.Fatalf("after the files came back: %s checks %d asset %s", a.State, a.MissingChecks, assetState())
+	}
+	h := r.history(id)
+	want := []string{"available>temporarily_unavailable:target_missing", "temporarily_unavailable>permanently_removed:target_missing_twice",
+		"permanently_removed>available:" + acquire.CauseTargetsBack}
+	if got := h[len(h)-3:]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("history %q", h)
+	}
+	// The episode is no longer wanted.
+	m, _ := q.GetMonitor(ctx, r.monitor)
+	wants, _, _, err := r.engine().WantedOf(ctx, m)
+	r.must(err)
+	for _, w := range wants {
+		if w.Ref.Number == 3 && w.Reason == "missing" {
+			t.Fatalf("episode 3 still wanted as missing: %+v", wants)
+		}
+	}
+	r.assertMountUntouched()
+}
+
+// TestPermanentlyRemovedRetiredWhenReplaced: once other files hold its
+// episodes and no link points at its files, a removed acquisition is
+// retired instead of being looked for for ever.
+func TestPermanentlyRemovedRetiredWhenReplaced(t *testing.T) {
+	r := newAcqRig(t)
+	ctx := r.ctx
+	q := r.a.Store.Q()
+	start := time.Now()
+	r.a.Store.Clock = func() time.Time { return start }
+	old := r.permanentlyRemoved()
+	// The same release comes back through a re-grab: the new acquisition
+	// takes the files over.
+	r.dec.Torrent(h40('a'), relSubs, true, testfakes.FakeFile{Name: relSubs, Size: 700 << 20})
+	r.a.Store.Clock = func() time.Time { return start.Add(time.Hour) }
+	rep, err := r.engine().RunMonitorSearch(ctx, r.monitor, true)
+	r.must(err)
+	r.must(r.drive())
+	if len(rep.Grabbed) == 0 {
+		t.Fatal("nothing grabbed")
+	}
+	// Even with removal of replaced content on, the release the new
+	// acquisition holds is not deleted at the provider.
+	raw, _ := json.Marshal(true)
+	if invalid, err := r.a.SetSettings(ctx, map[string]json.RawMessage{SettingRemoveReplaced: raw}); err != nil || len(invalid) != 0 {
+		t.Fatal(invalid, err)
+	}
+	r.a.Store.Clock = func() time.Time { return start.Add(30 * time.Hour) }
+	out, err := r.engine().Reconcile(ctx)
+	r.must(err)
+	if out.RemovedRetired != 1 {
+		t.Fatalf("report %+v, history %q", out, r.history(old))
+	}
+	if a, _ := q.GetAcquisition(ctx, old); a.State != acquire.StRetired {
+		t.Fatalf("old acquisition %s", a.State)
+	}
+	// Nothing asked the provider to delete the release the new acquisition
+	// holds.
+	if len(r.dec.DebridRemoves) != 0 {
+		t.Fatalf("debrid removes %v", r.dec.DebridRemoves)
+	}
+	if got := r.auditOf(old); !reflect.DeepEqual(got, []string{"forget:requested", "forget:ok", "remove:requested", "remove:refused"}) {
+		t.Fatalf("audit %v", got)
+	}
+	r.assertMountUntouched()
+}

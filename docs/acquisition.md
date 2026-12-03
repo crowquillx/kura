@@ -106,7 +106,7 @@ A release whose files went missing is not "in the library" (since 2026-12-03; be
 | `temporarily_unavailable` | A file was missing once on a healthy mount. | no |
 | `mount_unavailable` | The mount is not healthy. Says nothing about the files. | no |
 | `auth_failure` | The backend refused the credential. Returns to the state it interrupted when the backend answers again. | no |
-| `permanently_removed` | A file was missing in two consecutive checks on a healthy mount. Its assets are marked missing and the monitor wants the episodes again. | no |
+| `permanently_removed` | A file was missing in two consecutive checks on a healthy mount. Its assets are marked missing and the monitor wants the episodes again. Looked at again every `acquire.removed_recheck_hours`: back to `available` when the files are there again, `retired` when other files hold its episodes. | no |
 | `replacement_pending` | A better release for one of its episodes is on its way. | no |
 | `retired` | Replaced, and nothing references it; or removed by a person (history cause `removed`). | no |
 
@@ -197,6 +197,7 @@ Every `acquire.health_interval_minutes` (60) a reconciliation pass checks import
 - The storage root of the files is probed first. Not healthy: `mount_unavailable`, and nothing is concluded about the files. An unmounted FUSE path looks exactly like a mass deletion.
 - On a healthy root each file is stat'ed. Missing once: `temporarily_unavailable`. Missing again in the next pass: `permanently_removed`, the assets are marked missing, and the monitor wants the episodes again. The published link stays for the grace period of `library.missing_grace_hours`.
 - Present again: back to `available`.
+- A `permanently_removed` acquisition is looked at again every `acquire.removed_recheck_hours` (24; 0 never), since 2026-12-03; before, the state was terminal and a provider outage longer than two passes lost the files for good. Files back on a healthy mount: `available` again (cause `targets_present_again`), its assets `available`, the history keeps every step. A mount that is not healthy concludes nothing. Nothing references it any more (other files hold its episodes, or a re-grab of the same release took its files over): `retired` (cause `removed_and_replaced`).
 
 ### What the backend says about its own entries
 
@@ -291,6 +292,7 @@ Since 2026-12-01 each candidate stored with an acquisition carries what became o
 | `acquire.stall_timeout_hours` | 6 | Hours a backend job's progress may stay the same before it is cancelled and the next candidate tried; 0 disables |
 | `acquire.resolve_timeout_hours` | 6 | Hours a job the backend reports complete may stay without its files on the mount before the next candidate is tried; 0 disables |
 | `acquire.health_interval_minutes` | 60 | Reconciliation interval; 0 disables |
+| `acquire.removed_recheck_hours` | 24 | How often the files of a `permanently_removed` acquisition are looked for again; 0 never |
 | `search.interval_hours` | 6 | Scheduled search interval per monitor; 0 disables |
 | `search.floor_minutes` | 30 | Least time between two searches of one monitor |
 | `search.max_queries` | 8 | Queries per search per indexer |

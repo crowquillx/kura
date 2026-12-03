@@ -201,6 +201,27 @@ func (d *Decypharr) Seed(name string, files ...FakeFile) {
 	}
 }
 
+// Restore puts an expired entry back on the mount, as when a provider
+// outage ends: its folder reappears with its files, and Decypharr's
+// symlinks resolve again.
+func (d *Decypharr) Restore(id string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	id = strings.ToLower(id)
+	e := d.queue[id]
+	if e == nil {
+		return
+	}
+	d.library[id] = true
+	for _, f := range e.files {
+		p := path.Join(d.MountDir, "__all__", e.name, path.Base(f.Name))
+		if _, ok := d.mountPaths[p]; !ok {
+			_ = d.tree.AddFile(p, f.Size)
+			d.mountPaths[p] = f.Size
+		}
+	}
+}
+
 // QueueLen returns the number of queue entries.
 func (d *Decypharr) QueueLen() int {
 	d.mu.Lock()

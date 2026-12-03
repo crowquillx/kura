@@ -37,7 +37,7 @@ const (
 	StTempUnavailable    = "temporarily_unavailable" // a file was missing once on a healthy mount
 	StMountUnavailable   = "mount_unavailable"       // the mount is not healthy; says nothing about the files
 	StAuthFailure        = "auth_failure"            // the backend refused the credential
-	StPermanentlyRemoved = "permanently_removed"     // missing twice in a row on a healthy mount
+	StPermanentlyRemoved = "permanently_removed"     // missing twice in a row on a healthy mount; rechecked, and back when the files are
 	StReplacementPending = "replacement_pending"     // a better release is on its way
 	StRetired            = "retired"                 // replaced and unreferenced, or removed by a person
 )
@@ -60,7 +60,7 @@ var transitions = map[string][]string{
 	StReplacementPending: {StAvailable, StRetired},
 	StAuthFailure:        {StFailed},
 	StFailed:             {StPending},
-	StPermanentlyRemoved: {},
+	StPermanentlyRemoved: {StAvailable, StRetired},
 	StRetired:            {},
 }
 
@@ -144,6 +144,9 @@ type Settings struct {
 	// stay unresolvable on the mount before its candidate is given up with
 	// cause "unresolvable" (default 6 h). Negative: never.
 	ResolveTimeout time.Duration
+	// RemovedRecheck is how often the files of a permanently_removed
+	// acquisition are looked for again (default 24 h). Negative: never.
+	RemovedRecheck time.Duration
 }
 
 func (s *Settings) defaults() {
@@ -176,6 +179,9 @@ func (s *Settings) defaults() {
 	}
 	if s.ResolveTimeout == 0 {
 		s.ResolveTimeout = 6 * time.Hour
+	}
+	if s.RemovedRecheck == 0 {
+		s.RemovedRecheck = 24 * time.Hour
 	}
 }
 

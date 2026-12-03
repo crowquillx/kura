@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"io/fs"
 	"path"
 
 	"github.com/crowquillx/kura/internal/importer"
@@ -24,6 +23,12 @@ type ReconcileReport struct {
 	// backends whose health report was read in this pass.
 	BackendBroken  int `json:"backend_reports_broken"`
 	BackendReports int `json:"backend_health_reports"`
+	// RemovedRechecked counts permanently_removed acquisitions looked at
+	// again in this pass; RemovedRecovered those whose files were back,
+	// RemovedRetired those nothing referenced any more.
+	RemovedRechecked int `json:"removed_rechecked"`
+	RemovedRecovered int `json:"removed_recovered"`
+	RemovedRetired   int `json:"removed_retired"`
 }
 
 // Reconcile compares what Kura believes with what is there, with metadata
@@ -48,6 +53,10 @@ type ReconcileReport struct {
 // broken stays where it is. The report never makes an acquisition
 // permanently_removed and never marks an asset missing; only two missing
 // observations on a healthy mount do that.
+//
+// A permanently_removed acquisition is looked at again every
+// Settings.RemovedRecheck (recheckRemoved): back to available when its
+// files are there again, retired when nothing references it any more.
 //
 // An acquisition in auth_failure returns to the state it was in when its
 // backend answers again. Acquisitions that wait for a replacement are
@@ -77,7 +86,7 @@ func (e *Engine) Reconcile(ctx context.Context) (ReconcileReport, error) {
 	// make one observation of each, and a pass that moved an acquisition
 	// into the next state it reads would count the same missing file twice.
 	byState := map[string][]db.Acquisition{}
-	states := []string{StAvailable, StTempUnavailable, StMountUnavailable, StReplacementPending, StAuthFailure}
+	states := []string{StAvailable, StTempUnavailable, StMountUnavailable, StReplacementPending, StAuthFailure, StPermanentlyRemoved}
 	for _, state := range states {
 		list, err := q.ListAcquisitionsByState(ctx, state)
 		if err != nil {
@@ -98,6 +107,7 @@ func (e *Engine) Reconcile(ctx context.Context) (ReconcileReport, error) {
 		}
 	}
 	broken := e.pollBroken(ctx, backendIDs)
+	observe := e.statObserve(ctx, probe, rootOf)
 	rep.BackendReports = broken.reports
 	// lastCause is why an acquisition is in its present state.
 	lastCause := func(id int64) string {
@@ -113,6 +123,11 @@ func (e *Engine) Reconcile(ctx context.Context) (ReconcileReport, error) {
 				return rep, err
 			}
 			switch state {
+			case StPermanentlyRemoved:
+				if err := e.recheckRemoved(ctx, a, observe, &rep); err != nil {
+					return rep, err
+				}
+				continue
 			case StReplacementPending:
 				settle[a.AnidbAid] = true
 				continue
@@ -143,29 +158,8 @@ func (e *Engine) Reconcile(ctx context.Context) (ReconcileReport, error) {
 				return rep, err
 			}
 			rep.Checked++
-			mountDown, missing := false, []db.MediaAsset{}
-			var present []db.MediaAsset
-			for _, as := range assets {
-				if as.State == importer.StateRetired {
-					continue
-				}
-				if !probe(as.StorageRootID) {
-					mountDown = true
-					break
-				}
-				_, err := e.FS.Stat(ctx, path.Join(rootOf[as.StorageRootID].Path, as.RelPath))
-				switch {
-				case err == nil:
-					present = append(present, as)
-				case errors.Is(err, fs.ErrNotExist):
-					missing = append(missing, as)
-				default:
-					mountDown = true // a timeout or an I/O error is the mount, not the file
-				}
-				if mountDown {
-					break
-				}
-			}
+			obs := observe(a, assets)
+			mountDown, missing, present := obs.mountDown, obs.missing, obs.present
 			now := e.Store.Now()
 			switch {
 			case mountDown:
