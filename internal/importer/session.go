@@ -331,7 +331,7 @@ func (s *session) input(a assetRow, links []string) identify.Input {
 	root := s.roots[a.rootID]
 	in := identify.Input{Size: a.size, Rules: s.rules}
 	if h := DecodeHints(a.hints); !h.empty() {
-		in.Context, in.Manifest = h.Context, h.Manifest
+		in.Context, in.Manifest, in.GrabFiles = h.Context, h.Manifest, h.GrabFiles
 		// An AniDB file record counts only for the hash an index listed
 		// for a file of exactly this size.
 		for _, m := range h.Manifest {

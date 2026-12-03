@@ -46,11 +46,13 @@ The release name is parsed from the content path inside its mount without the ro
 `Engine.ImportAcquired` (added 2026-11-30) records the files of one acquisition. The caller has resolved them (`acquire.ResolveFolder`); this function makes no filesystem call.
 
 - Each file's content path is translated with `import.path_map` and must lie under a storage root, or the call fails with `ErrUnmappedTarget`.
-- The asset gets `info_hash`, `acquisition_id`, `quality_score` and `ident_hints` (`Hints`: the search context, the manifest entries, the release attributes, the SeaDex mark).
+- The asset gets `info_hash`, `acquisition_id`, `quality_score` and `ident_hints` (`Hints`: the search context, the manifest entries, the number of video files of the acquisition (`grab_files`, for the `grab_coverage` rule of `internal/identify`), the release attributes, the SeaDex mark).
 - It is identified in the same transaction, with the hints as extra evidence, by the same `decide` every other asset goes through. A manual decision is never replaced.
 - It is idempotent: the same input again writes nothing but the asset's acquisition columns.
 
-`session.input` reads the stored hints, so `Reidentify` and a scan reach the same result for an acquired asset as its import did.
+`session.input` reads the stored hints, so `Reidentify` and a scan reach the same result for an acquired asset as its import did. An asset imported before 2026-12-03 has no `grab_files` and never gets a `grab_coverage` claim.
+
+Tests: `TestImportAcquiredObfuscatedSingleFile` (one obfuscated file and one grabbed episode, two files, two episodes, a readable name; a re-identification from the stored hints).
 
 ## Manual import (added 2026-12-03)
 

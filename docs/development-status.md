@@ -1,8 +1,10 @@
 # Development status
 
-Last updated: 2026-12-03 (review fixes: security defaults, remote storage, air dates, season order, Sonarr API and import, notifications, interface).
+Last updated: 2026-12-03 (obfuscated usenet releases; review fixes: security defaults, remote storage, air dates, season order, Sonarr API and import, notifications, interface).
 
 This file is the hand-over between sessions. It is updated in the same commit as any behaviour change. If you are starting cold, read [AGENTS.md](../AGENTS.md), then this file, then go to "Next steps for a cold start" at the bottom.
+
+**Summary of the obfuscated usenet session of 2026-12-03.** Every usenet file with a scrambled name went to review, even a single episode, because neither its name nor its folder gives an episode to the identifier. Now an acquisition of one video file grabbed for one episode gives that episode to the file when no name of it gives one (`grab_coverage`, `inferred`, 0.70). Library imports are unchanged. No migration. **Not run against a live Decypharr or indexer.** Details under "Obfuscated usenet releases, added on 2026-12-03".
 
 **Summary of the air-date session of 2026-12-03.** The wanted set followed the dataset episode count only, so unaired episodes were searched again and again, and an anime whose count was unknown or stale wanted nothing. Now an episode is wanted once it has aired plus `monitor.air_delay_hours` (3), from stored ani.zip, AniList and AniDB dates in `metadata.source_order`. Airing anime refresh daily and shortly after each episode. A `wanted_sweep` job searches a few monitors at a time under a per-indexer hourly cap; `POST /wanted/search` starts one for everything. Finished anime are searched for packs first. `search.interval_hours` now defaults to 0, because the sweep replaces the uncapped timer. No migration. **Nothing of it ran against a live service.** Details under "Air dates and the wanted sweep, added on 2026-12-03".
 
@@ -551,6 +553,22 @@ The library had no way to add a show except an AniDB ID typed into the Wanted pa
   - Arr sources cannot be added from the web interface.
   - The import reads Sonarr again on apply, so a row that changed in between is skipped.
   - The facade and the import are only as good as the datasets' TVDB placements.
+
+### Obfuscated usenet releases, added on 2026-12-03
+
+[ADR 0028](adr/0028-obfuscated-usenet-releases.md); rules in [identification.md](identification.md#obfuscated-usenet-releases). Only acquired files (`importer.ImportAcquired`) are affected.
+
+| Change | Tests |
+|---|---|
+| `grab_coverage`: an acquisition of exactly one video file (by container extension), grabbed for exactly one episode, gives that episode to the file when no name of it gives one; tier `inferred`, `ConfGrab` 0.70; recorded as neutral with `not_applied` when the names give none and a condition fails | `identify` `TestGrabCoverage` (claim, a name without a number, two files, two episodes, nothing grabbed, a conflicting own number, an unmapped own number, not acquired, another anime by title, a match rule, a stricter threshold) |
+| The number of video files is stored in `ident_hints` (`grab_files`), so a re-identification reaches the same claim | `importer` `TestImportAcquiredObfuscatedSingleFile` |
+| End to end through `stepImport` with a usenet backend | `app` `TestObfuscatedUsenetEpisode` |
+
+- **Not validated live.** Decypharr's usenet folder and file names were taken from the task description; no obfuscated release was downloaded.
+- **Weaknesses.**
+  - A release with a sample or an extra beside the episode has two video files and still goes to review; with obfuscated names Kura cannot tell a sample from the episode, and it does not guess by size.
+  - Assets imported before this change have no `grab_files` hint and keep their review until a person decides or the acquisition is imported again.
+  - The claim rests on the indexer's release title as the search read it. A mislabelled upload is claimed as the episode it says it is, at 0.70, as a file named that way would be.
 
 ### Remote storage reliability, added on 2026-12-03
 

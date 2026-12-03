@@ -244,7 +244,12 @@ func (d *identifier) decide() Result {
 	if len(origins) >= 2 {
 		conf, basis = ConfAgreed, "library link and release name agree"
 	}
-	if conf == ConfSingle {
+	if origins[originGrab] {
+		// Only when no name gives an episode, so it is the only origin.
+		// The search context is the same account and adds nothing.
+		conf, basis = ConfGrab, "no name gives an episode; the acquisition is one video file and its grab covered exactly this episode"
+	}
+	if conf == ConfSingle && !origins[originGrab] {
 		// One name only. A second account of the anime, from outside the
 		// names, raises the confidence; it never names the episode.
 		for _, hint := range d.animeHints() {

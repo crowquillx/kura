@@ -6,6 +6,8 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 
 ### Added
 
+- **Obfuscated usenet episodes are identified.** A usenet download for one episode whose only video file has a scrambled name (or any name without a number) is identified as the episode it was grabbed for, instead of going to review. Files whose names carry a number keep it. Tested against stand-ins only.
+
 - **System page.** Scheduled tasks with their last and next run and "Run now", the health of every connection, the remote I/O counters and the version. API: `GET /api/v1/system/tasks`, `POST /api/v1/system/tasks/{key}/run`.
 - **Search box and keyboard shortcuts.** Find an anime in the library or the catalogue from any page; `/` focuses the search, `g` and a letter go to a page, `?` lists the shortcuts.
 - A Sonarr instance can be added from Settings → Arr sources.

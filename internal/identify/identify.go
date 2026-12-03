@@ -61,7 +61,18 @@ const (
 	// an external index). It ties the file to the catalogue's anime. It is
 	// not a content check and never yields tier "verified".
 	KindManifestMatch = "manifest_match"
+	// KindGrabCoverage is the episode an acquisition was grabbed for, given
+	// to the acquisition's only video file when no name of the file carries
+	// an episode (a usenet file with an obfuscated name, a film without a
+	// number). It is positional only in that case: the acquisition has
+	// exactly one video file (Input.GrabFiles) and the grab covered exactly
+	// one episode (Context.Wanted). It never applies when any name of the
+	// file gives an episode, so it never overrules or contradicts a name,
+	// and it never chooses between two episodes. Its claim is tier
+	// "inferred" at ConfGrab.
+	KindGrabCoverage = "grab_coverage"
 )
+
 
 // Verdicts of one piece of evidence relative to the decision.
 const (
@@ -111,12 +122,19 @@ const (
 	ConfContext = 0.80
 	// ConfManifest: one name, and a catalogue's file list holds a file of
 	// this exact name and size under the same anime.
-	ConfManifest     = 0.90
+	ConfManifest = 0.90
+	// ConfGrab: no name gives an episode; the acquisition is one video file
+	// and the grab covered one episode. The grab's episode is the release
+	// title as the search read it, one name only, so it is level with one
+	// name (0.70). The search context is the same account and does not
+	// raise it. It meets the default auto threshold and no stricter one.
+	ConfGrab         = 0.70
 	PenaltyConflict  = 0.15
 	PenaltyDefault   = 0.10
 	maxNumbers       = 100 // a longer range names a batch, not a file
 	originContext    = "context"
 	originManifest   = "manifest"
+	originGrab       = "grab"
 	originLibrary    = "library"
 	originRelease    = "release"
 	DefaultThreshold = 0.70
@@ -237,6 +255,10 @@ type Input struct {
 	// this file's. The caller establishes the correspondence; Identify
 	// checks the size again and ignores an entry that differs.
 	Manifest []ManifestEntry
+	// GrabFiles is the number of video files of the acquisition that
+	// brought this file; 0 when the file was not acquired or the number is
+	// not known. KindGrabCoverage applies only when it is 1.
+	GrabFiles int
 }
 
 // Context is the search context of a release: the anime the query was for
@@ -416,8 +438,64 @@ func Identify(in Input, ix *mapping.Index, titles *TitleIndex, opt Options) Resu
 	d.titleMatch()
 	d.library()
 	d.release()
+	d.grabCoverage()
 	d.releaseTags()
 	return d.decide()
+}
+
+// grabCoverage gives the acquisition's only video file the one episode the
+// grab covered, when no name of the file gives an episode. When the names
+// give none and the rule does not apply, it records why, as neutral
+// evidence, so that the review explains it.
+func (d *identifier) grabCoverage() {
+	c := d.in.Context
+	if c == nil || d.in.GrabFiles <= 0 {
+		return
+	}
+	for _, e := range d.ev {
+		if e.positional {
+			return // a name gives an episode: the names decide
+		}
+	}
+	e := Evidence{Kind: KindGrabCoverage, Provenance: "acquisition", Verdict: VerdictNeutral,
+		Detail: map[string]any{"video_files": d.in.GrabFiles, "grab_episodes": len(c.Wanted),
+			"note": "the episode the acquisition was grabbed for; no name of the file gives one"}}
+	notApplied := ""
+	switch {
+	case d.in.GrabFiles != 1:
+		notApplied = fmt.Sprintf("the acquisition has %d video files; the grab's episode is given only to a single file", d.in.GrabFiles)
+	case len(c.Wanted) != 1:
+		notApplied = fmt.Sprintf("the grab covered %d episodes; the rule never chooses between episodes", len(c.Wanted))
+	}
+	var ref domain.EpisodeRef
+	if notApplied == "" {
+		ref = c.Wanted[0]
+		inCand := len(d.cand) == 0
+		for _, a := range d.cand {
+			inCand = inCand || a == ref.AID
+		}
+		switch {
+		case ref.AID <= 0 || ref.Number < 1:
+			notApplied = "the grab's episode is not a valid AniDB episode"
+		case len(d.pin) > 0 && !d.pin[ref.AID]:
+			notApplied = fmt.Sprintf("an ID tag or match rule names anime %v, not anime %d of the grab", sortedKeys(d.pin), ref.AID)
+		case !inCand:
+			notApplied = fmt.Sprintf("the names point at anime %v, not anime %d of the grab", d.cand, ref.AID)
+		}
+	}
+	if notApplied != "" {
+		e.Detail["not_applied"] = notApplied
+		d.ev = append(d.ev, e)
+		return
+	}
+	e.positional, e.origin, e.originKey = true, originGrab, originGrab
+	e.written = RefsLabel([]domain.EpisodeRef{ref})
+	e.Detail["episode"] = ref
+	e.Readings = []Reading{{Via: "grab_coverage", Refs: []domain.EpisodeRef{ref}}}
+	if len(d.cand) == 0 {
+		d.cand = []int{ref.AID}
+	}
+	d.ev = append(d.ev, e)
 }
 
 // rules applies match rules. An "ignore" rule ends identification.

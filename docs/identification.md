@@ -61,6 +61,7 @@ asset (path, size, link target)
 | Exact file size | (input, not a kind) | No (confirms a candidate file record) | `Lstat` | Recorded in Phase 1; used in Phase 4 |
 | Search context: the anime a search was for | `search_context` | No. It names an anime, never an episode | Kura's own record of the search | Exists |
 | Manifest match: a catalogue's file list holds a file of this exact base name and byte length | `manifest_match` | No. It names the catalogue's anime | SeaDex; the AnimeTosho-successor index (opt-in) | Exists; tested against fakes only |
+| Grab coverage: the one episode an acquisition was grabbed for, given to its only video file when no name of the file gives an episode | `grab_coverage` | Yes, only in that case | Kura's own record of the grab (`acquisition_episodes`) and the number of video files it delivered | Exists since 2026-12-03; tested against fakes only |
 | AniDB file record for an exact size and an ED2K supplied by an external index | `anidb_file` | Yes, authoritative | External index, plus ani.zip's file API or, for what it lacks, AniDB UDP `FILE` | Exists; tested against fakes only. Shown with the label "hash from index", or "hash from index, file record from ani.zip" |
 | Manual identification | (a claim with `manual = 1`) | Yes, final | The user | Phase 1 |
 
@@ -72,6 +73,7 @@ Evidence is grouped by **origin**: one account of the file by one author.
 |---|---|
 | One library source link | The `SxxEyy` and the absolute number in that link's name. They were written by the same manager into the same name, so they are one account, not two. Each link is its own origin. |
 | The release name | The number, and the kind marker, in the file's own name. One origin. |
+| The grab | `grab_coverage`. It exists only when no other origin gives an episode, so it never agrees or disagrees with a name. See "Acquired files". |
 | An AniDB file record | Not an origin among the others: it is applied after the names were weighed. See "The verified tier" below. |
 
 Two origins are **independent**: a link was named by the previous manager, the release by the release group. An origin *supports* an episode set when every piece of its resolved evidence allows that set.
@@ -282,6 +284,7 @@ A file Kura acquired has more to go on than a file it found in a library, and le
 | Release name and file name | The episode numbers, as for any file on a mount | `release_numbering`, positional |
 | Search context | Which anime the search that found the release was for | `search_context`: an account of the anime |
 | Manifest match | SeaDex, or the external index, lists a file of exactly this base name and byte length under an anime | `manifest_match`: an account of the anime |
+| Grab coverage | The acquisition is one video file and was grabbed for exactly one episode | `grab_coverage`: positional, only when no name gives an episode |
 
 The two new kinds name an anime and never an episode. They do two things, and only these:
 
@@ -291,6 +294,21 @@ The two new kinds name an anime and never an episode. They do two things, and on
 The tier stays `inferred` in both cases. A manifest entry whose size differs from the file's is ignored and recorded as such. A hint for another anime than the name resolves to does not overrule the name.
 
 The hints are stored with the asset (`media_assets.ident_hints`), so a later re-identification of everything reaches the same result.
+
+### Obfuscated usenet releases
+
+Added on 2026-12-03 ([ADR 0028](adr/0028-obfuscated-usenet-releases.md)). **Tested against fakes only; not validated against a live Decypharr or indexer.**
+
+A usenet upload is often obfuscated: Decypharr's folder carries the release name Kura gave as `nzbname`, but the file inside is named like `5f4dcc3b5aa765d61d8327deb882cf99.mkv`. The parser flags such a name `Obfuscated` and reads nothing from it, and `parse.ParsePath` never takes an episode number from a folder, so the names give no episode. Only files Kura acquired get the rule below; a file found in a library scan is identified as before.
+
+**Grab coverage.** The acquisition's only video file takes the one episode the acquisition was grabbed for (`grab_coverage`, tier `inferred`, confidence 0.70, `ConfGrab`) when all of these hold:
+
+- no name of the file gives an episode: no `release_numbering` (resolved or not), no library numbering, no kind marker. A file whose own name carries a number keeps it, also when it differs from the grab's, and a number that resolves to nothing stays `unmapped_numbering`. The rule fills a gap and never overrules or contradicts a name;
+- the acquisition delivered exactly one video file, counted by container extension (`importer.IsVideo`, the files `acquire.ResolveFolder` returns). Samples and extras are not told apart, because with obfuscated names nothing can tell them apart: a release with a sample has two video files and gets no claim;
+- the grab covered exactly one episode (`Context.Wanted`, from `acquisition_episodes`). It never chooses between two;
+- no ID tag or match rule pins another anime, and the names' candidate anime, when there are any, include the grab's.
+
+0.70 is the level of one name: the grab's episode is the release title as the search read it. The search context is the same account and does not raise it. It meets the default auto threshold (0.70) and no stricter one. When the names give no episode and the rule does not apply, the `grab_coverage` evidence is recorded as neutral with `not_applied` saying why. The number of video files is stored in the hints (`grab_files`), because a re-identification sees one asset and not the acquisition.
 
 The same code resolves a search result before anything is downloaded: `indexer.Resolve` runs the identifier on the release title with the search context. Its two additions are in `internal/indexer/README.md`: a range of up to 2,000 episodes is allowed for a release title (a file is limited to 100), and a batch whose title names no episode is assumed to hold every regular episode of its one candidate anime, at confidence 0.50, marked as assumed.
 

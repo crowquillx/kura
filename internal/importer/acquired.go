@@ -24,6 +24,10 @@ type Hints struct {
 	// Manifest holds catalogue file-list entries of this exact name and
 	// size (SeaDex, an external index).
 	Manifest []identify.ManifestEntry `json:"manifest,omitempty"`
+	// GrabFiles is the number of video files the acquisition had. It is
+	// stored because the grab_coverage rule needs the whole acquisition
+	// and a re-identification sees one asset.
+	GrabFiles int `json:"grab_files,omitempty"`
 	// Attrs and SeaDex describe the release for the quality model; the
 	// importer stores them and does not read them.
 	Attrs  json.RawMessage `json:"attrs,omitempty"`
@@ -31,7 +35,7 @@ type Hints struct {
 }
 
 func (h Hints) empty() bool {
-	return h.Context == nil && len(h.Manifest) == 0 && len(h.Attrs) == 0 && h.SeaDex == ""
+	return h.Context == nil && len(h.Manifest) == 0 && h.GrabFiles == 0 && len(h.Attrs) == 0 && h.SeaDex == ""
 }
 
 func (h Hints) encode() string {
@@ -143,7 +147,7 @@ func (e *Engine) ImportAcquired(ctx context.Context, in AcquiredInput) (Acquired
 	}
 	err = e.Store.Tx(ctx, func(q *db.Queries) error {
 		for _, p := range files {
-			hints := Hints{Context: in.Context, Attrs: in.Attrs, SeaDex: in.SeaDex}
+			hints := Hints{Context: in.Context, GrabFiles: len(files), Attrs: in.Attrs, SeaDex: in.SeaDex}
 			if in.Manifest != nil {
 				hints.Manifest = in.Manifest(path.Base(p.rel), p.file.Size)
 			}
