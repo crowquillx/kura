@@ -58,9 +58,14 @@ export function WantedPage() {
       title="Wanted"
       description="The episodes Kura is looking for, by monitored anime, in AniDB numbering. A monitor is searched on a schedule; “Search now” does it at once."
       actions={
-        <Button icon={<IconPlus />} onClick={() => setAdding(true)}>
-          Monitor an anime
-        </Button>
+        <>
+          <Button variant="ghost" onClick={() => setAdding(true)}>
+            By AniDB ID
+          </Button>
+          <Link to="/add" className={buttonClass("primary")} data-testid="wanted-add">
+            <IconPlus size={14} /> Add anime
+          </Link>
+        </>
       }
     />
   );
@@ -93,7 +98,7 @@ export function WantedPage() {
               </Link>
             }
           >
-            Open an anime and start monitoring it, or use “Monitor an anime” for one that is not in the library. Its wanted episodes then appear here.
+            Use “Add anime” to find one by title, or open an anime in the library and start monitoring it. Its wanted episodes then appear here.
           </EmptyState>
         </Card>
         {dialog}

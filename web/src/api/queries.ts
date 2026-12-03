@@ -88,6 +88,17 @@ export const animeListQuery = (p: AnimeListParams) =>
     placeholderData: keepPreviousData,
   });
 
+/** The catalogue search of the Add page. AniList is asked only when `online` is set. */
+export const catalogSearchQuery = (q: string, online: boolean) =>
+  queryOptions({
+    queryKey: [...qk.anime, "catalog", q, online] as const,
+    queryFn: ({ signal }) => api.get<T.CatalogSearch>("/catalog/search", { query: { q, ...(online ? { online: true } : {}), limit: 40 }, signal }),
+    enabled: q.trim().length >= 2,
+    placeholderData: keepPreviousData,
+    staleTime: 60_000,
+    retry: false,
+  });
+
 export const animeDetailQuery = (id: number) =>
   queryOptions({
     queryKey: [...qk.anime, "detail", id] as const,

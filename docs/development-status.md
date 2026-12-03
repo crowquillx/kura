@@ -1,10 +1,12 @@
 # Development status
 
-Last updated: 2026-12-01 (Sonarr profile session).
+Last updated: 2026-12-02 (adding anime and hand-off session).
 
 This file is the hand-over between sessions. It is updated in the same commit as any behaviour change. If you are starting cold, read [AGENTS.md](../AGENTS.md), then this file, then go to "Next steps for a cold start" at the bottom.
 
-**Summary of the Sonarr profile session of 2026-12-01 (latest).** The owner's release taste lives in a Sonarr quality profile ("Anime Remux", Profilarr, TRaSH and Dumpstarr custom formats), and Kura's own groups table had grabbed what that profile refuses. Added: a quality profile may carry a synced copy of a Sonarr profile that decides what is allowed and what ranks higher ([ADR 0024](adr/0024-sonarr-profile-as-scoring-source.md)); Arr sources, a sync by command, API and schedule; the dependency `regexp2`; migration `0019`. **Not run against a live Sonarr**: tested against a fake that serves two saved replies of one. Details under "Scoring from a Sonarr profile, added on 2026-12-01".
+**Summary of the adding anime and hand-off session of 2026-12-02 (latest).** Two owner requests: a way to add new shows to the library, and a way to pass a torrent or NZB a person found to Decypharr, linked to the anime it is for. Added: a catalogue search over every title the datasets and stored metadata hold, by AniDB or AniList address or ID, and optionally AniList's own search (`GET /catalog/search`); an "Add anime" page that starts a monitor and a search from a result; and a hand-off (`POST /acquisitions/handoff`) that takes a magnet, a `.torrent`, an NZB link or an `.nzb`, reads it, judges it, and makes it an acquisition whose import identifies the files as the anime named. No migration. **Not run against a live AniList or Decypharr**: the AniList search was tested against the fake only, and the uploads against the Decypharr fake. Details under "Adding anime and hand-off, added on 2026-12-02".
+
+**Summary of the Sonarr profile session of 2026-12-01.** The owner's release taste lives in a Sonarr quality profile ("Anime Remux", Profilarr, TRaSH and Dumpstarr custom formats), and Kura's own groups table had grabbed what that profile refuses. Added: a quality profile may carry a synced copy of a Sonarr profile that decides what is allowed and what ranks higher ([ADR 0024](adr/0024-sonarr-profile-as-scoring-source.md)); Arr sources, a sync by command, API and schedule; the dependency `regexp2`; migration `0019`. **Not run against a live Sonarr**: tested against a fake that serves two saved replies of one. Details under "Scoring from a Sonarr profile, added on 2026-12-01".
 
 **Summary of the ani.zip-first session of 2026-12-01.** The owner registered AniDB clients, switched AniDB on, and asked for ani.zip to come before AniDB for metadata and for file lookups ([ADR 0023](adr/0023-anizip-first-anidb-gap-filler.md)). Added: the setting `metadata.source_order` (default ani.zip, AniList, AniDB) that every merge follows per field; the AniDB metadata backfill takes the anime ani.zip covers last; a client for ani.zip's file-record API (`files.ani.zip`), asked before AniDB's UDP API in the job `anidb_file_lookups`, with its own budget, back-off and negative cache; migration `0018`. **Nothing of it has run against a live service**, and the file channel does nothing until the external index is enabled, because only the index supplies an ED2K. Details under "ani.zip first, added on 2026-12-01".
 
@@ -405,6 +407,30 @@ The first automatic grabs on a real installation took releases a person would no
   - The stall timeout sees only a progress of 0. A download that stops at 40 %, and a job that is reported complete while its folder never appears, wait until a person removes them.
   - A removed acquisition is `retired`, the state of a replaced one; only the history's cause tells them apart. A state of its own needs a rebuild of the `acquisitions` table.
   - The "Remove" button has no component test; the web suite covers what it shares with the other actions.
+
+### Adding anime and hand-off, added on 2026-12-02
+
+The library had no way to add a show except an AniDB ID typed into the Wanted page, and nothing a person found by hand could reach Decypharr through Kura.
+
+| Problem | Change |
+|---|---|
+| Adding an anime needed its AniDB ID | `identify.TitleIndex.Search` ranks every title Kura knows (exact, without year or season words, whole-word prefix, every word a word prefix, substring); `App.SearchCatalog` also takes an AniDB ID or address and an AniList address, and with `online=true` asks AniList's search, maps its answers through the datasets and lists what no dataset maps; `GET /catalog/search`, `GET /catalog/{aid}/poster` |
+| A new monitor had no metadata or poster until a search ran | `POST /monitors` queues a metadata refresh of the anime when AniList or ani.zip is on |
+| The interface had no place to add an anime | `/add`: a search box, results with cover, type, year, episode count and what is already monitored, held or owned elsewhere; "Add" opens the monitor form and can start a search. The Library has an "Add anime" button and a "Waiting" row of monitored anime not yet in the library |
+| A release found elsewhere could not be grabbed through Kura | `Engine.Handoff` and `POST /acquisitions/handoff`: one of a magnet, a `.torrent` (base64), an NZB link or an `.nzb` (base64), for a named AniDB anime. The `.torrent` is read for its v1 info hash, name, files and trackers (`acquire.ParseTorrent`); the `.nzb` for its name and files (`acquire.ParseNZB`). The episodes come from the name or from the person; a dry run shows what Kura read, the profile's advisory decision, the backends and warnings. The acquisition is `manual`, and import identifies its files with the anime as context, like any grab |
+| A backend received only magnets and URLs | An uploaded file is stored under `<data>/uploads/<sha256>.torrent|.nzb` and sent as the file: a multipart `torrents` field to the qBittorrent API, `mode=addfile` to the SABnzbd API |
+| No interface | "Hand over a release" on an anime's page and on the Search page: paste or choose a file, see the dry run, correct the episodes, hand over, land on the acquisition |
+
+- **Tests.** `internal/identify` `TestTitleSearch`; `internal/anilist` `TestSearchCachesEveryRecord`; `internal/api` `TestCatalogSearch`, `TestHandoffThroughTheAPI` (a magnet, a `.torrent` batch and an `.nzb` followed to the library; a renamed release given its episodes; refusals); `internal/acquire` `TestParseTorrent`, `TestParseNZB`, `FuzzParseTorrent` and `FuzzParseNZB` (20 s each, no failure); web `Add.test.tsx` (3) and `features/handoff.test.tsx` (5).
+- **Searching the real datasets** (Anime-Lists and Animap, about 17,000 anime) takes about 3 ms a query. The datasets hold one romaji title per anime, so an English title such as "attack on titan" finds nothing until AniList is asked or the anime's metadata is stored.
+- **Not validated live.** AniList's `Page.media(search:)` query was written from AniList's schema and tested against the fake only. The hand-off's uploads were tested against the Decypharr fake only; whether Decypharr accepts a multipart `torrents` field and `mode=addfile` as qBittorrent and SABnzbd do is not verified.
+- **Weaknesses left.**
+  - Uploaded files under `<data>/uploads` are never deleted, and a backup does not hold them: an acquisition restored from a backup that has to be sent again cannot be.
+  - What AniList's search answered is remembered in memory for 10 minutes (at most 200 searches); the records themselves go to the SQL cache. A restart forgets the searches.
+  - A v2-only torrent is refused: Kura reads only v1 info hashes.
+  - An NZB's file names come from the quoted part of each subject; a subject without quotes gives no file name.
+  - A hand-off is judged like a search result, but the decision is advisory only: a person's release is never refused by the profile. It is refused when the library already holds the episodes, when no backend takes its protocol, when an acquisition for an episode is under way, and when a reference library owns the anime unless overridden.
+  - **The Playwright suite contacts AniList and ani.zip.** `web/e2e/harness.ts` runs the real `kura serve`, which takes `app.DefaultMetadataServices`; a search in `flow.spec.ts` queues a metadata refresh that asks the live services (commit `3953846` loosened an assertion for it). This breaks the rule that no test contacts them, and predates this session. The fix is a flag or environment variable that `cmd/kura` reads to start with `app.MetadataServices{}`; it is not done.
 
 ### Back-end gaps closed on 2026-11-30
 

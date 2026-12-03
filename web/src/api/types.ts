@@ -183,6 +183,41 @@ export interface AnimeDetail extends Anime {
 /** Where an anime, or a member of its franchise, already lives in a reference library. */
 export type OwnedElsewhere = Req<S["OwnedElsewhere"]>;
 export type OwnedPolicy = S["OwnedPolicy"];
+
+/** What Kura read in a handed-over release (POST /acquisitions/handoff). */
+export interface Handoff {
+  title: string;
+  protocol: "torrent" | "usenet";
+  info_hash: string;
+  size: number;
+  file_count: number;
+  files: { name: string; size: number }[];
+  private: boolean;
+  coverage: EpisodeRef[];
+  coverage_from: "" | "given" | "name";
+  flags: string[];
+  decision: Decision;
+  backends: string[];
+  warnings: string[];
+  owned_elsewhere: OwnedElsewhere | null;
+  owned_elsewhere_policy: OwnedPolicy;
+  acquisition_id?: number;
+}
+
+/** One AniDB anime a catalogue search found (GET /catalog/search). */
+export type CatalogItem = Omit<Req<S["CatalogItem"]>, "owned_elsewhere"> & { owned_elsewhere: OwnedElsewhere | null };
+export type CatalogOnlineState = "not_asked" | "disabled" | "fetched" | "remembered" | "error";
+export interface CatalogUnmapped {
+  anilist_id: number;
+  title: string;
+  format: string;
+  year: number;
+}
+export interface CatalogSearch {
+  query: string;
+  items: CatalogItem[];
+  anilist: { state: CatalogOnlineState; error?: string; unmapped: CatalogUnmapped[] };
+}
 export type OwnershipConflict = Req<S["OwnershipConflict"]>;
 
 export interface OwnershipConflictPage extends Page<OwnershipConflict> {

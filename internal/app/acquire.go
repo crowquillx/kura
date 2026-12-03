@@ -301,6 +301,7 @@ func (a *App) AcquireEngine(ctx context.Context) (*acquire.Engine, error) {
 		e.Settings.MinConfidence = v
 	}
 	e.Settings.OwnedElsewhere = a.OwnedPolicy(ctx)
+	e.Uploads = uploadStore{dir: filepath.Join(a.DataDir, "uploads")}
 	if h := a.SettingInt(ctx, SettingStallTimeout); h > 0 {
 		e.Settings.StallTimeout = time.Duration(h) * time.Hour
 	} else {

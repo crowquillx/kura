@@ -10,6 +10,7 @@ import { type GrabOptions, SearchTable } from "../features/search/SearchTable";
 import { epLabel, episodeText, num } from "../lib/format";
 import { IconChevronLeft, IconRefresh } from "../ui/icons";
 import { Badge, Button, Card, CardHeader, EmptyState, ErrorState, Loading, PageHeader, Select } from "../ui/primitives";
+import { HandoffButton } from "../features/handoff";
 import { toast } from "../ui/Toast";
 
 const route = getRouteApi("/app/search/$aid");
@@ -186,6 +187,7 @@ export function SearchPage() {
             <Button icon={<IconRefresh size={14} />} busy={q.isFetching} onClick={() => void q.refetch()}>
               Search again
             </Button>
+            <HandoffButton aid={aid} title={title} />
           </>
         }
       />

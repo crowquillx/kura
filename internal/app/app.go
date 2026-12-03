@@ -109,6 +109,7 @@ type App struct {
 	imgIdx  atomic.Pointer[imageIndex]
 	meta    metaState
 	secrets secretsState
+	catalog catalogMemo
 
 	// eventFloor, when set, returns the lowest event ID a connected event
 	// stream has not been sent yet; retention never deletes at or above it.

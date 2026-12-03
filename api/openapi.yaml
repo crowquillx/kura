@@ -887,6 +887,112 @@ paths:
           $ref: "#/components/responses/Error"
         "409":
           $ref: "#/components/responses/Error"
+  /catalog/search:
+    get:
+      tags: [library]
+      summary: Find AniDB anime to add, by title, AniDB ID or address, and optionally through AniList's search.
+      description: |
+        For a person choosing an anime to monitor. `q` is matched against
+        every title Kura knows: the mapping datasets' title of every anime,
+        and the titles of AniDB, AniList and ani.zip stored for the anime
+        whose metadata was fetched. A bare number or an AniDB address names
+        that anime; an AniList address names the AniDB anime the datasets
+        tie it to. With `online=true` AniList's search is asked as well,
+        through the polite client (at most 20 requests a minute); its
+        records go to the AniList cache, the same search within ten minutes
+        is answered from memory, and a result the datasets tie to no AniDB
+        anime is listed under `anilist.unmapped`, because Kura cannot add
+        it. AniList's search has not been run against the live service.
+
+        `rank` orders the results: 0 the whole title, 1 the title without
+        its year or season wording, 2 its first words, 3 the start of a
+        word for every word of the query, 4 anywhere in a title, 5 an
+        AniList result none of whose titles matches by these rules.
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+            maxLength: 200
+        - name: online
+          in: query
+          schema:
+            type: boolean
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 30
+      responses:
+        "200":
+          description: The anime found, best first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [query, items, anilist]
+                properties:
+                  query:
+                    type: string
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/CatalogItem"
+                  anilist:
+                    type: object
+                    required: [state, unmapped]
+                    properties:
+                      state:
+                        type: string
+                        enum: [not_asked, disabled, fetched, remembered, error]
+                      error:
+                        type: string
+                      unmapped:
+                        type: array
+                        items:
+                          type: object
+                          required: [anilist_id, title, format, year]
+                          properties:
+                            anilist_id:
+                              type: integer
+                            title:
+                              type: string
+                            format:
+                              type: string
+                            year:
+                              type: integer
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /catalog/{aid}/poster:
+    get:
+      tags: [library]
+      summary: The poster of any AniDB anime, from Kura's image cache.
+      description: |
+        Like `GET /anime/{id}/poster`, by AniDB ID, for an anime the library
+        may not hold yet. `404` until a metadata refresh downloaded it;
+        starting a monitor queues one.
+      parameters:
+        - name: aid
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        "200":
+          description: The image.
+          content:
+            image/jpeg: {}
+            image/png: {}
+            image/webp: {}
+            image/gif: {}
+        "404":
+          $ref: "#/components/responses/Error"
   /anidb/status:
     get:
       tags: [settings]
@@ -3810,6 +3916,8 @@ paths:
       summary: "Monitor an AniDB anime."
       description: |
         One monitor per anime. The anime must be known to the datasets.
+        When AniList or ani.zip is on, a metadata refresh of the anime is
+        queued, so its titles and poster arrive before it is in the library.
       requestBody:
         required: true
         content:
@@ -3995,6 +4103,87 @@ paths:
               schema:
                 $ref: "#/components/schemas/AcquisitionCreated"
         "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /acquisitions/handoff:
+    post:
+      tags: [acquisition]
+      summary: "Hand a release to a backend yourself: a magnet link, a .torrent, an NZB link or an .nzb, for an anime you name."
+      description: |
+        Give exactly one of `magnet`, `torrent_base64`, `nzb_url` and
+        `nzb_base64` (a file of at most 16 MiB, in standard base64). Kura
+        reads the release's name, size and files, resolves the episodes from
+        the name against the anime `aid` (or takes `episodes`), judges it
+        like a one-result search (ownership, the library, the quality
+        profile of the anime's monitor or the default one; the profile is
+        advisory) and, unless `dry_run` is set, records an acquisition with
+        action `manual` that goes to an enabled backend of the protocol as
+        any grab does. A .torrent or .nzb is kept under the data directory
+        and sent to the backend as the file it is (a torrent as a
+        `torrents/add` upload, an .nzb as `mode=addfile`); a magnet link or
+        an NZB link is stored encrypted like an indexer's. The files are
+        identified on import with the anime and the episodes as the context;
+        what does not fit goes to review.
+
+        A dry run answers 200 with what would be done, even when it could
+        not be done (`warnings`, an empty `coverage`). Refusals: `422
+        need_episodes` when nothing in the name names an episode of the
+        anime (`error.details.handoff` holds the reading), `409
+        handoff_refused` (already in the library or on its way, no enabled
+        backend for the protocol, an anime the datasets do not know, a link
+        that is not one), `409 owned_elsewhere` under the `refuse` policy
+        without `override_owned_elsewhere`, `409 already_in_flight`.
+        **Tested against a fake of Decypharr only.**
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [aid]
+              properties:
+                aid:
+                  type: integer
+                  minimum: 1
+                magnet:
+                  type: string
+                torrent_base64:
+                  type: string
+                nzb_url:
+                  type: string
+                nzb_base64:
+                  type: string
+                file_name:
+                  type: string
+                  description: The uploaded file's name; the title when the file states none.
+                title:
+                  type: string
+                  description: Replaces the name the release states.
+                episodes:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/EpisodeRef"
+                dry_run:
+                  type: boolean
+                override_owned_elsewhere:
+                  type: boolean
+      responses:
+        "200":
+          description: "A dry run: what Kura reads in the release."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Handoff"
+        "201":
+          description: "The acquisition was created; `acquisition_id` names it."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Handoff"
+        "409":
+          $ref: "#/components/responses/Error"
+        "413":
           $ref: "#/components/responses/Error"
         "422":
           $ref: "#/components/responses/Error"
@@ -6037,6 +6226,105 @@ components:
       type: string
       enum: [allow, warn, refuse]
       description: The setting `acquire.owned_elsewhere`.
+    Handoff:
+      type: object
+      description: What Kura read in a handed-over release, and the acquisition it became.
+      required: [title, protocol, info_hash, size, file_count, files, private, coverage, coverage_from, resolution, flags, decision, backends, warnings, owned_elsewhere, owned_elsewhere_policy]
+      properties:
+        title:
+          type: string
+        protocol:
+          type: string
+          enum: [torrent, usenet]
+        info_hash:
+          type: string
+        size:
+          type: integer
+          description: Bytes; 0 when the release does not say (a magnet link without `xl`, an NZB link).
+        file_count:
+          type: integer
+        files:
+          type: array
+          items:
+            type: object
+            required: [name, size]
+            properties:
+              name:
+                type: string
+              size:
+                type: integer
+        private:
+          type: boolean
+        coverage:
+          type: array
+          items:
+            $ref: "#/components/schemas/EpisodeRef"
+        coverage_from:
+          type: string
+          enum: ["", given, name]
+        resolution:
+          type: object
+        flags:
+          type: array
+          items:
+            type: string
+        decision:
+          type: object
+          description: The quality profile's judgement; advisory here.
+        backends:
+          type: array
+          items:
+            type: string
+        warnings:
+          type: array
+          items:
+            type: string
+        owned_elsewhere:
+          oneOf:
+            - $ref: "#/components/schemas/OwnedElsewhere"
+            - type: "null"
+        owned_elsewhere_policy:
+          type: string
+        acquisition_id:
+          type: integer
+    CatalogItem:
+      type: object
+      description: One AniDB anime a catalogue search found.
+      required: [aid, title, matched_title, via, rank, type, year, episodes, anilist_id, anime_id, monitor_id, poster_url, owned_elsewhere]
+      properties:
+        aid:
+          type: integer
+        title:
+          type: string
+          description: The preferred title when metadata was fetched, else the datasets' title.
+        matched_title:
+          type: string
+          description: The title that matched, as its source wrote it.
+        via:
+          type: string
+          enum: [id, title, anilist]
+        rank:
+          type: integer
+        type:
+          type: [string, "null"]
+        year:
+          type: [integer, "null"]
+        episodes:
+          type: [integer, "null"]
+          description: The highest regular episode number the datasets know.
+        anilist_id:
+          type: [integer, "null"]
+        anime_id:
+          type: [integer, "null"]
+          description: The library's anime row, when the library holds a file of it.
+        monitor_id:
+          type: [integer, "null"]
+        poster_url:
+          type: [string, "null"]
+        owned_elsewhere:
+          oneOf:
+            - $ref: "#/components/schemas/OwnedElsewhere"
+            - type: "null"
     OwnedElsewhere:
       type: object
       description: Where an anime, or its franchise, already lives outside Kura's library.

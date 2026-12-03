@@ -226,7 +226,10 @@ type Engine struct {
 	Facts func(ctx context.Context, aid int) (year, episodes int)
 	// Owned, when set, answers whether a reference library holds an anime
 	// or a member of its franchise. Nil means nothing is owned elsewhere.
-	Owned    func(ctx context.Context, aid int) (*library.Ownership, error)
+	Owned func(ctx context.Context, aid int) (*library.Ownership, error)
+	// Uploads keeps the .torrent and .nzb files a person hands over
+	// (Handoff); nil refuses a hand-off of a file.
+	Uploads  Uploads
 	Settings Settings
 	// Hook, when set, is called at named points between steps. An error
 	// aborts the step there. Tests use it to stop the engine as a crash
@@ -305,8 +308,12 @@ type Candidate struct {
 	Confidence   float64             `json:"confidence"`
 	SeaDex       string              `json:"seadex,omitempty"`
 	SeaDexListed bool                `json:"seadex_listed,omitempty"`
-	Score        int                 `json:"score"`
-	Decision     quality.Decision    `json:"decision"`
+	// Upload names the .torrent or .nzb a person handed over, in the
+	// engine's Uploads; it is sent to the backend instead of the magnet or
+	// the link.
+	Upload   string           `json:"upload,omitempty"`
+	Score    int              `json:"score"`
+	Decision quality.Decision `json:"decision"`
 	// Outcome is what became of the candidate once the acquisition
 	// reached it; nil while it was not reached.
 	Outcome *Outcome `json:"outcome,omitempty"`
@@ -334,7 +341,7 @@ func (c Candidate) payload() (Payload, error) {
 		}
 	case release.Usenet:
 		p.URL = c.DownloadURL
-		if p.URL == "" {
+		if p.URL == "" && c.Upload == "" {
 			return p, errors.New("the release has no NZB link")
 		}
 	default:

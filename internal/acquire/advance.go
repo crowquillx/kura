@@ -216,6 +216,20 @@ func (e *Engine) submitTo(ctx context.Context, a db.Acquisition, c Candidate, ro
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidRelease, err)
 	}
+	if c.Upload != "" {
+		if e.Uploads == nil {
+			return fmt.Errorf("%w: the handed-over file is not available", ErrInvalidRelease)
+		}
+		data, err := e.Uploads.Get(c.Upload)
+		if err != nil {
+			return fmt.Errorf("%w: the handed-over file: %v", ErrInvalidRelease, err)
+		}
+		if c.Protocol == release.Torrent {
+			p.TorrentFile = data
+		} else {
+			p.NZB = data
+		}
+	}
 	job, found := adopt(ctx, b, cfg.Category, c)
 	if !found {
 		if job, err = b.Submit(ctx, p, cfg.Category); err != nil {

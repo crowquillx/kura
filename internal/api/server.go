@@ -134,7 +134,9 @@ type Route struct {
 	// Scopes are the API key scopes that may call the route. A key without
 	// scopes may call every route its access rule allows; a key with
 	// scopes may call only the routes that name one of them.
-	Scopes  []string
+	Scopes []string
+	// MaxBody replaces MaxBodyBytes for a route that takes a file.
+	MaxBody int64
 	handler func(http.ResponseWriter, *http.Request) error
 }
 
@@ -465,6 +467,11 @@ func setSecurityHeaders(h http.Header) {
 // recovery, the access log and the request metrics. route is the label used
 // in logs and metrics: the pattern, never the raw path.
 func (s *Server) observe(w http.ResponseWriter, r *http.Request, route string, fn func(http.ResponseWriter, *http.Request) error) {
+	s.observeLimit(w, r, route, MaxBodyBytes, fn)
+}
+
+// observeLimit is observe with a body limit of its own.
+func (s *Server) observeLimit(w http.ResponseWriter, r *http.Request, route string, maxBody int64, fn func(http.ResponseWriter, *http.Request) error) {
 	start := time.Now()
 	id := newRequestID()
 	r = r.WithContext(context.WithValue(r.Context(), keyRequestID, id))
@@ -475,7 +482,7 @@ func (s *Server) observe(w http.ResponseWriter, r *http.Request, route string, f
 	if strings.HasPrefix(r.URL.Path, Prefix+"/") {
 		h.Set("Cache-Control", "no-store")
 	}
-	r.Body = http.MaxBytesReader(sw, r.Body, MaxBodyBytes)
+	r.Body = http.MaxBytesReader(sw, r.Body, maxBody)
 	func() {
 		defer func() {
 			if p := recover(); p != nil {
@@ -517,8 +524,12 @@ func (s *Server) observe(w http.ResponseWriter, r *http.Request, route string, f
 // the handler.
 func (s *Server) wrap(rt Route) http.Handler {
 	label := rt.Method + " " + Prefix + rt.Path
+	maxBody := int64(MaxBodyBytes)
+	if rt.MaxBody > 0 {
+		maxBody = rt.MaxBody
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		s.observe(w, r, label, func(w http.ResponseWriter, r *http.Request) error {
+		s.observeLimit(w, r, label, maxBody, func(w http.ResponseWriter, r *http.Request) error {
 			if !rt.Stream {
 				_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Minute))
 			}
@@ -594,6 +605,8 @@ func (s *Server) table() []Route {
 		mapping(auth(get, "/episodes/resolve", s.handleResolveEpisode)),
 		auth(put, "/anime/{id}/franchise", s.handlePutFranchise),
 		auth(del, "/anime/{id}/franchise", s.handleDeleteFranchise),
+		auth(get, "/catalog/search", s.handleCatalogSearch),
+		auth(get, "/catalog/{aid}/poster", s.handleCatalogPoster),
 		auth(get, "/anidb/status", s.handleAniDBStatus),
 		auth(get, "/assets", s.handleListAssets),
 		auth(get, "/assets/{id}", s.handleGetAsset),
@@ -727,6 +740,7 @@ func (s *Server) table() []Route {
 
 		auth(get, "/acquisitions", s.handleListAcquisitions),
 		auth(post, "/acquisitions", s.handleCreateAcquisition),
+		{Method: post, Path: "/acquisitions/handoff", Access: Authenticated, MaxBody: handoffMaxBody, handler: s.handleHandoff},
 		auth(get, "/acquisitions/{id}", s.handleGetAcquisition),
 		auth(post, "/acquisitions/{id}/cancel", s.handleCancelAcquisition),
 		auth(post, "/acquisitions/{id}/retry", s.handleRetryAcquisition),

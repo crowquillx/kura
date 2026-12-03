@@ -5,6 +5,7 @@ import { api, ApiError } from "../api/client";
 import { animeDetailQuery, qk } from "../api/queries";
 import { type Anime, type AnimeLink, displayTitle, type Episode, type EpisodeAsset } from "../api/types";
 import { RefreshMetadataButton, RelatedPanel, sourceName } from "../features/metadata";
+import { HandoffButton } from "../features/handoff";
 import { MonitorControl } from "../features/monitor";
 import { OwnedBadge, OwnedNote } from "../features/ownership";
 import { WhyDrawer } from "../features/why";
@@ -388,6 +389,10 @@ export function AnimeDetailPage() {
               title={name}
               onSearch={() => void navigate({ to: "/search/$aid", params: { aid: String(a.aid) } })}
             />
+            <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-line pt-4 text-sm text-muted">
+              <HandoffButton aid={a.aid} title={name} size="sm" />
+              <span>A magnet, .torrent or .nzb you found yourself, sent to the download backend as this anime.</span>
+            </div>
           </div>
         </Card>
       ) : null}

@@ -1,8 +1,11 @@
 package testfakes
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path"
@@ -95,6 +98,13 @@ type Decypharr struct {
 	HealthCalls   int
 	HealthWrites  int
 
+	// FileKeys maps the SHA-256 (hex) of an uploaded .torrent or .nzb to
+	// the content it stands for: an info hash given to Torrent, or a key
+	// given to NZB. The fake does not read the files themselves.
+	FileKeys map[string]string
+	// Uploads counts the files received, by kind ("torrent", "nzb").
+	Uploads map[string]int
+
 	// Counters, read by tests.
 	Adds          map[string]int // by info hash or URL
 	QueueDeletes  int
@@ -107,7 +117,8 @@ type Decypharr struct {
 // NewDecypharr starts the fake.
 func NewDecypharr(token string, tree Tree, downloadDir, mountDir string) *Decypharr {
 	d := &Decypharr{Token: token, DownloadDir: downloadDir, MountDir: mountDir, tree: tree, content: map[string]*fakeContent{},
-		queue: map[string]*fakeEntry{}, library: map[string]bool{}, Adds: map[string]int{}, mountPaths: map[string]int64{}, Broken: map[string][]string{}}
+		queue: map[string]*fakeEntry{}, library: map[string]bool{}, Adds: map[string]int{}, mountPaths: map[string]int64{}, Broken: map[string][]string{},
+		FileKeys: map[string]string{}, Uploads: map[string]int{}}
 	d.Server = httptest.NewServer(http.HandlerFunc(d.serve))
 	_ = tree.AddDir(path.Join(mountDir, "__all__"))
 	_ = tree.AddFile(path.Join(mountDir, "version.txt"), 6)
@@ -346,12 +357,17 @@ func (d *Decypharr) qbitAdd(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, 400, map[string]any{"error": "arr is required"})
 		return
 	}
-	m := btihRE.FindStringSubmatch(r.Form.Get("urls"))
-	if m == nil {
-		jsonOut(w, 400, map[string]any{"error": "invalid magnet", "code": "invalid_magnet", "retryable": false, "permanent": true})
-		return
+	var hash string
+	if key, ok := d.uploaded(r, "torrents", "torrent"); ok {
+		hash = key
+	} else {
+		m := btihRE.FindStringSubmatch(r.Form.Get("urls"))
+		if m == nil {
+			jsonOut(w, 400, map[string]any{"error": "invalid magnet", "code": "invalid_magnet", "retryable": false, "permanent": true})
+			return
+		}
+		hash = strings.ToLower(m[1])
 	}
-	hash := strings.ToLower(m[1])
 	d.Adds[hash]++
 	if d.queue[hash] != nil {
 		w.WriteHeader(200) // same hash already in the queue: nothing done
@@ -376,6 +392,23 @@ func (d *Decypharr) qbitAdd(w http.ResponseWriter, r *http.Request) {
 		d.complete(e)
 	}
 	w.WriteHeader(200) // an empty body, where real qBittorrent says "Ok."
+}
+
+// uploaded reads the file of a multipart field and returns the content key
+// its SHA-256 was registered under in FileKeys. ok is false without a file.
+func (d *Decypharr) uploaded(r *http.Request, field, kind string) (key string, ok bool) {
+	if r.MultipartForm == nil || len(r.MultipartForm.File[field]) == 0 {
+		return "", false
+	}
+	f, err := r.MultipartForm.File[field][0].Open() //kura:allow-content-io opens an uploaded request part in a test fake, never media
+	if err != nil {
+		return "", true
+	}
+	defer f.Close()
+	body, _ := io.ReadAll(f) //kura:allow-content-io reads an uploaded request part in a test fake, never media
+	sum := sha256.Sum256(body)
+	d.Uploads[kind]++
+	return d.FileKeys[hex.EncodeToString(sum[:])], true
 }
 
 func (d *Decypharr) qbitInfo(w http.ResponseWriter, r *http.Request) {
@@ -471,7 +504,7 @@ func (d *Decypharr) sab(w http.ResponseWriter, r *http.Request) {
 		// password here. Kura must never ask.
 		d.ConfigCalls++
 		jsonOut(w, 200, map[string]any{"config": map[string]any{"servers": []map[string]string{{"username": "provider-user", "password": "provider-password"}}}})
-	case "addurl":
+	case "addurl", "addfile":
 		category := q.Get("cat")
 		if category == "" {
 			category = q.Get("category")
@@ -481,7 +514,12 @@ func (d *Decypharr) sab(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		ids := []string{}
-		for _, u := range strings.Split(q.Get("name"), "\n") {
+		keys := strings.Split(q.Get("name"), "\n")
+		if q.Get("mode") == "addfile" {
+			key, _ := d.uploaded(r, "name", "nzb")
+			keys = []string{key}
+		}
+		for _, u := range keys {
 			d.Adds[u]++
 			c := d.content[u]
 			if c == nil {

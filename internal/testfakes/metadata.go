@@ -61,6 +61,11 @@ type AniList struct {
 	Media map[int]map[string]any
 	// Batches records the IDs of each request.
 	Batches [][]int
+	// Searches records the text of each search request. A search matches
+	// a record whose romaji or English title or synonym contains the text,
+	// ignoring case; a title equal to the text comes first, then by ID.
+	// AniList's own ranking (SEARCH_MATCH) is not reproduced.
+	Searches []string
 	// TooMany answers the next n requests with 429 and Retry-After: 1.
 	TooMany int
 	// Broken answers every request with 500.
@@ -209,6 +214,10 @@ func (f *AniList) serve(w http.ResponseWriter, r *http.Request) {
 	if err := json.Unmarshal(raw, &generic); err == nil && f.account(w, r, generic.Query, generic.Variables) {
 		return
 	}
+	if text, ok := generic.Variables["search"].(string); ok {
+		f.search(w, text, generic.Variables["perPage"])
+		return
+	}
 	var req struct {
 		Query     string `json:"query"`
 		Variables struct {
@@ -235,6 +244,60 @@ func (f *AniList) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"Page": map[string]any{"pageInfo": map[string]any{"hasNextPage": false}, "media": media}}})
+}
+
+func (f *AniList) search(w http.ResponseWriter, text string, perPage any) {
+	f.Searches = append(f.Searches, text)
+	limit := 50
+	if n, ok := perPage.(float64); ok && n > 0 && n < 50 {
+		limit = int(n)
+	}
+	needle := strings.ToLower(text)
+	type hit struct {
+		id    int
+		exact bool
+	}
+	var hits []hit
+	for id, m := range f.Media {
+		var names []string
+		if t, ok := m["title"].(map[string]any); ok {
+			for _, k := range []string{"romaji", "english"} {
+				if v, ok := t[k].(string); ok {
+					names = append(names, v)
+				}
+			}
+		}
+		if syn, ok := m["synonyms"].([]string); ok {
+			names = append(names, syn...)
+		}
+		h := hit{id: id}
+		found := false
+		for _, n := range names {
+			n = strings.ToLower(n)
+			if strings.Contains(n, needle) {
+				found = true
+				h.exact = h.exact || n == needle
+			}
+		}
+		if found {
+			hits = append(hits, h)
+		}
+	}
+	sort.Slice(hits, func(i, j int) bool {
+		if hits[i].exact != hits[j].exact {
+			return hits[i].exact
+		}
+		return hits[i].id < hits[j].id
+	})
+	media := []any{}
+	for i, h := range hits {
+		if i >= limit {
+			break
+		}
+		media = append(media, f.Media[h.id])
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"Page": map[string]any{"media": media}}})
 }
 
 // AniZipEpisode is one episode of a fake ani.zip reply.

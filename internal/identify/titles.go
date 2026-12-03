@@ -19,6 +19,10 @@ type TitleIndex struct {
 	extra map[int][]string
 	// years is the year an anime first aired, where a source states one.
 	years map[int]int
+	// keys are the keys of exact, sorted, for a free-text search; shown
+	// holds the first title as written that gave each key.
+	keys  []string
+	shown map[string]string
 }
 
 // trailingWording matches, on a normalised title, a trailing year or season
@@ -62,7 +66,7 @@ func NewTitleIndexWith(records []domain.AnimeRecord, extra map[int][]domain.Titl
 // anime Kura holds metadata for, which includes anime that are not in the
 // library but were candidates of a tie.
 func NewTitleIndexMeta(records []domain.AnimeRecord, extra map[int][]domain.Title, years map[int]int) *TitleIndex {
-	ix := &TitleIndex{exact: map[string][]int{}, stripped: map[string][]int{}, extra: map[int][]string{}, years: map[int]int{}}
+	ix := &TitleIndex{exact: map[string][]int{}, stripped: map[string][]int{}, extra: map[int][]string{}, years: map[int]int{}, shown: map[string]string{}}
 	for aid, y := range years {
 		if y > 0 {
 			ix.years[aid] = y
@@ -74,6 +78,9 @@ func NewTitleIndexMeta(records []domain.AnimeRecord, extra map[int][]domain.Titl
 			return
 		}
 		ix.exact[n] = append(ix.exact[n], aid)
+		if _, ok := ix.shown[n]; !ok {
+			ix.shown[n] = strings.TrimSpace(value)
+		}
 		if s, ok := StripWording(n); ok {
 			ix.stripped[s] = append(ix.stripped[s], aid)
 		}
@@ -105,6 +112,11 @@ func NewTitleIndexMeta(records []domain.AnimeRecord, extra map[int][]domain.Titl
 			m[k] = uniqueInts(l)
 		}
 	}
+	ix.keys = make([]string, 0, len(ix.exact))
+	for k := range ix.exact {
+		ix.keys = append(ix.keys, k)
+	}
+	sort.Strings(ix.keys)
 	return ix
 }
 
@@ -160,6 +172,108 @@ func (ix *TitleIndex) Lookup(title string) TitleMatch {
 		m.AIDs = uniqueInts(l)
 	}
 	return m
+}
+
+// TitleHit is one anime a free-text search found, by the best of its
+// titles.
+type TitleHit struct {
+	AID int
+	// Title is the matching title as a source wrote it.
+	Title string
+	// Rank says how well it matched, best first: 0 the whole title, 1 the
+	// title without its trailing year or season wording, 2 the first
+	// words of the title, 3 the start of a word of it for every word of
+	// the query, 4 anywhere in it.
+	Rank int
+}
+
+// Search finds the anime whose titles match a free text a person typed,
+// best first, at most limit of them (0 means 50). It is for a person
+// choosing an anime, never for identification: it ranks loose matches that
+// Lookup refuses. A query of fewer than two letters finds nothing, and one
+// of fewer than three only matches at the start of a word. The order is
+// deterministic: rank, then the shorter title, then the AniDB ID.
+func (ix *TitleIndex) Search(query string, limit int) []TitleHit {
+	q := parse.NormalizeTitle(query)
+	if ix == nil || len([]rune(q)) < 2 {
+		return nil
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	words := strings.Fields(q)
+	best := map[int]TitleHit{}
+	consider := func(key string, rank int, aids []int) {
+		for _, aid := range aids {
+			h, ok := best[aid]
+			if ok && (h.Rank < rank || (h.Rank == rank && len(h.Title) <= len(ix.shown[key]))) {
+				continue
+			}
+			best[aid] = TitleHit{AID: aid, Title: ix.shown[key], Rank: rank}
+		}
+	}
+	for _, key := range ix.keys {
+		rank := -1
+		switch {
+		case key == q:
+			rank = 0
+		case strings.HasPrefix(key, q+" "):
+			rank = 2
+		case wordPrefixes(key, words):
+			rank = 3
+		case len([]rune(q)) >= 3 && strings.Contains(key, q):
+			rank = 4
+		}
+		if rank < 0 {
+			continue
+		}
+		if rank > 1 {
+			if s, ok := StripWording(key); ok && s == q {
+				rank = 1
+			}
+		}
+		consider(key, rank, ix.exact[key])
+	}
+	out := make([]TitleHit, 0, len(best))
+	for _, h := range best {
+		out = append(out, h)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if a.Rank != b.Rank {
+			return a.Rank < b.Rank
+		}
+		if len(a.Title) != len(b.Title) {
+			return len(a.Title) < len(b.Title)
+		}
+		return a.AID < b.AID
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out
+}
+
+// wordPrefixes reports whether every word of the query starts a word of
+// the title, in any order.
+func wordPrefixes(title string, words []string) bool {
+	if len(words) == 0 {
+		return false
+	}
+	tw := strings.Fields(title)
+	for _, w := range words {
+		found := false
+		for _, t := range tw {
+			if strings.HasPrefix(t, w) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
 }
 
 func uniqueInts(l []int) []int {

@@ -138,10 +138,10 @@ func (m *Media) Related(include map[string]bool) []int {
 	return out
 }
 
-const query = `query ($ids: [Int], $page: Int) {
-  Page(page: $page, perPage: 50) {
-    pageInfo { hasNextPage }
-    media(id_in: $ids, type: ANIME) {
+// mediaFields are the fields of every media object Kura asks for; a record
+// a search returns is the same as one asked for by ID, so both go to the
+// same cache.
+const mediaFields = `
       id idMal type
       title { romaji english native }
       synonyms format status episodes duration
@@ -152,10 +152,26 @@ const query = `query ($ids: [Int], $page: Int) {
       coverImage { extraLarge large color }
       bannerImage genres averageScore meanScore
       studios(isMain: true) { nodes { name } }
-      relations { edges { relationType(version: 2) node { id type format } } }
+      relations { edges { relationType(version: 2) node { id type format } } }`
+
+const query = `query ($ids: [Int], $page: Int) {
+  Page(page: $page, perPage: 50) {
+    pageInfo { hasNextPage }
+    media(id_in: $ids, type: ANIME) {` + mediaFields + `
     }
   }
 }`
+
+// searchQuery asks for anime by text, best match first.
+const searchQuery = `query ($search: String, $perPage: Int) {
+  Page(page: 1, perPage: $perPage) {
+    media(search: $search, type: ANIME, sort: [SEARCH_MATCH]) {` + mediaFields + `
+    }
+  }
+}`
+
+// MaxSearch is the most results one search asks for.
+const MaxSearch = 25
 
 // Entry is one cached record.
 type Entry struct {
@@ -358,12 +374,70 @@ func (c *Client) Media(ctx context.Context, ids []int, force bool) (map[int]*Med
 	return out, nil
 }
 
+// Search asks AniList for the anime whose titles match text, best match
+// first, at most limit of them (at most MaxSearch). Every record returned
+// is put into the cache, as a record asked for by ID would be, so the
+// search itself is the only request it costs. The text is trimmed and cut
+// to 100 characters; an empty text asks nothing. A search is never served
+// from the cache: the caller keeps its own short memory of recent ones.
+func (c *Client) Search(ctx context.Context, text string, limit int) ([]*Media, error) {
+	text = strings.TrimSpace(text)
+	if r := []rune(text); len(r) > 100 {
+		text = string(r[:100])
+	}
+	if text == "" {
+		return nil, nil
+	}
+	if limit <= 0 || limit > MaxSearch {
+		limit = MaxSearch
+	}
+	if !c.Enabled() {
+		return nil, ErrDisabled
+	}
+	raws, err := c.post(ctx, searchQuery, map[string]any{"search": text, "perPage": limit})
+	if err != nil {
+		return nil, err
+	}
+	at := c.now()
+	out := make([]*Media, 0, len(raws))
+	for _, raw := range raws {
+		m, err := decode(raw)
+		if err != nil || m.ID <= 0 {
+			continue
+		}
+		if err := c.cache.Put(ctx, Entry{ID: m.ID, FetchedAt: at, Body: raw}); err != nil {
+			return out, err
+		}
+		out = append(out, m)
+	}
+	return out, nil
+}
+
 // fetch asks AniList for one batch of at most PageSize IDs.
 func (c *Client) fetch(ctx context.Context, ids []int) (map[int]json.RawMessage, error) {
+	raws, err := c.post(ctx, query, map[string]any{"ids": ids, "page": 1})
+	if err != nil {
+		return nil, err
+	}
+	out := map[int]json.RawMessage{}
+	for _, raw := range raws {
+		var head struct {
+			ID int `json:"id"`
+		}
+		if json.Unmarshal(raw, &head) == nil && head.ID > 0 {
+			out[head.ID] = raw
+		}
+	}
+	return out, nil
+}
+
+// post sends one Page query through the gate and returns its media
+// objects in the order AniList gave them.
+func (c *Client) post(ctx context.Context, q string, vars map[string]any) ([]json.RawMessage, error) {
 	if err := c.minuteGate(ctx); err != nil {
 		return nil, err
 	}
-	payload, err := json.Marshal(map[string]any{"query": query, "variables": map[string]any{"ids": ids, "page": 1}})
+	payload, err := json.Marshal(map[string]any{"query": q, "variables": vars})
 	if err != nil {
 		return nil, err
 	}
@@ -402,16 +476,7 @@ func (c *Client) fetch(ctx context.Context, ids []int) (map[int]json.RawMessage,
 		}
 		return nil, fmt.Errorf("anilist: the API answered with an error: %s", msg)
 	}
-	out := map[int]json.RawMessage{}
-	for _, raw := range reply.Data.Page.Media {
-		var head struct {
-			ID int `json:"id"`
-		}
-		if json.Unmarshal(raw, &head) == nil && head.ID > 0 {
-			out[head.ID] = raw
-		}
-	}
-	return out, nil
+	return reply.Data.Page.Media, nil
 }
 
 // Walk returns every anime reachable from the start IDs over relations of

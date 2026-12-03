@@ -20,7 +20,7 @@ The API is described in [`api/openapi.yaml`](../../api/openapi.yaml), served at 
 
 ## Conventions
 
-- JSON in and out. A body must be `application/json`, at most 1 MiB, one value, no unknown fields.
+- JSON in and out. A body must be `application/json`, at most 1 MiB, one value, no unknown fields. A route may set a larger limit in the table (`Route.MaxBody`); only `POST /acquisitions/handoff` does, for a file of 16 MiB in base64.
 - Errors: `{"error": {"code", "message", "details"}}`. An unexpected error is logged with the request ID and answered as `internal` without its cause.
 - Lists: `limit` (1 to 500, default 50), `offset`; the answer has `items`, `total`, `limit`, `offset`.
 - Every API response has `Cache-Control: no-store`. Every response has `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY` and a Content-Security-Policy with `script-src 'self'` and `frame-ancestors 'none'`.
@@ -235,6 +235,16 @@ The first two routes, `GET /mapping/lookup`, `GET /presentations/{id}/shows` and
 | `DELETE /quality-profiles/{id}/arr-link` | `?remove=true` also drops the section | The profile |
 
 A quality profile carries `arr_sync` (`source`, `arr_profile`, the three times, `last_error`, `state`: `ok`, `failing`, `never`) when it is linked. `PUT /quality-profiles/{id}` with a document that has no `arr` keeps the stored section, so the editor cannot lose it; a document that has one replaces it (this is how `arr.seadex` is changed), and `"arr": null` removes it. A decision under such a profile has `arr`: `quality`, `quality_item`, `quality_rank`, `quality_allowed`, `format_score`, `min_format_score`, `cutoff_format_score` and `formats` (`name`, `score`, `via`). `GET /health` has `arr` (`synced_profiles`, `failing`); a failing sync does not change the status. `TestArrSyncFlow`.
+
+## Catalogue and hand-off (added 2026-12-02)
+
+| Route | Body | Answer |
+|---|---|---|
+| `GET /catalog/search?q=&online=&limit=` | `q` at most 200 characters; `limit` 1 to 100 (40 by the interface) | `{query, items, anilist}`. An item has `aid`, `title`, `matched_title`, `via` (`id`, `title`, `anilist`), `rank`, `type`, `year`, `episodes`, `anilist_id`, `anime_id`, `monitor_id`, `poster_url`, `owned_elsewhere`. `anilist` has `state` (`disabled`, `not_asked`, `fetched`, `remembered`, `failed`), `error` and `unmapped`. No dataset is `409 no_datasets` |
+| `GET /catalog/{aid}/poster` | | The cached poster of any AniDB anime with stored metadata, in or out of the library; `404` otherwise |
+| `POST /acquisitions/handoff` | `{aid, magnet \| torrent_base64 \| nzb_url \| nzb_base64, file_name?, title?, episodes?, dry_run?, override_owned_elsewhere?}` | `200` Handoff for a dry run, `201` with `acquisition_id` otherwise. `422 validation_failed` for a bad body or file, `422 need_episodes` with `details.handoff`, `409 owned_elsewhere`, `409 already_in_flight`, `409 handoff_refused` (with `details.handoff`) |
+
+`POST /monitors` also queues a metadata refresh when AniList or ani.zip is on. `TestCatalogSearch`, `TestHandoffThroughTheAPI`.
 
 ## Events
 

@@ -254,6 +254,25 @@ const wantedRoute = createRoute({
   component: lazyRouteComponent(() => import("./routes/Wanted"), "WantedPage"),
 });
 
+export interface AddSearch {
+  q?: string;
+  /** Ask AniList as well as Kura's own titles. */
+  online?: true;
+}
+
+const addRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/add",
+  validateSearch: (s: Record<string, unknown>): AddSearch => {
+    const out: AddSearch = {};
+    const q = str(s.q);
+    if (q) out.q = q.slice(0, 200);
+    if (q && flag(s.online)) out.online = true;
+    return out;
+  },
+  component: lazyRouteComponent(() => import("./routes/Add"), "AddPage"),
+});
+
 const EPISODE_KINDS = ["R", "S", "C", "T", "P", "O"] as const;
 
 export interface InteractiveSearch {
@@ -312,6 +331,7 @@ const routeTree = rootRoute.addChildren([
     mappingRoute,
     activityRoute,
     wantedRoute,
+    addRoute,
     searchRoute,
     acquisitionRoute,
     ownershipRoute,

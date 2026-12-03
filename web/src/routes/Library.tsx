@@ -1,16 +1,16 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { animeListQuery } from "../api/queries";
+import { animeByAidQuery, animeListQuery, monitorsQuery } from "../api/queries";
 import { type Anime, displayTitle } from "../api/types";
 import { cx, num } from "../lib/format";
 import { readPref, writePref } from "../lib/prefs";
 import type { LibrarySearch, LibrarySort } from "../router";
 import { OwnedBadge } from "../features/ownership";
 import { Cover } from "../ui/Cover";
-import { IconGrid, IconRows, IconSearch } from "../ui/icons";
+import { IconGrid, IconPlus, IconRows, IconSearch } from "../ui/icons";
 import { Pagination } from "../ui/Pagination";
-import { Badge, Card, EmptyState, ErrorState, Input, PageHeader, Progress, Select, Skeleton } from "../ui/primitives";
+import { Badge, buttonClass, Card, EmptyState, ErrorState, Input, PageHeader, Progress, Select, Skeleton } from "../ui/primitives";
 
 const route = getRouteApi("/app/library");
 const PAGE = 60;
@@ -108,7 +108,15 @@ export function LibraryPage() {
 
   return (
     <>
-      <PageHeader title="Library" description={q.data ? `${num(q.data.total)} anime${filtered ? " match" : ""}` : undefined} />
+      <PageHeader
+        title="Library"
+        description={q.data ? `${num(q.data.total)} anime${filtered ? " match" : ""}` : undefined}
+        actions={
+          <Link to="/add" className={buttonClass("primary")} data-testid="library-add">
+            <IconPlus size={14} /> Add anime
+          </Link>
+        }
+      />
       <div className="mb-4 flex flex-wrap items-center gap-2" role="search" aria-label="Library filters">
         <div className="relative min-w-48 flex-1 sm:max-w-xs">
           <IconSearch className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-faint" />
@@ -149,6 +157,7 @@ export function LibraryPage() {
         </div>
       </div>
 
+      {!filtered && page === 1 ? <Waiting /> : null}
       {q.isPending ? (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(10.5rem,1fr))] gap-4" aria-busy="true">
           {Array.from({ length: 12 }, (_, i) => (
@@ -159,8 +168,17 @@ export function LibraryPage() {
         <ErrorState error={q.error} retry={() => void q.refetch()} />
       ) : q.data.items.length === 0 ? (
         <Card>
-          <EmptyState title={filtered ? "No anime match these filters" : "The library is empty"}>
-            {filtered ? "Change the search or clear a filter." : "Add a storage root and scan it. Identified files appear here grouped by AniDB entry."}
+          <EmptyState
+            title={filtered ? "No anime match these filters" : "The library is empty"}
+            action={
+              filtered ? undefined : (
+                <Link to="/add" className={buttonClass("primary")}>
+                  <IconPlus size={14} /> Add anime
+                </Link>
+              )
+            }
+          >
+            {filtered ? "Change the search or clear a filter." : "Add an anime to have Kura look for it, or add a storage root and scan it. Identified files appear here grouped by AniDB entry."}
           </EmptyState>
         </Card>
       ) : view === "grid" ? (
@@ -241,5 +259,49 @@ export function LibraryPage() {
         <Pagination total={q.data.total} limit={PAGE} offset={(page - 1) * PAGE} onChange={(o) => void navigate({ search: (prev) => ({ ...prev, page: o / PAGE + 1 > 1 ? o / PAGE + 1 : undefined }) })} label="Library pages" />
       ) : null}
     </>
+  );
+}
+
+/**
+ * The monitored anime the library has no file of yet: added from the Add
+ * page, waiting for a search or RSS to find their episodes. A poster shows
+ * once their metadata was fetched, which starting a monitor queues.
+ */
+function Waiting() {
+  const monitors = useQuery(monitorsQuery);
+  const list = monitors.data?.items ?? [];
+  // A 404 is the answer "not in the library"; the cards wait for every answer.
+  const lookups = useQueries({ queries: list.map((m) => animeByAidQuery(m.aid)) });
+  if (lookups.some((l) => l.isPending)) return null;
+  const waiting = list.filter((_, i) => !lookups[i]?.data);
+  if (waiting.length === 0) return null;
+  return (
+    <section className="mb-6" aria-labelledby="waiting-heading" data-testid="library-waiting">
+      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+        <h2 id="waiting-heading" className="text-sm font-semibold">
+          Waiting for files <span className="font-normal text-muted tnum">· {num(waiting.length)}</span>
+        </h2>
+        <Link to="/wanted" className="text-sm text-accent underline underline-offset-2">
+          Wanted
+        </Link>
+      </div>
+      <ul className="grid grid-cols-[repeat(auto-fill,minmax(7.5rem,1fr))] gap-x-3 gap-y-4 max-sm:grid-cols-3">
+        {waiting.slice(0, 24).map((m) => {
+          const title = m.title || `AniDB ${m.aid}`;
+          return (
+            <li key={m.id} data-testid="waiting-card" data-aid={m.aid}>
+              <Link to="/search/$aid" params={{ aid: String(m.aid) }} className="group flex flex-col gap-1.5 rounded-lg" title={`Search for ${title}`}>
+                <div className="relative opacity-80 transition-opacity group-hover:opacity-100">
+                  <Cover aid={m.aid} id={m.id} title={title} src={`/api/v1/catalog/${m.aid}/poster`} />
+                  <Badge className="absolute left-1 top-1 shadow-pop">{m.enabled ? "wanted" : "disabled"}</Badge>
+                </div>
+                <p className="line-clamp-2 text-xs font-medium leading-snug group-hover:text-accent">{title}</p>
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+      {waiting.length > 24 ? <p className="mt-2 text-xs text-muted">And {num(waiting.length - 24)} more on the Wanted page.</p> : null}
+    </section>
   );
 }

@@ -269,3 +269,44 @@ func TestErrorsAreNotCachedAndBadRepliesFail(t *testing.T) {
 		t.Errorf("null fields: %+v %v", m, err)
 	}
 }
+
+func TestSearchCachesEveryRecord(t *testing.T) {
+	fake, c, _ := setup(t)
+	fake.Media[16498] = testfakes.AniListMedia(16498, "Attack on Titan", "Shingeki no Kyojin", [3]int{2013, 4, 7}, "FINISHED")
+	fake.Media[20958] = testfakes.AniListMedia(20958, "Attack on Titan Season 2", "Shingeki no Kyojin 2", [3]int{2017, 4, 1}, "FINISHED")
+	fake.Media[20] = testfakes.AniListMedia(20, "Naruto", "NARUTO", [3]int{2002, 10, 3}, "FINISHED")
+	ctx := context.Background()
+
+	got, err := c.Search(ctx, "  attack on titan ", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []int
+	for _, m := range got {
+		ids = append(ids, m.ID)
+	}
+	if !reflect.DeepEqual(ids, []int{16498, 20958}) {
+		t.Fatalf("ids = %v", ids)
+	}
+	if !reflect.DeepEqual(fake.Searches, []string{"attack on titan"}) {
+		t.Fatalf("searches = %q", fake.Searches)
+	}
+	// The records are in the cache: asking for them by ID sends nothing.
+	if _, err := c.Media(ctx, []int{16498, 20958}, false); err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.Batches) != 0 {
+		t.Fatalf("a cached search result was fetched again: %v", fake.Batches)
+	}
+
+	if got, err := c.Search(ctx, "   ", 10); err != nil || got != nil {
+		t.Fatalf("an empty search = %v, %v", got, err)
+	}
+	if len(fake.Searches) != 1 {
+		t.Fatalf("an empty search was sent")
+	}
+	off := New(Config{}, &memCache{m: map[int]Entry{}})
+	if _, err := off.Search(ctx, "naruto", 5); !errors.Is(err, ErrDisabled) {
+		t.Fatalf("disabled client: %v", err)
+	}
+}

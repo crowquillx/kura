@@ -20,6 +20,10 @@ found, truncated, err := c.Walk(ctx, []int{20}, map[string]bool{"PREQUEL": true,
 - A client without an endpoint is disabled (`ErrDisabled`) and serves the cache only. The application passes no endpoint in tests.
 - Replies are capped at 4 MiB. Errors carry no URL.
 
+## Search (`Client.Search`, since 2026-12-02)
+
+`Search(ctx, text, limit)` asks `Page.media(search: …, type: ANIME, sort: [SEARCH_MATCH])` for at most `MaxSearch` (25) anime, with the same fields as `Media`, and puts every record it gets into the cache. The text is trimmed and cut to 100 characters. It passes the same limiter as every other request. The application asks it only when a person searches with "Search AniList too" and the text has at least three characters, and remembers each search for 10 minutes. **Tested against the fake only**; the search query has not been sent to the live API.
+
 ## What is and is not validated
 
 The tests run against `testfakes.AniList`, written from AniList's published schema. The client was run against the live API once, by hand, on 2026-11-30 (six anime, 42 records fetched; see `docs/development-status.md`). No automated test contacts AniList.

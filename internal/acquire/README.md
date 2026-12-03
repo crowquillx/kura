@@ -100,9 +100,20 @@ Tests: `internal/app` `TestOwnedElsewhereRefuse`, `TestOwnedElsewhereWarnAndAllo
 
 The report never marks an asset `missing` and never leads to `permanently_removed`; the asset rows keep their state, so the published link stays while the backend repairs the entry. Nothing is searched again on the strength of a report. `internal/app` `TestBackendReportsBroken`.
 
+## Hand-off (`handoff.go`, `handfiles.go`, since 2026-12-02)
+
+`Engine.Handoff` takes a release a person found elsewhere, for an AniDB anime they name: exactly one of a magnet link, a `.torrent`, an NZB link (http or https) or an `.nzb`, at most `MaxHandFile` (16 MiB).
+
+- A `.torrent` is read by `ParseTorrent`, a bencode reader with a depth limit: the v1 info hash (SHA-1 of the raw `info` value), the name, the files and their sizes, up to 50 trackers, and the private flag. A v2-only torrent is refused. An `.nzb` is read by `ParseNZB` (`encoding/xml`, not strict): the name from `head/meta`, the file names from the quoted part of each subject, the sizes from the segments. Both return `ErrBadFile` and never panic; both have fuzz tests.
+- The name is resolved with `indexer.Resolve` like a search result. The episodes are the ones the person gives (all of the named anime), or else the ones the name resolves to for that anime; a name that resolves to another anime gives a warning and no episodes. Without episodes the hand-off is `ErrNeedEpisodes`.
+- The release is judged by `Engine.Judge` under the monitor's profile. The decision is advisory and reported. It is refused when the library already holds every episode, when no enabled backend takes its protocol, and when a reference library owns the anime (unless overridden).
+- `DryRun` stops before anything is stored or sent. Otherwise an uploaded file goes to `Engine.Uploads` (the application's store under `<data>/uploads`, named by SHA-256) and the candidate carries its reference in `Upload`; `submitTo` reads it back and sends the bytes as `Payload.TorrentFile` or `Payload.NZB`. The acquisition is `Grab` with action `manual` and indexer `hand-off`. Its import identifies the files with the named anime as context, as for any grab.
+- Tested against the Decypharr fake only (`internal/api` `TestHandoffThroughTheAPI`).
+
 ## Not done
 
-- A torrent without an info hash cannot be grabbed. Kura does not download the `.torrent` to compute it.
+- A torrent search result without an info hash cannot be grabbed. Kura does not download the `.torrent` to compute it; only a `.torrent` a person hands over is read.
+- Uploaded hand-off files are never deleted and are not in a backup.
 - NZBs are not hashed. Duplicates are prevented by the release key, the in-flight index and adoption by name.
 - `Forget` is not called after an import. The queue entry stays so that the job can still be found and its status read; ADR 0010's "then removes the queue entry" is not done. See [ADR 0013](../../docs/adr/0013-not-cached-and-the-uncached-backend.md).
 - No health adapter (`/api/repair/health`), no completion callback, no file selection.

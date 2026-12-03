@@ -887,6 +887,13 @@ func (s *Server) handleCreateMonitor(w http.ResponseWriter, r *http.Request) err
 	if err := s.app.Store.Emit(ctx, s.app.Store.Q(), "monitor.changed", M{"monitor_id": id, "aid": m.AnidbAid, "change": "created", "mode": m.Mode}); err != nil {
 		return err
 	}
+	// An anime added from the catalogue has no metadata yet: its titles
+	// help the search, and its poster shows while it waits for files.
+	if al, az := s.app.MetadataSources(ctx); al || az {
+		if _, _, err := s.app.EnqueueMetadata(ctx, int(m.AnidbAid), false); err != nil {
+			s.app.Log.Warn("metadata refresh not queued for a new monitor", "aid", m.AnidbAid, "error", err)
+		}
+	}
 	return writeJSON(w, http.StatusCreated, s.monitorDTO(ctx, m))
 }
 
