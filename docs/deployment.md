@@ -147,7 +147,7 @@ The stage `binary` holds only the executable. `docker buildx build --target bina
 Checked on 2026-12-01, on `linux/amd64` with Docker 29:
 
 - `docker buildx build --platform linux/amd64,linux/arm64` succeeds without QEMU or binfmt on the machine, and gives a statically linked binary for each architecture. **The `linux/arm64` image was built, never started.**
-- `scripts/smoke.sh` passes as the calling user and as `--user 99:100`, with a bind-mounted `/data`, a read-only root filesystem, all capabilities dropped and a 512 MB limit: healthy, `/api/v1/health` answers with the built version, `/` serves the interface with the Content-Security-Policy header, an unknown `Host` gets 421, `setup-token` has mode 0600, exit 0 on `SIGTERM`.
+- `scripts/smoke.sh` passes as the calling user and as `--user 99:100`, with a bind-mounted `/data`, a read-only root filesystem, all capabilities dropped and a 512 MB limit: healthy, `/api/v1/health` answers with the built version, `/` serves the interface with the Content-Security-Policy header, a request for `Host: kura` is answered (no `--allowed-host`), `setup-token` has mode 0600, exit 0 on `SIGTERM`.
 - Not checked: a real remote mount, a real library, `rslave` with a mount that appears later.
 
 The image contains CA certificates from the base image and nothing to add more with. A media server behind a private certificate authority is not reachable over HTTPS from this image.

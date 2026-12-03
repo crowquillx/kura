@@ -51,7 +51,7 @@ Things to know:
 - **`-race` and the performance test.** `internal/importer`'s synthetic performance test skips itself under the race detector, and the timing assertion in `internal/mapping` is off under it. CI runs the suite with `-race` only, so **CI does not run the performance test**; run `go test ./internal/importer/ -run Perf` without `-race` when changing the importer. The whole suite with `-race` took about 100 seconds on the development machine with a cold test cache (2026-12-01); `cmd/kura` is the slowest package.
 - **The linter set is small on purpose**: `errcheck`, `govet`, `staticcheck`, `ineffassign`, `unused`, `gosec`, `misspell`. Every exclusion in `.golangci.yml` has its reason beside it. gosec is off for tests and `internal/testfakes`.
 - **The e2e job runs the `synthetic` project only.** The `real` project needs private files that are never in CI.
-- **The smoke test** is the only test of the container image: non-default UID, bind-mounted `/data`, read-only root, health, `/`, the CSP header, a 421 for an unknown host, a clean stop. It does not exercise a library or a mount.
+- **The smoke test** is the only test of the container image: non-default UID, bind-mounted `/data`, read-only root, health, `/`, the CSP header, an answer for any `Host` by default, a clean stop. It does not exercise a library or a mount.
 - **Nothing in CI contacts AniDB, AniList, ani.zip or an image host**, for the reasons below. The image smoke test starts the server with its scheduler, which asks the dataset sources (`raw.githubusercontent.com`, `github.com`) once.
 - `release.yml` and `nightly.yml` call the same workflow with every job on, and publish nothing unless it passes.
 

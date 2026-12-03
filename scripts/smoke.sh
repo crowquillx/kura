@@ -85,9 +85,11 @@ else
   fail "/ does not serve the interface (the image was built without it?)"
 fi
 
-# 4. A request under an unknown name must be refused (DNS rebinding).
-code=$(curl -s -o /dev/null --max-time 10 -w '%{http_code}' -H 'Host: rebind.invalid' "$base/api/v1/health")
-[[ $code == 421 ]] || fail "a request for an unknown host name got $code, expected 421"
+# 4. Without --allowed-host the server answers to any name, so a phone can
+# open http://kura (ADR 0025). The strict allow-list is tested in Go
+# (cmd/kura TestServe, internal/api TestHostAllowList).
+code=$(curl -s -o /dev/null --max-time 10 -w '%{http_code}' -H 'Host: kura' "$base/api/v1/health")
+[[ $code == 200 ]] || fail "a request for the host name kura got $code, expected 200"
 
 # 5. The setup token exists and only its owner can read it.
 [[ -f $data/setup-token ]] || fail "no setup-token file in the data directory"
