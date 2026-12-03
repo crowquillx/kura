@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/crowquillx/kura/internal/fsmeta"
-	"github.com/crowquillx/kura/internal/release"
 	"github.com/crowquillx/kura/internal/identify"
+	"github.com/crowquillx/kura/internal/release"
 	"github.com/crowquillx/kura/internal/testfakes"
 )
 

@@ -144,7 +144,7 @@ func TestCatalogueNameBySize(t *testing.T) {
 		{name: "the catalogue's name gives the episode",
 			in: pack("[G] Short Show (01-12) [1080p]/"+obfName, entry(named)), status: StatusAuto, refs: refs(4, "R", 7), confidence: ConfManifestSize, lent: true},
 		{name: "two providers listing the same name are one file",
-			in: pack("[G] Short Show (01-12) [1080p]/"+obfName, entry(named), ManifestEntry{Provider: "animetosho", Name: "sub/" + named, Size: obfSize, MatchedBy: MatchedBySize, ED2K: "6B75DB98"}),
+			in:     pack("[G] Short Show (01-12) [1080p]/"+obfName, entry(named), ManifestEntry{Provider: "animetosho", Name: "sub/" + named, Size: obfSize, MatchedBy: MatchedBySize, ED2K: "6B75DB98"}),
 			status: StatusAuto, refs: refs(4, "R", 7), confidence: ConfManifestSize, lent: true},
 		{name: "two catalogue names of this size lend nothing",
 			in:     pack("[G] Short Show (01-12) [1080p]/"+obfName, entry(named), entry("[G] Short Show - 08 [1080p].mkv")),
