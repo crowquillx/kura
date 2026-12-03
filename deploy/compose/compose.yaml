@@ -44,11 +44,10 @@ services:
       KURA_LISTEN: "0.0.0.0:8484"
       # Where the database and the dataset files live: the /data mount.
       KURA_DATA_DIR: "/data"
-      # Names the server answers to besides localhost, IP addresses and the
-      # host of KURA_BASE_URL. A request under any other Host header gets
-      # 421 (the defence against DNS rebinding). List the name you type in
-      # the browser, and "kura" if another container reaches it as
-      # http://kura:8484. Empty is fine when you only use an IP address.
+      # Empty (the default): the server answers to every Host name, which
+      # suits a home network (http://kura, an address, a Tailscale name).
+      # Set it to restrict the names: a request under any other Host header
+      # then gets 421 (the defence against DNS rebinding).
       KURA_ALLOWED_HOSTS: "${KURA_ALLOWED_HOSTS:-}"
       # Set both when a reverse proxy terminates TLS in front of Kura: the
       # public origin, and the proxy's address or network (only from there

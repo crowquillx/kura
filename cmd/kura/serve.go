@@ -141,7 +141,7 @@ func (a *env) cmdServe(args []string) error {
 	var hostFlag listFlag
 	_ = hostFlag.Set(os.Getenv("KURA_ALLOWED_HOSTS"))
 	fs.Var(&hostFlag, "allowed-host", "host name or address the server answers to, without a port; repeatable, or comma-separated (env KURA_ALLOWED_HOSTS). "+
-		"Loopback names, the listen address and the host of --base-url are always accepted; other Host values get 421. \"*\" accepts every host")
+		"Without it the server answers to every Host, as fits a home network. With it, only loopback names, the listen address, the host of --base-url and these names are accepted; other Host values get 421. \"*\" accepts every host")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -187,6 +187,12 @@ func (a *env) cmdServe(args []string) error {
 		return err
 	}
 	hosts, anyIP := allowedHosts(*listen, hostFlag)
+	if len(hostFlag) == 0 {
+		// No names given: Kura sits on a home network and is reached by
+		// whatever name the network gives it (http://kura, a MagicDNS name,
+		// an address), so the Host check is off (ADR 0025).
+		hosts, anyIP = []string{"*"}, true
+	}
 	srv := api.New(api.Config{App: rt, Log: log, TrustedProxies: trusted, BaseURL: *baseURL, Version: version, Commit: commit, BuildDate: date,
 		AllowedHosts: hosts, AllowIPHosts: anyIP, SetupToken: setupToken,
 		OnSetup: func() {
@@ -206,7 +212,7 @@ func (a *env) cmdServe(args []string) error {
 		// completes first-run setup from another machine can read this log
 		// or the data directory. The attribute is named so that the log
 		// redaction, which hides attributes named "token", leaves it alone.
-		log.Warn("no user exists yet: first-run setup from another machine needs this one-time setup token; setup from this machine (loopback) does not",
+		log.Warn("no user exists yet: first-run setup from outside the local network needs this one-time setup token; setup from this machine or the local network does not",
 			"setup_code", setupToken, "file", filepath.Join(a.dataDir, setupTokenFile))
 	}
 	log.Info("kura is listening", "addr", ln.Addr().String(), "version", version, "commit", commit, "build_date", date, "allowed_hosts", strings.Join(hosts, ","), "any_ip_host", anyIP)

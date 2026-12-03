@@ -24,7 +24,7 @@ bin/kura --data-dir /srv/kura/data serve
 | `--listen` | `KURA_LISTEN` | `127.0.0.1:8484` | Listen address. No TLS. |
 | `--trusted-proxy` | `KURA_TRUSTED_PROXY` | none | Comma-separated networks whose `X-Forwarded-For` and `X-Forwarded-Proto` are believed |
 | `--base-url` | `KURA_BASE_URL` | none | Public origin, for example `https://kura.example` |
-| `--allowed-host` | `KURA_ALLOWED_HOSTS` | none | A host name or address the server answers to, without a port. Repeatable; the flag and the variable also take a comma-separated list. `*` accepts every host. |
+| `--allowed-host` | `KURA_ALLOWED_HOSTS` | none: every host | A host name or address the server answers to, without a port. Repeatable; the flag and the variable also take a comma-separated list. Without it the server answers to every `Host`; with it, only to the names in "Host names" below. `*` accepts every host. |
 | `--shutdown-timeout` | | `30s` | How long running jobs may finish at shutdown |
 | `--no-scheduler` | | off | Do not schedule dataset updates and scans |
 
@@ -39,7 +39,7 @@ First steps, with `curl` (the API is described at `/api/v1/openapi.yaml`):
 #    else is needed; from another machine, or into a container, add
 #    -H 'X-Setup-Token: <token>' (see "The setup token" below).
 curl -sS -X POST localhost:8484/api/v1/setup -H 'Content-Type: application/json' \
-     -d '{"username":"admin","password":"<at least 10 characters, not containing the username>"}'
+     -d '{"username":"admin","password":"<any password>"}'
 # 2. Sign in, then create an API key for scripts.
 curl -sS -c jar -X POST localhost:8484/api/v1/auth/login -H 'Content-Type: application/json' \
      -d '{"username":"admin","password":"<the password>"}'
@@ -63,8 +63,8 @@ Then add the storage roots (`POST /storage/roots`: the library to import as `lib
 
 Behaviour to know:
 
-- **Do first-run setup first.** Until an administrator exists, the account can be created from the machine itself, or from elsewhere with the setup token.
-- **The server answers only to the names it knows.** See "Host names" below; a browser that reaches Kura under another name gets `421`.
+- **Do first-run setup first.** Until an administrator exists, the account can be created from the machine itself or the local network, or from elsewhere with the setup token.
+- **The server answers to any name by default.** See "Host names" below; `--allowed-host` restricts it.
 - **Finished jobs and old events are deleted** once a day: jobs after 30 days (`retention.jobs_days`), events after 90 (`retention.events_days`); 0 keeps everything.
 - **Scans are scheduled** every 15 minutes per library root (`scan.interval_minutes`; 0 disables). A scan makes metadata calls only.
 - **Publishing is not automatic.** `publish.auto` is false until you set it; a scan alone never changes the published tree.
@@ -78,9 +78,10 @@ While no user exists, every start of `kura serve` makes a new one-time token. It
 | Where the setup request comes from | Token |
 |---|---|
 | The machine Kura runs on, straight to the port (`curl localhost:8484/…`) | Not needed |
-| Another machine | Needed |
-| Through a reverse proxy, also one on the same host | Needed, unless the proxy is in `--trusted-proxy` and the client it reports is on loopback |
-| The host of a container, through a published port | Needed: inside the container the request arrives from the bridge address |
+| Another machine on the local network (a private, link-local or Tailscale address) | Not needed |
+| A machine outside the local network | Needed |
+| Through a reverse proxy | Not needed when the client address is local: the one a trusted proxy reports, or, for a proxy that is not trusted, the first address of `X-Forwarded-For` |
+| The host of a container, through a published port | Not needed: the request arrives from the bridge address, which is private |
 
 Send it as `"setup_token"` in the body or as the header `X-Setup-Token`. `GET /api/v1/setup/status` answers `token_required` for the caller. The token stops working and the file is removed as soon as the administrator exists; a restart before that makes a new one.
 
@@ -90,7 +91,7 @@ cat /srv/kura/data/setup-token          # or: docker compose logs kura | grep se
 
 ### Host names
 
-A request is answered only when its `Host` header names the server. This is the defence against DNS rebinding ([security.md](security.md#dns-rebinding)). Any other name gets `421 Misdirected Request`.
+By default the server answers to every `Host`, so `http://kura`, an address or a Tailscale name works with no setting ([ADR 0025](adr/0025-home-network-security-defaults.md)). To restrict it (the defence against DNS rebinding, [security.md](security.md#dns-rebinding)), give `--allowed-host`; then a request is answered only when its `Host` names the server, and any other name gets `421 Misdirected Request`. With `--allowed-host` set:
 
 | Reached as | Needed |
 |---|---|
@@ -119,8 +120,8 @@ make image-multiarch          # linux/amd64 and linux/arm64, nothing pushed
 | Volume | `/data` |
 | Port | 8484 (`KURA_LISTEN=0.0.0.0:8484` inside the image) |
 | Health check | `kura healthcheck`, which requests `/api/v1/health` over loopback |
-| First-run setup | Needs the setup token, from `docker logs` or `<data directory>/setup-token` |
-| Host names | IP addresses and `localhost` work as they are; set `KURA_ALLOWED_HOSTS` for any other name |
+| First-run setup | No token from the local network; from elsewhere the setup token, from `docker logs` or `<data directory>/setup-token` |
+| Host names | Every name works; set `KURA_ALLOWED_HOSTS` to restrict them |
 | Web interface | Embedded: a Node stage builds `web/` and the Go build embeds the result |
 | Architectures | `linux/amd64`, `linux/arm64` |
 | Size | 30.5 MB unpacked, 7.8 MB compressed (`linux/amd64`, measured 2026-12-01); 7.2 MB compressed for `linux/arm64` |

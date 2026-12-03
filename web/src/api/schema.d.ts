@@ -113,7 +113,7 @@ export interface paths {
                             /**
                              * @description True when setup is still needed and this caller would
                              *     have to send the setup token with `POST /setup`: the
-                             *     request did not come from loopback. Always false once
+                             *     request came from outside the local network. Always false once
                              *     setup is done.
                              */
                             token_required?: boolean;
@@ -141,17 +141,16 @@ export interface paths {
         put?: never;
         /**
          * Create the administrator. Works only while no user exists.
-         * @description A request that does not come from loopback must carry the one-time
+         * @description A request from outside the local network must carry the one-time
          *     setup token that `kura serve` printed in its log at start-up and wrote
          *     to `<data dir>/setup-token`: in the body as `setup_token`, or in the
-         *     `X-Setup-Token` header. A request with a forwarding header
-         *     (`X-Forwarded-For`, `Forwarded`, `X-Forwarded-Host`, `X-Real-Ip`) from
-         *     a proxy that is not a configured trusted proxy counts as not from
-         *     loopback. `GET /setup/status` says whether this caller needs the token.
+         *     `X-Setup-Token` header. The local network is loopback, private,
+         *     link-local and carrier-grade NAT addresses. A request that a proxy
+         *     which is not a configured trusted proxy passed on is judged by the
+         *     first address of its `X-Forwarded-For`. `GET /setup/status` says
+         *     whether this caller needs the token.
          *
-         *     The password must have at least 10 characters and must not be the
-         *     username, the username backwards or repeated, or contain the username
-         *     (when that has three characters or more).
+         *     Any non-empty password of at most 1024 bytes is accepted.
          */
         post: {
             parameters: {
@@ -9129,7 +9128,7 @@ export interface components {
             content: {
                 "application/json": {
                     username: string;
-                    /** @description At least 10 characters when creating an account; at most 1024 bytes. */
+                    /** @description Not empty when creating an account; at most 1024 bytes. */
                     password: string;
                 };
             };

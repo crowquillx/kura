@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -218,17 +219,12 @@ func TestPasswordRules(t *testing.T) {
 		ok       bool
 	}{
 		{"admin", "correct horse battery", true},
-		{"admin", "short", false},
-		{"admin", "123456789", false},
-		{"admin", "1234567890", true},
-		{"admin", "my-ADMIN-password", false},
-		{"administrator", "administrator", false},
-		{"administrator", "rotartsinimda", false},
-		{"sam", "samsamsamsam", false},
-		{"ab", "abababababab", false},
-		{"ab", "cabbage and kale", true}, // a two-letter name inside a word is not the username
+		{"admin", "short", true},
+		{"admin", "1", true},
+		{"admin", "admin", true}, // a home server: the owner decides (ADR 0025)
+		{"admin", "", false},
 		{"admin", strings.Repeat("x", 1025), false},
-		{"admin", "éééééééééé", true}, // ten characters, twenty bytes
+		{"admin", "é", true},
 	} {
 		if why := passwordProblem(c.user, c.pw); (why == "") != c.ok {
 			t.Errorf("passwordProblem(%q, %q) = %q, want ok=%v", c.user, c.pw, why, c.ok)
@@ -252,8 +248,7 @@ func TestChangePassword(t *testing.T) {
 		t.Fatalf("wrong current password: %d %s", r.Status, r.Raw)
 	}
 	for name, body := range map[string]M{
-		"too short":           {"current_password": adminPass, "new_password": "short"},
-		"contains the name":   {"current_password": adminPass, "new_password": "the-Admin-account"},
+		"empty":               {"current_password": adminPass, "new_password": ""},
 		"same as the current": {"current_password": adminPass, "new_password": adminPass},
 		"no current password": {"new_password": next},
 		"no new password":     {"current_password": adminPass},
@@ -295,8 +290,8 @@ func TestChangePassword(t *testing.T) {
 	}
 }
 
-// TestSetupToken: first-run setup from another machine needs the one-time
-// token; from loopback it does not.
+// TestSetupToken: first-run setup from outside the local network needs the
+// one-time token; from loopback or the local network it does not.
 func TestSetupToken(t *testing.T) {
 	const token = "one-time-setup-code"
 	creds := M{"username": adminUser, "password": adminPass}
@@ -310,6 +305,12 @@ func TestSetupToken(t *testing.T) {
 	}
 	if r := h.want(h.do("GET", "/setup/status", nil, remote), 200); r.Body["token_required"] != true {
 		t.Fatalf("status from elsewhere: %s", r.Raw)
+	}
+	// A client on the home network needs no token (ADR 0025).
+	for _, lan := range []string{"192.168.1.20", "10.0.0.7", "100.101.102.103", "fd00::5"} {
+		if r := h.want(h.do("GET", "/setup/status", nil, withHeader("X-Forwarded-For", lan)), 200); r.Body["token_required"] != false {
+			t.Fatalf("status from %s: %s", lan, r.Raw)
+		}
 	}
 	if r := h.do("POST", "/setup", creds, remote); r.Status != 403 || r.errCode() != "setup_token_required" {
 		t.Fatalf("setup without the token: %d %s", r.Status, r.Raw)
@@ -360,11 +361,10 @@ func TestSetupToken(t *testing.T) {
 	}
 	h3.want(h3.do("POST", "/setup", creds, remote, withHeader("X-Setup-Token", token)), 201)
 
-	// A password built from the username is refused at setup.
+	// A short password, even one built from the username, is the owner's
+	// choice on a home network (ADR 0025).
 	h4 := newHarness(t, harnessOptions{})
-	if r := h4.do("POST", "/setup", M{"username": "operator", "password": "Operator-2026"}); r.Status != 422 {
-		t.Fatalf("password containing the username: %d %s", r.Status, r.Raw)
-	}
+	h4.want(h4.do("POST", "/setup", M{"username": "operator", "password": "op"}), 201)
 }
 
 func TestHostPolicy(t *testing.T) {
@@ -717,5 +717,48 @@ func TestProvisionalAnimeFlow(t *testing.T) {
 	}
 	if v := h.mem.Violations(); len(v) != 0 {
 		t.Fatalf("content access: %v", v)
+	}
+}
+
+// TestRelaxedCSRF: only a positive cross-site signal is refused (ADR 0025).
+func TestRelaxedCSRF(t *testing.T) {
+	s := &Server{hosts: newHostPolicy(Config{BaseURL: "https://kura.example.org"})}
+	session := &principal{Via: "session"}
+	for _, c := range []struct {
+		name    string
+		host    string
+		headers map[string]string
+		ok      bool
+	}{
+		{"no headers", "kura", nil, true},
+		{"same-origin", "kura", map[string]string{"Sec-Fetch-Site": "same-origin"}, true},
+		{"same-site", "kura.lan", map[string]string{"Sec-Fetch-Site": "same-site"}, true},
+		{"cross-site", "kura", map[string]string{"Sec-Fetch-Site": "cross-site"}, false},
+		{"plain http by short name", "kura", map[string]string{"Origin": "http://kura"}, true},
+		{"port rewritten by a proxy", "kura:8484", map[string]string{"Origin": "http://kura"}, true},
+		{"host rewritten by a proxy", "127.0.0.1:8484", map[string]string{"Origin": "http://kura"}, true},
+		{"LAN address", "192.168.1.5:8484", map[string]string{"Origin": "http://192.168.1.5:8484"}, true},
+		{"Tailscale name", "kura", map[string]string{"Origin": "https://kura.tail1234.ts.net"}, true},
+		{"Tailscale address", "kura", map[string]string{"Origin": "http://100.90.1.2"}, true},
+		{"base URL", "10.0.0.2", map[string]string{"Origin": "https://kura.example.org"}, true},
+		{"forwarded host", "10.0.0.2", map[string]string{"Origin": "https://media.example.net", "X-Forwarded-Host": "media.example.net"}, true},
+		{"foreign public site", "kura", map[string]string{"Origin": "https://evil.example"}, false},
+		{"foreign public address", "kura", map[string]string{"Origin": "http://203.0.113.9"}, false},
+		{"opaque origin", "kura", map[string]string{"Origin": "null"}, false},
+	} {
+		r := httptest.NewRequest("POST", "http://"+c.host+"/api/v1/monitors", nil)
+		r.Host = c.host
+		for k, v := range c.headers {
+			r.Header.Set(k, v)
+		}
+		if err := s.checkCSRF(r, session); (err == nil) != c.ok {
+			t.Errorf("%s: %v, want ok=%v", c.name, err, c.ok)
+		}
+	}
+	// An API key is never asked.
+	r := httptest.NewRequest("POST", "http://kura/api/v1/monitors", nil)
+	r.Header.Set("Sec-Fetch-Site", "cross-site")
+	if err := s.checkCSRF(r, &principal{Via: "api_key"}); err != nil {
+		t.Errorf("API key: %v", err)
 	}
 }

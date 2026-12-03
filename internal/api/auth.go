@@ -240,20 +240,21 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (*principa
 	return &principal{UserID: u.ID, Username: u.Username, Via: "session", SessionID: sess.ID}, nil
 }
 
-// checkCSRF protects cookie-authenticated requests that change state. Kura
-// uses the browser's own statement of where a request comes from:
-// Sec-Fetch-Site, or Origin when that header is absent.
+// checkCSRF protects cookie-authenticated requests that change state.
+// Kura is meant for a home network, never the open internet (ADR 0025), so
+// the check refuses only what a browser positively reports as coming from
+// another site; the session cookie is SameSite=Lax as well, which already
+// keeps it off a cross-site POST in current browsers.
 //
 //   - A request authenticated by an API key is exempt: a browser cannot be
 //     made to add that header across origins.
-//   - Sec-Fetch-Site other than same-origin or none, or an Origin whose host
-//     is not this server's, is refused.
-//   - A session request with neither header is refused too: every browser
-//     that can hold the cookie sends at least Origin on such a request, so
-//     its absence means the caller is not a browser and should use an API
-//     key.
-//   - Login and setup carry no session yet; they are refused only on a
-//     positive cross-site signal.
+//   - Sec-Fetch-Site "cross-site" is refused. "same-site" passes: another
+//     port or another machine of the same home network is not an attacker.
+//     Browsers send Sec-Fetch-Site only to secure origins, so a plain-HTTP
+//     address such as http://kura never receives it.
+//   - Without Sec-Fetch-Site, an Origin is refused only when it names a
+//     public host other than this server (see sameOrigin).
+//   - A request with neither header passes.
 func (s *Server) checkCSRF(r *http.Request, p *principal) error {
 	switch r.Method {
 	case http.MethodGet, http.MethodHead, http.MethodOptions:
@@ -266,37 +267,86 @@ func (s *Server) checkCSRF(r *http.Request, p *principal) error {
 		return &Error{Status: http.StatusForbidden, Code: "csrf", Message: msg}
 	}
 	if site := r.Header.Get("Sec-Fetch-Site"); site != "" {
-		if site != "same-origin" && site != "none" {
+		if site == "cross-site" {
 			return refuse("cross-site request refused")
 		}
 		return nil
 	}
 	if origin := r.Header.Get("Origin"); origin != "" {
 		if !s.sameOrigin(origin, r) {
-			return refuse("cross-origin request refused")
+			return refuse("cross-origin request refused: the page that sent it is on " + originHost(origin) +
+				"; if that is how you reach Kura, start it with --base-url or --allowed-host for that name")
 		}
-		return nil
-	}
-	if p != nil {
-		return refuse("a session request that changes state must carry Origin or Sec-Fetch-Site; other clients use an API key")
 	}
 	return nil
 }
 
+// originHost is the host of an Origin header for an error message.
+func originHost(origin string) string {
+	if u, err := url.Parse(origin); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return "an unknown origin"
+}
+
+// sameOrigin accepts an Origin whose host name is the request's Host, the
+// host of a forwarded Host header, the host of --base-url or an
+// --allowed-host name, or a name or address that can only be local: an IP
+// address in a loopback, private, link-local or carrier-grade NAT range, a
+// name without a dot, or a name under a suffix kept for local networks.
+// Scheme and port are ignored, so a reverse proxy that changes either does
+// not turn the browser's own page into a foreign one.
 func (s *Server) sameOrigin(origin string, r *http.Request) bool {
 	u, err := url.Parse(origin)
 	if err != nil || u.Host == "" {
 		return false
 	}
-	if strings.EqualFold(u.Host, r.Host) {
+	o := normaliseHost(u.Host)
+	if o == "" {
+		return false
+	}
+	if o == normaliseHost(r.Host) || localName(o) || s.hosts.names[o] {
 		return true
 	}
-	if s.cfg.BaseURL != "" {
-		if b, err := url.Parse(s.cfg.BaseURL); err == nil && strings.EqualFold(b.Scheme, u.Scheme) && strings.EqualFold(b.Host, u.Host) {
+	for _, h := range strings.Split(r.Header.Get("X-Forwarded-Host"), ",") {
+		if h = normaliseHost(h); h != "" && h == o {
 			return true
 		}
 	}
 	return false
+}
+
+// localSuffixes are name suffixes that a home network uses and the public
+// DNS does not resolve (RFC 6761, RFC 6762, RFC 8375, the ICANN .internal
+// reservation), plus Tailscale's MagicDNS domain.
+var localSuffixes = []string{".local", ".lan", ".home", ".home.arpa", ".internal", ".localhost", ".localdomain", ".intranet", ".private", ".ts.net"}
+
+// localName reports whether a normalised host can only name a machine on
+// the local network.
+func localName(h string) bool {
+	if a, err := netip.ParseAddr(h); err == nil {
+		return localAddr(a)
+	}
+	if !strings.Contains(h, ".") {
+		return true
+	}
+	for _, sfx := range localSuffixes {
+		if strings.HasSuffix(h, sfx) {
+			return true
+		}
+	}
+	return false
+}
+
+// cgnat is 100.64.0.0/10, the shared address space that Tailscale and
+// carrier-grade NAT use.
+var cgnat = netip.MustParsePrefix("100.64.0.0/10")
+
+// localAddr reports whether an address is loopback, private (RFC 1918,
+// RFC 4193), link-local or in the carrier-grade NAT range.
+func localAddr(a netip.Addr) bool {
+	a = a.Unmap()
+	return a.IsLoopback() || a.IsPrivate() || a.IsLinkLocalUnicast() || cgnat.Contains(a)
 }
 
 func (s *Server) setCookie(w http.ResponseWriter, r *http.Request, token string) {
@@ -379,37 +429,20 @@ type credentials struct {
 }
 
 // MinPasswordLength is the shortest password a new or changed account may
-// have, in characters.
-const MinPasswordLength = 10
+// have, in characters. Kura lives on a home network (ADR 0025): any
+// non-empty password will do.
+const MinPasswordLength = 1
 
 // passwordProblem says what is wrong with a new password, or "" when it is
-// acceptable: at least MinPasswordLength characters, at most 1024 bytes,
-// and not built from the username. The deny-list is the username itself,
-// compared without case: the password must not be it, be it backwards, be
-// it repeated, or (for a name of three characters or more) contain it. Kura
-// ships no list of common passwords.
-func passwordProblem(username, password string) string {
+// acceptable: at least MinPasswordLength characters and at most 1024 bytes.
+// The username is not consulted; it stays a parameter so that a stricter
+// rule can come back without changing the callers.
+func passwordProblem(_ string, password string) string {
 	if len(password) > 1024 {
 		return "at most 1024 bytes"
 	}
 	if utf8.RuneCountInString(password) < MinPasswordLength {
-		return fmt.Sprintf("at least %d characters", MinPasswordLength)
-	}
-	u, p := strings.ToLower(username), strings.ToLower(password)
-	if u == "" {
-		return ""
-	}
-	reversed := []rune(u)
-	for i, j := 0, len(reversed)-1; i < j; i, j = i+1, j-1 {
-		reversed[i], reversed[j] = reversed[j], reversed[i]
-	}
-	switch {
-	case p == u, p == string(reversed):
-		return "must not be the username"
-	case strings.ReplaceAll(p, u, "") == "":
-		return "must not be the username repeated"
-	case utf8.RuneCountInString(u) >= 3 && strings.Contains(p, u):
-		return "must not contain the username"
+		return "required"
 	}
 	return ""
 }
@@ -457,9 +490,39 @@ func (s *Server) fromLoopback(r *http.Request) bool {
 }
 
 // setupTokenRequired reports whether this request must present the setup
-// token to create the administrator.
+// token to create the administrator: only when it comes from outside the
+// local network (ADR 0025).
 func (s *Server) setupTokenRequired(r *http.Request) bool {
-	return s.cfg.SetupToken != "" && !s.fromLoopback(r)
+	return s.cfg.SetupToken != "" && !s.fromLocalNetwork(r)
+}
+
+// fromLocalNetwork reports whether a request comes from this machine or the
+// local network: the client address (the peer, or what a trusted proxy
+// reports) is loopback, private, link-local or carrier-grade NAT. A request
+// that an untrusted proxy passed on is judged by the left-most address in
+// X-Forwarded-For when there is one, so that a proxy on the same machine
+// does not make every visitor local.
+func (s *Server) fromLocalNetwork(r *http.Request) bool {
+	if s.fromLoopback(r) {
+		return true
+	}
+	peer := remoteAddr(r)
+	if !peer.IsValid() || !localAddr(peer) {
+		return false
+	}
+	if s.trusted(peer) {
+		return localAddr(s.clientIP(r))
+	}
+	if fwd := r.Header.Get("X-Forwarded-For"); fwd != "" {
+		a, err := netip.ParseAddr(strings.TrimSpace(strings.Split(fwd, ",")[0]))
+		return err == nil && localAddr(a)
+	}
+	for _, h := range []string{"Forwarded", "X-Real-Ip"} {
+		if r.Header.Get(h) != "" {
+			return false
+		}
+	}
+	return true
 }
 
 const setupTokenHeader = "X-Setup-Token"

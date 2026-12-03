@@ -24,7 +24,7 @@
 &#xD;
 THE PATH RULE: Kura writes symlinks, and the media server follows them. A link target must therefore be a path that exists inside the media server's container. Give the "Remote tree" path the same container path in the backend that creates the mount, in Kura and in the media server; otherwise configure the path mapping in Kura (storage root "media_path" and the media-server "path_map").&#xD;
 &#xD;
-First run: open the WebUI and create the administrator. It asks for a one-time setup token: read it from the container log (setup_code) or from the file setup-token in the Data path.&#xD;
+First run: open the WebUI from your local network and create the administrator. From outside the local network it asks for a one-time setup token: read it from the container log (setup_code) or from the file setup-token in the Data path.&#xD;
 &#xD;
 The image has no shell; the Console button does not work. It runs as 99:100 with a read-only root filesystem and no capabilities (see Extra Parameters).</Overview>
   <Category>MediaApp:Video Downloaders: Tools:</Category>
@@ -57,7 +57,7 @@ The image has no shell; the Console button does not work. It runs as 99:100 with
 
   <Config Name="Existing library (optional)" Target="/import" Default="" Mode="ro" Description="A library that another program manages, to import from. Read-only. Leave empty if there is none." Type="Path" Display="always" Required="false" Mask="false"/>
 
-  <Config Name="Allowed host names" Target="KURA_ALLOWED_HOSTS" Default="" Mode="" Description="Names the server answers to, comma-separated, without a port (for example the server's name on your network, and kura if another container reaches it as http://kura:8484). Not needed when you open Kura by IP address. Any other name gets 421." Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="Allowed host names" Target="KURA_ALLOWED_HOSTS" Default="" Mode="" Description="Leave empty to answer to every name, which suits a home network. Set names (comma-separated, without a port) only to restrict them; any other name then gets 421." Type="Variable" Display="advanced" Required="false" Mask="false"/>
 
   <Config Name="Base URL" Target="KURA_BASE_URL" Default="" Mode="" Description="The public origin when a reverse proxy serves Kura over TLS, for example https://kura.example. Leave empty otherwise." Type="Variable" Display="advanced" Required="false" Mask="false"/>
 

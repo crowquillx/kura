@@ -47,7 +47,7 @@ type Config struct {
 	BaseURL string
 	// SessionIdle and SessionAbsolute bound a session: it ends after this
 	// long without a request, and this long after login whatever happens
-	// (defaults 24 h and 30 days).
+	// (defaults 90 days and 365 days).
 	SessionIdle     time.Duration
 	SessionAbsolute time.Duration
 	// Argon2 sets the password-hash cost. Zero means DefaultArgon2.
@@ -76,7 +76,8 @@ type Config struct {
 	// wildcard address and cannot name its own addresses.
 	AllowIPHosts bool
 	// SetupToken, when not empty, must accompany POST /setup unless the
-	// request comes from loopback. It is the one-time token kura serve
+	// request comes from the local network (loopback, private, link-local or
+	// carrier-grade NAT addresses). It is the one-time token kura serve
 	// prints at start-up while no user exists. Empty means no token is
 	// asked for (the state of a server embedded in a test).
 	SetupToken string
@@ -145,11 +146,13 @@ func New(cfg Config) *Server {
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
 	}
+	// Long sessions: a phone on the home network should not have to sign
+	// in again every day (ADR 0025).
 	if cfg.SessionIdle <= 0 {
-		cfg.SessionIdle = 24 * time.Hour
+		cfg.SessionIdle = 90 * 24 * time.Hour
 	}
 	if cfg.SessionAbsolute <= 0 {
-		cfg.SessionAbsolute = 30 * 24 * time.Hour
+		cfg.SessionAbsolute = 365 * 24 * time.Hour
 	}
 	if cfg.Argon2 == (Argon2Params{}) {
 		cfg.Argon2 = DefaultArgon2

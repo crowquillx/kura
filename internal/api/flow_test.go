@@ -29,8 +29,8 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("setup status: %s", r.Raw)
 	}
 	h.want(h.do("GET", "/dashboard", nil), 401)
-	if r := h.do("POST", "/setup", M{"username": adminUser, "password": "short"}); r.Status != 422 {
-		t.Fatalf("weak password accepted: %d %s", r.Status, r.Raw)
+	if r := h.do("POST", "/setup", M{"username": adminUser, "password": ""}); r.Status != 422 {
+		t.Fatalf("empty password accepted: %d %s", r.Status, r.Raw)
 	}
 	h.want(h.do("POST", "/setup", M{"username": adminUser, "password": adminPass}), 201)
 	if r := h.do("POST", "/setup", M{"username": "second", "password": adminPass}); r.Status != 409 || r.errCode() != "already_set_up" {
@@ -58,14 +58,12 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("me: %s", me.Raw)
 	}
 
-	// CSRF: a session request that changes state needs the browser's word
-	// that it is same-origin.
+	// CSRF: a session request that changes state is refused when the
+	// browser says it comes from another site (ADR 0025).
 	root := M{"name": "reference", "kind": "library", "path": libRoot, "media_path": "/media/library"}
 	for name, opt := range map[string]reqOpt{
-		"cross-site":       withHeader("Sec-Fetch-Site", "cross-site"),
-		"same-site":        withHeader("Sec-Fetch-Site", "same-site"),
-		"foreign origin":   withHeader("Origin", "http://evil.example"),
-		"no origin at all": noOrigin(),
+		"cross-site":     withHeader("Sec-Fetch-Site", "cross-site"),
+		"foreign origin": withHeader("Origin", "http://evil.example"),
 	} {
 		if r := h.do("POST", "/storage/roots", root, opt); r.Status != 403 || r.errCode() != "csrf" {
 			t.Fatalf("CSRF %s: %d %s", name, r.Status, r.Raw)

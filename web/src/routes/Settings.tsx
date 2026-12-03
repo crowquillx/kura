@@ -299,8 +299,8 @@ function Account() {
         <Field label="Current password" error={wrong ?? fields.current_password}>
           {(a) => <Input {...a} type="password" value={current} onChange={(e) => setCurrent(e.target.value)} autoComplete="current-password" required />}
         </Field>
-        <Field label="New password" hint="At least 10 characters, and not built from the username." error={fields.new_password ?? fields.password}>
-          {(a) => <Input {...a} type="password" value={next} onChange={(e) => setNext(e.target.value)} autoComplete="new-password" required minLength={10} />}
+        <Field label="New password" hint="Any password you like." error={fields.new_password ?? fields.password}>
+          {(a) => <Input {...a} type="password" value={next} onChange={(e) => setNext(e.target.value)} autoComplete="new-password" required />}
         </Field>
         <Field label="New password again" error={mismatch ? "The passwords differ." : undefined}>
           {(a) => <Input {...a} type="password" value={again} onChange={(e) => setAgain(e.target.value)} autoComplete="new-password" required />}

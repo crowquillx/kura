@@ -108,21 +108,21 @@ func TestSessionExpiryAndLogout(t *testing.T) {
 	h.setupAndLogin()
 	h.want(h.do("GET", "/auth/me", nil), 200)
 
-	// Idle expiry: 24 hours without a request.
-	h.clock.Advance(23 * time.Hour)
+	// Idle expiry: 90 days without a request (ADR 0025).
+	h.clock.Advance(89 * 24 * time.Hour)
 	h.want(h.do("GET", "/auth/me", nil), 200) // a request renews the idle timer
-	h.clock.Advance(23 * time.Hour)
+	h.clock.Advance(89 * 24 * time.Hour)
 	h.want(h.do("GET", "/auth/me", nil), 200)
-	h.clock.Advance(25 * time.Hour)
+	h.clock.Advance(91 * 24 * time.Hour)
 	h.want(h.do("GET", "/auth/me", nil), 401)
 
-	// Absolute expiry: 30 days after login, however active.
+	// Absolute expiry: 365 days after login, however active.
 	h.want(h.do("POST", "/auth/login", M{"username": adminUser, "password": adminPass}), 200)
-	for day := 0; day < 29; day++ {
-		h.clock.Advance(24*time.Hour - time.Minute)
+	for month := 0; month < 12; month++ {
+		h.clock.Advance(30 * 24 * time.Hour)
 		h.want(h.do("GET", "/auth/me", nil), 200)
 	}
-	h.clock.Advance(26 * time.Hour)
+	h.clock.Advance(6 * 24 * time.Hour)
 	h.want(h.do("GET", "/auth/me", nil), 401)
 	var n int
 	h.must(h.rt.Store.ReadDB().QueryRow(`SELECT COUNT(*) FROM sessions`).Scan(&n))

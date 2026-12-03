@@ -48,7 +48,7 @@ export function SetupPage() {
   const [again, setAgain] = useState("");
   const [token, setToken] = useState("");
   const mismatch = again !== "" && again !== password;
-  // The server asks for its one-time setup token unless this request comes from the machine it runs on.
+  // The server asks for its one-time setup token only when this request comes from outside the local network.
   const status = useQuery(setupStatusQuery);
   const tokenRequired = status.data?.token_required ?? false;
 
@@ -93,8 +93,8 @@ export function SetupPage() {
             {(a) => <Input {...a} name="setup-token" value={token} onChange={(e) => setToken(e.target.value)} autoComplete="off" spellCheck={false} required className="font-mono" />}
           </Field>
         ) : null}
-        <Field label="Password" hint="At least 10 characters, and not built from the username." error={fields.password}>
-          {(a) => <Input {...a} name="password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" required minLength={10} />}
+        <Field label="Password" hint="Any password you like." error={fields.password}>
+          {(a) => <Input {...a} name="password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" required />}
         </Field>
         <Field label="Password again" error={mismatch ? "The passwords differ." : undefined}>
           {(a) => <Input {...a} name="password-again" type="password" value={again} onChange={(e) => setAgain(e.target.value)} autoComplete="new-password" required />}

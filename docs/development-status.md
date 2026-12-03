@@ -1,10 +1,12 @@
 # Development status
 
-Last updated: 2026-12-02 (adding anime and hand-off session).
+Last updated: 2026-12-03 (home-network security defaults).
 
 This file is the hand-over between sessions. It is updated in the same commit as any behaviour change. If you are starting cold, read [AGENTS.md](../AGENTS.md), then this file, then go to "Next steps for a cold start" at the bottom.
 
-**Summary of the adding anime and hand-off session of 2026-12-02 (latest).** Two owner requests: a way to add new shows to the library, and a way to pass a torrent or NZB a person found to Decypharr, linked to the anime it is for. It also fixes missing posters (below). Added: a catalogue search over every title the datasets and stored metadata hold, by AniDB or AniList address or ID, and optionally AniList's own search (`GET /catalog/search`); an "Add anime" page that starts a monitor and a search from a result; and a hand-off (`POST /acquisitions/handoff`) that takes a magnet, a `.torrent`, an NZB link or an `.nzb`, reads it, judges it, and makes it an acquisition whose import identifies the files as the anime named. No migration. **Not run against a live AniList or Decypharr**: the AniList search was tested against the fake only, and the uploads against the Decypharr fake. Details under "Adding anime and hand-off, added on 2026-12-02".
+**Summary of the home-network security change of 2026-12-03 (latest).** The owner got "cross-origin" refusals opening `http://kura` on a phone and did not want a long password. Kura is meant for a home network only, so the defaults now favour use over hardening ([ADR 0025](adr/0025-home-network-security-defaults.md)): no Host check unless `--allowed-host` is given; CSRF refuses only `Sec-Fetch-Site: cross-site` or an `Origin` that names a public host other than this server (scheme and port ignored, local names and addresses always pass, no header passes); any non-empty password; sessions of 90 days idle and 365 days absolute; no setup token from loopback, private, link-local or carrier-grade NAT addresses. Tests: `internal/api` `TestRelaxedCSRF` (15 cases), `TestPasswordRules`, `TestSetupToken`, `TestSessionExpiryAndLogout`, `TestEndToEnd`; `cmd/kura` `TestServe` still covers the strict allow-list through `--allowed-host`. **Not tried from a real phone or browser**: the cause of the owner's refusal was inferred from the code (the Host allow-list's `421`, or the whole-origin comparison behind a proxy), not observed.
+
+**Summary of the adding anime and hand-off session of 2026-12-02.** Two owner requests: a way to add new shows to the library, and a way to pass a torrent or NZB a person found to Decypharr, linked to the anime it is for. It also fixes missing posters (below). Added: a catalogue search over every title the datasets and stored metadata hold, by AniDB or AniList address or ID, and optionally AniList's own search (`GET /catalog/search`); an "Add anime" page that starts a monitor and a search from a result; and a hand-off (`POST /acquisitions/handoff`) that takes a magnet, a `.torrent`, an NZB link or an `.nzb`, reads it, judges it, and makes it an acquisition whose import identifies the files as the anime named. No migration. **Not run against a live AniList or Decypharr**: the AniList search was tested against the fake only, and the uploads against the Decypharr fake. Details under "Adding anime and hand-off, added on 2026-12-02".
 
 **Summary of the Sonarr profile session of 2026-12-01.** The owner's release taste lives in a Sonarr quality profile ("Anime Remux", Profilarr, TRaSH and Dumpstarr custom formats), and Kura's own groups table had grabbed what that profile refuses. Added: a quality profile may carry a synced copy of a Sonarr profile that decides what is allowed and what ranks higher ([ADR 0024](adr/0024-sonarr-profile-as-scoring-source.md)); Arr sources, a sync by command, API and schedule; the dependency `regexp2`; migration `0019`. **Not run against a live Sonarr**: tested against a fake that serves two saved replies of one. Details under "Scoring from a Sonarr profile, added on 2026-12-01".
 
@@ -484,7 +486,7 @@ Statuses below marked "not re-checked" were not examined in the 2026-11-30 serve
 Smaller follow-ups from the server work, in rough order of value:
 
 - Run the server against a real library, read-only, and against a disposable Silo. The Host allow-list, the setup token and the CSRF rule have met no browser and no real reverse proxy yet.
-- More than one user, API-key scopes (the Silo plugin key must be separate from an administrator's), a common-password list.
+- More than one user, API-key scopes (the Silo plugin key must be separate from an administrator's).
 - Run the AniDB clients once with a registered client, and correct what differs (question I13). Until then every AniDB feature is tested on fakes only.
 - Edit and disable match rules; a provisional form of `remember` and of bulk confirm; merge of a provisional anime into an existing row.
 - Persist which directories a notify job already got accepted, so a retry after a restart does not resend the batch.
@@ -579,8 +581,8 @@ The list under "Acquisition engine added on 2026-11-30" is the list. The ones mo
 - The web interface exercises it from headless Chromium in the Playwright suite, including the CSRF rule with the browser's own `Sec-Fetch-Site` header. No other browser has been tried.
 - The OpenAPI document is checked for routes and, since 2026-12-01, for the `required` fields of six schemas (`Anime`, `EpisodeAvailability`, `Identification`, `Acquisition`, `Candidate`, `Plan`). Types and every other schema can still drift from the answers without a test failing.
 - One administrator, created by first-run setup. Until setup is done, anyone on the machine itself, or anyone with the setup token, can create that account.
-- The Host allow-list accepts every IP address literal when the server listens on a wildcard address; names must be configured.
-- A password change does not revoke API keys, and there is no list of common passwords.
+- The Host check is off unless `--allowed-host` is given (ADR 0025); with it, every IP address literal is accepted when the server listens on a wildcard address, and names must be configured.
+- A password change does not revoke API keys. Any non-empty password is accepted (ADR 0025).
 - Login rate limits are in memory and reset at restart.
 - The anime list and the dashboard compute episode totals in memory from every anime row on each request: about 55 ms and 83 ms at 1,000 anime and 50,000 files. The anime detail reads the one anime since 2026-12-01 (about 10 ms).
 - The dashboard and the storage-root health endpoints probe mounts on each request; a hung mount delays them by the filesystem timeout.

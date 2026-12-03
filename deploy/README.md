@@ -70,8 +70,8 @@ Unraid's path modes offer `slave`, not `rslave`. `slave` is enough when the back
 
 ## First run
 
-1. Open `http://<host>:8484/`. From another machine by IP address this works as it is; under a host name, add that name to `KURA_ALLOWED_HOSTS` first, or the answer is `421`.
-2. The page asks for the **setup token**. A request that comes through a published port reaches the container from the Docker bridge, not from loopback, so the token is always needed here. Read it from either place:
+1. Open `http://<host>:8484/`, by address or by name. Every name works unless `KURA_ALLOWED_HOSTS` restricts them.
+2. From the local network the page asks for no token. From outside it (and only then) it asks for the **setup token**. Read it from either place:
 
    ```sh
    cat <data directory>/setup-token
@@ -79,7 +79,7 @@ Unraid's path modes offer `slave`, not `rslave`. `slave` is enough when the back
    ```
 
    The token is renewed at every start and disappears when the administrator exists.
-3. Create the administrator (a password of at least 10 characters), sign in.
+3. Create the administrator (any password), sign in.
 4. Add the storage roots and test the remote one; a root whose test fails must not be scanned. Check that the remote tree is visible from inside: after a restart of the backend the storage-root test must still pass. If it sees an empty directory, the propagation is wrong ([Mount propagation](../docs/deployment.md#mount-propagation)).
 
 ## Upgrade
