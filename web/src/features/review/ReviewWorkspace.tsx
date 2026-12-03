@@ -13,6 +13,7 @@ import { Badge, Button, Card, Checkbox, EmptyState, ErrorState, Loading, Skeleto
 import { toast } from "../../ui/Toast";
 import { TokenLegend, TokenText } from "../../ui/TokenText";
 import { EvidenceTable, evidenceName, ParsedFacts, reasonSentence, sameRefs, splitProvenance, UnreferencedBadge } from "../why";
+import { AssignFilesDialog } from "../assignfiles";
 import { BulkConfirmDialog, ManualAssignDialog, ShortcutsDialog } from "./dialogs";
 import { dashboardWithoutReview, flatten, groupByFolder, keyAction, keyIsTaken, neighbour, type QueueData, queueItems, queueWithoutItem, step } from "./logic";
 import { type Reopen, useReopen } from "./undo";
@@ -179,6 +180,7 @@ function Detail({
   decide,
   openManual,
   openBulk,
+  openAssign,
   onBack,
 }: {
   item: IdentificationListItem;
@@ -190,6 +192,7 @@ function Detail({
   decide: (d: Decision) => void;
   openManual: () => void;
   openBulk: () => void;
+  openAssign: () => void;
   onBack: () => void;
 }) {
   const ident = useQuery(identificationQuery(item.id));
@@ -318,6 +321,9 @@ function Detail({
           <Button onClick={openBulk} disabled={!item.asset.release_folder} icon={<IconFolder />}>
             Confirm whole folder <kbd>b</kbd>
           </Button>
+          {item.asset.acquisition_id && (item.asset.acquisition_review_files ?? 0) >= 2 ? (
+            <Button onClick={openAssign}>Assign the download&apos;s {num(item.asset.acquisition_review_files ?? 0)} files</Button>
+          ) : null}
           <span className="flex-1" />
           <Button onClick={() => decide({ kind: "ignore", item })} disabled={busy}>
             Ignore <kbd>i</kbd>
@@ -347,7 +353,7 @@ export function ReviewWorkspace({ reason, selectedId, onSelect, onReason, folder
   const current = visible.find((it) => it.id === selectedId) ?? visible[0];
 
   const [remember, setRemember] = useState(false);
-  const [dialog, setDialog] = useState<"manual" | "bulk" | "help" | null>(null);
+  const [dialog, setDialog] = useState<"manual" | "bulk" | "assign" | "help" | null>(null);
   const [dialogItem, setDialogItem] = useState<IdentificationListItem | null>(null);
   const reopen = useReopen();
   const decision = useDecision(selectedId, visible, onSelect, (r) => reopen.mutate(r));
@@ -355,7 +361,7 @@ export function ReviewWorkspace({ reason, selectedId, onSelect, onReason, folder
 
   const decide = (d: Decision) => decision.mutate(d);
 
-  function open(kind: "manual" | "bulk") {
+  function open(kind: "manual" | "bulk" | "assign") {
     if (!current) return;
     setDialogItem(current);
     setDialog(kind);
@@ -565,6 +571,7 @@ export function ReviewWorkspace({ reason, selectedId, onSelect, onReason, folder
                 decide={decide}
                 openManual={() => open("manual")}
                 openBulk={() => open("bulk")}
+                openAssign={() => open("assign")}
                 onBack={() => onSelect(undefined)}
               />
             ) : null}
@@ -585,6 +592,7 @@ export function ReviewWorkspace({ reason, selectedId, onSelect, onReason, folder
         />
       ) : null}
       {dialog === "bulk" && dialogItem ? <BulkConfirmDialog item={dialogItem} onClose={() => setDialog(null)} /> : null}
+      {dialog === "assign" && dialogItem?.asset.acquisition_id ? <AssignFilesDialog acquisitionId={dialogItem.asset.acquisition_id} onClose={() => setDialog(null)} /> : null}
     </div>
   );
 }

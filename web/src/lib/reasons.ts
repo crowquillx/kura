@@ -7,7 +7,8 @@
  * (internal/quality), search flags (internal/acquire/search.go), indexer
  * failures (internal/indexer/client.go), why an acquisition is stuck
  * (internal/api/queue.go) and what became of a candidate release
- * (internal/acquire/outcome.go, nzb.go). A code missing here is shown humanised, never
+ * (internal/acquire/outcome.go, nzb.go), and why no pairing of an
+ * acquisition's files is suggested (internal/api/assignment.go). A code missing here is shown humanised, never
  * hidden.
  */
 import { humanize } from "./format";
@@ -19,7 +20,7 @@ export interface ReasonInfo {
   text: string;
 }
 
-export type ReasonFamily = "identification" | "resolution" | "rejection" | "flag" | "stuck" | "indexer" | "blocklist" | "outcome";
+export type ReasonFamily = "identification" | "resolution" | "rejection" | "flag" | "stuck" | "indexer" | "blocklist" | "outcome" | "assignment";
 
 /** Why a file is identified the way it is, or why it waits in Review. */
 export const IDENTIFICATION_REASONS: Record<string, ReasonInfo> = {
@@ -241,6 +242,19 @@ export const OUTCOME_REASONS: Record<string, ReasonInfo> = {
   },
 };
 
+/** Why no pairing is suggested for an acquisition's files (internal/api/assignment.go). */
+export const ASSIGNMENT_REASONS: Record<string, ReasonInfo> = {
+  no_open_files: { label: "Nothing left to pair", text: "Every file already has its episodes. Include the identified files to change them." },
+  no_open_episodes: {
+    label: "No episode left",
+    text: "This download was grabbed for no regular episode that is still without a file. Choose the episodes by hand.",
+  },
+  counts_differ: {
+    label: "Counts differ",
+    text: "There are not as many files as episodes, so they cannot be paired in order. Choose the episodes by hand.",
+  },
+};
+
 const FAMILIES: Record<ReasonFamily, Record<string, ReasonInfo>> = {
   identification: IDENTIFICATION_REASONS,
   resolution: RESOLUTION_REASONS,
@@ -250,10 +264,11 @@ const FAMILIES: Record<ReasonFamily, Record<string, ReasonInfo>> = {
   indexer: INDEXER_REASONS,
   blocklist: BLOCKLIST_REASONS,
   outcome: OUTCOME_REASONS,
+  assignment: ASSIGNMENT_REASONS,
 };
 
 /** The order in which families are tried when none is named. */
-const SEARCH_ORDER: ReasonFamily[] = ["identification", "resolution", "rejection", "flag", "stuck", "indexer", "blocklist", "outcome"];
+const SEARCH_ORDER: ReasonFamily[] = ["identification", "resolution", "rejection", "flag", "stuck", "indexer", "blocklist", "outcome", "assignment"];
 
 /**
  * The label and sentence of a reason code. The family named is tried

@@ -477,6 +477,13 @@ export const acquisitionQuery = (id: number) =>
     queryFn: ({ signal }) => api.get<T.AcquisitionDetail>("/acquisitions/{id}", { params: { id }, signal }),
   });
 
+export const assignmentQuery = (id: number, includeIdentified: boolean) =>
+  queryOptions({
+    queryKey: [...qk.acquisitions, "assignment", id, includeIdentified] as const,
+    queryFn: ({ signal }) =>
+      api.get<T.AcquisitionAssignment>("/acquisitions/{id}/assignment", { params: { id }, query: includeIdentified ? { include_identified: true } : {}, signal }),
+  });
+
 export const blocklistQuery = (limit: number, offset: number) =>
   queryOptions({
     queryKey: [...qk.blocklist, "list", limit, offset] as const,

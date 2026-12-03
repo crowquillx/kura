@@ -3,7 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { api, ApiError } from "../api/client";
 import { backendsQuery, blocklistQuery, qk, rssQuery } from "../api/queries";
-import type { AcquisitionDetail, AcquisitionState, BlocklistEntry, Enqueued, Transition, TriedCandidate } from "../api/types";
+import type { AcquisitionDetail, AcquisitionState, BlocklistEntry, Enqueued, NZBFile, Transition, TriedCandidate } from "../api/types";
 import { bytes, clock, cx, dateTime, episodeText, humanize, num, relative } from "../lib/format";
 import { reasonInfo } from "../lib/reasons";
 import { Dialog } from "../ui/Dialog";
@@ -197,6 +197,21 @@ export function NZBSummary({ acquisition }: { acquisition: NZBMarks }) {
       {num(n)} {n === 1 ? "file" : "files"} named
       {acquisition.nzb_obfuscated ? <span className="text-warn"> · scrambled video names</span> : null}
     </span>
+  );
+}
+
+/** The files an NZB names, in its order, with their position and size. */
+export function NZBFileList({ files }: { files: NZBFile[] }) {
+  return (
+    <ol className="max-h-96 divide-y divide-line overflow-y-auto" data-testid="nzb-file-list" aria-label="NZB files">
+      {files.map((f, i) => (
+        <li key={`${f.index}-${f.name}`} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 px-4 py-2">
+          <span className="w-8 shrink-0 text-xs text-faint tnum">#{i + 1}</span>
+          <span className="min-w-0 flex-1 basis-48 font-mono text-xs wrap-anywhere">{f.name}</span>
+          <span className="text-xs text-muted tnum">{bytes(f.size)}</span>
+        </li>
+      ))}
+    </ol>
   );
 }
 

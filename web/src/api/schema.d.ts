@@ -7514,6 +7514,108 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/acquisitions/{id}/assignment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * An acquisition's video files, its episodes, and a suggested pairing.
+         * @description For a pack whose file names give no episode, such as an obfuscated
+         *     usenet pack ([ADR 0028](../docs/adr/0028-obfuscated-usenet-releases.md)).
+         *     `files` are the acquisition's video files that are not retired, with
+         *     their current identification and episodes, and where each one stands
+         *     in the stored NZB list: same base name, and a size that is the
+         *     file's exactly (`nzb_match` `exact`) or as yEnc encodes it, up to 5
+         *     per cent and 64 KiB more (`encoded`). `episodes` are the episodes the
+         *     acquisition was grabbed for, with stored titles; `other_episodes`
+         *     the anime's other regular and special episodes the datasets know.
+         *
+         *     `suggestion` is only a suggestion; the server never applies it. Its
+         *     files are those still in review (with `include_identified`, every
+         *     file), in the NZB's order, then the files not found in the NZB by
+         *     name. Its episodes are the covered regular episodes in number order,
+         *     less those held by a file left out. They are paired one to one only
+         *     when the two counts are equal; otherwise `available` is false and
+         *     `reason` says why.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Put the files a person decided and the files the identifier placed into the suggestion too. */
+                    include_identified?: boolean;
+                };
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The files, the episodes and the suggestion. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AcquisitionAssignment"];
+                    };
+                };
+                404: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        /**
+         * Confirm the episodes a person chose for several files of one acquisition.
+         * @description Each assignment is recorded as `POST /identifications/{id}/confirm`
+         *     records it: a decision by a person (manual, status `confirmed`)
+         *     that no later identification replaces. All of them are written in
+         *     one transaction, and a publish is queued once at the end when
+         *     `publish.auto` is on. Every asset must be a video file of this
+         *     acquisition, each episode is validated as in a confirm, and no
+         *     episode may be given to two files. A file already confirmed by a
+         *     person with the same episodes is `unchanged` and not written again.
+         *     `dry_run` returns the same answer and writes nothing.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["AssignmentInput"];
+                };
+            };
+            responses: {
+                /** @description What was (or, with dry_run, would be) confirmed, file by file. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AssignmentResult"];
+                    };
+                };
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/blocklist": {
         parameters: {
             query?: never;
@@ -11073,6 +11175,106 @@ export interface components {
             last_resort?: boolean;
             created_at: string;
             updated_at: string;
+        };
+        AssignmentEpisode: {
+            aid: number;
+            kind: components["schemas"]["EpisodeKind"];
+            number: number;
+            label: string;
+            title: string | null;
+            /** @description The files of this acquisition that hold the episode now (covered episodes only). */
+            held_by?: number[];
+        };
+        AssignmentFile: {
+            asset_id: number;
+            /** @description The file's base name. */
+            name: string;
+            rel_path: string;
+            /** Format: int64 */
+            size: number;
+            state: string;
+            /** @description The file's index among the NZB's file elements, from 0. */
+            nzb_index: number | null;
+            /** @description The file's position in the stored NZB list, from 1. */
+            nzb_position: number | null;
+            /** @enum {string|null} */
+            nzb_match: "exact" | "encoded" | null;
+            identification: null | {
+                id: number;
+                status: string;
+                tier: string;
+                tier_label: string;
+                manual: boolean;
+                reason: string;
+                summary: string;
+            };
+            episodes: components["schemas"]["LabelledEpisodeRef"][];
+            in_review: boolean;
+            decided_by_person: boolean;
+            auto_identified: boolean;
+            in_suggestion: boolean;
+        };
+        AssignmentPair: {
+            asset_id: number;
+            episodes: components["schemas"]["LabelledEpisodeRef"][];
+        };
+        AcquisitionAssignment: {
+            acquisition_id: number;
+            aid: number;
+            anime_title: string;
+            protocol: string;
+            nzb_obfuscated: boolean;
+            /** @description How many files the stored NZB list holds. */
+            nzb_listed: number;
+            include_identified: boolean;
+            files: components["schemas"]["AssignmentFile"][];
+            episodes: components["schemas"]["AssignmentEpisode"][];
+            other_episodes: components["schemas"]["AssignmentEpisode"][];
+            suggestion: {
+                /** @description Always true. The server never applies it. */
+                is_suggestion: boolean;
+                available: boolean;
+                /** @enum {string|null} */
+                reason: "no_open_files" | "no_open_episodes" | "counts_differ" | null;
+                message: string;
+                /** @enum {string|null} */
+                order_basis: "nzb" | "nzb_partial" | "name" | null;
+                pairs: components["schemas"]["AssignmentPair"][];
+                files: number;
+                episodes: number;
+            };
+        };
+        AssignmentInput: {
+            assignments: {
+                asset_id: number;
+                episodes: components["schemas"]["EpisodeRef"][];
+            }[];
+            note?: string;
+            /** @default false */
+            dry_run: boolean;
+        };
+        AssignmentResult: {
+            dry_run: boolean;
+            acquisition_id: number;
+            would_confirm: number;
+            unchanged: number;
+            confirmed: number;
+            items: {
+                asset_id: number;
+                name: string;
+                episodes: components["schemas"]["LabelledEpisodeRef"][];
+                label: string;
+                /** @enum {string} */
+                change: "confirm" | "replace_decision" | "unchanged";
+                previous: null | {
+                    id: number;
+                    status: string;
+                    manual: boolean;
+                    summary: string;
+                    episodes: components["schemas"]["LabelledEpisodeRef"][];
+                };
+                warnings: string[];
+            }[];
         };
         NZBFile: {
             name: string;

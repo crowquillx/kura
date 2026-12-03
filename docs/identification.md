@@ -234,6 +234,7 @@ A claim with `status = 'review'` carries its evidence rows, including those with
 | Resolve a multi-episode file | One claim with several associations. |
 | Correct an offset for a release | Applies to the selected files; optionally saved as a match rule. |
 | Bulk-correct a release folder or batch | One action over every file in scope. |
+| Assign a download's files to episodes | One confirm per file, as chosen by the person, in one step. See below. |
 | Reject | `status = 'rejected'`. The file is not published. |
 | Ignore | `status = 'ignored'`. The file leaves the queue and is not published. |
 
@@ -242,6 +243,24 @@ Every decision is a new row; the previous claim is kept with `superseded_by` set
 A manual decision is final for every automatic run. The identifier's result is written only after the asset's current claim was read again inside the write transaction, so a scan or a re-identification that was already running when the person decided does not overwrite the decision either.
 
 The review queue is reachable through the API (`/api/v1/identifications`) and, for list and confirm, from the command line.
+
+### Assigning a download's files together
+
+Added on 2026-12-03 for obfuscated usenet packs ([ADR 0028](adr/0028-obfuscated-usenet-releases.md)). **Tested against fakes only; not validated against a live Decypharr or indexer, and not checked in a browser.**
+
+A pack whose file names are scrambled sends every file to review one by one, each with a reason such as `no_episode_number`, when neither [grab coverage nor a size match](#obfuscated-usenet-releases) places it. "Assign files", on an acquisition's page and in Review on a file whose acquisition has two or more files in review, opens one dialog for all of them.
+
+`GET /api/v1/acquisitions/{id}/assignment` lists the acquisition's video files that are not retired, with their current identification, the episodes the acquisition was grabbed for (with stored titles), the anime's other regular and special episodes the datasets know, and a **suggested** pairing:
+
+- The files are those still in review; files a person decided (confirmed, rejected, ignored) or the identifier placed are listed but left out, unless `include_identified` is set. The episodes are the covered regular episodes in number order, less those a left-out file holds.
+- The files are put in the NZB's order (`acquisitions.nzb_files`). A file is found in the list by its base name and a size that is either its own exactly (`nzb_match: exact`) or what yEnc encoding makes of it: an NZB states the sizes of the encoded articles, which are about 2 to 3 per cent larger than the file, so the bound is 5 per cent plus 64 KiB (`encoded`). Each list entry is used once. Files not found come after, by name; `order_basis` says `nzb`, `nzb_partial` or `name`.
+- Files and episodes are paired one to one in that order only when the two counts are equal. Otherwise there is no suggestion, and `reason` says why (`counts_differ`, `no_open_files`, `no_open_episodes`).
+
+The suggestion is only a suggestion: the server never applies it, and the dialog only fills it in when the person asks ("Fill in suggested order"). The person can change any episode, or move a file up or down, which swaps its episode with its neighbour's, then previews (`dry_run`) and confirms.
+
+`POST /api/v1/acquisitions/{id}/assignment` takes `{assignments: [{asset_id, episodes}], note, dry_run}`. Every asset must be a video file of the acquisition, listed once; each episode list is validated as a confirm's is; no episode may go to two files. Each file is then confirmed exactly as `POST /identifications/{id}/confirm` would confirm it, a manual `confirmed` claim with `manual` evidence (provenance `user`, the note, or "assigned with the files of acquisition N"), all in one transaction (`importer.Engine.ConfirmMany`), and the publish is queued once at the end when `publish.auto` is on. A file already confirmed by a person with the same episodes is `unchanged` and not written again; replacing a person's earlier decision is reported as `replace_decision`. The answer warns, per file, about an episode outside what the acquisition was grabbed for and about one another file of the acquisition still holds.
+
+This does not break "never pick automatically between two real episodes": the pairing that is written is the one a person submitted, file by file. Kura's part is the order it offers, which rests on the assumption that a pack is posted in episode order. That assumption is not verified, and the dialog says so.
 
 ### Re-identification
 

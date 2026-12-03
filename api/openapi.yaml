@@ -4970,6 +4970,82 @@ paths:
           $ref: "#/components/responses/Error"
         "409":
           $ref: "#/components/responses/Error"
+  /acquisitions/{id}/assignment:
+    get:
+      tags: [review]
+      summary: "An acquisition's video files, its episodes, and a suggested pairing."
+      description: |
+        For a pack whose file names give no episode, such as an obfuscated
+        usenet pack ([ADR 0028](../docs/adr/0028-obfuscated-usenet-releases.md)).
+        `files` are the acquisition's video files that are not retired, with
+        their current identification and episodes, and where each one stands
+        in the stored NZB list: same base name, and a size that is the
+        file's exactly (`nzb_match` `exact`) or as yEnc encodes it, up to 5
+        per cent and 64 KiB more (`encoded`). `episodes` are the episodes the
+        acquisition was grabbed for, with stored titles; `other_episodes`
+        the anime's other regular and special episodes the datasets know.
+
+        `suggestion` is only a suggestion; the server never applies it. Its
+        files are those still in review (with `include_identified`, every
+        file), in the NZB's order, then the files not found in the NZB by
+        name. Its episodes are the covered regular episodes in number order,
+        less those held by a file left out. They are paired one to one only
+        when the two counts are equal; otherwise `available` is false and
+        `reason` says why.
+      parameters:
+        - $ref: "#/components/parameters/id"
+        - name: include_identified
+          in: query
+          required: false
+          description: Put the files a person decided and the files the identifier placed into the suggestion too.
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "200":
+          description: "The files, the episodes and the suggestion."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AcquisitionAssignment"
+        "404":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+    post:
+      tags: [review]
+      summary: "Confirm the episodes a person chose for several files of one acquisition."
+      description: |
+        Each assignment is recorded as `POST /identifications/{id}/confirm`
+        records it: a decision by a person (manual, status `confirmed`)
+        that no later identification replaces. All of them are written in
+        one transaction, and a publish is queued once at the end when
+        `publish.auto` is on. Every asset must be a video file of this
+        acquisition, each episode is validated as in a confirm, and no
+        episode may be given to two files. A file already confirmed by a
+        person with the same episodes is `unchanged` and not written again.
+        `dry_run` returns the same answer and writes nothing.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AssignmentInput"
+      responses:
+        "200":
+          description: "What was (or, with dry_run, would be) confirmed, file by file."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AssignmentResult"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
   /blocklist:
     get:
       tags: [acquisition]
@@ -6155,8 +6231,16 @@ components:
           type: [string, "null"]
         asset:
           type: object
-          description: In list items and details. `release_folder` is the value the `release_folder` filter takes.
+          description: |
+            In list items and details. `release_folder` is the value the `release_folder` filter takes.
+            In list items, `acquisition_id` names the acquisition the file came from, and
+            `acquisition_review_files` counts that acquisition's files in review (0 without one);
+            with two or more they can be assigned together (`/acquisitions/{id}/assignment`).
           properties:
+            acquisition_id:
+              type: [integer, "null"]
+            acquisition_review_files:
+              type: integer
             id:
               type: integer
             storage_root_id:
@@ -10081,6 +10165,231 @@ components:
           type: string
         updated_at:
           type: string
+    AssignmentEpisode:
+      type: object
+      required: [aid, kind, number, label, title]
+      properties:
+        aid:
+          type: integer
+        kind:
+          $ref: "#/components/schemas/EpisodeKind"
+        number:
+          type: integer
+        label:
+          type: string
+        title:
+          type: [string, "null"]
+        held_by:
+          type: array
+          description: The files of this acquisition that hold the episode now (covered episodes only).
+          items:
+            type: integer
+    AssignmentFile:
+      type: object
+      required: [asset_id, name, rel_path, size, state, nzb_index, nzb_position, nzb_match, identification, episodes, in_review, decided_by_person, auto_identified, in_suggestion]
+      properties:
+        asset_id:
+          type: integer
+        name:
+          type: string
+          description: The file's base name.
+        rel_path:
+          type: string
+        size:
+          type: integer
+          format: int64
+        state:
+          type: string
+        nzb_index:
+          type: [integer, "null"]
+          description: The file's index among the NZB's file elements, from 0.
+        nzb_position:
+          type: [integer, "null"]
+          description: The file's position in the stored NZB list, from 1.
+        nzb_match:
+          type: [string, "null"]
+          enum: [exact, encoded, null]
+        identification:
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [id, status, tier, tier_label, manual, reason, summary]
+              properties:
+                id:
+                  type: integer
+                status:
+                  type: string
+                tier:
+                  type: string
+                tier_label:
+                  type: string
+                manual:
+                  type: boolean
+                reason:
+                  type: string
+                summary:
+                  type: string
+        episodes:
+          type: array
+          items:
+            $ref: "#/components/schemas/LabelledEpisodeRef"
+        in_review:
+          type: boolean
+        decided_by_person:
+          type: boolean
+        auto_identified:
+          type: boolean
+        in_suggestion:
+          type: boolean
+    AssignmentPair:
+      type: object
+      required: [asset_id, episodes]
+      properties:
+        asset_id:
+          type: integer
+        episodes:
+          type: array
+          items:
+            $ref: "#/components/schemas/LabelledEpisodeRef"
+    AcquisitionAssignment:
+      type: object
+      required: [acquisition_id, aid, anime_title, protocol, nzb_obfuscated, nzb_listed, include_identified, files, episodes, other_episodes, suggestion]
+      properties:
+        acquisition_id:
+          type: integer
+        aid:
+          type: integer
+        anime_title:
+          type: string
+        protocol:
+          type: string
+        nzb_obfuscated:
+          type: boolean
+        nzb_listed:
+          type: integer
+          description: How many files the stored NZB list holds.
+        include_identified:
+          type: boolean
+        files:
+          type: array
+          items:
+            $ref: "#/components/schemas/AssignmentFile"
+        episodes:
+          type: array
+          items:
+            $ref: "#/components/schemas/AssignmentEpisode"
+        other_episodes:
+          type: array
+          items:
+            $ref: "#/components/schemas/AssignmentEpisode"
+        suggestion:
+          type: object
+          required: [is_suggestion, available, reason, message, order_basis, pairs, files, episodes]
+          properties:
+            is_suggestion:
+              type: boolean
+              description: Always true. The server never applies it.
+            available:
+              type: boolean
+            reason:
+              type: [string, "null"]
+              enum: [no_open_files, no_open_episodes, counts_differ, null]
+            message:
+              type: string
+            order_basis:
+              type: [string, "null"]
+              enum: [nzb, nzb_partial, name, null]
+            pairs:
+              type: array
+              items:
+                $ref: "#/components/schemas/AssignmentPair"
+            files:
+              type: integer
+            episodes:
+              type: integer
+    AssignmentInput:
+      type: object
+      additionalProperties: false
+      required: [assignments]
+      properties:
+        assignments:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items:
+            type: object
+            additionalProperties: false
+            required: [asset_id, episodes]
+            properties:
+              asset_id:
+                type: integer
+              episodes:
+                type: array
+                minItems: 1
+                maxItems: 200
+                items:
+                  $ref: "#/components/schemas/EpisodeRef"
+        note:
+          type: string
+          maxLength: 2000
+        dry_run:
+          type: boolean
+          default: false
+    AssignmentResult:
+      type: object
+      required: [dry_run, acquisition_id, would_confirm, unchanged, confirmed, items]
+      properties:
+        dry_run:
+          type: boolean
+        acquisition_id:
+          type: integer
+        would_confirm:
+          type: integer
+        unchanged:
+          type: integer
+        confirmed:
+          type: integer
+        items:
+          type: array
+          items:
+            type: object
+            required: [asset_id, name, episodes, label, change, previous, warnings]
+            properties:
+              asset_id:
+                type: integer
+              name:
+                type: string
+              episodes:
+                type: array
+                items:
+                  $ref: "#/components/schemas/LabelledEpisodeRef"
+              label:
+                type: string
+              change:
+                type: string
+                enum: [confirm, replace_decision, unchanged]
+              previous:
+                oneOf:
+                  - type: "null"
+                  - type: object
+                    required: [id, status, manual, summary, episodes]
+                    properties:
+                      id:
+                        type: integer
+                      status:
+                        type: string
+                      manual:
+                        type: boolean
+                      summary:
+                        type: string
+                      episodes:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/LabelledEpisodeRef"
+              warnings:
+                type: array
+                items:
+                  type: string
     NZBFile:
       type: object
       required: [name, size, index]

@@ -1,10 +1,12 @@
 # Development status
 
-Last updated: 2026-12-03 (obfuscated usenet releases: identification and grab-time NZB check; review fixes: security defaults, remote storage, air dates, season order, Sonarr API and import, notifications, interface).
+Last updated: 2026-12-03 (obfuscated usenet releases: identification, grab-time NZB check and assigning a download's files together; review fixes: security defaults, remote storage, air dates, season order, Sonarr API and import, notifications, interface).
 
 This file is the hand-over between sessions. It is updated in the same commit as any behaviour change. If you are starting cold, read [AGENTS.md](../AGENTS.md), then this file, then go to "Next steps for a cold start" at the bottom.
 
 **Summary of the obfuscated usenet session of 2026-12-03.** Every usenet file with a scrambled name went to review, even a single episode, because neither its name nor its folder gives an episode to the identifier. Now an acquisition of one video file grabbed for one episode gives that episode to the file when no name of it gives one (`grab_coverage`, `inferred`, 0.70), and an obfuscated file whose exact byte length is that of exactly one catalogue file of the anime (SeaDex regardless of info hash; the external index for the acquisition's own hash), one-to-one across the acquisition, is read under that file's name (`manifest_match` by size, `inferred`, 0.80). Library imports are unchanged. No migration. **Not run against a live Decypharr or indexer.** Details under "Obfuscated usenet releases, added on 2026-12-03".
+
+**Summary of the pack assignment change of 2026-12-03.** The files of an obfuscated usenet pack that neither grab coverage nor a size match places went to review one by one, and a person had to assign each alone. Now "Assign files" (an acquisition's page; Review, on a file whose acquisition has two or more files in review) shows all of them with an episode select each, fills in a suggested pairing on request (the files in the NZB's order, matched by base name and size, against the covered episodes in number order, only when the counts are equal), previews, and confirms each file as a person's decision in one transaction with one auto-publish (`GET`/`POST /acquisitions/{id}/assignment`). An acquisition's page lists its NZB files. No migration. **Not run against a live Decypharr or indexer, and not checked in a browser.** Details under "Assigning an acquisition's files, added on 2026-12-03".
 
 **Summary of the obfuscated usenet packs change of 2026-12-03.** A usenet pack whose files inside the NZB have scrambled names sent every file to review, and Kura could not see it coming: it handed Decypharr the NZB link. Now Kura fetches the NZB of an indexer's usenet candidate through that indexer's client (rate limit, outbound rule, counted once against the hourly cap), uploads it (`mode=addfile`), stores its file list in the NZB's order (`acquisitions.nzb_files`, migration `0023`), and by default passes over an obfuscated pack for the next candidate, taking it only as a last resort (`search.obfuscated_packs`: `avoid`, `allow`, `reject`; [ADR 0028](adr/0028-obfuscated-usenet-releases.md)). A failed fetch falls back to the link. **Not run against a live indexer, Prowlarr or Decypharr.** Details under "Obfuscated usenet packs, added on 2026-12-03".
 
@@ -626,7 +628,7 @@ What, and the rules: [acquisition.md](acquisition.md#usenet-grabs-and-obfuscated
 | No indexer key or download link in any event, log line, `nzb_files` or `last_error` | `assertNoLink` in each of the `internal/app` tests above |
 
 - New outcome state `obfuscated_pack`, causes `obfuscated_pack` and `obfuscated_last_resort`, events `acquisition.nzb_fetch_failed` and `acquisition.last_resort`, columns `acquisitions.nzb_files`, `nzb_obfuscated`, `last_resort` (migration `0023`).
-- **Interface.** Settings → General → Searching offers `search.obfuscated_packs` ("Usenet packs with scrambled file names"). `web/src/lib/reasons.ts` has a family `outcome` with `obfuscated_pack` and `obfuscated_last_resort`. On an acquisition's page a candidate passed over shows "scrambled names" with the sentence on focus; a last resort has a "last resort" badge and a sentence under the title; the Facts list how many files the NZB names and whether their video names are scrambled. The file list itself is not shown yet: the bulk-assign review dialog is to use it. Tests: `reasons.test.ts` (the `outcome` inventory), `acquisitions.test.tsx` ("marks a usenet pack passed over…", "NZB marks"), `Settings.test.tsx` ("offers the obfuscated usenet pack policy…"). Not checked in a browser.
+- **Interface.** Settings → General → Searching offers `search.obfuscated_packs` ("Usenet packs with scrambled file names"). `web/src/lib/reasons.ts` has a family `outcome` with `obfuscated_pack` and `obfuscated_last_resort`. On an acquisition's page a candidate passed over shows "scrambled names" with the sentence on focus; a last resort has a "last resort" badge and a sentence under the title; the Facts list how many files the NZB names and whether their video names are scrambled. The file list is shown since the pack assignment change (below). Tests: `reasons.test.ts` (the `outcome` inventory), `acquisitions.test.tsx` ("marks a usenet pack passed over…", "NZB marks"), `Settings.test.tsx` ("offers the obfuscated usenet pack policy…"). Not checked in a browser.
 - **Not validated live.** No NZB was fetched from a live indexer or Prowlarr, and no NZB was uploaded to a live Decypharr. Whether Decypharr names an uploaded job as it names one it fetched (Kura adopts a job after a restart by that name) is not known.
 - **Weaknesses left.**
   - A Prowlarr indexer set to redirect its downloads, or any link that answers with a redirect, falls back to the link: such releases are never checked.
@@ -634,6 +636,29 @@ What, and the rules: [acquisition.md](acquisition.md#usenet-grabs-and-obfuscated
   - A pass-over costs the indexer request, and a last resort fetches the same NZB again; a restart between the fetch and the record fetches again too.
   - The last resort goes back to the best passed-over pack only, once.
   - The uncached backend path fetches the NZB but does not apply the policy (the candidate passed it on the way there).
+
+### Assigning an acquisition's files, added on 2026-12-03
+
+What, and the rules: [identification.md](identification.md#assigning-a-downloads-files-together). The decision about obfuscated packs is [ADR 0028](adr/0028-obfuscated-usenet-releases.md). No migration.
+
+| Change | Tests |
+|---|---|
+| `GET /acquisitions/{id}/assignment`: the acquisition's video files (current identification, episodes, decided by a person, identified automatically), the covered episodes with stored titles, the anime's other regular and special episodes, and a suggested pairing that the server never applies | `internal/api` `TestAssignmentSuggestion` |
+| Suggestion order: files found in `nzb_files` by base name and an exact or encoded size (yEnc: up to 5 per cent and 64 KiB more), in the NZB's order, then the others by name; a same-named entry of an impossible size does not match; a par2 entry is skipped | `TestAssignmentSuggestion` (exact, encoded, impossible size, `nzb_partial`) |
+| Files decided by a person or placed automatically leave the suggestion with their episodes unless `include_identified`; unequal counts give no suggestion (`counts_differ`) | `TestAssignmentSuggestion` |
+| `POST /acquisitions/{id}/assignment`: refuses a file of another acquisition, a file listed twice, an episode the datasets do not know, one episode for two files; a dry run writes nothing; the submission confirms each file as a manual `confirmed` claim, asks for one auto-publish, survives a re-identification, is `unchanged` when repeated, and reports `replace_decision` | `TestAssignmentSubmit` |
+| All the confirms in one transaction: an unknown asset leaves every asset as it was | `internal/importer` `TestConfirmManyIsAllOrNothing` |
+| Review list items carry `asset.acquisition_id` and `asset.acquisition_review_files` | `TestReviewItemsNameTheirAcquisition` |
+| Interface: "Assign files" dialog (episode select per file, "Fill in suggested order", move up and down swapping episodes, duplicate check, summary, preview then confirm, refusals shown on the file); the button on an acquisition's page (two or more files) and in Review (two or more of the acquisition's files in review); the NZB file list on an acquisition's page; reason family `assignment` | web `assignfiles.test.tsx` (helpers, fill/edit/submit body, re-preview after a move and a refusal on its file, no suggestion), `acquisitions.test.tsx` (`NZBFileList`), `reasons.test.ts`; vitest 308 tests |
+
+- **Not validated live.** No obfuscated pack was downloaded. That an NZB's segment sizes exceed the file by the yEnc overhead and by no more than 5 per cent plus 64 KiB is from the encoding's design (escapes and line breaks), not measured on real NZBs. Whether Decypharr's usenet files keep the names the NZB's subjects quote is not known; when it renames them, nothing matches and the order falls back to names. Nothing was checked in a browser or on a phone; Playwright was not extended.
+- **Weaknesses left.**
+  - The suggestion assumes a pack is posted in episode order. That is common, not guaranteed; the dialog says to check every pair, and nothing in Kura can check it.
+  - Pairing is one file to one regular episode. A pack with a double-length episode, a special among the regular files, or an extra or sample file has unequal counts and gets no suggestion; the person pairs by hand.
+  - An acquisition grabbed for episodes of several anime is paired in AniDB ID then number order, which is not likely to be right.
+  - A file with no identification row at all counts as in review; this has not been seen.
+  - The dialog lists at most 500 other episodes of the anime and only regular and special ones.
+  - The publish counter that proves one publish per submission (`Server.assignPublishes`) is a test seam; the job itself is deduplicated by key, so the jobs table cannot show it.
 
 ### Calendar, queue, history and bulk actions, added on 2026-12-03
 
