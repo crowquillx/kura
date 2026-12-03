@@ -209,7 +209,7 @@ const activityRoute = createRoute({
   component: lazyRouteComponent(() => import("./routes/Activity"), "ActivityPage"),
 });
 
-export const SETTINGS_SECTIONS = ["storage", "presentations", "datasets", "metadata", "anidb", "anilist", "media-server", "indexers", "backends", "arr", "quality", "notifications", "backups", "general", "api-keys", "account", "appearance"] as const;
+export const SETTINGS_SECTIONS = ["storage", "presentations", "datasets", "metadata", "anidb", "anilist", "media-server", "indexers", "backends", "arr", "quality", "seadex", "notifications", "backups", "general", "api-keys", "account", "appearance"] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 const settingsIndexRoute = createRoute({

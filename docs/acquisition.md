@@ -255,6 +255,8 @@ A Kura quality profile can take its allowed qualities, custom formats and scores
    kura arr test --name sonarr      # who answers, and the quality profiles it has
    ```
 
+   In the web interface: Settings → Downloading → Arr sources → "Add Sonarr instance" (name, address, API key, profile to sync); the key is write-only there too.
+
    Through the API: `POST /api/v1/arr-sources` with `{"name": "sonarr", "kind": "sonarr", "base_url": "http://sonarr:8989", "api_key": "...", "profile": "Anime Remux"}`, then `POST /api/v1/arr-sources/{id}/test`. `profile` is the Sonarr profile a sync takes when it names none.
 
 2. **Create a Kura profile from it, or convert one.**
@@ -283,7 +285,7 @@ After that the job `arr_sync` refreshes every linked profile every `arr.sync_int
 
 `kura profile unlink-arr --profile NAME` (`DELETE /api/v1/quality-profiles/{id}/arr-link`) stops the sync and keeps the copy; with `--remove` (`?remove=true`) the profile goes back to Kura's own model. An instance that profiles are linked to cannot be removed.
 
-Registering an instance has no screen in the web interface yet; Settings → Arr sources lists the registered ones, tests them, and holds the import below.
+Settings → Arr sources in the web interface registers an instance, lists the registered ones, tests them, and holds the import below. Changing or removing one is still the command line or the API.
 
 ## Importing monitors from Sonarr
 
@@ -358,7 +360,7 @@ Since 2026-12-01 each candidate stored with an acquisition carries what became o
 | `index.animetosho.enabled` | false | External index lookups |
 | `index.animetosho.base_url` | `https://feed.animetosho.net` | Its host |
 
-SeaDex has its own object: `GET` and `PUT /api/v1/settings/seadex` (`enabled`, `base_url`, `cache_hours`). Off by default.
+SeaDex has its own object: `GET` and `PUT /api/v1/settings/seadex` (`enabled`, `base_url`, `cache_hours`). Off by default. In the web interface it is Settings → Downloading → SeaDex.
 
 ## Not done, and doubtful
 

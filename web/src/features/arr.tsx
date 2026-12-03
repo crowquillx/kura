@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { api } from "../api/client";
+import { api, ApiError } from "../api/client";
 import { profilesQuery, qk } from "../api/queries";
 import type { ArrSource, ArrSourceTest, ItemList, SonarrImportInput, SonarrImportPreview, SonarrImportResult, SonarrImportRow, SonarrImportStatus } from "../api/types";
 import { Badge, Button, Card, CardHeader, Checkbox, EmptyState, ErrorState, Field, Input, Loading, Select, type Tone } from "../ui/primitives";
@@ -51,20 +51,104 @@ function SourceRow({ source }: { source: ArrSource }) {
   );
 }
 
-/** The registered Sonarr instances. They are added and changed with `kura arr add` or the API; the key is write-only and never shown. */
+/**
+ * Registers a Sonarr instance (POST /arr-sources). The API key is
+ * write-only: it is sent once and never shown again. The server checks the
+ * address and the name; a connection test runs after the save.
+ */
+export function ArrSourceForm({ onSaved, onCancel }: { onSaved?: (s: ArrSource) => void; onCancel?: (() => void) | undefined }) {
+  const client = useQueryClient();
+  const [name, setName] = useState("sonarr");
+  const [baseUrl, setBaseUrl] = useState("");
+  const [apiKey, setApiKey] = useState("");
+  const [profile, setProfile] = useState("");
+  const save = useMutation({
+    mutationFn: () =>
+      api.post<ArrSource>("/arr-sources", {
+        body: { name: name.trim(), kind: "sonarr", base_url: baseUrl.trim(), api_key: apiKey, ...(profile.trim() ? { profile: profile.trim() } : {}) },
+      }),
+    onSuccess: (saved) => {
+      toast.ok(`${saved.name} added`);
+      setApiKey("");
+      void client.invalidateQueries({ queryKey: arrSourcesQuery.queryKey });
+      onSaved?.(saved);
+    },
+  });
+  const fields = save.error instanceof ApiError ? save.error.fields : {};
+  const other = save.error && Object.keys(fields).length === 0 ? (save.error instanceof Error ? save.error.message : "The instance was not added.") : fields.arr_source;
+  return (
+    <form
+      aria-label="Add Sonarr instance"
+      className="grid gap-3 sm:grid-cols-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        save.mutate();
+      }}
+    >
+      <Field label="Name" hint="How Kura names it; letters, digits, space, . _ -" error={fields.name}>
+        {(a) => <Input {...a} value={name} onChange={(e) => setName(e.target.value)} required maxLength={64} autoComplete="off" />}
+      </Field>
+      <Field label="Address" hint="Sonarr's base address, e.g. http://sonarr:8989" error={fields.base_url}>
+        {(a) => <Input {...a} type="url" inputMode="url" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} required placeholder="http://sonarr:8989" autoComplete="off" spellCheck={false} className="font-mono" />}
+      </Field>
+      <Field label="API key" hint="Sonarr → Settings → General. Stored encrypted and never shown again." error={fields.api_key}>
+        {(a) => <Input {...a} type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} required autoComplete="new-password" spellCheck={false} />}
+      </Field>
+      <Field label="Profile to sync (optional)" hint="The Sonarr quality profile a sync takes when it names none: its name or its ID." error={fields.profile}>
+        {(a) => <Input {...a} value={profile} onChange={(e) => setProfile(e.target.value)} maxLength={256} autoComplete="off" />}
+      </Field>
+      {other ? (
+        <p role="alert" className="text-sm text-danger sm:col-span-2">
+          {other}
+        </p>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-2 sm:col-span-2">
+        <Button type="submit" variant="primary" busy={save.isPending}>
+          Add instance
+        </Button>
+        {onCancel ? (
+          <Button variant="ghost" onClick={onCancel}>
+            Cancel
+          </Button>
+        ) : null}
+        <span className="text-xs text-muted">Kura only reads from Sonarr: profiles and series. It never changes anything there.</span>
+      </div>
+    </form>
+  );
+}
+
+/** The registered Sonarr instances. The key is write-only and never shown. */
 export function ArrSources() {
   const q = useQuery(arrSourcesQuery);
+  const [adding, setAdding] = useState(false);
   if (q.isPending) return <Loading />;
   if (q.isError) return <ErrorState error={q.error} retry={() => void q.refetch()} />;
   const items = q.data.items;
+  const showForm = adding || items.length === 0;
   return (
     <div className="flex flex-col gap-4">
       <Card>
-        <CardHeader title="Arr sources" description="Sonarr instances Kura reads: quality profiles to score with, and series to import as monitors. Kura never writes to them." />
+        <CardHeader
+          title="Arr sources"
+          description="Sonarr instances Kura reads: quality profiles to score with, and series to import as monitors. Kura never writes to them."
+          actions={
+            !showForm ? (
+              <Button size="sm" onClick={() => setAdding(true)}>
+                Add Sonarr instance
+              </Button>
+            ) : null
+          }
+        />
+        {showForm ? (
+          <div className="border-b border-line p-4">
+            <h3 className="mb-3 text-sm font-semibold">Add Sonarr instance</h3>
+            <ArrSourceForm onSaved={() => setAdding(false)} onCancel={items.length > 0 ? () => setAdding(false) : undefined} />
+          </div>
+        ) : null}
         {items.length === 0 ? (
-          <EmptyState title="No Arr source">
-            Register one with <code>kura arr add --name sonarr --url … --api-key-file …</code> or <code>POST /api/v1/arr-sources</code>.
-          </EmptyState>
+          <p className="p-4 text-xs text-muted">
+            None yet. The command line can also register one: <code>kura arr add --name sonarr --url … --api-key-file …</code>.
+          </p>
         ) : (
           <table className="rtable" data-testid="arr-sources-table">
             <thead>

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { getRouteApi } from "@tanstack/react-router";
+import { getRouteApi, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { api, ApiError } from "../api/client";
 import { apiKeysQuery, qk, settingsQuery } from "../api/queries";
@@ -17,6 +17,7 @@ import { MetadataScreen } from "../features/metadata";
 import { PresentationManager } from "../features/presentations";
 import { QualityProfiles } from "../features/quality/profiles";
 import { SeaDexSettings } from "../features/seadex";
+import { groupSettings, SETTING_TITLES } from "../features/settingsCatalog";
 import { SettingsForm } from "../features/settingsForm";
 import { RootManager } from "../features/storage";
 import { cx, dateTime, relative } from "../lib/format";
@@ -26,7 +27,6 @@ import { CopyButton } from "../ui/CopyButton";
 import { Dialog } from "../ui/Dialog";
 import { IconMonitor, IconMoon, IconSun, IconTrash } from "../ui/icons";
 import { Badge, Button, Card, CardHeader, EmptyState, ErrorState, Field, Input, Loading, PageHeader, Select } from "../ui/primitives";
-import { Tabs } from "../ui/Tabs";
 import { toast } from "../ui/Toast";
 
 const route = getRouteApi("/app/settings/$section");
@@ -38,11 +38,12 @@ const LABELS: Record<SettingsSection, string> = {
   metadata: "Metadata",
   anidb: "AniDB",
   anilist: "AniList",
-  "media-server": "Media server",
+  "media-server": "Media server (Silo)",
   indexers: "Indexers",
   backends: "Download backends",
   arr: "Arr sources",
   quality: "Quality profiles",
+  seadex: "SeaDex",
   notifications: "Notifications",
   backups: "Backups",
   general: "General",
@@ -51,22 +52,72 @@ const LABELS: Record<SettingsSection, string> = {
   appearance: "Appearance",
 };
 
+/** The sections in groups, in the order the sidebar shows them. Every section's address stays as it was. */
+export const SETTINGS_GROUPS: { title: string; sections: SettingsSection[] }[] = [
+  { title: "Library and storage", sections: ["storage", "presentations", "datasets"] },
+  { title: "Downloading", sections: ["indexers", "backends", "quality", "seadex", "arr"] },
+  { title: "Metadata", sections: ["metadata", "anidb", "anilist"] },
+  { title: "Notifications and media server", sections: ["notifications", "media-server"] },
+  { title: "System", sections: ["general", "api-keys", "backups", "account", "appearance"] },
+];
+
+/** The group a section is in. */
+export function groupOf(section: SettingsSection): string {
+  return SETTINGS_GROUPS.find((g) => g.sections.includes(section))?.title ?? "";
+}
+
+function SectionLinks({ section, onChoose }: { section: SettingsSection; onChoose?: () => void }) {
+  return (
+    <>
+      {SETTINGS_GROUPS.map((g) => (
+        <div key={g.title} className="flex flex-col gap-0.5">
+          <h2 className="px-2.5 pb-1 pt-3 text-2xs font-medium uppercase tracking-wide text-faint first:pt-0">{g.title}</h2>
+          <ul className="flex flex-col gap-0.5">
+            {g.sections.map((sec) => (
+              <li key={sec}>
+                <Link
+                  to="/settings/$section"
+                  params={{ section: sec }}
+                  onClick={onChoose}
+                  aria-current={sec === section ? "page" : undefined}
+                  className={cx(
+                    "flex h-8 items-center rounded-md px-2.5 text-sm transition-colors hover:bg-hover hover:text-fg",
+                    sec === section ? "bg-raised font-medium text-fg" : "text-muted",
+                  )}
+                >
+                  {LABELS[sec]}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+      <div className="flex flex-col gap-0.5 border-t border-line pt-2">
+        <Link to="/system" onClick={onChoose} className="flex h-8 items-center rounded-md px-2.5 text-sm text-muted hover:bg-hover hover:text-fg">
+          Status and scheduled tasks →
+        </Link>
+      </div>
+    </>
+  );
+}
+
 /* ---------- General: typed settings ---------- */
 
 /** Keys with a screen of their own; General leaves them out so that each has one place. */
 const ELSEWHERE = ["metadata.", "backup.", "anilist."];
 
-function General() {
+export function General() {
   const q = useQuery(settingsQuery);
   if (q.isPending) return <Loading />;
   if (q.isError) return <ErrorState error={q.error} retry={() => void q.refetch()} />;
-  const names = Object.keys(q.data.settings)
-    .filter((n) => !ELSEWHERE.some((p) => n.startsWith(p)))
-    .sort();
+  const names = Object.keys(q.data.settings).filter((n) => !ELSEWHERE.some((p) => n.startsWith(p)));
+  const groups = groupSettings(names).map(({ area, names: list }) => ({ id: area.id, title: area.title, description: area.description, names: list }));
+  const text = Object.fromEntries(names.filter((n) => SETTING_TITLES[n]).map((n) => [n, { title: SETTING_TITLES[n] as string }]));
   return (
     <div className="flex flex-col gap-3">
-      <SettingsForm data={q.data} names={names} label="General settings" />
-      <p className="text-xs text-faint">Metadata, AniList and backup settings are on their own tabs.</p>
+      <p className="text-sm text-muted">Every other setting, by area. Each says what it does; the name under it is the key the command line and the API use.</p>
+      <SettingsForm data={q.data} names={names} groups={groups} text={text} label="General settings" />
+      <p className="text-xs text-faint">Metadata, AniList and backup settings are on their own pages.</p>
     </div>
   );
 }
@@ -358,15 +409,39 @@ export function SettingsPage() {
   const search = route.useSearch();
   const navigate = route.useNavigate();
   const section = SETTINGS_SECTIONS.find((s) => s === raw) ?? "storage";
+  const [listOpen, setListOpen] = useState(false);
   return (
     <>
       <PageHeader title="Settings" />
-      <Tabs
-        label="Settings"
-        value={section}
-        onChange={(s) => void navigate({ to: "/settings/$section", params: { section: s } })}
-        items={SETTINGS_SECTIONS.map((s) => ({ value: s, label: LABELS[s] }))}
-      >
+      <div className="lg:grid lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-6">
+        {/* Desktop: the groups as a sidebar. */}
+        <nav aria-label="Settings sections" className="sticky top-7 hidden self-start lg:flex lg:flex-col lg:gap-2" data-testid="settings-nav">
+          <SectionLinks section={section} />
+        </nav>
+        {/* Phone and tablet: the same groups as a list that opens. */}
+        <div className="mb-4 lg:hidden">
+          <button
+            type="button"
+            aria-expanded={listOpen}
+            aria-controls="settings-sections-mobile"
+            onClick={() => setListOpen(!listOpen)}
+            className="flex w-full items-center justify-between gap-2 rounded-md border border-line bg-surface px-3 py-2 text-left text-sm"
+            data-testid="settings-sections-toggle"
+          >
+            <span>
+              <span className="text-muted">{groupOf(section)} › </span>
+              <span className="font-medium">{LABELS[section]}</span>
+            </span>
+            <span className="text-xs text-accent">{listOpen ? "Close" : "All settings"}</span>
+          </button>
+          {listOpen ? (
+            <nav id="settings-sections-mobile" aria-label="Settings sections" className="mt-2 flex flex-col gap-2 rounded-md border border-line bg-surface p-2">
+              <SectionLinks section={section} onChoose={() => setListOpen(false)} />
+            </nav>
+          ) : null}
+        </div>
+        <section aria-label={LABELS[section]} className="min-w-0" data-testid={`settings-${section}`}>
+          <h2 className="mb-3 hidden text-lg font-semibold lg:block">{LABELS[section]}</h2>
         {section === "storage" ? (
           <RootManager />
         ) : section === "presentations" ? (
@@ -417,14 +492,22 @@ export function SettingsPage() {
               }
             />
             {search.profile === undefined ? (
-              <Card>
-                <CardHeader title="SeaDex" description="A curated list of the best release of each anime. Kura only reads it. Off by default." />
-                <div className="p-4">
-                  <SeaDexSettings />
-                </div>
-              </Card>
+              <p className="text-sm text-muted">
+                SeaDex, a curated list of the best release of each anime that profiles can prefer, has its own page:{" "}
+                <Link to="/settings/$section" params={{ section: "seadex" }} className="text-accent underline underline-offset-2">
+                  Settings → SeaDex
+                </Link>
+                .
+              </p>
             ) : null}
           </div>
+        ) : section === "seadex" ? (
+          <Card>
+            <CardHeader title="SeaDex" description="A curated list of the best release of each anime. Quality profiles can prefer what it marks as best. Kura only reads it. Off by default." />
+            <div className="p-4">
+              <SeaDexSettings />
+            </div>
+          </Card>
         ) : section === "general" ? (
           <General />
         ) : section === "api-keys" ? (
@@ -434,7 +517,8 @@ export function SettingsPage() {
         ) : (
           <Appearance />
         )}
-      </Tabs>
+        </section>
+      </div>
     </>
   );
 }
