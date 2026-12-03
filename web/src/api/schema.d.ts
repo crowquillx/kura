@@ -5995,6 +5995,8 @@ export interface paths {
         /**
          * Monitor an AniDB anime.
          * @description One monitor per anime. The anime must be known to the datasets.
+         *     When AniList or ani.zip is on, a metadata refresh of the anime is
+         *     queued, so its titles and poster arrive before it is in the library.
          */
         post: {
             parameters: {
