@@ -787,7 +787,18 @@ func (a *App) publishMetadata(ctx context.Context, pres db.Presentation, want ma
 	if len(folders) == 0 {
 		return nil, nil // nothing of these anime is published yet
 	}
-	desired, _ := library.Plan(in)
+	// The sidecars follow the stored layout. Dates that arrived may call
+	// for a renumber into release order (ADR 0027), which moves links and
+	// stores numbers: that is a full publish's, which is queued when
+	// publish.auto is on, and not done here.
+	release := in.SeasonOrder != library.SeasonOrderFrozen
+	in.SeasonOrder = library.SeasonOrderFrozen
+	desired, rep := library.Plan(in)
+	if release && len(rep.OutOfOrder) > 0 {
+		if err := a.AutoPublish(ctx); err != nil {
+			return nil, err
+		}
+	}
 	pub, _, err := a.publisher(ctx, pres)
 	if errors.Is(err, ErrNoTargets) {
 		return nil, nil

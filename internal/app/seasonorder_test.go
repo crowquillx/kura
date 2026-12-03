@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/crowquillx/kura/internal/library"
@@ -128,4 +129,74 @@ func (m *metaRig) countEvents(kind string) int {
 	var n int
 	m.must(m.a.Store.ReadDB().QueryRowContext(m.ctx, `SELECT COUNT(*) FROM events WHERE kind = ?`, kind).Scan(&n))
 	return n
+}
+
+// TestDatesThatArriveLaterReorderAtThePublish: a show published before its
+// metadata is in AniDB ID order. The metadata refresh writes the sidecars
+// for the stored layout, moves nothing, and queues a publish; that publish
+// puts the show into release order.
+func TestDatesThatArriveLaterReorderAtThePublish(t *testing.T) {
+	m := newMetaRig(t, library.ModeFranchise)
+	// In this test Shiro, the lower AniDB ID, aired after Zoku.
+	m.al.Media[alShiro]["startDate"] = map[string]any{"year": 2022, "month": 1, "day": 5}
+	// Published while no metadata source answers: in AniDB ID order.
+	m.must(m.a.SetSettingText(m.ctx, SettingAniListEnabled, "false"))
+	m.must(m.a.SetSettingText(m.ctx, SettingAniZipEnabled, "false"))
+	m.acquire(shiro1, shiroSize+1, "")
+	m.acquire(zoku1, shiroSize+2, "")
+	m.publishAll()
+	// Without relations each is a show of its own; a person joins them,
+	// without a season number, so the show stays in release order.
+	shows, err := m.a.PresentationShows(m.ctx, m.pres)
+	m.must(err)
+	zoku, err := m.a.Store.Q().GetAnimeByAID(m.ctx, nullAID(testfakes.AIDShiroZoku))
+	m.must(err)
+	v, err := m.a.PlaceSeason(m.ctx, m.pres, zoku.ID, PlaceInput{ShowID: &shows[0].ID})
+	m.must(err)
+	if v.SeasonOrder != library.SeasonOrderRelease || len(v.Seasons) != 2 {
+		t.Fatalf("joined show: %+v", v)
+	}
+	m.publishAll()
+	before, _ := m.tree()
+	// The sources answer; the dates arrive with a refresh.
+	m.must(m.a.SetSettingText(m.ctx, SettingAniListEnabled, "true"))
+	m.must(m.a.SetSettingText(m.ctx, SettingAniZipEnabled, "true"))
+	m.must(m.a.SetSettingText(m.ctx, SettingPublishAuto, "true"))
+	m.refreshAll()
+	after, files := m.tree()
+	if len(after) != len(before) {
+		t.Fatalf("links before %d, after the refresh %d", len(before), len(after))
+	}
+	for p, target := range before {
+		if after[p] != target {
+			t.Errorf("the metadata refresh moved a link: %s", p)
+		}
+	}
+	// The sidecars describe the layout as stored: Shiro is still season 1.
+	var nfo string
+	for p, c := range files {
+		if strings.HasSuffix(p, "/Season 01/season.nfo") {
+			nfo = c
+		}
+	}
+	if !strings.Contains(nfo, "<title>Castle of the Storehouse</title>") || !strings.Contains(nfo, "<premiered>2022-01-05</premiered>") || len(files) == 0 {
+		t.Errorf("Season 01/season.nfo after the refresh:\n%s", nfo)
+	}
+	var queued int
+	m.must(m.a.Store.ReadDB().QueryRowContext(m.ctx, `SELECT COUNT(*) FROM jobs WHERE kind = ? AND state = 'queued'`, KindPublish).Scan(&queued))
+	if queued != 1 {
+		t.Errorf("%d publish jobs queued after the refresh", queued)
+	}
+	out := m.publishAll()
+	if len(out.Library.Reordered) != 1 || out.OpCounts[string(publish.OpMoveLink)] != 2 {
+		t.Fatalf("publish: %+v %v", out.Library.Reordered, out.OpCounts)
+	}
+	links, _ := m.tree()
+	found := false
+	for p := range links {
+		found = found || strings.Contains(p, "/Season 01/") && strings.Contains(p, "[AniDB Anime=800002]")
+	}
+	if !found {
+		t.Errorf("Zoku is not season 1: %v", keys(links))
+	}
 }
