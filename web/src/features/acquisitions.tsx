@@ -97,9 +97,9 @@ export function Timeline({ history }: { history: Transition[] }) {
   );
 }
 
-export type CandidateStatus = "not_cached" | "rejected" | "submitted" | "skipped" | "current" | "untried";
+export type CandidateStatus = "not_cached" | "rejected" | "submitted" | "skipped" | "obfuscated_pack" | "current" | "untried";
 
-const KNOWN: readonly string[] = ["not_cached", "rejected", "submitted", "skipped"];
+const KNOWN: readonly string[] = ["not_cached", "rejected", "submitted", "skipped", "obfuscated_pack"];
 
 /**
  * What became of a candidate, as the API stores it with the acquisition
@@ -117,6 +117,7 @@ const STATUS: Record<CandidateStatus, { text: string; tone: "warn" | "accent" | 
   rejected: { text: "rejected", tone: "danger" },
   submitted: { text: "submitted", tone: "ok" },
   skipped: { text: "passed over", tone: "neutral" },
+  obfuscated_pack: { text: "scrambled names", tone: "warn" },
   current: { text: "current", tone: "accent" },
   untried: { text: "not tried", tone: "neutral" },
 };
@@ -133,7 +134,9 @@ export function CandidatesTried({ acquisition }: { acquisition: AcquisitionDetai
           <li key={c.index} className="flex flex-col gap-1 px-4 py-2.5" data-outcome={status} data-current={c.current || undefined}>
             <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <span className="text-xs text-faint tnum">{c.index + 1}</span>
-              <Badge tone={d.tone}>{d.text}</Badge>
+              <Badge tone={d.tone} help={status === "obfuscated_pack" ? reasonInfo("obfuscated_pack", "outcome").text : undefined}>
+                {d.text}
+              </Badge>
               {c.current && status !== "current" ? <Badge tone="accent">current</Badge> : null}
               {c.seadex ? <Badge tone="ok">SeaDex {c.seadex}</Badge> : null}
               {c.decision && !c.decision.accepted ? <Badge tone="danger">rejected by the profile</Badge> : null}
@@ -161,6 +164,39 @@ export function CandidatesTried({ acquisition }: { acquisition: AcquisitionDetai
         );
       })}
     </ol>
+  );
+}
+
+type NZBMarks = Pick<AcquisitionDetail, "last_resort" | "nzb_files" | "nzb_obfuscated">;
+
+/** A badge on an acquisition taken only because every other candidate failed (search.obfuscated_packs avoid). */
+export function LastResortBadge({ acquisition }: { acquisition: NZBMarks }) {
+  if (!acquisition.last_resort) return null;
+  return (
+    <Badge tone="warn" help={reasonInfo("obfuscated_last_resort", "outcome").text}>
+      last resort
+    </Badge>
+  );
+}
+
+/** The sentence under the title of such an acquisition: its files are expected in Review. */
+export function LastResortNote({ acquisition }: { acquisition: NZBMarks }) {
+  if (!acquisition.last_resort) return null;
+  return (
+    <p className="mt-1 text-sm text-warn" data-testid="last-resort">
+      Taken as a last resort. {reasonInfo("obfuscated_last_resort", "outcome").text}
+    </p>
+  );
+}
+
+/** How many files the acquisition's NZB names, and whether their video names are scrambled. */
+export function NZBSummary({ acquisition }: { acquisition: NZBMarks }) {
+  const n = (acquisition.nzb_files ?? []).length;
+  return (
+    <span className="tnum" data-testid="nzb-files">
+      {num(n)} {n === 1 ? "file" : "files"} named
+      {acquisition.nzb_obfuscated ? <span className="text-warn"> · scrambled video names</span> : null}
+    </span>
   );
 }
 

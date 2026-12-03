@@ -4,7 +4,7 @@ import { useState } from "react";
 import { api, ApiError } from "../api/client";
 import { acquisitionQuery, backendsQuery, profilesQuery, qk } from "../api/queries";
 import type { AcquisitionDetail, AcquisitionRemoved } from "../api/types";
-import { AcquisitionStateBadge, CandidatesTried, STATE_HELP, Timeline } from "../features/acquisitions";
+import { AcquisitionStateBadge, CandidatesTried, LastResortBadge, LastResortNote, NZBSummary, STATE_HELP, Timeline } from "../features/acquisitions";
 import { useAnimeByAid } from "../features/library";
 import { WhyDrawer } from "../features/why";
 import { basename, bytes, dateTime, episodeText, humanize, num, relative } from "../lib/format";
@@ -170,9 +170,11 @@ export function AcquisitionDetailPage() {
             <AcquisitionStateBadge state={a.state} />
             {a.in_flight ? <Badge tone="accent">in flight</Badge> : null}
             <Badge help={a.ownership === "managed" ? "Kura submitted it, and may remove it at the backend when nothing uses it any more." : "Kura found it and only reads it; it never removes it."}>{a.ownership}</Badge>
+            <LastResortBadge acquisition={a} />
           </p>
           <h1 className="font-mono text-base font-semibold wrap-anywhere">{a.title || `Acquisition ${a.id}`}</h1>
           <p className="mt-1 text-sm text-muted">{STATE_HELP[a.state] ?? ""}</p>
+          <LastResortNote acquisition={a} />
           {a.last_error ? (
             <p role="alert" className="mt-2 text-sm text-danger wrap-anywhere">
               {a.last_error}
@@ -208,6 +210,7 @@ export function AcquisitionDetailPage() {
                   ["Backend", backend ? backend.name : a.backend_id === null ? <span key="b" className="text-faint">none yet</span> : `backend ${a.backend_id}`],
                   ["Profile", profile ? profile.name : a.profile_id === null ? "–" : `profile ${a.profile_id}`],
                   ["Protocol", a.protocol || "–"],
+                  ...((a.nzb_files ?? []).length > 0 ? ([["NZB", <NZBSummary key="n" acquisition={a} />]] as [string, React.ReactNode][]) : []),
                   ["Score", <span key="s" className="tnum">{num(a.score)}</span>],
                   ["Import", a.import_step ? humanize(a.import_step) : <span key="i" className="text-faint">not imported</span>],
                   ...(a.resume_state ? ([["Resumes as", <StateBadge key="r" value={a.resume_state} />]] as [string, React.ReactNode][]) : []),

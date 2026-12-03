@@ -5,7 +5,7 @@ import type { AcquisitionDetail, Transition, TriedCandidate } from "../api/types
 import { ACQUISITION_STATES } from "../api/types";
 import { ACQUISITION } from "../test/fixtures";
 import { renderRouted, stubApi } from "../test/server";
-import { AcquisitionStateBadge, Blocklist, candidateStatus, CandidatesTried, STATE_HELP, Timeline } from "./acquisitions";
+import { AcquisitionStateBadge, Blocklist, candidateStatus, CandidatesTried, LastResortBadge, LastResortNote, NZBSummary, STATE_HELP, Timeline } from "./acquisitions";
 
 const base = ACQUISITION.candidates[0] as TriedCandidate;
 const cand = (index: number, title: string): TriedCandidate => ({ ...base, index, title, current: false });
@@ -110,6 +110,22 @@ describe("candidates tried", () => {
     expect(within(row).getByText("current")).toBeInTheDocument();
   });
 
+  it("marks a usenet pack passed over for its scrambled file names, and explains why", () => {
+    const passed: AcquisitionDetail = {
+      ...WITH_MISSES,
+      candidates: [
+        { ...cand(0, "Pack"), protocol: "usenet", outcome: { state: "obfuscated_pack", reason: "3 of its 3 video files have scrambled names, so they could not be told apart", at: "2026-12-03T10:00:02Z" } },
+        { ...cand(1, "Named"), protocol: "usenet", current: true, outcome: { state: "submitted", reason: "backend decypharr-usenet", at: "2026-12-03T10:00:03Z" } },
+      ],
+    };
+    expect(passed.candidates.map(candidateStatus)).toEqual(["obfuscated_pack", "submitted"]);
+    render(<CandidatesTried acquisition={passed} />);
+    const [first] = within(screen.getByTestId("candidates-tried")).getAllByRole("listitem") as [HTMLElement];
+    expect(first.dataset.outcome).toBe("obfuscated_pack");
+    expect(within(first).getByRole("button", { name: "scrambled names" })).toHaveAccessibleDescription(/could not tell which file is which episode/);
+    expect(within(first).getByTestId("candidate-outcome")).toHaveTextContent("3 of its 3 video files have scrambled names");
+  });
+
   it("explains an acquisition that has no candidate", () => {
     render(<CandidatesTried acquisition={{ ...ACQUISITION, candidates: [] }} />);
     expect(screen.getByText(/manual directory/)).toBeInTheDocument();
@@ -169,5 +185,37 @@ describe("Blocklist", () => {
     await user.click(within(row).getByRole("button", { name: /^Remove / }));
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Remove from the blocklist" }));
     await waitFor(() => expect(calls.filter((c) => c.method === "DELETE").map((c) => c.path)).toEqual(["/blocklist/7"]));
+  });
+});
+
+describe("NZB marks", () => {
+  it("says an acquisition was a last resort, and nothing when it was not", () => {
+    const { rerender } = render(
+      <p>
+        <LastResortBadge acquisition={{ last_resort: true }} />
+        <LastResortNote acquisition={{ last_resort: true }} />
+      </p>,
+    );
+    expect(screen.getByRole("button", { name: "last resort" })).toHaveAccessibleDescription(/Every other release failed/);
+    expect(screen.getByTestId("last-resort")).toHaveTextContent(/^Taken as a last resort\. .*Review/);
+    rerender(
+      <p>
+        <LastResortBadge acquisition={{ last_resort: false }} />
+        <LastResortNote acquisition={{}} />
+      </p>,
+    );
+    expect(screen.queryByRole("button", { name: "last resort" })).toBeNull();
+    expect(screen.queryByTestId("last-resort")).toBeNull();
+  });
+
+  it("counts the NZB's files and flags scrambled video names", () => {
+    const files = [
+      { name: "a8f7d6e5c4b3a2f1e0d9c8b7.mkv", size: 10, index: 0 },
+      { name: "b8f7d6e5c4b3a2f1e0d9c8b7.mkv", size: 10, index: 1 },
+    ];
+    const { rerender } = render(<NZBSummary acquisition={{ nzb_files: files, nzb_obfuscated: true }} />);
+    expect(screen.getByTestId("nzb-files")).toHaveTextContent("2 files named · scrambled video names");
+    rerender(<NZBSummary acquisition={{ nzb_files: files.slice(0, 1), nzb_obfuscated: false }} />);
+    expect(screen.getByTestId("nzb-files")).toHaveTextContent(/^1 file named$/);
   });
 });

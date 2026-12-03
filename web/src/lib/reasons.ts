@@ -5,8 +5,9 @@
  * result was placed on episodes (internal/indexer/resolve.go,
  * internal/acquire/seadex_overlay.go), profile rejections
  * (internal/quality), search flags (internal/acquire/search.go), indexer
- * failures (internal/indexer/client.go) and why an acquisition is stuck
- * (internal/api/queue.go). A code missing here is shown humanised, never
+ * failures (internal/indexer/client.go), why an acquisition is stuck
+ * (internal/api/queue.go) and what became of a candidate release
+ * (internal/acquire/outcome.go, nzb.go). A code missing here is shown humanised, never
  * hidden.
  */
 import { humanize } from "./format";
@@ -18,7 +19,7 @@ export interface ReasonInfo {
   text: string;
 }
 
-export type ReasonFamily = "identification" | "resolution" | "rejection" | "flag" | "stuck" | "indexer" | "blocklist";
+export type ReasonFamily = "identification" | "resolution" | "rejection" | "flag" | "stuck" | "indexer" | "blocklist" | "outcome";
 
 /** Why a file is identified the way it is, or why it waits in Review. */
 export const IDENTIFICATION_REASONS: Record<string, ReasonInfo> = {
@@ -224,6 +225,22 @@ export const BLOCKLIST_REASONS: Record<string, ReasonInfo> = {
   job_gone: { label: "Job vanished", text: "The download client no longer knew the job." },
 };
 
+/**
+ * What became of a candidate release of an acquisition, and the causes in
+ * its history that are about the release itself (internal/acquire:
+ * outcome.go, nzb.go).
+ */
+export const OUTCOME_REASONS: Record<string, ReasonInfo> = {
+  obfuscated_pack: {
+    label: "Scrambled file names",
+    text: "The NZB holds several video files whose names are scrambled, so Kura could not tell which file is which episode. Kura tries other releases first.",
+  },
+  obfuscated_last_resort: {
+    label: "Last resort",
+    text: "Every other release failed, so Kura took this one although its file names are scrambled. Expect its files in Review, to be matched to episodes by hand.",
+  },
+};
+
 const FAMILIES: Record<ReasonFamily, Record<string, ReasonInfo>> = {
   identification: IDENTIFICATION_REASONS,
   resolution: RESOLUTION_REASONS,
@@ -232,10 +249,11 @@ const FAMILIES: Record<ReasonFamily, Record<string, ReasonInfo>> = {
   stuck: STUCK_REASONS,
   indexer: INDEXER_REASONS,
   blocklist: BLOCKLIST_REASONS,
+  outcome: OUTCOME_REASONS,
 };
 
 /** The order in which families are tried when none is named. */
-const SEARCH_ORDER: ReasonFamily[] = ["identification", "resolution", "rejection", "flag", "stuck", "indexer", "blocklist"];
+const SEARCH_ORDER: ReasonFamily[] = ["identification", "resolution", "rejection", "flag", "stuck", "indexer", "blocklist", "outcome"];
 
 /**
  * The label and sentence of a reason code. The family named is tried

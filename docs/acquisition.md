@@ -179,6 +179,8 @@ Once its files arrive, nothing tells the episodes of an obfuscated pack apart, s
 | `allow` | Submitted like any other release. `nzb_obfuscated` is set. |
 | `reject` | Passed over with outcome `obfuscated_pack` and never submitted. When nothing else is left the acquisition fails with cause `obfuscated_pack`. |
 
+In the web interface the setting is under Settings → General → Searching. An acquisition's page shows a candidate passed over as "scrambled names", an acquisition taken as a last resort with a "last resort" badge and a sentence, and how many files its NZB names.
+
 A release a person grabs from an interactive search (action `manual`) is always submitted: the person's choice counts as `allow`. The pack is not blocklisted: a different policy, or a retry, may take it. A retry clears `last_resort`.
 
 Not validated: neither the fetch nor the upload has been run against a live indexer, a live Prowlarr or a live Decypharr. Prowlarr proxies an indexer's NZB through its own download link unless the indexer is set to redirect; Kura does not follow a redirect, so such an indexer's releases go by link and are never checked for obfuscation.

@@ -1932,7 +1932,7 @@ export interface TriedCandidate {
 }
 
 export interface CandidateOutcome {
-  state: "not_cached" | "rejected" | "submitted" | "skipped" | (string & {});
+  state: "not_cached" | "rejected" | "submitted" | "skipped" | "obfuscated_pack" | (string & {});
   reason: string;
   at: string;
 }
@@ -1945,10 +1945,19 @@ export interface AcquisitionAsset {
   quality_score: number | null;
 }
 
+/** One file of an acquisition's NZB, where the NZB lists it (`index` counts every `<file>` element from 0). */
+export type NZBFile = S["NZBFile"];
+
 export interface AcquisitionDetail extends Acquisition {
   history: Transition[];
   candidates: TriedCandidate[];
   assets: AcquisitionAsset[];
+  /** The NZB's files in its order; empty when Kura did not read the NZB. */
+  nzb_files?: NZBFile[];
+  /** Two or more of the NZB's video files have scrambled names. */
+  nzb_obfuscated?: boolean;
+  /** Taken only because every other candidate failed (search.obfuscated_packs avoid). */
+  last_resort?: boolean;
 }
 
 /** What `POST /acquisitions/{id}/remove` did. */
