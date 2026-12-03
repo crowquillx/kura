@@ -187,7 +187,7 @@ func (q *Queries) GetPendingJournalOp(ctx context.Context, arg GetPendingJournal
 }
 
 const getPresentation = `-- name: GetPresentation :one
-SELECT id, name, root_path, mode, naming_options, created_at, show_id_mode FROM presentations WHERE id = ?
+SELECT id, name, root_path, mode, naming_options, created_at, show_id_mode, season_order FROM presentations WHERE id = ?
 `
 
 func (q *Queries) GetPresentation(ctx context.Context, id int64) (Presentation, error) {
@@ -201,12 +201,13 @@ func (q *Queries) GetPresentation(ctx context.Context, id int64) (Presentation, 
 		&i.NamingOptions,
 		&i.CreatedAt,
 		&i.ShowIDMode,
+		&i.SeasonOrder,
 	)
 	return i, err
 }
 
 const getPresentationByName = `-- name: GetPresentationByName :one
-SELECT id, name, root_path, mode, naming_options, created_at, show_id_mode FROM presentations WHERE name = ?
+SELECT id, name, root_path, mode, naming_options, created_at, show_id_mode, season_order FROM presentations WHERE name = ?
 `
 
 func (q *Queries) GetPresentationByName(ctx context.Context, name string) (Presentation, error) {
@@ -220,6 +221,7 @@ func (q *Queries) GetPresentationByName(ctx context.Context, name string) (Prese
 		&i.NamingOptions,
 		&i.CreatedAt,
 		&i.ShowIDMode,
+		&i.SeasonOrder,
 	)
 	return i, err
 }
@@ -301,7 +303,7 @@ func (q *Queries) ListPendingJournalOps(ctx context.Context, presentationID int6
 }
 
 const listPresentations = `-- name: ListPresentations :many
-SELECT id, name, root_path, mode, naming_options, created_at, show_id_mode FROM presentations ORDER BY id
+SELECT id, name, root_path, mode, naming_options, created_at, show_id_mode, season_order FROM presentations ORDER BY id
 `
 
 func (q *Queries) ListPresentations(ctx context.Context) ([]Presentation, error) {
@@ -321,6 +323,7 @@ func (q *Queries) ListPresentations(ctx context.Context) ([]Presentation, error)
 			&i.NamingOptions,
 			&i.CreatedAt,
 			&i.ShowIDMode,
+			&i.SeasonOrder,
 		); err != nil {
 			return nil, err
 		}

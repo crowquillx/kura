@@ -227,7 +227,7 @@ func LoadLayout(ctx context.Context, st *store.Store, presentationID int64) (Lay
 		return l, err
 	}
 	for _, s := range shows {
-		l.Shows = append(l.Shows, StoredShow{ID: s.ID, Folder: s.FolderName, Title: s.Title, Year: int(s.Year), IDMode: s.ShowIDMode, SyntheticIMDb: s.SyntheticImdb})
+		l.Shows = append(l.Shows, StoredShow{ID: s.ID, Folder: s.FolderName, Title: s.Title, Year: int(s.Year), IDMode: s.ShowIDMode, SyntheticIMDb: s.SyntheticImdb, SeasonOrder: s.SeasonOrder})
 	}
 	seasons, err := q.ListPresentationSeasons(ctx, presentationID)
 	if err != nil {
@@ -239,15 +239,49 @@ func LoadLayout(ctx context.Context, st *store.Store, presentationID int64) (Lay
 	return l, nil
 }
 
-// StoreLayout records the shows and seasons a plan assigned. It runs
-// before the plan is applied, in one transaction, and only ever inserts: a
-// stored show or season is not changed by a plan.
+// StoreLayout records the shows and seasons a plan assigned, and the
+// seasons it renumbered into the order of release (ADR 0027). It runs
+// before the plan is applied, in one transaction. A plan never changes a
+// stored show's folder or title, nor a season's title; it changes a
+// season number only to put a show in mode release into the order of
+// release.
 func StoreLayout(ctx context.Context, st *store.Store, presentationID int64, rep Report) error {
-	if len(rep.NewShows) == 0 && len(rep.NewSeasons) == 0 {
+	if len(rep.NewShows) == 0 && len(rep.NewSeasons) == 0 && len(rep.Reordered) == 0 {
 		return nil
 	}
 	return st.Tx(ctx, func(q *db.Queries) error {
 		now := st.Now()
+		// Renumbered seasons first: a member this plan placed in a
+		// renumbered show takes a number a stored season may hold now.
+		for _, ro := range rep.Reordered {
+			if err := q.MoveSeasonsOfShowAside(ctx, ro.ShowID); err != nil {
+				return fmt.Errorf("reorder show %d: %w", ro.ShowID, err)
+			}
+			moved := map[int64]bool{}
+			for _, m := range ro.Moves {
+				moved[m.AnimeID] = true
+				if err := q.SetPresentationSeasonNumber(ctx, db.SetPresentationSeasonNumberParams{Season: int64(m.To), UpdatedAt: now,
+					PresentationID: presentationID, AnimeID: m.AnimeID}); err != nil {
+					return fmt.Errorf("reorder show %d: season %d to %d: %w", ro.ShowID, m.From, m.To, err)
+				}
+			}
+			// The seasons that kept their number come back from aside.
+			rows, err := q.ListSeasonsOfShow(ctx, ro.ShowID)
+			if err != nil {
+				return err
+			}
+			for _, r := range rows {
+				if !moved[r.AnimeID] && r.Season > 100000 {
+					if err := q.SetPresentationSeasonNumber(ctx, db.SetPresentationSeasonNumberParams{Season: r.Season - 100000, UpdatedAt: r.UpdatedAt,
+						PresentationID: presentationID, AnimeID: r.AnimeID}); err != nil {
+						return err
+					}
+				}
+			}
+			if err := q.MarkShowReordered(ctx, db.MarkShowReorderedParams{ReorderedAt: now, UpdatedAt: now, ID: ro.ShowID}); err != nil {
+				return err
+			}
+		}
 		ids := map[int]int64{}
 		for _, s := range rep.NewShows {
 			id, err := q.InsertPresentationShow(ctx, db.InsertPresentationShowParams{PresentationID: presentationID, FolderName: s.Folder,

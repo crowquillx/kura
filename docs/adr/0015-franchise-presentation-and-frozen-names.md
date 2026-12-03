@@ -1,6 +1,6 @@
 # 0015. Franchise presentation, and names that are assigned once
 
-Date: 2026-11-30. Status: Accepted. Revises [0006](0006-kura-owned-symlink-library.md) in one point: "one show folder per AniDB anime" becomes one of two presentation modes and is no longer the default.
+Date: 2026-11-30. Status: Accepted; amended by [0027](0027-season-order-follows-release-date.md): season numbers follow release date by default, and only show folders and file-name titles stay assigned once. Revises [0006](0006-kura-owned-symlink-library.md) in one point: "one show folder per AniDB anime" becomes one of two presentation modes and is no longer the default.
 
 ## Context
 

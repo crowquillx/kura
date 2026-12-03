@@ -91,7 +91,7 @@ Mode `franchise`, which mirrors the main anime library that the owner's Silo plu
 <library root>/
   <Show title> (<year>)/                       one show per franchise
     tvshow.nfo  poster.<ext>  fanart.<ext>  banner.<ext>          regular files
-    Season 01/                                 one season per AniDB anime, in the order of first airing
+    Season 01/                                 one season per AniDB anime, in the order of release
       season.nfo  poster.<ext>
       <Member title> - S01E<nn> [AniDB Anime=<aid>] [AniDB Episode=<label>].<ext>       symlink -> <mount, in Silo's namespace>/…
       <Member title> - S01E<nn> [AniDB Anime=<aid>] [AniDB Episode=<label>].nfo         regular file
@@ -109,7 +109,7 @@ The contract:
 | Rule | Reason |
 |---|---|
 | Mode `franchise`: one show per franchise, one season per AniDB anime in it. Mode `anidb`: one show per AniDB anime. | The first is how the owner's main library is laid out; the second is the unit of identity shown directly. |
-| The show folder, the season number of each anime and the title in its file names are assigned once, stored (`presentation_shows`, `presentation_seasons`; `anime.folder_name` in mode `anidb`) and never changed automatically. | Silo's fallback series ID is derived from a file path, and a file row is keyed on its path. A title change, or an anime that joins a franchise later, must not move what is published. Renumbering and renaming are explicit actions. |
+| The show folder and the title in its file names are assigned once, stored (`presentation_shows`, `presentation_seasons`; `anime.folder_name` in mode `anidb`) and never changed automatically. The season number of each anime is stored and, by default, follows the order of release: a plan renumbers a show whose seasons are out of order while every mount its links point at is healthy, unless the presentation's season order is `frozen` or the show's is `manual` ([ADR 0027](adr/0027-season-order-follows-release-date.md)). | Silo's fallback series ID is derived from a file path, and a file row is keyed on its path, so a title change must not move what is published. Silo orders seasons by season number only ("Season order and dates" below), so the order of release has to be in the numbers: the owner chose that over stable season paths. |
 | Leaf symlinks, never directory symlinks. | Silo deduplicates directory links and keys file rows on the leaf path. |
 | The link name carries AniDB numbering and **no release details**: no group, resolution, codec or version. | An upgrade must not change the path. |
 | Mode `franchise`: after the `SxxEyy` token the name carries `[AniDB Anime=<aid>] [AniDB Episode=<label>]`, the label being AniDB's own (`7`, `S2`, `C1`). | The identity a metadata plugin can read from the path, in the form the owner's plugin already uses for `[AniDB Anime=N]`. The label is used, not the AniDB episode ID, which may arrive after the first publish. Silo itself does not understand the tags; its parser ignores them (checked, below). |
@@ -124,7 +124,19 @@ The contract:
 
 **Films** are AniDB entries and are published as a season with one or more episodes (mode `franchise`), or as a show with `Season 01` (mode `anidb`). How Silo presents this in a series library has not been tested.
 
-**Changing the layout moves paths.** A conversion between modes, a renumbered show and a renamed show move links with one rename each. Silo keys a file on its path: what it does with the item, its random episode IDs and its watch state when a path moves **has not been tested**. Expect a rescan to see new files; plan the conversion of a library that already has watch state accordingly.
+**Changing the layout moves paths.** A conversion between modes, a renumbered show (by a person, or by a plan keeping the show in release order) and a renamed show move links with one rename each. Silo keys a file on its path: what it does with the item, its random episode IDs and its watch state when a path moves **has not been tested**. Expect a rescan to see new files; plan the conversion of a library that already has watch state accordingly.
+
+### Season order and dates
+
+Read in Silo's source at commit `cf67b46d5` (the checkout `silo-server.fresh-937`, 2026-12-01); **not checked against a running Silo**:
+
+| What | Where Silo decides it |
+|---|---|
+| The seasons of a series are listed by season number, and by nothing else | `internal/catalog/season_repo.go`, `ListBySeries` and `ListBySeriesAndNumbers`: `ORDER BY season_number ASC`. Episodes by `season_number, episode_number` (`episode_repo.go`). A season's premiere date is stored and never used for order |
+| A library view sorts series by `sort_title`/`title`, `year` (`media_items.year`), `release_date` (the first air date for a series; no date sorts last), `last_air_date`, date added and others; the default is `created_at` descending | `internal/catalog/browse.go`, `buildOrderByPlan`; `query_definition.go`, `querySortDefs` |
+| A series without a year has year 0, which sorts last when descending and first when ascending | `media_items.year` is `NOT NULL DEFAULT 0`; the sort has no `NULLS` handling |
+
+So Kura puts a franchise's seasons in the order of release by numbering them in that order (ADR 0027), and must give every show a year and a full premiere date for Silo's year and release-date sorts.
 
 ### Library settings on the Silo side
 
@@ -182,7 +194,7 @@ The merge is per field, in that order, and each field's source is recorded (`met
 
 Rules that hold for metadata:
 
-- **Metadata never moves a link.** Names are assigned once and stored; a re-plan after a metadata change holds `write_file` operations only (`internal/app` `TestMetadataEndToEnd`, `TestMetadataReplanIsWriteOnly`).
+- **Metadata moves a link only to keep seasons in release order.** Names are assigned once and stored. A start date that arrives or changes can put a show out of the order of release, and the next plan then renumbers it (ADR 0027; `frozen` or `manual` turns that off); any other re-plan after a metadata change holds `write_file` operations only (`internal/app` `TestMetadataEndToEnd`, `TestMetadataReplanIsWriteOnly`).
 - **A publish does not wait for metadata.** A new anime is refreshed before its first publish when the sources answer within three minutes; otherwise it is published with what is stored (at worst a `tvshow.nfo` and a `season.nfo` with names only) and filled in later.
 - **A refresh rewrites and reports.** When stored metadata changed, Kura rewrites the sidecars of that show, in show folders that are already published, and queues a scan of the show directory at the media server.
 

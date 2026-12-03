@@ -104,6 +104,14 @@ type Inputs struct {
 	// ShowIDSyntheticIMDb or ShowIDTMDB); "" means ShowIDNone. Only mode
 	// "franchise" reads it.
 	ShowIDMode string
+	// SeasonOrder is the presentation's season order mode
+	// (SeasonOrderRelease or SeasonOrderFrozen); "" means release. Only
+	// mode "franchise" reads it.
+	SeasonOrder string
+	// TargetHealthy reports whether a link target lies on a healthy
+	// storage root. A show is put into release order only when every link
+	// of it does. nil means every target is healthy.
+	TargetHealthy func(target string) bool
 }
 
 // Alternate lists the assets that cover an episode but are not published.
@@ -156,11 +164,18 @@ type Report struct {
 	NewShows   []NewShow   `json:"new_shows,omitempty"`
 	NewSeasons []NewSeason `json:"new_seasons,omitempty"`
 	// OutOfOrder lists the seasons of every show whose season numbers do
-	// not follow the order of first airing. That happens when an anime
-	// joins a show after later ones were numbered: it is appended instead
-	// of renumbering what is published. Renumbering the show is an explicit
-	// action.
+	// not follow the order of release and that this plan does not
+	// renumber: the presentation's season order is frozen, or a mount the
+	// show's links point at is not healthy (OrderHeld). A show in manual
+	// order is not listed.
 	OutOfOrder []SeasonOrder `json:"out_of_order_seasons,omitempty"`
+	// Reordered lists the stored shows this plan put into the order of
+	// release (ADR 0027). The moves must be stored before the plan is
+	// applied (StoreLayout), as NewSeasons are.
+	Reordered []ShowReorder `json:"reordered_shows,omitempty"`
+	// OrderHeld lists the shows in mode release that are out of order and
+	// that this plan did not renumber, and why.
+	OrderHeld []OrderHeld `json:"order_held,omitempty"`
 	// TitleChanges lists stored show and season titles that differ from
 	// what the metadata gives now. Renaming is an explicit action.
 	TitleChanges []TitleChange `json:"title_changes,omitempty"`

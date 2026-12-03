@@ -165,7 +165,7 @@ func (q *Queries) GetPresentationSeason(ctx context.Context, arg GetPresentation
 }
 
 const getPresentationShow = `-- name: GetPresentationShow :one
-SELECT id, presentation_id, folder_name, title, year, created_at, updated_at, show_id_mode, synthetic_imdb FROM presentation_shows WHERE id = ? AND presentation_id = ?
+SELECT id, presentation_id, folder_name, title, year, created_at, updated_at, show_id_mode, synthetic_imdb, season_order, reordered_at FROM presentation_shows WHERE id = ? AND presentation_id = ?
 `
 
 type GetPresentationShowParams struct {
@@ -186,12 +186,14 @@ func (q *Queries) GetPresentationShow(ctx context.Context, arg GetPresentationSh
 		&i.UpdatedAt,
 		&i.ShowIDMode,
 		&i.SyntheticImdb,
+		&i.SeasonOrder,
+		&i.ReorderedAt,
 	)
 	return i, err
 }
 
 const getPresentationShowBySyntheticIMDb = `-- name: GetPresentationShowBySyntheticIMDb :one
-SELECT id, presentation_id, folder_name, title, year, created_at, updated_at, show_id_mode, synthetic_imdb FROM presentation_shows WHERE synthetic_imdb = ?
+SELECT id, presentation_id, folder_name, title, year, created_at, updated_at, show_id_mode, synthetic_imdb, season_order, reordered_at FROM presentation_shows WHERE synthetic_imdb = ?
 `
 
 func (q *Queries) GetPresentationShowBySyntheticIMDb(ctx context.Context, syntheticImdb string) (PresentationShow, error) {
@@ -207,6 +209,8 @@ func (q *Queries) GetPresentationShowBySyntheticIMDb(ctx context.Context, synthe
 		&i.UpdatedAt,
 		&i.ShowIDMode,
 		&i.SyntheticImdb,
+		&i.SeasonOrder,
+		&i.ReorderedAt,
 	)
 	return i, err
 }
@@ -546,7 +550,7 @@ func (q *Queries) ListPresentationSeasons(ctx context.Context, presentationID in
 }
 
 const listPresentationShows = `-- name: ListPresentationShows :many
-SELECT id, presentation_id, folder_name, title, year, created_at, updated_at, show_id_mode, synthetic_imdb FROM presentation_shows WHERE presentation_id = ? ORDER BY id
+SELECT id, presentation_id, folder_name, title, year, created_at, updated_at, show_id_mode, synthetic_imdb, season_order, reordered_at FROM presentation_shows WHERE presentation_id = ? ORDER BY id
 `
 
 func (q *Queries) ListPresentationShows(ctx context.Context, presentationID int64) ([]PresentationShow, error) {
@@ -568,6 +572,8 @@ func (q *Queries) ListPresentationShows(ctx context.Context, presentationID int6
 			&i.UpdatedAt,
 			&i.ShowIDMode,
 			&i.SyntheticImdb,
+			&i.SeasonOrder,
+			&i.ReorderedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -657,6 +663,33 @@ func (q *Queries) ListSeasonsOfShow(ctx context.Context, showID int64) ([]Presen
 	return items, nil
 }
 
+const markShowReordered = `-- name: MarkShowReordered :exec
+UPDATE presentation_shows SET reordered_at = ?, updated_at = ? WHERE id = ?
+`
+
+type MarkShowReorderedParams struct {
+	ReorderedAt string
+	UpdatedAt   string
+	ID          int64
+}
+
+func (q *Queries) MarkShowReordered(ctx context.Context, arg MarkShowReorderedParams) error {
+	_, err := q.exec(ctx, q.markShowReorderedStmt, markShowReordered, arg.ReorderedAt, arg.UpdatedAt, arg.ID)
+	return err
+}
+
+const moveSeasonsOfShowAside = `-- name: MoveSeasonsOfShowAside :exec
+UPDATE presentation_seasons SET season = season + 100000 WHERE show_id = ?
+`
+
+// The first half of a renumber in place: every season of the show gets a
+// number above any real one, so that the second half never meets the
+// UNIQUE (show_id, season) of a row not yet moved.
+func (q *Queries) MoveSeasonsOfShowAside(ctx context.Context, showID int64) error {
+	_, err := q.exec(ctx, q.moveSeasonsOfShowAsideStmt, moveSeasonsOfShowAside, showID)
+	return err
+}
+
 const setMetadataImage = `-- name: SetMetadataImage :exec
 UPDATE metadata_images SET state = ?, ext = ?, size = ?, attempts = attempts + 1, error = ?, updated_at = ? WHERE url = ?
 `
@@ -693,6 +726,41 @@ type SetPresentationModeParams struct {
 
 func (q *Queries) SetPresentationMode(ctx context.Context, arg SetPresentationModeParams) error {
 	_, err := q.exec(ctx, q.setPresentationModeStmt, setPresentationMode, arg.Mode, arg.ID)
+	return err
+}
+
+const setPresentationSeasonNumber = `-- name: SetPresentationSeasonNumber :exec
+UPDATE presentation_seasons SET season = ?, updated_at = ? WHERE presentation_id = ? AND anime_id = ?
+`
+
+type SetPresentationSeasonNumberParams struct {
+	Season         int64
+	UpdatedAt      string
+	PresentationID int64
+	AnimeID        int64
+}
+
+func (q *Queries) SetPresentationSeasonNumber(ctx context.Context, arg SetPresentationSeasonNumberParams) error {
+	_, err := q.exec(ctx, q.setPresentationSeasonNumberStmt, setPresentationSeasonNumber,
+		arg.Season,
+		arg.UpdatedAt,
+		arg.PresentationID,
+		arg.AnimeID,
+	)
+	return err
+}
+
+const setPresentationSeasonOrder = `-- name: SetPresentationSeasonOrder :exec
+UPDATE presentations SET season_order = ? WHERE id = ?
+`
+
+type SetPresentationSeasonOrderParams struct {
+	SeasonOrder string
+	ID          int64
+}
+
+func (q *Queries) SetPresentationSeasonOrder(ctx context.Context, arg SetPresentationSeasonOrderParams) error {
+	_, err := q.exec(ctx, q.setPresentationSeasonOrderStmt, setPresentationSeasonOrder, arg.SeasonOrder, arg.ID)
 	return err
 }
 
@@ -743,6 +811,21 @@ type SetShowIDModeOfShowParams struct {
 
 func (q *Queries) SetShowIDModeOfShow(ctx context.Context, arg SetShowIDModeOfShowParams) error {
 	_, err := q.exec(ctx, q.setShowIDModeOfShowStmt, setShowIDModeOfShow, arg.ShowIDMode, arg.UpdatedAt, arg.ID)
+	return err
+}
+
+const setShowSeasonOrder = `-- name: SetShowSeasonOrder :exec
+UPDATE presentation_shows SET season_order = ?, updated_at = ? WHERE id = ?
+`
+
+type SetShowSeasonOrderParams struct {
+	SeasonOrder string
+	UpdatedAt   string
+	ID          int64
+}
+
+func (q *Queries) SetShowSeasonOrder(ctx context.Context, arg SetShowSeasonOrderParams) error {
+	_, err := q.exec(ctx, q.setShowSeasonOrderStmt, setShowSeasonOrder, arg.SeasonOrder, arg.UpdatedAt, arg.ID)
 	return err
 }
 

@@ -148,6 +148,7 @@ func (a *App) libraryInputsFor(ctx context.Context, pres db.Presentation, images
 	// What show ID mode "tmdb" reads: the TMDB series of each anime, and
 	// whether a reference library holds its franchise.
 	in.ShowIDMode = pres.ShowIDMode
+	in.SeasonOrder, in.TargetHealthy = pres.SeasonOrder, a.lazyTargetHealth(ctx, pres)
 	var owned *library.OwnershipIndex
 	if entries, err := a.ReferenceEntries(ctx); err != nil {
 		return in, err
@@ -212,6 +213,9 @@ func (a *App) Publish(ctx context.Context, pres db.Presentation, opts PublishOpt
 		if err := library.StoreLayout(ctx, a.Store, pres.ID, lrep); err != nil {
 			return out, err
 		}
+		if err := a.reorderEvents(ctx, pres, lrep.Reordered); err != nil {
+			return out, err
+		}
 		// A show gets its synthetic ID once it has a row, which for a new
 		// show is now. The tree is then planned again over the stored
 		// layout, so the first tvshow.nfo of a new show already carries
@@ -224,9 +228,9 @@ func (a *App) Publish(ctx context.Context, pres db.Presentation, opts PublishOpt
 			if in.Layout, err = library.LoadLayout(ctx, a.Store, pres.ID); err != nil {
 				return out, err
 			}
-			newShows, newSeasons, newFolders := lrep.NewShows, lrep.NewSeasons, lrep.NewFolderNames
+			newShows, newSeasons, newFolders, reordered := lrep.NewShows, lrep.NewSeasons, lrep.NewFolderNames, lrep.Reordered
 			desired, lrep = library.Plan(in)
-			lrep.NewShows, lrep.NewSeasons, lrep.NewFolderNames = newShows, newSeasons, newFolders
+			lrep.NewShows, lrep.NewSeasons, lrep.NewFolderNames, lrep.Reordered = newShows, newSeasons, newFolders, reordered
 			out.Library = lrep
 		}
 	}
@@ -255,6 +259,7 @@ func (a *App) Publish(ctx context.Context, pres db.Presentation, opts PublishOpt
 		if err := a.emitEntryEvents(ctx, pres, in.Anime, res); err != nil {
 			return out, err
 		}
+		a.notifyReordered(ctx, pres, lrep.Reordered)
 	}
 	return out, nil
 }

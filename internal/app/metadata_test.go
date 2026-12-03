@@ -532,8 +532,14 @@ func TestAniDBRelationsArePreferred(t *testing.T) {
 	}
 }
 
+// TestLayoutActions runs in a presentation whose season order is frozen,
+// as ADR 0015 decided; the default, release order, is in
+// seasonorder_test.go.
 func TestLayoutActions(t *testing.T) {
 	m := newMetaRig(t, library.ModeFranchise)
+	var err error
+	m.pres, err = m.a.SetSeasonOrder(m.ctx, m.pres, library.SeasonOrderFrozen)
+	m.must(err)
 	// Zoku arrives first and is published alone.
 	m.acquire(zoku1, shiroSize+2, "")
 	m.refreshAll()
