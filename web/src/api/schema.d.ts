@@ -6298,6 +6298,8 @@ export interface paths {
                     state?: string;
                     /** @description AniDB anime ID */
                     aid?: number;
+                    /** @description Only what is on its way or waits for a person: the in-flight states, failed, auth_failure, mount_unavailable and temporarily_unavailable. */
+                    queue?: boolean;
                 };
                 header?: never;
                 path?: never;
@@ -6345,6 +6347,54 @@ export interface paths {
                     };
                 };
                 409: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/acquisitions/bulk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply one action to many acquisitions.
+         * @description Each acquisition is handled on its own: a refusal of one (a state
+         *     the action does not apply to) does not stop the others, and the
+         *     answer lists the outcome of every ID in the order given. `remove`
+         *     is the same as `POST /acquisitions/{id}/remove`, with `blocklist`
+         *     to block each release too.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["BulkAcquisitionInput"];
+                };
+            };
+            responses: {
+                /** @description The outcome per acquisition. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["BulkAcquisitionResult"];
+                    };
+                };
                 422: components["responses"]["Error"];
             };
         };
@@ -8999,6 +9049,37 @@ export interface components {
          * @enum {string}
          */
         AcquisitionState: "pending" | "searching" | "submitted" | "processing" | "available" | "not_cached" | "failed" | "temporarily_unavailable" | "mount_unavailable" | "auth_failure" | "permanently_removed" | "replacement_pending" | "retired";
+        AcquisitionProgress: {
+            /** @enum {string} */
+            backend_state: "queued" | "downloading" | "processing" | "complete" | "failed" | "gone";
+            /** @description From 0 to 1. */
+            fraction: number;
+            size: number;
+            downloaded: number;
+            /** Format: date-time */
+            at: string;
+            /** @description At the average rate since the first poll of this backend job; null while unknown. */
+            eta_seconds: number | null;
+        };
+        BulkAcquisitionInput: {
+            ids: number[];
+            /** @enum {string} */
+            action: "retry" | "cancel" | "blocklist" | "remove";
+            reason?: string;
+            /** @description With action remove only. */
+            blocklist?: boolean;
+        };
+        BulkAcquisitionResult: {
+            action: string;
+            succeeded: number;
+            failed: number;
+            results: {
+                id: number;
+                ok: boolean;
+                code: string | null;
+                message: string | null;
+            }[];
+        };
         Acquisition: {
             missing_checks: number;
             id: number;
@@ -9025,6 +9106,33 @@ export interface components {
             candidates_total: number;
             last_error: string;
             in_flight: boolean;
+            /** @description List only. The display title of the release being got (the current candidate). */
+            candidate_title?: string | null;
+            /** @description List only. The current candidate's size in bytes, or the backend's when the candidate states none. */
+            size?: number | null;
+            /**
+             * @description List only. What the last status call to the backend said about
+             *     the job, from the polls the engine makes anyway; null when the
+             *     acquisition is not in flight or was not polled since the server
+             *     started.
+             */
+            progress?: null | components["schemas"]["AcquisitionProgress"];
+            /** @description List only. When the acquisition entered its current state. */
+            state_since?: string | null;
+            /**
+             * @description List only. Why the acquisition is not moving, when it has been
+             *     in a state long enough to say so; null otherwise. Codes:
+             *     not_cached, backend_auth, mount_unavailable, file_missing,
+             *     failed, slow_search (pending or searching for an hour),
+             *     no_progress (a backend job with no progress for an hour),
+             *     waiting_for_files (finished at the backend 15 minutes ago and
+             *     its files are not visible yet).
+             */
+            stuck?: null | {
+                code: string;
+                since: string | null;
+                detail: string | null;
+            };
             episodes: Record<string, never>[];
             /** @description Only on the detail route. One row per state transition. */
             history?: {

@@ -66,7 +66,7 @@ export function AcquisitionsCard({ d }: { d: Pick<Dashboard, "acquisitions" | "p
       <CardHeader
         title="Acquisitions"
         actions={
-          <Link to="/activity" search={{ tab: "acquisitions" }} className={buttonClass("ghost", "sm")}>
+          <Link to="/activity" search={{}} className={buttonClass("ghost", "sm")}>
             All acquisitions
           </Link>
         }
@@ -79,7 +79,7 @@ export function AcquisitionsCard({ d }: { d: Pick<Dashboard, "acquisitions" | "p
           tone={failed > 0 ? "danger" : undefined}
           hint={
             failed > 0 ? (
-              <Link to="/activity" search={{ tab: "acquisitions", state: "failed" }} className={link}>
+              <Link to="/activity" search={{ state: "failed" }} className={link}>
                 can be retried
               </Link>
             ) : (
@@ -93,7 +93,7 @@ export function AcquisitionsCard({ d }: { d: Pick<Dashboard, "acquisitions" | "p
           value={<span data-testid="stat-acq-upgrades">{num(replacing)}</span>}
           hint={
             replacing > 0 ? (
-              <Link to="/activity" search={{ tab: "acquisitions", state: "replacement_pending" }} className={link}>
+              <Link to="/activity" search={{ state: "replacement_pending" }} className={link}>
                 releases being replaced by a better one
               </Link>
             ) : (
@@ -266,7 +266,7 @@ export function DashboardPage() {
               value={<span data-testid="stat-failed-jobs">{num(d.jobs.failed)}</span>}
               tone={d.jobs.failed > 0 ? "danger" : undefined}
               hint={
-                <Link to="/activity" search={d.jobs.failed > 0 ? { state: "failed" } : {}} className="underline decoration-line-strong underline-offset-2 hover:text-fg">
+                <Link to="/activity" search={d.jobs.failed > 0 ? { tab: "jobs", state: "failed" } : { tab: "jobs" }} className="underline decoration-line-strong underline-offset-2 hover:text-fg">
                   {jobsActive > 0 ? `${num(jobsActive)} queued or running` : "open activity"}
                 </Link>
               }

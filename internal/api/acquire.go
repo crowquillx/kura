@@ -1221,6 +1221,10 @@ func (s *Server) handleListAcquisitions(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		return err
 	}
+	queue, _, err := queryBool(r, "queue")
+	if err != nil {
+		return err
+	}
 	rows, err := s.app.Store.R().ListAcquisitions(ctx)
 	if err != nil {
 		return err
@@ -1229,16 +1233,26 @@ func (s *Server) handleListAcquisitions(w http.ResponseWriter, r *http.Request) 
 	counts := map[string]int{}
 	for _, a := range rows {
 		counts[a.State]++
-		if (state == "" || a.State == state) && (!hasAID || a.AnidbAid == int64(aid)) {
+		if (state == "" || a.State == state) && (!hasAID || a.AnidbAid == int64(aid)) && (!queue || inQueue(a.State)) {
 			kept = append(kept, a)
 		}
 	}
 	items := make([]M, 0, p.Limit)
-	for _, a := range slicePage(kept, p) {
+	pageRows := slicePage(kept, p)
+	ids := make([]int64, 0, len(pageRows))
+	for _, a := range pageRows {
+		ids = append(ids, a.ID)
+	}
+	since, err := s.stateSince(ctx, ids)
+	if err != nil {
+		return err
+	}
+	for _, a := range pageRows {
 		dto, err := s.acquisitionDTO(ctx, a, false)
 		if err != nil {
 			return err
 		}
+		s.addQueueFields(dto, a, since[a.ID])
 		items = append(items, dto)
 	}
 	env := p.envelope(items, len(kept))

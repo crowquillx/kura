@@ -289,7 +289,7 @@ func (a *App) AcquireEngine(ctx context.Context) (*acquire.Engine, error) {
 	st.mu.Lock()
 	hook, tune := st.engineHook, st.tune
 	st.mu.Unlock()
-	e := &acquire.Engine{Store: a.Store, Log: a.Log, FS: fsys, Data: a.Data, Importer: a.Engine, Hook: hook,
+	e := &acquire.Engine{Store: a.Store, Log: a.Log, FS: fsys, Data: a.Data, Importer: a.Engine, Hook: hook, Observed: a.observeProgress,
 		Settings: acquire.Settings{
 			RemoveReplaced: a.SettingBool(ctx, SettingRemoveReplaced),
 			NotCachedBlock: time.Duration(a.SettingInt(ctx, SettingNotCachedBlock)) * time.Hour,

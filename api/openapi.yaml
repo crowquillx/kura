@@ -4075,6 +4075,11 @@ paths:
           schema:
             type: integer
           description: "AniDB anime ID"
+        - name: queue
+          in: query
+          schema:
+            type: boolean
+          description: "Only what is on its way or waits for a person: the in-flight states, failed, auth_failure, mount_unavailable and temporarily_unavailable."
       responses:
         "200":
           description: "A page of acquisitions with counts by state."
@@ -4104,6 +4109,31 @@ paths:
                 $ref: "#/components/schemas/AcquisitionCreated"
         "409":
           $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /acquisitions/bulk:
+    post:
+      tags: [acquisition]
+      summary: "Apply one action to many acquisitions."
+      description: |
+        Each acquisition is handled on its own: a refusal of one (a state
+        the action does not apply to) does not stop the others, and the
+        answer lists the outcome of every ID in the order given. `remove`
+        is the same as `POST /acquisitions/{id}/remove`, with `blocklist`
+        to block each release too.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BulkAcquisitionInput"
+      responses:
+        "200":
+          description: "The outcome per acquisition."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BulkAcquisitionResult"
         "422":
           $ref: "#/components/responses/Error"
   /acquisitions/handoff:
@@ -7941,6 +7971,69 @@ components:
       type: string
       description: "`retired` is the end of a replaced acquisition and of one a person removed; the history's cause tells them apart (`removed`)."
       enum: [pending, searching, submitted, processing, available, not_cached, failed, temporarily_unavailable, mount_unavailable, auth_failure, permanently_removed, replacement_pending, retired]
+    AcquisitionProgress:
+      type: object
+      required: [backend_state, fraction, size, downloaded, at, eta_seconds]
+      properties:
+        backend_state:
+          type: string
+          enum: [queued, downloading, processing, complete, failed, gone]
+        fraction:
+          type: number
+          description: "From 0 to 1."
+        size:
+          type: integer
+        downloaded:
+          type: integer
+        at:
+          type: string
+          format: date-time
+        eta_seconds:
+          type: [integer, "null"]
+          description: "At the average rate since the first poll of this backend job; null while unknown."
+    BulkAcquisitionInput:
+      type: object
+      required: [ids, action]
+      properties:
+        ids:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items:
+            type: integer
+        action:
+          type: string
+          enum: [retry, cancel, blocklist, remove]
+        reason:
+          type: string
+          maxLength: 500
+        blocklist:
+          type: boolean
+          description: "With action remove only."
+    BulkAcquisitionResult:
+      type: object
+      required: [action, results, succeeded, failed]
+      properties:
+        action:
+          type: string
+        succeeded:
+          type: integer
+        failed:
+          type: integer
+        results:
+          type: array
+          items:
+            type: object
+            required: [id, ok, code, message]
+            properties:
+              id:
+                type: integer
+              ok:
+                type: boolean
+              code:
+                type: [string, "null"]
+              message:
+                type: [string, "null"]
     Acquisition:
       type: object
       required: [id, aid, title, anime_title, monitor_id, profile_id, backend_id, ownership, state, resume_state, import_step, protocol, info_hash, job_id, score, action, content_path, candidate_index, candidates_total, missing_checks, last_error, in_flight, episodes, created_at, updated_at]
@@ -7992,6 +8085,44 @@ components:
           type: string
         in_flight:
           type: boolean
+        candidate_title:
+          type: [string, "null"]
+          description: "List only. The display title of the release being got (the current candidate)."
+        size:
+          type: [integer, "null"]
+          description: "List only. The current candidate's size in bytes, or the backend's when the candidate states none."
+        progress:
+          description: |
+            List only. What the last status call to the backend said about
+            the job, from the polls the engine makes anyway; null when the
+            acquisition is not in flight or was not polled since the server
+            started.
+          oneOf:
+            - type: "null"
+            - $ref: "#/components/schemas/AcquisitionProgress"
+        state_since:
+          type: [string, "null"]
+          description: "List only. When the acquisition entered its current state."
+        stuck:
+          description: |
+            List only. Why the acquisition is not moving, when it has been
+            in a state long enough to say so; null otherwise. Codes:
+            not_cached, backend_auth, mount_unavailable, file_missing,
+            failed, slow_search (pending or searching for an hour),
+            no_progress (a backend job with no progress for an hour),
+            waiting_for_files (finished at the backend 15 minutes ago and
+            its files are not visible yet).
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [code, since, detail]
+              properties:
+                code:
+                  type: string
+                since:
+                  type: [string, "null"]
+                detail:
+                  type: [string, "null"]
         episodes:
           type: array
           items:

@@ -246,6 +246,14 @@ A quality profile carries `arr_sync` (`source`, `arr_profile`, the three times, 
 
 `POST /monitors` also queues a metadata refresh when AniList or ani.zip is on. `TestCatalogSearch`, `TestHandoffThroughTheAPI`.
 
+## Calendar, queue, history and bulk actions (added 2026-12-03)
+
+| Route | Body | Answer |
+|---|---|---|
+| `POST /acquisitions/bulk` | `{ids: [1..200], action: retry\|cancel\|blocklist\|remove, reason?, blocklist? (remove only)}` | `{action, results: [{id, ok, code, message}], succeeded, failed}`. Each ID is handled on its own, in the order given; a refusal (`state_conflict`, `not_found`, `already_in_flight`) is a result, not an error. One request instead of one per row, so the interface asks once, confirms once and reports every outcome together |
+
+`GET /acquisitions` takes `queue=true` (in-flight states plus `failed`, `auth_failure`, `mount_unavailable`, `temporarily_unavailable`), and each list item gains `candidate_title` (the current candidate's display title), `size`, `progress` (`{backend_state, fraction, size, downloaded, at, eta_seconds}` from the engine's last status poll; null when not in flight or not polled since start-up), `state_since` (the newest transition's time) and `stuck` (`{code, since, detail}` or null; codes `not_cached`, `backend_auth`, `mount_unavailable`, `file_missing`, `failed`, `slow_search`, `no_progress`, `waiting_for_files`). Nothing here asks a backend: progress is what `acquire.Engine.Observed` was told by the poll the engine makes anyway. `TestQueueThroughTheAPI`, `TestStuckOf`, `internal/app` `TestAcquisitionProgress`.
+
 ## Events
 
 `GET /events/stream` is Server-Sent Events over the `events` table. Each stream has its own cursor and reads the table itself; the in-process broadcaster (`hub`) only tells the streams that the table has grown, on a 500 ms poll and at once after a request that changed state. So an event written by any code path, in any transaction, also by the command line in another process, reaches the stream in ID order.

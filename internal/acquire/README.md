@@ -49,7 +49,7 @@ available -> temporarily_unavailable | mount_unavailable | auth_failure
 failed -> pending (retry)
 ```
 
-`Engine.Advance(id)` moves one acquisition as far as it can go now and may be interrupted anywhere. `Engine.Hook` is called at named points between steps; the tests stop there, reopen the application and check that it converges.
+`Engine.Advance(id)` moves one acquisition as far as it can go now and may be interrupted anywhere. `Engine.Hook` is called at named points between steps; the tests stop there, reopen the application and check that it converges. `Engine.Observed`, when set, is told every answer of the backend status poll the engine makes anyway (`stepPoll`); the application keeps the last one per acquisition to show progress, so showing progress asks the backend nothing more.
 
 What "searching" means here: choosing the next candidate release of the acquisition and a backend for it. The search of the indexers happens before the acquisition exists, in `RunMonitorSearch`, `RSSSync` or an interactive search.
 

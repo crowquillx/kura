@@ -455,6 +455,9 @@ func (e *Engine) stepPoll(ctx context.Context, a db.Acquisition) (waiting bool, 
 	if err != nil {
 		return false, err
 	}
+	if e.Observed != nil {
+		e.Observed(a.ID, st)
+	}
 	cands := e.decodeCandidates(a.Candidates)
 	var cur Candidate
 	if int(a.CandidateIndex) < len(cands) {

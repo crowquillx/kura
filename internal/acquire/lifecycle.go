@@ -235,6 +235,10 @@ type Engine struct {
 	// aborts the step there. Tests use it to stop the engine as a crash
 	// would.
 	Hook func(point string) error
+	// Observed, when set, is told each answer of a backend's status call
+	// for an acquisition: the poll the engine makes anyway, so a caller can
+	// show progress without asking the backend again.
+	Observed func(acquisitionID int64, st Status)
 }
 
 // ownedBy asks the ownership check. A failure of the check is an error:

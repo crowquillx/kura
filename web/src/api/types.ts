@@ -1676,6 +1676,43 @@ export interface Acquisition {
   episodes: AcquisitionEpisode[];
   created_at: string;
   updated_at: string;
+  /** List only: the display title of the release being got (the current candidate). */
+  candidate_title?: string | null;
+  /** List only: the current candidate's size in bytes, or the backend's. */
+  size?: number | null;
+  /** List only: what the engine's last status poll saw; null when not in flight or not polled since the server started. */
+  progress?: AcquisitionProgress | null;
+  /** List only: when the acquisition entered its current state. */
+  state_since?: string | null;
+  /** List only: why it is not moving, when it has been in a state long enough to say so. */
+  stuck?: StuckReason | null;
+}
+
+export interface AcquisitionProgress {
+  backend_state: "queued" | "downloading" | "processing" | "complete" | "failed" | "gone" | (string & {});
+  /** From 0 to 1. */
+  fraction: number;
+  size: number;
+  downloaded: number;
+  at: string;
+  eta_seconds: number | null;
+}
+
+export type StuckCode = "not_cached" | "backend_auth" | "mount_unavailable" | "file_missing" | "failed" | "slow_search" | "no_progress" | "waiting_for_files";
+
+export interface StuckReason {
+  code: StuckCode | (string & {});
+  since: string | null;
+  detail: string | null;
+}
+
+export type BulkAcquisitionAction = "retry" | "cancel" | "blocklist" | "remove";
+
+export interface BulkAcquisitionResult {
+  action: BulkAcquisitionAction;
+  succeeded: number;
+  failed: number;
+  results: { id: number; ok: boolean; code: string | null; message: string | null }[];
 }
 
 export interface Transition {

@@ -397,15 +397,25 @@ export const wantedQuery = (monitorId: number) =>
 export interface AcquisitionListParams {
   state?: T.AcquisitionState | undefined;
   aid?: number | undefined;
+  /** Only what is on its way or waits for a person. */
+  queue?: boolean | undefined;
   limit: number;
   offset: number;
 }
+
+/**
+ * Progress is not an event: a backend's progress reaches Kura only through
+ * the engine's own polls. While something shown is on its way the list is
+ * read again at this interval, which asks Kura, never the backend.
+ */
+export const QUEUE_REFRESH_MS = 15_000;
 
 export const acquisitionsQuery = (p: AcquisitionListParams) =>
   queryOptions({
     queryKey: [...qk.acquisitions, "list", p] as const,
     queryFn: ({ signal }) => api.get<T.AcquisitionPage>("/acquisitions", { query: { ...p }, signal }),
     placeholderData: keepPreviousData,
+    refetchInterval: (q) => (q.state.data?.items.some((a) => a.in_flight) ? QUEUE_REFRESH_MS : false),
   });
 
 export const acquisitionQuery = (id: number) =>

@@ -740,6 +740,7 @@ func (s *Server) table() []Route {
 
 		auth(get, "/acquisitions", s.handleListAcquisitions),
 		auth(post, "/acquisitions", s.handleCreateAcquisition),
+		auth(post, "/acquisitions/bulk", s.handleBulkAcquisitions),
 		{Method: post, Path: "/acquisitions/handoff", Access: Authenticated, MaxBody: handoffMaxBody, handler: s.handleHandoff},
 		auth(get, "/acquisitions/{id}", s.handleGetAcquisition),
 		auth(post, "/acquisitions/{id}/cancel", s.handleCancelAcquisition),

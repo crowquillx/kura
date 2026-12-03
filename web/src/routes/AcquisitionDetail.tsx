@@ -136,7 +136,7 @@ export function AcquisitionDetailPage() {
   const [why, setWhy] = useState<number | null>(null);
 
   const back = (
-    <Link to="/activity" search={{ tab: "acquisitions" }} className="mb-4 inline-flex items-center gap-1 rounded-sm text-sm text-muted hover:text-fg">
+    <Link to="/activity" search={{}} className="mb-4 inline-flex items-center gap-1 rounded-sm text-sm text-muted hover:text-fg">
       <IconChevronLeft /> Acquisitions
     </Link>
   );

@@ -175,7 +175,7 @@ const mappingRoute = createRoute({
   component: lazyRouteComponent(() => import("./routes/Mapping"), "MappingPage"),
 });
 
-export const ACTIVITY_TABS = ["jobs", "acquisitions", "blocklist", "rss", "events"] as const;
+export const ACTIVITY_TABS = ["queue", "jobs", "blocklist", "rss", "events"] as const;
 export type ActivityTab = (typeof ACTIVITY_TABS)[number];
 
 const activityRoute = createRoute({
@@ -183,8 +183,9 @@ const activityRoute = createRoute({
   path: "/activity",
   validateSearch: (s: Record<string, unknown>): { tab?: ActivityTab; state?: string; kind?: string } => {
     const out: { tab?: ActivityTab; state?: string; kind?: string } = {};
-    const tab = oneOf(s.tab, ACTIVITY_TABS);
-    if (tab && tab !== "jobs") out.tab = tab;
+    // "acquisitions" is the queue's name before 2026-12-03; old links keep working.
+    const tab = s.tab === "acquisitions" ? "queue" : oneOf(s.tab, ACTIVITY_TABS);
+    if (tab && tab !== "queue") out.tab = tab;
     const state = str(s.state);
     if (state) out.state = state;
     const kind = str(s.kind);

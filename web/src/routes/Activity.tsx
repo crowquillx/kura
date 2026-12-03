@@ -6,7 +6,8 @@ import { useEventStream } from "../api/events";
 import { jobsQuery, qk } from "../api/queries";
 import type { AcquisitionState, EventRow, Job, JobState, Page } from "../api/types";
 import { ACQUISITION_STATES } from "../api/types";
-import { AcquisitionList, Blocklist, RssStatusView } from "../features/acquisitions";
+import { Blocklist, RssStatusView } from "../features/acquisitions";
+import { Queue, type QueueFilter } from "../features/queue";
 import { EventKindFilter, EventList, mergeEvents } from "../features/EventList";
 import { dateTime, humanize, num, relative } from "../lib/format";
 import type { ActivityTab } from "../router";
@@ -214,28 +215,29 @@ function Events({ kind }: { kind: string | undefined }) {
 export function ActivityPage() {
   const search = route.useSearch();
   const navigate = route.useNavigate();
-  const tab: ActivityTab = search.tab ?? "jobs";
+  const tab: ActivityTab = search.tab ?? "queue";
   const state = JOB_STATES.find((s) => s === search.state);
   const acquisitionState: AcquisitionState | undefined = ACQUISITION_STATES.find((s) => s === search.state);
+  const queueFilter: QueueFilter = search.state === "all" ? "all" : (acquisitionState ?? "queue");
   return (
     <>
-      <PageHeader title="Activity" description="Background jobs, acquisitions, the blocklist, RSS and the event log." />
+      <PageHeader title="Activity" description="What Kura is downloading, its background jobs, the blocklist, RSS and the event log." />
       <Tabs
         label="Activity"
         value={tab}
-        onChange={(t) => void navigate({ search: t === "jobs" ? {} : { tab: t } })}
+        onChange={(t) => void navigate({ search: t === "queue" ? {} : { tab: t } })}
         items={[
+          { value: "queue", label: "Queue" },
           { value: "jobs", label: "Jobs" },
-          { value: "acquisitions", label: "Acquisitions" },
           { value: "blocklist", label: "Blocklist" },
           { value: "rss", label: "RSS" },
           { value: "events", label: "Events" },
         ]}
       >
-        {tab === "jobs" ? (
+        {tab === "queue" ? (
+          <Queue filter={queueFilter} status={<ConnectionState />} onFilter={(f) => void navigate({ search: f === "queue" ? {} : { state: f } })} />
+        ) : tab === "jobs" ? (
           <Jobs state={state} />
-        ) : tab === "acquisitions" ? (
-          <AcquisitionList state={acquisitionState} status={<ConnectionState />} onState={(s) => void navigate({ search: { tab: "acquisitions", ...(s ? { state: s } : {}) } })} />
         ) : tab === "blocklist" ? (
           <Blocklist />
         ) : tab === "rss" ? (

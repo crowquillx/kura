@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from "@tanstack/react-router";
 import { render } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { vi } from "vitest";
@@ -48,4 +49,23 @@ export function renderWithQuery(ui: ReactNode) {
     </QueryClientProvider>
   );
   return { client, ...render(ui, { wrapper }) };
+}
+
+/**
+ * Renders a component that uses links under a memory router whose only
+ * route is the root, with a fresh query client (no retries) and the
+ * toaster. A link to a page renders its address; following one goes
+ * nowhere. `router.state.location` is where a navigation went.
+ */
+export function renderRouted(ui: ReactNode, url = "/") {
+  const root = createRootRoute({ component: () => <>{ui}</> });
+  const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: [url] }) });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const out = render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+      <Toaster />
+    </QueryClientProvider>,
+  );
+  return { client, router, ...out };
 }
