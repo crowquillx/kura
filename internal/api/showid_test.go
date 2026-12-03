@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,9 @@ var scopedRoutes = map[string]bool{
 	"GET /presentations/resolve-episode": true,
 	"GET /presentations/{id}/shows":      true,
 }
+
+// calendarRoutes are the routes the scope read:calendar may call.
+var calendarRoutes = map[string]bool{"GET /calendar": true, "GET /calendar.ics": true}
 
 // TestScopedKeyRouteTable walks the route table with a key limited to
 // read:mapping: it is refused on every route outside the scope, public
@@ -40,7 +44,7 @@ func TestScopedKeyRouteTable(t *testing.T) {
 		t.Fatalf("scopes of a key without limits: %s", got)
 	}
 	list := h.want(h.do("GET", "/auth/api-keys", nil), 200)
-	if got := fmt.Sprint(items(list)[0]["scopes"]) + fmt.Sprint(items(list)[1]["scopes"]) + fmt.Sprint(list.Body["available_scopes"]); got != "[read:mapping][][read:mapping]" {
+	if got := fmt.Sprint(items(list)[0]["scopes"]) + fmt.Sprint(items(list)[1]["scopes"]) + fmt.Sprint(list.Body["available_scopes"]); got != "[read:mapping][][read:mapping read:calendar]" {
 		t.Fatalf("listed scopes: %s", got)
 	}
 	var stored string
@@ -74,8 +78,10 @@ func TestScopedKeyRouteTable(t *testing.T) {
 			}
 		case !refused:
 			t.Errorf("%s is outside the scope and answered %d %s", name, r.Status, r.Raw)
-		case len(rt.Scopes) != 0:
+		case slices.Contains(rt.Scopes, ScopeReadMapping):
 			t.Errorf("%s names scopes %v and is not in this test's list", name, rt.Scopes)
+		case len(rt.Scopes) != 0 && !calendarRoutes[name]:
+			t.Errorf("%s names scopes %v and is not a calendar route", name, rt.Scopes)
 		}
 	}
 	if allowed != len(scopedRoutes) {

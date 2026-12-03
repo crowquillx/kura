@@ -1535,6 +1535,34 @@ export interface Wanted {
   episodes_in_library: number;
 }
 
+/** GET /calendar. */
+export type CalendarStatus = "in_flight" | "upgrade_wanted" | "have" | "not_aired" | "missing";
+
+export interface CalendarEntry extends EpisodeRef {
+  /** Null for a monitored anime the library holds no file of. */
+  anime_id: number | null;
+  title: string;
+  poster_url: string | null;
+  /** An enabled monitor wants the anime. */
+  monitored: boolean;
+  monitor_id: number | null;
+  label: string;
+  episode_title: string;
+  air_date: string;
+  /** Always null: no stored source gives a time of day. */
+  air_time: null;
+  status: CalendarStatus;
+}
+
+export interface Calendar {
+  start: string;
+  end: string;
+  /** The server's local date. */
+  today: string;
+  items: CalendarEntry[];
+  total: number;
+}
+
 /** GET /wanted: what every monitor wants, as one paged list. */
 export type WantedKind = "all" | "missing" | "upgrades" | "in_flight";
 

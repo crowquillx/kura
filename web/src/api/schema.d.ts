@@ -6234,6 +6234,97 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/calendar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Episodes with a stored air date in a range.
+         * @description The episodes of the library's anime and of the monitored anime whose stored air date (merged metadata, in `metadata.source_order`) is between `start` and `end`, both included, oldest first. The range is at most 366 days. `status` is decided in this order: `in_flight` (an acquisition is getting it), `upgrade_wanted` (its monitor wants a better file), `have`, `not_aired` (the air date is after the server's local date) and `missing`. `air_time` is always null: no stored source gives a time of day. A key with the scope `read:calendar` may call this route.
+         */
+        get: {
+            parameters: {
+                query: {
+                    start: string;
+                    end: string;
+                    monitored_only?: boolean;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Episodes, oldest first. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Calendar"];
+                    };
+                };
+                422: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/calendar.ics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The calendar as iCalendar, for a calendar application.
+         * @description The episodes of `GET /calendar` as all-day events. Without `start` and `end` it covers 30 days back and 120 ahead. A calendar application cannot send a header, so this route also takes the API key in `api_key`; only a key whose single scope is `read:calendar` is accepted there, and any other key is refused with `key_not_for_address`. The access log never holds the query.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    api_key?: string;
+                    start?: string;
+                    end?: string;
+                    monitored_only?: boolean;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description An iCalendar document. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/calendar": string;
+                    };
+                };
+                401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/search": {
         parameters: {
             query?: never;
@@ -7450,10 +7541,12 @@ export interface components {
          * @description `read:mapping` allows `GET /episodes/resolve`, `GET /mapping/lookup`,
          *     `GET /presentations/resolve-episode`, `GET /presentations/{id}/shows`
          *     and `GET /health`, and nothing else. It is the scope for a key that
-         *     is stored in a media-server plugin.
+         *     is stored in a media-server plugin. `read:calendar` allows `GET
+         *     /calendar` and `GET /calendar.ics`, and only a key with that scope
+         *     alone may be sent in an address (`?api_key=`, on `GET /calendar.ics`).
          * @enum {string}
          */
-        APIKeyScope: "read:mapping";
+        APIKeyScope: "read:mapping" | "read:calendar";
         /**
          * @description Which provider ID the `tvshow.nfo` of a franchise show carries.
          *     `none`: no ID; the media server keeps the show apart from every other
@@ -8969,6 +9062,38 @@ export interface components {
             upgrades?: number;
             in_flight?: number;
             episodes_in_library?: number;
+        };
+        Calendar: {
+            /** Format: date */
+            start: string;
+            /** Format: date */
+            end: string;
+            /**
+             * Format: date
+             * @description The server's local date, which `not_aired` is decided against.
+             */
+            today: string;
+            total: number;
+            items: components["schemas"]["CalendarEntry"][];
+        };
+        CalendarEntry: {
+            /** @description Null for a monitored anime the library holds no file of. */
+            anime_id: number | null;
+            aid: number;
+            title: string;
+            poster_url: string | null;
+            /** @description An enabled monitor wants this anime. */
+            monitored: boolean;
+            monitor_id: number | null;
+            kind: components["schemas"]["EpisodeKind"];
+            number: number;
+            label: string;
+            episode_title: string;
+            /** Format: date */
+            air_date: string;
+            air_time: null;
+            /** @enum {string} */
+            status: "in_flight" | "upgrade_wanted" | "have" | "not_aired" | "missing";
         };
         WantedAll: {
             items: {

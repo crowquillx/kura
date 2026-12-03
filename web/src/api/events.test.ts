@@ -26,6 +26,13 @@ describe("invalidationKeys", () => {
     for (const k of [qk.acquisitions, qk.anime, qk.assets]) expect(invalidationKeys("acquisition.imported")).toContainEqual(k);
     expect(invalidationKeys("acquisition.owned_elsewhere")).toContainEqual(qk.acquisitions);
   });
+  it("refreshes the calendar when the library, a monitor, an acquisition or metadata changes", () => {
+    for (const kind of ["asset.imported", "acquisition.imported", "acquisition.transition", "monitor.changed", "metadata.refreshed", "anidb.fetched"]) {
+      expect(invalidationKeys(kind)).toContainEqual(qk.calendar);
+    }
+    expect(jobInvalidationKeys({ kind: "metadata_refresh", state: "succeeded" })).toContainEqual(qk.calendar);
+    expect(invalidationKeys("blocklist.removed")).not.toContainEqual(qk.calendar);
+  });
   it("maps the other acquisition families", () => {
     expect(invalidationKeys("monitor.changed")).toContainEqual(qk.monitors);
     expect(invalidationKeys("monitor.skipped")).toContainEqual(qk.monitors);

@@ -15,7 +15,7 @@ import type { EventRow, Job, JobChange, Page } from "./types";
  */
 export const JOB_STATE = "job.state";
 
-const LIBRARY: QueryKey[] = [qk.dashboard, qk.anime, qk.assets, qk.identifications];
+const LIBRARY: QueryKey[] = [qk.dashboard, qk.anime, qk.assets, qk.identifications, qk.calendar];
 
 /** Query families a given event kind makes stale. */
 export function invalidationKeys(kind: string): QueryKey[] {
@@ -56,9 +56,9 @@ export function invalidationKeys(kind: string): QueryKey[] {
     case "auth":
       return [...always, qk.apiKeys];
     case "anidb":
-      return [...always, qk.anidb, qk.metadata, qk.anime, qk.identifications];
+      return [...always, qk.anidb, qk.metadata, qk.anime, qk.identifications, qk.calendar];
     case "metadata":
-      return [...always, qk.metadata, qk.anime];
+      return [...always, qk.metadata, qk.anime, qk.calendar];
     case "backup":
       return [...always, qk.backups];
     case "anilist":
@@ -68,9 +68,9 @@ export function invalidationKeys(kind: string): QueryKey[] {
       // An import adds files and episodes; a transition changes what a monitor still wants.
       return kind === "acquisition.imported"
         ? [...always, qk.acquisitions, qk.monitors, ...LIBRARY, qk.jobs]
-        : [...always, qk.acquisitions, qk.monitors, qk.blocklist];
+        : [...always, qk.acquisitions, qk.monitors, qk.blocklist, qk.calendar];
     case "monitor":
-      return [...always, qk.monitors, qk.acquisitions, qk.jobs, qk.anilist];
+      return [...always, qk.monitors, qk.acquisitions, qk.jobs, qk.anilist, qk.calendar];
     case "rss":
       return [...always, qk.rss, qk.indexers, qk.acquisitions, qk.jobs];
     case "blocklist":
@@ -97,8 +97,8 @@ export function jobInvalidationKeys(change: Pick<JobChange, "kind" | "state">): 
   if (change.kind === "rss_sync") keys.push(qk.rss);
   if (!SETTLED.has(change.state)) return keys;
   if (change.kind === "backup") keys.push(qk.backups);
-  else if (change.kind.startsWith("metadata_")) keys.push(qk.metadata, qk.anime);
-  else if (change.kind.startsWith("anidb_")) keys.push(qk.anidb, qk.metadata, qk.anime);
+  else if (change.kind.startsWith("metadata_")) keys.push(qk.metadata, qk.anime, qk.calendar);
+  else if (change.kind.startsWith("anidb_")) keys.push(qk.anidb, qk.metadata, qk.anime, qk.calendar);
   else if (change.kind === "scan_reference") keys.push(qk.storage, qk.ownership, qk.anime);
   else if (change.kind === "publish") keys.push(qk.presentations, qk.anime);
   return keys;

@@ -4047,6 +4047,80 @@ paths:
           $ref: "#/components/responses/Error"
         "422":
           $ref: "#/components/responses/Error"
+  /calendar:
+    get:
+      tags: [acquisition]
+      summary: "Episodes with a stored air date in a range."
+      description: |
+        The episodes of the library's anime and of the monitored anime whose stored air date (merged metadata, in `metadata.source_order`) is between `start` and `end`, both included, oldest first. The range is at most 366 days. `status` is decided in this order: `in_flight` (an acquisition is getting it), `upgrade_wanted` (its monitor wants a better file), `have`, `not_aired` (the air date is after the server's local date) and `missing`. `air_time` is always null: no stored source gives a time of day. A key with the scope `read:calendar` may call this route.
+      parameters:
+        - name: start
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - name: end
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - name: monitored_only
+          in: query
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: "Episodes, oldest first."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Calendar"
+        "422":
+          $ref: "#/components/responses/Error"
+  /calendar.ics:
+    get:
+      tags: [acquisition]
+      summary: "The calendar as iCalendar, for a calendar application."
+      description: |
+        The episodes of `GET /calendar` as all-day events. Without `start` and `end` it covers 30 days back and 120 ahead. A calendar application cannot send a header, so this route also takes the API key in `api_key`; only a key whose single scope is `read:calendar` is accepted there, and any other key is refused with `key_not_for_address`. The access log never holds the query.
+      security:
+        - apiKey: []
+        - apiKeyQuery: []
+        - session: []
+      parameters:
+        - name: api_key
+          in: query
+          schema:
+            type: string
+        - name: start
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: end
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: monitored_only
+          in: query
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: "An iCalendar document."
+          content:
+            text/calendar:
+              schema:
+                type: string
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
   /search:
     post:
       tags: [acquisition]
@@ -4710,6 +4784,11 @@ components:
       type: apiKey
       in: header
       name: X-Api-Key
+    apiKeyQuery:
+      type: apiKey
+      in: query
+      name: api_key
+      description: Only on `GET /calendar.ics`, and only a key whose single scope is `read:calendar`.
   parameters:
     id:
       name: id
@@ -4903,12 +4982,14 @@ components:
           type: [string, "null"]
     APIKeyScope:
       type: string
-      enum: ["read:mapping"]
+      enum: ["read:mapping", "read:calendar"]
       description: |
         `read:mapping` allows `GET /episodes/resolve`, `GET /mapping/lookup`,
         `GET /presentations/resolve-episode`, `GET /presentations/{id}/shows`
         and `GET /health`, and nothing else. It is the scope for a key that
-        is stored in a media-server plugin.
+        is stored in a media-server plugin. `read:calendar` allows `GET
+        /calendar` and `GET /calendar.ics`, and only a key with that scope
+        alone may be sent in an address (`?api_key=`, on `GET /calendar.ics`).
     ShowIDMode:
       type: string
       enum: [none, synthetic_imdb, tmdb]
@@ -7763,6 +7844,60 @@ components:
           type: integer
         episodes_in_library:
           type: integer
+    Calendar:
+      type: object
+      required: [start, end, today, items, total]
+      properties:
+        start:
+          type: string
+          format: date
+        end:
+          type: string
+          format: date
+        today:
+          type: string
+          format: date
+          description: The server's local date, which `not_aired` is decided against.
+        total:
+          type: integer
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/CalendarEntry"
+    CalendarEntry:
+      type: object
+      required: [anime_id, aid, title, poster_url, monitored, monitor_id, kind, number, label, episode_title, air_date, air_time, status]
+      properties:
+        anime_id:
+          type: [integer, "null"]
+          description: Null for a monitored anime the library holds no file of.
+        aid:
+          type: integer
+        title:
+          type: string
+        poster_url:
+          type: [string, "null"]
+        monitored:
+          type: boolean
+          description: An enabled monitor wants this anime.
+        monitor_id:
+          type: [integer, "null"]
+        kind:
+          $ref: "#/components/schemas/EpisodeKind"
+        number:
+          type: integer
+        label:
+          type: string
+        episode_title:
+          type: string
+        air_date:
+          type: string
+          format: date
+        air_time:
+          type: "null"
+        status:
+          type: string
+          enum: [in_flight, upgrade_wanted, have, not_aired, missing]
     WantedAll:
       type: object
       required: [items, total, page, page_size, kind, counts, monitors]

@@ -21,8 +21,9 @@ import { RootManager } from "../features/storage";
 import { cx, dateTime, relative } from "../lib/format";
 import { type ThemeChoice, useTheme } from "../lib/theme";
 import { SETTINGS_SECTIONS, type SettingsSection } from "../router";
+import { CopyButton } from "../ui/CopyButton";
 import { Dialog } from "../ui/Dialog";
-import { IconCheck, IconCopy, IconMonitor, IconMoon, IconSun, IconTrash } from "../ui/icons";
+import { IconMonitor, IconMoon, IconSun, IconTrash } from "../ui/icons";
 import { Badge, Button, Card, CardHeader, EmptyState, ErrorState, Field, Input, Loading, PageHeader, Select } from "../ui/primitives";
 import { Tabs } from "../ui/Tabs";
 import { toast } from "../ui/Toast";
@@ -70,24 +71,6 @@ function General() {
 
 /* ---------- API keys ---------- */
 
-function CopyButton({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      toast.error("The browser refused to copy", new Error("Select the key and copy it by hand."));
-    }
-  }
-  return (
-    <Button icon={copied ? <IconCheck /> : <IconCopy />} onClick={() => void copy()}>
-      {copied ? "Copied" : "Copy"}
-    </Button>
-  );
-}
-
 /** What a key may do. The empty value is a key without limits, which is what every key was before scopes. */
 const KEY_ACCESS: { value: ApiKeyScope | ""; label: string; explanation: string }[] = [
   { value: "", label: "Full access", explanation: "The key may do everything you may, including changing settings and publishing." },
@@ -95,6 +78,11 @@ const KEY_ACCESS: { value: ApiKeyScope | ""; label: string; explanation: string 
     value: "read:mapping",
     label: "Mapping lookups only",
     explanation: "The key may only resolve episodes, look up mappings and list a presentation's shows. Use it for a media-server plugin: a key stored there cannot change Kura.",
+  },
+  {
+    value: "read:calendar",
+    label: "Calendar only",
+    explanation: "The key may only read the episode calendar. It is the only kind of key Kura accepts in an address, for a calendar application; the Calendar page makes one for you.",
   },
 ];
 

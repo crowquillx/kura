@@ -26,8 +26,13 @@ const APIKeyPrefix = "kura_"
 // covers are named in the route table of internal/api.
 const ScopeReadMapping = "read:mapping"
 
+// ScopeReadCalendar limits an API key to the episode calendar. It is the
+// only scope a key may have to be accepted in an address (?api_key=), on
+// the routes that allow that.
+const ScopeReadCalendar = "read:calendar"
+
 // APIKeyScopes lists every API key scope.
-var APIKeyScopes = []string{ScopeReadMapping}
+var APIKeyScopes = []string{ScopeReadMapping, ScopeReadCalendar}
 
 // SystemUsername is the name a request carries when its API key has no
 // owning user.

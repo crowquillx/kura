@@ -95,6 +95,16 @@ const (
 // a media-server plugin, which then cannot change Kura.
 const ScopeReadMapping = store.ScopeReadMapping
 
+// ScopeReadCalendar limits an API key to GET /calendar and GET
+// /calendar.ics. Only a key with this scope and no other is accepted in
+// an address, because a calendar application cannot send a header and an
+// address ends up in its settings, history and logs.
+const ScopeReadCalendar = store.ScopeReadCalendar
+
+// queryKeyParam carries an API key in the address, on a route that allows
+// it (Route.QueryKey).
+const queryKeyParam = "api_key"
+
 // Scopes lists every API key scope.
 var Scopes = store.APIKeyScopes
 
@@ -185,13 +195,20 @@ func (s *Server) isHTTPS(r *http.Request) bool {
 }
 
 // authenticate resolves the caller from the API key header or the session
-// cookie. It returns nil, nil when the request carries no valid credential;
-// a bad API key is an error, so a client learns that its key is wrong.
-func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (*principal, error) {
+// cookie, or, when queryKey is set, from ?api_key= (only a key limited to
+// read:calendar is accepted there). It returns nil, nil when the request
+// carries no valid credential; a bad API key is an error, so a client
+// learns that its key is wrong.
+func (s *Server) authenticate(w http.ResponseWriter, r *http.Request, queryKey bool) (*principal, error) {
 	ctx := r.Context()
 	q := s.app.Store.Q()
 	now := s.app.Store.Clock()
-	if key := r.Header.Get(apiKeyHeader); key != "" {
+	key, inAddress := r.Header.Get(apiKeyHeader), false
+	if key == "" && queryKey {
+		key = r.URL.Query().Get(queryKeyParam)
+		inAddress = key != ""
+	}
+	if key != "" {
 		row, err := q.GetAPIKeyByHash(ctx, hashToken(key))
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, &Error{Status: http.StatusUnauthorized, Code: "invalid_api_key", Message: "the API key is not valid"}
@@ -200,6 +217,10 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (*principa
 			return nil, err
 		}
 		p := &principal{Username: store.SystemUsername, Via: "api_key", Scopes: parseScopes(row.Scopes)}
+		if inAddress && (len(p.Scopes) != 1 || p.Scopes[0] != ScopeReadCalendar) {
+			return nil, &Error{Status: http.StatusForbidden, Code: "key_not_for_address",
+				Message: "only a key limited to the scope " + ScopeReadCalendar + " may be sent in the address"}
+		}
 		if row.UserID.Valid {
 			u, err := q.GetUser(ctx, row.UserID.Int64)
 			if err != nil {

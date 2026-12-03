@@ -41,6 +41,7 @@ export const qk = {
   backups: ["backups"] as const,
   webhooks: ["webhooks"] as const,
   anilist: ["anilist"] as const,
+  calendar: ["calendar"] as const,
 };
 
 export const setupStatusQuery = queryOptions({
@@ -406,6 +407,14 @@ export const wantedAllQuery = (p: WantedAllParams = {}) =>
     queryKey: [...qk.monitors, "wanted-all", p.kind ?? "all", p.page ?? 1, p.page_size ?? 100] as const,
     queryFn: ({ signal }) => api.get<T.WantedAll>("/wanted", { query: { kind: p.kind, page: p.page, page_size: p.page_size }, signal }),
     retry: false,
+    placeholderData: keepPreviousData,
+  });
+
+/** GET /calendar for a range of dates, both included. */
+export const calendarQuery = (start: string, end: string, monitoredOnly: boolean) =>
+  queryOptions({
+    queryKey: [...qk.calendar, start, end, monitoredOnly] as const,
+    queryFn: ({ signal }) => api.get<T.Calendar>("/calendar", { query: { start, end, monitored_only: monitoredOnly || undefined }, signal }),
     placeholderData: keepPreviousData,
   });
 

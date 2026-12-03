@@ -135,6 +135,9 @@ type Route struct {
 	// scopes may call every route its access rule allows; a key with
 	// scopes may call only the routes that name one of them.
 	Scopes []string
+	// QueryKey lets the route take an API key in ?api_key= when no header
+	// carries one; authenticate accepts only a read:calendar key there.
+	QueryKey bool
 	// MaxBody replaces MaxBodyBytes for a route that takes a file.
 	MaxBody int64
 	handler func(http.ResponseWriter, *http.Request) error
@@ -534,7 +537,7 @@ func (s *Server) wrap(rt Route) http.Handler {
 				_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Minute))
 			}
 			need := rt.Access == Authenticated || (rt.Access == MetricsAccess && !s.app.SettingBool(r.Context(), app.SettingMetricsPublic))
-			p, err := s.authenticate(w, r)
+			p, err := s.authenticate(w, r, rt.QueryKey)
 			if err != nil {
 				return err
 			}
@@ -574,6 +577,11 @@ func (s *Server) table() []Route {
 	// mapping marks a route the scope read:mapping may call.
 	mapping := func(rt Route) Route {
 		rt.Scopes = append(rt.Scopes, ScopeReadMapping)
+		return rt
+	}
+	// calendar marks a route the scope read:calendar may call.
+	calendar := func(rt Route) Route {
+		rt.Scopes = append(rt.Scopes, ScopeReadCalendar)
 		return rt
 	}
 	const get, post, patch, put, del = http.MethodGet, http.MethodPost, http.MethodPatch, http.MethodPut, http.MethodDelete
@@ -735,6 +743,12 @@ func (s *Server) table() []Route {
 		auth(get, "/monitors/{id}/wanted", s.handleMonitorWanted),
 		auth(post, "/monitors/{id}/search", s.handleMonitorSearch),
 		auth(get, "/wanted", s.handleWanted),
+		calendar(auth(get, "/calendar", s.handleCalendar)),
+		func() Route {
+			rt := calendar(auth(get, "/calendar.ics", s.handleCalendarICS))
+			rt.QueryKey = true
+			return rt
+		}(),
 
 		auth(post, "/search", s.handleSearch),
 		auth(post, "/search/grab", s.handleGrab),

@@ -2,6 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { createRootRouteWithContext, createRoute, createRouter, lazyRouteComponent, Outlet, redirect } from "@tanstack/react-router";
 import { ApiError } from "./api/client";
 import { meQuery, setupStatusQuery } from "./api/queries";
+import { isISODate } from "./lib/dates";
 import { AppShell } from "./routes/AppShell";
 import { LoginPage, SetupPage } from "./routes/Auth";
 import { DashboardPage } from "./routes/Dashboard";
@@ -255,6 +256,29 @@ const wantedRoute = createRoute({
   component: lazyRouteComponent(() => import("./routes/Wanted"), "WantedPage"),
 });
 
+export const CALENDAR_VIEWS = ["agenda", "week", "month"] as const;
+export type CalendarView = (typeof CALENDAR_VIEWS)[number];
+export interface CalendarSearch {
+  view?: CalendarView;
+  /** A date in the period shown, YYYY-MM-DD. Absent: today. */
+  date?: string;
+  monitored?: true;
+}
+
+const calendarRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/calendar",
+  validateSearch: (s: Record<string, unknown>): CalendarSearch => {
+    const view = oneOf(s.view, CALENDAR_VIEWS);
+    return {
+      ...(view ? { view } : {}),
+      ...(isISODate(s.date) ? { date: s.date } : {}),
+      ...(s.monitored === true || s.monitored === "true" ? { monitored: true as const } : {}),
+    };
+  },
+  component: lazyRouteComponent(() => import("./routes/Calendar"), "CalendarPage"),
+});
+
 export interface AddSearch {
   q?: string;
   /** Ask AniList as well as Kura's own titles. */
@@ -332,6 +356,7 @@ const routeTree = rootRoute.addChildren([
     mappingRoute,
     activityRoute,
     wantedRoute,
+    calendarRoute,
     addRoute,
     searchRoute,
     acquisitionRoute,
