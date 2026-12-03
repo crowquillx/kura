@@ -111,7 +111,7 @@ interface Call {
 function server() {
   const calls: Call[] = [];
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
-  const show: PresentationShow = { id: 7, folder_name: "Naruto (2002)", title: "Naruto", year: 2002, current_folder_name: "Naruto (2002)", out_of_order: false, title_changed: false, seasons: [], show_id_mode: "", effective_show_id_mode: "none", synthetic_imdb_id: "", tmdb_id: "", tmdb_problem: "", nfo_id: null, show_id_error: "" };
+  const show: PresentationShow = { id: 7, folder_name: "Naruto (2002)", title: "Naruto", year: 2002, current_folder_name: "Naruto (2002)", out_of_order: false, title_changed: false, seasons: [], show_id_mode: "", effective_show_id_mode: "none", synthetic_imdb_id: "", tmdb_id: "", tmdb_problem: "", nfo_id: null, show_id_error: "", season_order: "release", automatic_order: true, reordered_at: "" };
   vi.stubGlobal(
     "fetch",
     vi.fn<typeof fetch>(async (input, init) => {
@@ -209,6 +209,21 @@ describe("PlanPreview layout", () => {
     expect(names[0]).toHaveTextContent("Shippuuden → Naruto Shippuden");
     // Without a handler the preview is read-only.
     expect(screen.queryByRole("button", { name: "Renumber this show" })).not.toBeInTheDocument();
+  });
+
+  it("lists the shows a plan puts into release order, and the ones it holds back", () => {
+    render(
+      <PlanPreview
+        plan={{
+          ...layout,
+          reordered_shows: [{ show_id: 7, show: "Naruto (2002)", moves: [{ anime_id: 2, aid: 1000, title: "Naruto Movie", from: 2, to: 3 }] }],
+          order_held: [{ show_id: 8, show: "Bleach (2004)", reason: "a mount the show's links point at is not healthy" }],
+        }}
+      />,
+    );
+    expect(screen.getByTestId("plan-reordered")).toHaveTextContent("Naruto (2002)");
+    expect(screen.getByTestId("plan-reordered")).toHaveTextContent("Season 2 → Season 3");
+    expect(screen.getByTestId("plan-order-held")).toHaveTextContent("Bleach (2004): a mount the show's links point at is not healthy");
   });
 
   it("shows no layout sections for a plan without them", () => {

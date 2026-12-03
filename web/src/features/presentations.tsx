@@ -2,7 +2,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { type FormEvent, useState } from "react";
 import { api, ApiError, buildUrl, describeError, request } from "../api/client";
 import { presentationShowsQuery, presentationsQuery, qk } from "../api/queries";
-import type { Conversion, Enqueued, ItemList, LayoutPreview, Plan, Presentation, PresentationMode, PresentationShow, PresentationShowSeason, ShowIdMode } from "../api/types";
+import type { Conversion, Enqueued, ItemList, LayoutPreview, Plan, Presentation, PresentationMode, PresentationSeasonOrder, PresentationShow, PresentationShowSeason, ShowIdMode } from "../api/types";
 import { cx, humanize, num, percent } from "../lib/format";
 import { useDebounced } from "../lib/useDebounced";
 import { Dialog } from "../ui/Dialog";
@@ -219,6 +219,8 @@ function ShowGroupCard({ show, stored, action, children }: { show: string; store
 export function PlanPreview({ plan, onLayoutChanged }: { plan: Plan; onLayoutChanged?: (() => void) | undefined }) {
   const outOfOrder = byShow(plan.out_of_order_seasons);
   const titleChanges = byShow(plan.title_changes);
+  const reordered = plan.reordered_shows ?? [];
+  const held = plan.order_held ?? [];
   const pid = plan.presentation.id;
   const counts = Object.entries(plan.op_counts).sort((a, b) => b[1] - a[1]);
   const overGate = plan.remove_fraction > REMOVE_GATE;
@@ -364,10 +366,47 @@ export function PlanPreview({ plan, onLayoutChanged }: { plan: Plan; onLayoutCha
         ) : null,
       )}
 
+      {reordered.length > 0 ? (
+        <Section title="Seasons put into release order" total={reordered.length} shown={reordered.length}>
+          <p className="text-xs text-muted">
+            These shows are kept in release order: a new earlier member or start dates that arrived put them out of it, so this publish renumbers their seasons and moves the links, Season 00 included. A show in manual order is never renumbered.
+          </p>
+          <ul className="flex flex-col gap-2" data-testid="plan-reordered">
+            {reordered.map((r) => (
+              <li key={r.show_id} className="rounded-md border border-line p-2.5 text-xs">
+                <p className="text-sm font-medium wrap-anywhere">{r.show}</p>
+                <ul className="mt-1 flex flex-col gap-1">
+                  {r.moves.map((m) => (
+                    <li key={m.anime_id} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+                      <span className="w-40 shrink-0 tnum">
+                        <Change from={`Season ${m.from}`} to={`Season ${m.to}`} />
+                      </span>
+                      <span className="min-w-0 wrap-anywhere">{m.title}</span>
+                    </li>
+                  ))}
+                </ul>
+              </li>
+            ))}
+          </ul>
+        </Section>
+      ) : null}
+
+      {held.length > 0 ? (
+        <Section title="Release order held back" total={held.length} shown={held.length}>
+          <ul className="flex flex-col gap-1 text-xs" data-testid="plan-order-held">
+            {held.map((h) => (
+              <li key={h.show_id}>
+                <span className="font-medium wrap-anywhere">{h.show}</span>: <span className="text-warn">{h.reason}</span>. It is renumbered at the first publish after the mount is healthy again.
+              </li>
+            ))}
+          </ul>
+        </Section>
+      ) : null}
+
       {outOfOrder.length > 0 ? (
         <Section title="Seasons out of airing order" total={plan.out_of_order_seasons.length} shown={plan.out_of_order_seasons.length}>
           <p className="text-xs text-muted">
-            An anime that joined a show later was appended, so that published seasons keep their numbers. Renumbering puts the seasons of a show in first-airing order.
+            These seasons are not in release order and this publish does not renumber them: the presentation's season order is frozen, or a mount is not healthy. Renumbering puts the seasons of a show in release order.
           </p>
           <ul className="flex flex-col gap-2" data-testid="plan-out-of-order">
             {outOfOrder.map((g) => (
@@ -672,6 +711,146 @@ function ShowIdControl({ presentation, show, onDone }: { presentation: Presentat
   );
 }
 
+const SEASON_ORDERS: { value: PresentationSeasonOrder; label: string; explanation: string }[] = [
+  {
+    value: "release",
+    label: "Release order",
+    explanation:
+      "Every publish keeps each show's seasons in the order of release. When a member that aired earlier arrives later, or start dates arrive after the first publish, the show is renumbered and its links move (only while the mounts are healthy). A show you order by hand keeps your order.",
+  },
+  {
+    value: "frozen",
+    label: "Frozen",
+    explanation: "Season numbers stay as they were first published. A show out of order is reported and renumbered only when you ask. Nothing moves by itself.",
+  },
+];
+
+/** The presentation's season order: release order by default, or frozen. */
+function SeasonOrderCard({ presentation, onChanged }: { presentation: Presentation; onChanged: () => void }) {
+  const client = useQueryClient();
+  const current = presentation.season_order || "release";
+  const set = useMutation({
+    mutationFn: (season_order: PresentationSeasonOrder) => api.patch<Presentation>("/presentations/{id}", { params: { id: presentation.id }, body: { season_order } }),
+    onSuccess: (p) => {
+      toast.ok("Season order set", SEASON_ORDERS.find((o) => o.value === p.season_order)?.label ?? p.season_order);
+      client.setQueryData<ItemList<Presentation>>(presentationsQuery.queryKey, (old) => (old ? { ...old, items: old.items.map((x) => (x.id === p.id ? p : x)) } : old));
+      void client.invalidateQueries({ queryKey: qk.presentations });
+      void client.invalidateQueries({ queryKey: presentationShowsQuery(presentation.id).queryKey });
+      onChanged();
+    },
+    onError: (e) => toast.error("The season order was not changed", describeError(e)),
+  });
+  return (
+    <Card data-testid="season-order-mode">
+      <div className="flex flex-col gap-3 p-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h3 className="font-semibold">Season order</h3>
+            <p className="mt-0.5 max-w-[75ch] text-sm text-muted">The media server lists a show's seasons by number only, so the order is in the numbers. A renumbered season moves its links; what the media server does with watch state when paths move has not been tested.</p>
+          </div>
+          <Field label="Season order of the presentation" className="w-full sm:w-64">
+            {(a) => (
+              <Select {...a} value={current} disabled={set.isPending} onChange={(e) => set.mutate(e.target.value as PresentationSeasonOrder)}>
+                {SEASON_ORDERS.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.value === "release" ? `${o.label} (default)` : o.label}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+        </div>
+        <dl className="grid gap-2 text-sm md:grid-cols-2">
+          {SEASON_ORDERS.map((o) => (
+            <div key={o.value} className={cx("rounded-md border p-3", o.value === current ? "border-accent/40 bg-accent-soft" : "border-line")} data-testid={`season-order-mode-${o.value}`}>
+              <dt className="font-medium">{o.label}</dt>
+              <dd className="mt-1 text-muted">{o.explanation}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+    </Card>
+  );
+}
+
+const DATE_SOURCES: Record<string, string> = { anidb: "AniDB", anilist: "AniList", "ani.zip": "ani.zip", first_episode: "first episode", dataset: "datasets, year only" };
+
+/** Release date first, then AniDB ID, as the server orders; for the "Sort by release date" button. */
+function releaseOrder(seasons: PresentationShowSeason[]): number[] {
+  return [...seasons].sort((a, b) => (a.chronological_position || Number.MAX_SAFE_INTEGER) - (b.chronological_position || Number.MAX_SAFE_INTEGER) || a.season - b.season).map((s) => s.anime_id);
+}
+
+/**
+ * The seasons of one show in the order a person wants: dragged with the
+ * mouse, or moved one place at a time with the buttons (which the keyboard
+ * reaches). Position n becomes season n.
+ */
+function SeasonOrderList({ seasons, order, onChange }: { seasons: PresentationShowSeason[]; order: number[]; onChange: (order: number[]) => void }) {
+  const byId = new Map(seasons.map((s) => [s.anime_id, s]));
+  const [dragging, setDragging] = useState<number | null>(null);
+  const [said, setSaid] = useState("");
+  const name = (id: number) => {
+    const s = byId.get(id);
+    return s ? s.season_title || s.title : String(id);
+  };
+  function move(from: number, to: number) {
+    if (from === to || to < 0 || to >= order.length) return;
+    const next = [...order];
+    const [id] = next.splice(from, 1);
+    next.splice(to, 0, id!);
+    onChange(next);
+    setSaid(`${name(id!)} is now season ${to + 1}.`);
+  }
+  return (
+    <div className="flex flex-col gap-2">
+      <ol className="rounded-md border border-line" data-testid="season-order-list" aria-label="Seasons in the new order">
+        {order.map((id, i) => {
+          const s = byId.get(id);
+          const label = name(id);
+          return (
+            <li
+              key={id}
+              draggable
+              onDragStart={(e) => {
+                setDragging(i);
+                e.dataTransfer?.setData("text/plain", String(id));
+              }}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                if (dragging !== null) move(dragging, i);
+                setDragging(null);
+              }}
+              onDragEnd={() => setDragging(null)}
+              className={cx("flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line px-3 py-1.5 last:border-b-0", dragging === i && "opacity-50")}
+              data-testid="season-order-item"
+              data-anime-id={id}
+            >
+              <span aria-hidden="true" className="cursor-grab select-none text-faint">
+                ⠿
+              </span>
+              <span className="w-24 shrink-0 tnum">{s && s.season !== i + 1 ? <Change from={`Season ${s.season}`} to={`Season ${i + 1}`} /> : `Season ${i + 1}`}</span>
+              <span className="min-w-0 flex-1 basis-40 wrap-anywhere">{label}</span>
+              <span className="text-xs text-faint tnum">{s?.start_date || "no date"}</span>
+              <span className="flex gap-1">
+                <Button size="sm" variant="ghost" disabled={i === 0} onClick={() => move(i, i - 1)} aria-label={`Move ${label} up`}>
+                  ↑
+                </Button>
+                <Button size="sm" variant="ghost" disabled={i === order.length - 1} onClick={() => move(i, i + 1)} aria-label={`Move ${label} down`}>
+                  ↓
+                </Button>
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+      <p role="status" aria-live="polite" className="sr-only">
+        {said}
+      </p>
+    </div>
+  );
+}
+
 /* ---------- Shows: the stored layout of a franchise presentation ---------- */
 
 function showLabel(s: Pick<PresentationShow, "title" | "year">): string {
@@ -682,6 +861,8 @@ const LAYOUT_NOTE = "This changes the stored layout only. Nothing moves on disk 
 
 type ShowDialog =
   | { kind: "renumber"; show: PresentationShow }
+  | { kind: "reorder"; show: PresentationShow }
+  | { kind: "release"; show: PresentationShow }
   | { kind: "rename-metadata"; show: PresentationShow }
   | { kind: "rename"; show: PresentationShow }
   | { kind: "place"; show: PresentationShow; season: PresentationShowSeason };
@@ -824,7 +1005,7 @@ export const PREVIEW_DEBOUNCE_MS = 300;
 
 interface LayoutCall {
   method: "post" | "put";
-  path: "/presentations/{id}/shows/{show_id}/renumber" | "/presentations/{id}/shows/{show_id}/rename" | "/presentations/{id}/shows/{show_id}/place" | "/presentations/{id}/seasons/{anime_id}";
+  path: "/presentations/{id}/shows/{show_id}/renumber" | "/presentations/{id}/shows/{show_id}/rename" | "/presentations/{id}/shows/{show_id}/place" | "/presentations/{id}/shows/{show_id}/season-order" | "/presentations/{id}/seasons/{anime_id}";
   params: Record<string, number>;
   /** Undefined sends no body: the action with its defaults. */
   body: Record<string, unknown> | undefined;
@@ -843,6 +1024,8 @@ function ShowActionDialog({ presentation, shows, dialog, onClose, onDone }: { pr
   const [target, setTarget] = useState<"season" | "show" | "own">("season");
   const [targetShow, setTargetShow] = useState("");
   const [season, setSeason] = useState(dialog.kind === "place" ? String(dialog.season.season) : "");
+  // The reorder dialog starts from the stored order, by season number.
+  const [order, setOrder] = useState(() => [...show.seasons].sort((a, b) => a.season - b.season).map((s) => s.anime_id));
   const others = shows.filter((s) => s.id !== show.id);
 
   /** The request the inputs describe, or null while they do not make one. The server validates the rest. */
@@ -851,6 +1034,10 @@ function ShowActionDialog({ presentation, shows, dialog, onClose, onDone }: { pr
     switch (dialog.kind) {
       case "renumber":
         return { method: "post", path: "/presentations/{id}/shows/{show_id}/renumber", params, body: undefined };
+      case "reorder":
+        return { method: "put", path: "/presentations/{id}/shows/{show_id}/season-order", params, body: { anime_ids: order } };
+      case "release":
+        return { method: "put", path: "/presentations/{id}/shows/{show_id}/season-order", params, body: { mode: "release" } };
       case "rename-metadata":
         return { method: "post", path: "/presentations/{id}/shows/{show_id}/rename", params, body: undefined };
       case "rename":
@@ -904,6 +1091,8 @@ function ShowActionDialog({ presentation, shows, dialog, onClose, onDone }: { pr
 
   const heading: Record<ShowDialog["kind"], string> = {
     renumber: `Renumber the seasons of ${show.title}?`,
+    reorder: `Order the seasons of ${show.title}`,
+    release: `Return ${show.title} to release order?`,
     "rename-metadata": `Take the names of ${show.title} from metadata?`,
     rename: `Rename ${show.title}`,
     place: `Place ${dialog.kind === "place" ? dialog.season.current_title || dialog.season.title : ""}`,
@@ -932,7 +1121,19 @@ function ShowActionDialog({ presentation, shows, dialog, onClose, onDone }: { pr
       }
     >
       <div className="flex flex-col gap-3 text-sm" data-testid="show-action-preview" data-action={dialog.kind}>
-        {dialog.kind === "renumber" ? <p className="text-muted">The seasons are numbered again in the order they first aired.</p> : null}
+        {dialog.kind === "renumber" ? <p className="text-muted">The seasons are numbered again in the order they were released, and the show is kept in that order from now on.</p> : null}
+        {dialog.kind === "release" ? <p className="text-muted">Your order is dropped. The seasons are numbered in the order they were released, and every publish keeps them in it.</p> : null}
+        {dialog.kind === "reorder" ? (
+          <>
+            <p className="text-muted">Drag the seasons into the order you want, or move them with the arrow buttons. Position 1 becomes Season 01. The show keeps this order: no publish changes it until you return it to release order.</p>
+            <SeasonOrderList seasons={show.seasons} order={order} onChange={setOrder} />
+            <div>
+              <Button size="sm" variant="ghost" onClick={() => setOrder(releaseOrder(show.seasons))}>
+                Sort by release date
+              </Button>
+            </div>
+          </>
+        ) : null}
         {dialog.kind === "rename-metadata" ? <p className="text-muted">The show's title, year and folder and the titles its file names carry are derived again from the metadata as it is now.</p> : null}
         {dialog.kind === "rename" ? (
           <>
@@ -1028,8 +1229,8 @@ export function SeasonPoster({ presentationId, showId, season }: { presentationI
   return <img src={src} alt="" loading="lazy" decoding="async" onError={() => setFailed(src)} className="aspect-[2/3] w-9 shrink-0 rounded-sm bg-raised object-cover" data-testid="season-poster" />;
 }
 
-const CONFIRM: Record<ShowDialog["kind"], string> = { renumber: "Renumber", "rename-metadata": "Rename from metadata", rename: "Rename show", place: "Place anime" };
-const DONE: Record<ShowDialog["kind"], string> = { renumber: "Seasons renumbered", "rename-metadata": "Names taken from metadata", rename: "Show renamed", place: "Anime placed" };
+const CONFIRM: Record<ShowDialog["kind"], string> = { renumber: "Renumber", reorder: "Apply this order", release: "Back to release order", "rename-metadata": "Rename from metadata", rename: "Rename show", place: "Place anime" };
+const DONE: Record<ShowDialog["kind"], string> = { renumber: "Seasons renumbered", reorder: "Season order set", release: "Back in release order", "rename-metadata": "Names taken from metadata", rename: "Show renamed", place: "Anime placed" };
 
 /**
  * The stored shows and seasons of a franchise presentation. Names and
@@ -1067,7 +1268,7 @@ export function ShowsView({ presentation, onBack }: { presentation: Presentation
             Shows of {presentation.name} {q.data ? <span className="ml-1 text-muted tnum">{num(q.data.total)}</span> : null}
           </h2>
           <p className="mt-0.5 max-w-[75ch] text-sm text-muted">
-            Show folders, season numbers and the titles in file names are stored when they are first published and then kept, so a media server never sees a show move by itself. Change them here on purpose.
+            Show folders and the titles in file names are stored when they are first published and then kept. Season numbers follow release date unless the season order is frozen or you order a show by hand. Change them here on purpose.
           </p>
         </div>
         <Button variant="primary" onClick={() => setPlanning(true)}>
@@ -1075,6 +1276,7 @@ export function ShowsView({ presentation, onBack }: { presentation: Presentation
         </Button>
       </div>
 
+      {notFranchise ? null : <SeasonOrderCard presentation={presentation} onChanged={() => setChanged(true)} />}
       {notFranchise ? null : <ShowIdModeCard presentation={presentation} onChanged={() => setChanged(true)} />}
 
       {changed ? (
@@ -1101,15 +1303,22 @@ export function ShowsView({ presentation, onBack }: { presentation: Presentation
       ) : (
         <ul className="flex flex-col gap-3">
           {shows.map((show) => (
-            <li key={show.id} className="rounded-lg border border-line bg-surface" data-testid="stored-show" data-out-of-order={show.out_of_order || undefined} data-title-changed={show.title_changed || undefined}>
+            <li key={show.id} className="rounded-lg border border-line bg-surface" data-testid="stored-show" data-out-of-order={show.out_of_order || undefined} data-title-changed={show.title_changed || undefined} data-season-order={show.season_order}>
               <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line p-4">
                 <div className="min-w-0">
                   <p className="flex flex-wrap items-center gap-2">
                     <span className="font-semibold wrap-anywhere">{showLabel(show)}</span>
                     {show.out_of_order ? (
-                      <Badge tone="warn" title="The season numbers do not follow the order of first airing">
+                      <Badge tone="warn" title={show.automatic_order ? "The season numbers do not follow the order of release; the next publish renumbers them" : "The season numbers do not follow the order of release"}>
                         seasons out of order
                       </Badge>
+                    ) : null}
+                    {show.season_order === "manual" ? (
+                      <Badge tone="accent" title="An order you set; no publish changes it">
+                        manual order
+                      </Badge>
+                    ) : show.automatic_order ? (
+                      <Badge title="Every publish keeps the seasons in the order of release">release order</Badge>
                     ) : null}
                     {show.title_changed ? (
                       <Badge tone="info" title="The metadata gives another name now; the stored one is kept until you rename">
@@ -1121,6 +1330,12 @@ export function ShowsView({ presentation, onBack }: { presentation: Presentation
                     <Badge title="Stored at first publish and kept">frozen</Badge>
                     <span className="min-w-0 wrap-anywhere">{show.folder_name}</span>
                   </p>
+                  {show.reordered_at ? (
+                    <p className="mt-1 text-xs text-muted" data-testid="reordered-at">
+                      Renumbered into release order by a publish on <span className="tnum">{show.reordered_at.slice(0, 10)}</span>
+                    </p>
+                  ) : null}
+                  {show.out_of_order && show.automatic_order ? <p className="mt-1 text-xs text-muted">The next publish puts the seasons in release order.</p> : null}
                   {show.title_changed && show.current_folder_name !== show.folder_name ? (
                     <p className="mt-1 text-xs text-faint wrap-anywhere">
                       Metadata now gives <span className="font-mono text-muted">{show.current_folder_name}</span>
@@ -1128,9 +1343,18 @@ export function ShowsView({ presentation, onBack }: { presentation: Presentation
                   ) : null}
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  <Button size="sm" variant={show.out_of_order ? "primary" : "secondary"} disabled={show.seasons.length < 2} onClick={() => setDialog({ kind: "renumber", show })} aria-label={`Renumber ${show.title}`}>
-                    Renumber
+                  <Button size="sm" disabled={show.seasons.length < 2} onClick={() => setDialog({ kind: "reorder", show })} aria-label={`Reorder ${show.title}`}>
+                    Reorder…
                   </Button>
+                  {show.season_order === "manual" ? (
+                    <Button size="sm" onClick={() => setDialog({ kind: "release", show })} aria-label={`Back to release order for ${show.title}`}>
+                      Back to release order
+                    </Button>
+                  ) : (
+                    <Button size="sm" variant={show.out_of_order && !show.automatic_order ? "primary" : "secondary"} disabled={show.seasons.length < 2} onClick={() => setDialog({ kind: "renumber", show })} aria-label={`Renumber ${show.title}`}>
+                      Renumber
+                    </Button>
+                  )}
                   <Button size="sm" variant={show.title_changed ? "primary" : "secondary"} onClick={() => setDialog({ kind: "rename-metadata", show })} aria-label={`Rename ${show.title} from metadata`}>
                     Rename from metadata
                   </Button>
@@ -1146,8 +1370,8 @@ export function ShowsView({ presentation, onBack }: { presentation: Presentation
                     <th className="num">Season</th>
                     <th>Title in file names</th>
                     <th>Season title</th>
-                    <th>First aired</th>
-                    <th className="num">Airing order</th>
+                    <th>Released</th>
+                    <th className="num">Release order</th>
                     <th>
                       <span className="sr-only">Actions</span>
                     </th>
@@ -1175,11 +1399,12 @@ export function ShowsView({ presentation, onBack }: { presentation: Presentation
                         <td data-label="Season title" className="text-muted">
                           {s.season_title || "–"}
                         </td>
-                        <td data-label="First aired" className="tnum">
+                        <td data-label="Released" className="tnum">
                           {s.start_date || <span className="text-faint">unknown</span>}
+                          {s.start_date && s.start_date_source ? <span className="block text-xs text-faint">from {DATE_SOURCES[s.start_date_source] ?? s.start_date_source}</span> : null}
                         </td>
-                        <td data-label="Airing order" className="num">
-                          <span className={off ? "font-medium text-warn" : "text-muted"} title={off ? `It aired ${s.chronological_position}. in this show and is stored as season ${s.season}` : undefined}>
+                        <td data-label="Release order" className="num">
+                          <span className={off ? "font-medium text-warn" : "text-muted"} title={off ? `It was released ${s.chronological_position}. in this show and is stored as season ${s.season}` : undefined}>
                             {s.chronological_position}
                             {off ? " ≠ season" : ""}
                           </span>

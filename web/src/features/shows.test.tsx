@@ -8,8 +8,8 @@ import { DeletePresentationDialog, ShowsView } from "./presentations";
 
 const PRESENTATION: Presentation = { id: 3, name: "main", root_path: "/srv/lib", mode: "franchise", show_id_mode: "none", season_order: "release", naming_options: {}, created_at: "2026-01-01T00:00:00Z" };
 
-/** A show that follows its presentation, in mode none. */
-const NO_ID = { show_id_mode: "", effective_show_id_mode: "none", synthetic_imdb_id: "", tmdb_id: "", tmdb_problem: "", nfo_id: null, show_id_error: "" } as const;
+/** A show that follows its presentation, in show ID mode none; its season order is release, not kept automatically (as in a frozen presentation). */
+const NO_ID = { show_id_mode: "", effective_show_id_mode: "none", synthetic_imdb_id: "", tmdb_id: "", tmdb_problem: "", nfo_id: null, show_id_error: "", season_order: "release", automatic_order: false, reordered_at: "" } as const;
 
 const season = (anime_id: number, aid: number, n: number, title: string, position: number, extra: Partial<PresentationShow["seasons"][number]> = {}) => ({
   anime_id,
@@ -94,7 +94,7 @@ function server(opts: ServerOptions = {}) {
         if (opts.notFranchise) return json(409, { error: { code: "not_franchise", message: "the presentation is not in mode franchise" } });
         return json(200, { items: shows, total: shows.length });
       }
-      const layout = (method === "POST" && /\/shows\/\d+\/(renumber|rename|place)$/.test(path)) || (method === "PUT" && path === "/presentations/3/seasons/3");
+      const layout = (method === "POST" && /\/shows\/\d+\/(renumber|rename|place)$/.test(path)) || (method === "PUT" && (path === "/presentations/3/seasons/3" || /\/shows\/\d+\/season-order$/.test(path)));
       if (layout) {
         const b = (body ?? {}) as Record<string, unknown>;
         if (b.dry_run === true) {
@@ -102,6 +102,7 @@ function server(opts: ServerOptions = {}) {
           if ("code" in answer) return json(answer.status, { error: { code: answer.code, message: answer.message, ...(answer.fields ? { details: { fields: answer.fields } } : {}) } });
           return json(200, answer);
         }
+        if (path.endsWith("/season-order")) return json(200, { ...NARUTO, out_of_order: false, season_order: (b as { mode?: string }).mode === "release" ? "release" : "manual", automatic_order: (b as { mode?: string }).mode === "release" });
         return json(200, path.includes("/shows/8/") ? BLEACH : { ...NARUTO, out_of_order: false, title_changed: false });
       }
       const showId = /^\/presentations\/3\/shows\/(\d+)\/show-id$/.exec(path);
@@ -408,6 +409,78 @@ describe("ShowsView", () => {
     await user.selectOptions(own, "synthetic_imdb");
     await waitFor(() => expect(calls).toEqual([{ method: "PUT", path: "/presentations/3/shows/7/show-id", body: { mode: "synthetic_imdb" } }]));
     await waitFor(() => expect(within(screen.getAllByTestId("stored-show")[0]!).getByTestId("show-id")).toHaveTextContent("tvshow.nfo carries IMDb tt9417000007"));
+  });
+
+  it("orders the seasons by hand with the arrow buttons, by dragging, or by release date, behind the server's dry run", async () => {
+    const calls = server();
+    const user = userEvent.setup();
+    wrap(<ShowsView presentation={PRESENTATION} />);
+    await user.click(await screen.findByRole("button", { name: "Reorder Naruto" }));
+    const dialog = screen.getByRole("dialog", { name: "Order the seasons of Naruto" });
+    const names = () => within(dialog).getAllByTestId("season-order-item").map((li) => Number(li.dataset.animeId));
+    expect(names()).toEqual([1, 2, 3]);
+    await within(dialog).findByTestId("layout-preview");
+    expect(dry(calls)).toEqual([{ method: "PUT", path: "/presentations/3/shows/7/season-order", body: { anime_ids: [1, 2, 3], dry_run: true } }]);
+    // The keyboard path: one place at a time; the ends are disabled.
+    expect(within(dialog).getByRole("button", { name: "Move Naruto up" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Move Shippuuden down" })).toBeDisabled();
+    await user.click(within(dialog).getByRole("button", { name: "Move Shippuuden up" }));
+    expect(names()).toEqual([1, 3, 2]);
+    expect(within(dialog).getByRole("status")).toHaveTextContent("Shippuuden is now season 2.");
+    expect(within(dialog).getAllByTestId("season-order-item")[1]).toHaveTextContent("Season 3 → Season 2");
+    await waitFor(() => expect(dry(calls).at(-1)?.body).toEqual({ anime_ids: [1, 3, 2], dry_run: true }));
+    // Dragging the first season onto the last place.
+    const items = within(dialog).getAllByTestId("season-order-item");
+    fireEvent.dragStart(items[0]!);
+    fireEvent.dragOver(items[2]!);
+    fireEvent.drop(items[2]!);
+    expect(names()).toEqual([3, 2, 1]);
+    // Back to the order of release, as the server ranked the seasons.
+    await user.click(within(dialog).getByRole("button", { name: "Sort by release date" }));
+    expect(names()).toEqual([1, 3, 2]);
+    const confirm = within(dialog).getByRole("button", { name: "Apply this order" });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    await user.click(confirm);
+    await waitFor(() => expect(real(calls)).toHaveLength(1));
+    expect(real(calls)[0]).toEqual({ method: "PUT", path: "/presentations/3/shows/7/season-order", body: { anime_ids: [1, 3, 2] } });
+    expect(await screen.findByText("Season order set")).toBeInTheDocument();
+  });
+
+  it("shows a show's season order and returns a manual one to release order", async () => {
+    const manual: PresentationShow = { ...NARUTO, out_of_order: true, season_order: "manual" };
+    const kept: PresentationShow = { ...BLEACH, automatic_order: true, reordered_at: "2026-12-02T08:00:00Z", seasons: [{ ...BLEACH.seasons[0]!, start_date_source: "first_episode" }] };
+    const calls = server({ shows: [manual, kept] });
+    const user = userEvent.setup();
+    wrap(<ShowsView presentation={PRESENTATION} />);
+    const [naruto, bleach] = (await screen.findAllByTestId("stored-show")) as [HTMLElement, HTMLElement];
+    expect(naruto).toHaveAttribute("data-season-order", "manual");
+    expect(within(naruto).getByText("manual order")).toBeInTheDocument();
+    expect(within(naruto).queryByRole("button", { name: "Renumber Naruto" })).not.toBeInTheDocument();
+    expect(within(bleach).getByText("release order")).toBeInTheDocument();
+    expect(within(bleach).getByTestId("reordered-at")).toHaveTextContent("Renumbered into release order by a publish on 2026-12-02");
+    expect(within(bleach).getByTestId("stored-season")).toHaveTextContent("from first episode");
+
+    await user.click(within(naruto).getByRole("button", { name: "Back to release order for Naruto" }));
+    const dialog = screen.getByRole("dialog", { name: "Return Naruto to release order?" });
+    await within(dialog).findByTestId("layout-preview");
+    expect(dry(calls)).toEqual([{ method: "PUT", path: "/presentations/3/shows/7/season-order", body: { mode: "release", dry_run: true } }]);
+    await user.click(within(dialog).getByRole("button", { name: "Back to release order" }));
+    await waitFor(() => expect(real(calls)).toHaveLength(1));
+    expect(real(calls)[0]).toEqual({ method: "PUT", path: "/presentations/3/shows/7/season-order", body: { mode: "release" } });
+    expect(await screen.findByText("Back in release order")).toBeInTheDocument();
+  });
+
+  it("says the next publish renumbers a show kept in release order, and sets the presentation's season order", async () => {
+    const calls = server({ shows: [{ ...NARUTO, automatic_order: true }] });
+    const user = userEvent.setup();
+    wrap(<ShowsView presentation={PRESENTATION} />);
+    const naruto = await screen.findByTestId("stored-show");
+    expect(naruto).toHaveTextContent("The next publish puts the seasons in release order.");
+    const card = screen.getByTestId("season-order-mode");
+    expect(within(card).getByLabelText("Season order of the presentation")).toHaveValue("release");
+    await user.selectOptions(within(card).getByLabelText("Season order of the presentation"), "frozen");
+    await waitFor(() => expect(calls).toEqual([{ method: "PATCH", path: "/presentations/3", body: { season_order: "frozen" } }]));
+    expect(await screen.findByText("Season order set")).toBeInTheDocument();
   });
 
   it("says why a presentation in AniDB mode has no shows, and when nothing is stored yet", async () => {
