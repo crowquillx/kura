@@ -31,6 +31,7 @@ One record per significant decision: context, decision, consequences. A record i
 | [0025](0025-home-network-security-defaults.md) | Security defaults for a home network: no Host check unless `--allowed-host`, CSRF refuses only a positive cross-site signal, any non-empty password, long sessions, no setup token from the local network | Accepted |
 | [0026](0026-season-order-follows-release-date.md) | A franchise show's seasons follow release date by default; a plan renumbers a show that is out of order while its mounts are healthy; manual order per show, `frozen` per presentation; amends 0015 | Accepted |
 | [0027](0027-sonarr-compatible-request-api.md) | A Sonarr-compatible `/api/v3` for request managers: a series is a TVDB series, a request becomes one monitor per AniDB anime; only keys with the scope `sonarr_compat` | Accepted |
+| [0028](0028-obfuscated-usenet-releases.md) | Obfuscated usenet releases: a single file takes the grab's episode; the NZB is fetched and an obfuscated pack avoided (`search.obfuscated_packs`); scrambled files borrow a catalogue name by exact size; a pack is assigned in one step by a person. No content reads | Accepted |
 
 ## Writing a new record
 
