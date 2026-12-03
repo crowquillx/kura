@@ -41,6 +41,8 @@ export const qk = {
   backups: ["backups"] as const,
   webhooks: ["webhooks"] as const,
   anilist: ["anilist"] as const,
+  calendar: ["calendar"] as const,
+  animeHistory: ["anime-history"] as const,
 };
 
 export const setupStatusQuery = queryOptions({
@@ -77,6 +79,10 @@ export interface AnimeListParams {
   has_review?: boolean;
   incomplete?: boolean;
   sort?: string;
+  monitored?: boolean | undefined;
+  profile_id?: number | undefined;
+  type?: string | undefined;
+  airing?: T.AiringStatus | undefined;
   limit: number;
   offset: number;
 }
@@ -84,7 +90,7 @@ export interface AnimeListParams {
 export const animeListQuery = (p: AnimeListParams) =>
   queryOptions({
     queryKey: [...qk.anime, "list", p] as const,
-    queryFn: ({ signal }) => api.get<T.Page<T.Anime>>("/anime", { query: { ...p }, signal }),
+    queryFn: ({ signal }) => api.get<T.AnimeListPage>("/anime", { query: { ...p }, signal }),
     placeholderData: keepPreviousData,
   });
 
@@ -103,6 +109,13 @@ export const animeDetailQuery = (id: number) =>
   queryOptions({
     queryKey: [...qk.anime, "detail", id] as const,
     queryFn: ({ signal }) => api.get<T.AnimeDetail>("/anime/{id}", { params: { id }, signal }),
+  });
+
+export const animeHistoryQuery = (id: number, limit: number, offset: number) =>
+  queryOptions({
+    queryKey: [...qk.animeHistory, id, limit, offset] as const,
+    queryFn: ({ signal }) => api.get<T.Page<T.AnimeHistoryEntry>>("/anime/{id}/history", { params: { id }, query: { limit, offset }, signal }),
+    placeholderData: keepPreviousData,
   });
 
 /**
@@ -270,6 +283,17 @@ export const storageRootsQuery = queryOptions({
   queryFn: ({ signal }) => api.get<T.ItemList<T.StorageRoot>>("/storage/roots", { signal }),
 });
 
+/**
+ * One folder of a storage root, listed for a manual import. Not under
+ * qk.storage: a scan's event need not list a remote folder again.
+ */
+export const rootListingQuery = (id: number, path: string) =>
+  queryOptions({
+    queryKey: ["import", "browse", id, path] as const,
+    queryFn: ({ signal }) => api.get<T.RootListing>("/storage/roots/{id}/browse", { params: { id }, query: { path }, signal }),
+    staleTime: 30_000,
+  });
+
 export const rootHealthQuery = (id: number) =>
   queryOptions({
     queryKey: [...qk.storage, "health", id] as const,
@@ -394,18 +418,51 @@ export const wantedQuery = (monitorId: number) =>
     retry: false,
   });
 
+export interface WantedAllParams {
+  kind?: T.WantedKind | undefined;
+  page?: number | undefined;
+  page_size?: number | undefined;
+}
+
+/** GET /wanted: one request for what every monitor wants. */
+export const wantedAllQuery = (p: WantedAllParams = {}) =>
+  queryOptions({
+    queryKey: [...qk.monitors, "wanted-all", p.kind ?? "all", p.page ?? 1, p.page_size ?? 100] as const,
+    queryFn: ({ signal }) => api.get<T.WantedAll>("/wanted", { query: { kind: p.kind, page: p.page, page_size: p.page_size }, signal }),
+    retry: false,
+    placeholderData: keepPreviousData,
+  });
+
+/** GET /calendar for a range of dates, both included. */
+export const calendarQuery = (start: string, end: string, monitoredOnly: boolean) =>
+  queryOptions({
+    queryKey: [...qk.calendar, start, end, monitoredOnly] as const,
+    queryFn: ({ signal }) => api.get<T.Calendar>("/calendar", { query: { start, end, monitored_only: monitoredOnly || undefined }, signal }),
+    placeholderData: keepPreviousData,
+  });
+
 export interface AcquisitionListParams {
   state?: T.AcquisitionState | undefined;
   aid?: number | undefined;
+  /** Only what is on its way or waits for a person. */
+  queue?: boolean | undefined;
   limit: number;
   offset: number;
 }
+
+/**
+ * Progress is not an event: a backend's progress reaches Kura only through
+ * the engine's own polls. While something shown is on its way the list is
+ * read again at this interval, which asks Kura, never the backend.
+ */
+export const QUEUE_REFRESH_MS = 15_000;
 
 export const acquisitionsQuery = (p: AcquisitionListParams) =>
   queryOptions({
     queryKey: [...qk.acquisitions, "list", p] as const,
     queryFn: ({ signal }) => api.get<T.AcquisitionPage>("/acquisitions", { query: { ...p }, signal }),
     placeholderData: keepPreviousData,
+    refetchInterval: (q) => (q.state.data?.items.some((a) => a.in_flight) ? QUEUE_REFRESH_MS : false),
   });
 
 export const acquisitionQuery = (id: number) =>

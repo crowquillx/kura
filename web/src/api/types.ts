@@ -90,6 +90,31 @@ export type Anime = Req<S["Anime"]> & {
   metadata_sources: Record<string, string> | null;
 };
 
+export type AiringStatus = "airing" | "finished" | "upcoming" | "unknown";
+
+/** GET /anime adds the monitor, whether the anime airs, and when its next episode does. */
+export interface AnimeListItem extends Anime {
+  monitor: { id: number; enabled: boolean; mode: MonitorMode; profile_id: number } | null;
+  airing: AiringStatus;
+  /** The earliest stored episode air date from today on. */
+  next_air_date: string | null;
+}
+
+export interface AnimeListPage extends Page<AnimeListItem> {
+  /** Every type the library holds, whatever the filter. */
+  types: string[];
+}
+
+/** The body of POST /monitors/bulk. */
+export type BulkMonitorAction = "monitor" | "unmonitor" | "set_profile" | "set_mode" | "search";
+
+export interface BulkMonitorResult {
+  action: BulkMonitorAction;
+  results: { aid: number; ok: boolean; code: string; message: string; monitor_id: number | null }[];
+  succeeded: number;
+  failed: number;
+}
+
 /** The name to show for an anime: the preferred-language title when there is one. */
 export function displayTitle(a: Pick<Anime, "title" | "preferred_title">): string {
   return a.preferred_title || a.title;
@@ -144,6 +169,13 @@ export interface EpisodeAsset {
   resolution: number;
   storage_root: string;
   storage_root_id: number;
+  /** From the release attributes; null when no profile judged the file. */
+  release_group?: string | null;
+  /** The source tier, such as `bd` or `web_dl`. */
+  source?: string | null;
+  /** The score under the profile in `AnimeDetail.quality`. */
+  quality_score?: number | null;
+  meets_cutoff?: boolean | null;
 }
 
 export interface PublishedLink {
@@ -169,15 +201,37 @@ export interface Episode {
   /** The still, from Kura's image cache; null (or absent) until it was downloaded. */
   still_url?: string | null;
   available: boolean;
+  /** The anime's monitor wants a better file of the episode. */
+  upgrade_wanted?: boolean;
   assets: EpisodeAsset[];
   published: PublishedLink[];
   alternates: number[];
 }
 
+/** The profile that judges an anime's files: the monitor's, or the default one. */
+export type AnimeQuality = Req<S["AnimeQuality"]>;
+
 export interface AnimeDetail extends Anime {
   titles: AnimeTitle[];
   links: AnimeLink[];
   episodes: Episode[];
+  /** Null for a provisional anime. */
+  quality?: AnimeQuality | null;
+}
+
+/** GET /anime/{id}/history. */
+export interface AnimeHistoryEntry {
+  source: "acquisition" | "event";
+  id: number;
+  ts: string;
+  kind: string;
+  acquisition_id: number | null;
+  acquisition_title: string | null;
+  from: string | null;
+  to: string | null;
+  cause: string | null;
+  detail: unknown;
+  payload: Record<string, unknown> | null;
 }
 
 /** Where an anime, or a member of its franchise, already lives in a reference library. */
@@ -671,6 +725,18 @@ export interface RootHealth extends RootHealthFields {
 }
 
 export type RootKind = StorageRoot["kind"];
+
+/* ---------- manual import ---------- */
+
+export type RootListing = S["RootListing"];
+export type RootEntry = RootListing["items"][number];
+export type ImportPreview = S["ImportPreview"];
+export type ImportPreviewFile = ImportPreview["files"][number];
+export type ImportResult = S["ImportResult"];
+export interface ImportFileInput {
+  content_path: string;
+  episodes: EpisodeInput[];
+}
 
 export type Presentation = Req<S["Presentation"]>;
 
@@ -1555,6 +1621,8 @@ export interface WantedItem extends EpisodeRef {
   label: string;
   reason: "missing" | "upgrade";
   in_flight: boolean;
+  /** Only on GET /wanted. */
+  air_date?: string | null;
 }
 
 export interface Wanted {
@@ -1568,6 +1636,79 @@ export interface Wanted {
   in_flight: number;
   episodes_in_library: number;
 }
+
+/** GET /calendar. */
+export type CalendarStatus = "in_flight" | "upgrade_wanted" | "have" | "not_aired" | "missing";
+
+export interface CalendarEntry extends EpisodeRef {
+  /** Null for a monitored anime the library holds no file of. */
+  anime_id: number | null;
+  title: string;
+  poster_url: string | null;
+  /** An enabled monitor wants the anime. */
+  monitored: boolean;
+  monitor_id: number | null;
+  label: string;
+  episode_title: string;
+  air_date: string;
+  /** Always null: no stored source gives a time of day. */
+  air_time: null;
+  status: CalendarStatus;
+}
+
+export interface Calendar {
+  start: string;
+  end: string;
+  /** The server's local date. */
+  today: string;
+  items: CalendarEntry[];
+  total: number;
+}
+
+/** GET /wanted: what every monitor wants, as one paged list. */
+export type WantedKind = "all" | "missing" | "upgrades" | "in_flight";
+
+export interface WantedAllItem extends WantedItem {
+  monitor_id: number;
+  anime_id: number | null;
+  title: string;
+  poster_url: string | null;
+  /** The stored air date (YYYY-MM-DD), or null. */
+  air_date: string | null;
+}
+
+export interface WantedMonitorSummary {
+  monitor_id: number;
+  aid: number;
+  /** Null while the library holds no file of the anime. */
+  anime_id: number | null;
+  title: string;
+  poster_url: string | null;
+  mode: MonitorMode;
+  profile_id: number;
+  enabled: boolean;
+  last_search_at: string | null;
+  episodes_in_library: number;
+  total: number;
+  missing: number;
+  upgrades: number;
+  in_flight: number;
+  /** How many of the monitor's episodes are on the filtered list. */
+  shown: number;
+}
+
+export interface WantedAll {
+  items: WantedAllItem[];
+  total: number;
+  page: number;
+  page_size: number;
+  kind: WantedKind;
+  counts: Record<WantedKind, number>;
+  monitors: WantedMonitorSummary[];
+}
+
+/** The body of POST /wanted/search. */
+export type WantedSearchKind = "missing" | "upgrades" | "all";
 
 export interface SearchQuery {
   text: string;
@@ -1712,6 +1853,43 @@ export interface Acquisition {
   episodes: AcquisitionEpisode[];
   created_at: string;
   updated_at: string;
+  /** List only: the display title of the release being got (the current candidate). */
+  candidate_title?: string | null;
+  /** List only: the current candidate's size in bytes, or the backend's. */
+  size?: number | null;
+  /** List only: what the engine's last status poll saw; null when not in flight or not polled since the server started. */
+  progress?: AcquisitionProgress | null;
+  /** List only: when the acquisition entered its current state. */
+  state_since?: string | null;
+  /** List only: why it is not moving, when it has been in a state long enough to say so. */
+  stuck?: StuckReason | null;
+}
+
+export interface AcquisitionProgress {
+  backend_state: "queued" | "downloading" | "processing" | "complete" | "failed" | "gone" | (string & {});
+  /** From 0 to 1. */
+  fraction: number;
+  size: number;
+  downloaded: number;
+  at: string;
+  eta_seconds: number | null;
+}
+
+export type StuckCode = "not_cached" | "backend_auth" | "mount_unavailable" | "file_missing" | "failed" | "slow_search" | "no_progress" | "waiting_for_files";
+
+export interface StuckReason {
+  code: StuckCode | (string & {});
+  since: string | null;
+  detail: string | null;
+}
+
+export type BulkAcquisitionAction = "retry" | "cancel" | "blocklist" | "remove";
+
+export interface BulkAcquisitionResult {
+  action: BulkAcquisitionAction;
+  succeeded: number;
+  failed: number;
+  results: { id: number; ok: boolean; code: string | null; message: string | null }[];
 }
 
 export interface Transition {

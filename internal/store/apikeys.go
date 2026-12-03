@@ -30,8 +30,13 @@ const ScopeReadMapping = "read:mapping"
 // /api/v3 (ADR 0029). Those routes take no other key.
 const ScopeSonarrCompat = "sonarr_compat"
 
+// ScopeReadCalendar limits an API key to the episode calendar. It is the
+// only scope a key may have to be accepted in an address (?api_key=), on
+// the routes that allow that.
+const ScopeReadCalendar = "read:calendar"
+
 // APIKeyScopes lists every API key scope.
-var APIKeyScopes = []string{ScopeReadMapping, ScopeSonarrCompat}
+var APIKeyScopes = []string{ScopeReadMapping, ScopeSonarrCompat, ScopeReadCalendar}
 
 // SystemUsername is the name a request carries when its API key has no
 // owning user.

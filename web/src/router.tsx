@@ -2,6 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { createRootRouteWithContext, createRoute, createRouter, lazyRouteComponent, Outlet, redirect } from "@tanstack/react-router";
 import { ApiError } from "./api/client";
 import { meQuery, setupStatusQuery } from "./api/queries";
+import { isISODate } from "./lib/dates";
 import { AppShell } from "./routes/AppShell";
 import { LoginPage, SetupPage } from "./routes/Auth";
 import { DashboardPage } from "./routes/Dashboard";
@@ -97,6 +98,11 @@ export interface LibrarySearch {
   sort?: LibrarySort;
   review?: true;
   incomplete?: true;
+  /** "yes": an enabled monitor; "no": none, or a disabled one. */
+  monitored?: "yes" | "no";
+  profile?: number;
+  type?: string;
+  airing?: "airing" | "finished" | "upcoming" | "unknown";
   page?: number;
 }
 
@@ -111,6 +117,14 @@ const libraryRoute = createRoute({
     if (sort && sort !== "title") out.sort = sort;
     if (flag(s.review)) out.review = true;
     if (flag(s.incomplete)) out.incomplete = true;
+    const monitored = oneOf(s.monitored, ["yes", "no"] as const);
+    if (monitored) out.monitored = monitored;
+    const profile = posInt(s.profile);
+    if (profile) out.profile = profile;
+    const type = str(s.type);
+    if (type) out.type = type;
+    const airing = oneOf(s.airing, ["airing", "finished", "upcoming", "unknown"] as const);
+    if (airing) out.airing = airing;
     const page = posInt(s.page);
     if (page && page > 1) out.page = page;
     return out;
@@ -175,7 +189,7 @@ const mappingRoute = createRoute({
   component: lazyRouteComponent(() => import("./routes/Mapping"), "MappingPage"),
 });
 
-export const ACTIVITY_TABS = ["jobs", "acquisitions", "blocklist", "rss", "events"] as const;
+export const ACTIVITY_TABS = ["queue", "jobs", "blocklist", "rss", "events"] as const;
 export type ActivityTab = (typeof ACTIVITY_TABS)[number];
 
 const activityRoute = createRoute({
@@ -183,8 +197,9 @@ const activityRoute = createRoute({
   path: "/activity",
   validateSearch: (s: Record<string, unknown>): { tab?: ActivityTab; state?: string; kind?: string } => {
     const out: { tab?: ActivityTab; state?: string; kind?: string } = {};
-    const tab = oneOf(s.tab, ACTIVITY_TABS);
-    if (tab && tab !== "jobs") out.tab = tab;
+    // "acquisitions" is the queue's name before 2026-12-03; old links keep working.
+    const tab = s.tab === "acquisitions" ? "queue" : oneOf(s.tab, ACTIVITY_TABS);
+    if (tab && tab !== "queue") out.tab = tab;
     const state = str(s.state);
     if (state) out.state = state;
     const kind = str(s.kind);
@@ -254,6 +269,29 @@ const wantedRoute = createRoute({
   component: lazyRouteComponent(() => import("./routes/Wanted"), "WantedPage"),
 });
 
+export const CALENDAR_VIEWS = ["agenda", "week", "month"] as const;
+export type CalendarView = (typeof CALENDAR_VIEWS)[number];
+export interface CalendarSearch {
+  view?: CalendarView;
+  /** A date in the period shown, YYYY-MM-DD. Absent: today. */
+  date?: string;
+  monitored?: true;
+}
+
+const calendarRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/calendar",
+  validateSearch: (s: Record<string, unknown>): CalendarSearch => {
+    const view = oneOf(s.view, CALENDAR_VIEWS);
+    return {
+      ...(view ? { view } : {}),
+      ...(isISODate(s.date) ? { date: s.date } : {}),
+      ...(s.monitored === true || s.monitored === "true" ? { monitored: true as const } : {}),
+    };
+  },
+  component: lazyRouteComponent(() => import("./routes/Calendar"), "CalendarPage"),
+});
+
 export interface AddSearch {
   q?: string;
   /** Ask AniList as well as Kura's own titles. */
@@ -320,6 +358,26 @@ const ownershipRoute = createRoute({
   component: lazyRouteComponent(() => import("./routes/Ownership"), "OwnershipPage"),
 });
 
+export interface ImportSearch {
+  /** The storage root browsed. */
+  root?: number;
+  /** A folder inside it; absent for the root itself. */
+  path?: string;
+}
+
+const importRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/import",
+  validateSearch: (s: Record<string, unknown>): ImportSearch => {
+    const root = posInt(s.root);
+    if (!root) return {};
+    const p = str(s.path);
+    // A relative folder only; the server checks it again.
+    return p && p.length <= 4096 && !p.startsWith("/") && !p.split("/").some((x) => x === ".." || x === "." || x === "") ? { root, path: p } : { root };
+  },
+  component: lazyRouteComponent(() => import("./routes/Import"), "ImportPage"),
+});
+
 const routeTree = rootRoute.addChildren([
   setupRoute,
   loginRoute,
@@ -331,10 +389,12 @@ const routeTree = rootRoute.addChildren([
     mappingRoute,
     activityRoute,
     wantedRoute,
+    calendarRoute,
     addRoute,
     searchRoute,
     acquisitionRoute,
     ownershipRoute,
+    importRoute,
     settingsIndexRoute,
     settingsRoute,
     welcomeRoute,

@@ -181,7 +181,7 @@ export function WantedChips({ items, aid, title }: { items: WantedItem[]; aid: n
             {w.in_flight ? (
               <Badge tone="accent">{w.label} · on its way</Badge>
             ) : (
-              <Link to="/search/$aid" params={{ aid: String(aid) }} search={{ kind: w.kind, number: w.number }} className="rounded-sm" title="Search for this episode" aria-label={`Search for episode ${w.label} of ${title}`}>
+              <Link to="/search/$aid" params={{ aid: String(aid) }} search={{ kind: w.kind, number: w.number }} className="rounded-sm" title={w.air_date ? `Aired ${w.air_date}. Search for this episode` : "Search for this episode"} aria-label={`Search for episode ${w.label} of ${title}`}>
                 <Badge tone={w.reason === "upgrade" ? "info" : "warn"}>
                   {w.label} · {w.reason === "upgrade" ? "upgrade" : "missing"}
                 </Badge>

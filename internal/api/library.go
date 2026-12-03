@@ -168,6 +168,10 @@ func (s *Server) handleListAnime(w http.ResponseWriter, r *http.Request) error {
 	if len(q) > 200 {
 		return errField("q", "at most 200 characters")
 	}
+	lf, err := readLibraryFilter(r)
+	if err != nil {
+		return err
+	}
 	sortKey := r.URL.Query().Get("sort")
 	if sortKey == "" {
 		sortKey = "title"
@@ -190,6 +194,10 @@ func (s *Server) handleListAnime(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	extras, err := s.loadLibraryExtras(ctx)
+	if err != nil {
+		return err
+	}
 	matched := map[int64]bool{}
 	if q != "" {
 		rows, err := s.app.Store.ReadDB().QueryContext(ctx, `SELECT id FROM anime WHERE main_title LIKE ?1 ESCAPE '\'
@@ -209,6 +217,18 @@ func (s *Server) handleListAnime(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 	}
+	// Every type the library holds, for a filter to offer.
+	typeSet := map[string]bool{}
+	for _, a := range all {
+		if a.row.Type != "" {
+			typeSet[a.row.Type] = true
+		}
+	}
+	types := make([]string, 0, len(typeSet))
+	for t := range typeSet {
+		types = append(types, t)
+	}
+	sort.Strings(types)
 	kept := all[:0]
 	for _, a := range all {
 		if q != "" && !matched[a.row.ID] {
@@ -218,6 +238,9 @@ func (s *Server) handleListAnime(w http.ResponseWriter, r *http.Request) error {
 			continue
 		}
 		if filterIncomplete && (a.missing > 0) != incomplete {
+			continue
+		}
+		if lf.active() && !lf.keeps(extras, a) {
 			continue
 		}
 		kept = append(kept, a)
@@ -241,9 +264,12 @@ func (s *Server) handleListAnime(w http.ResponseWriter, r *http.Request) error {
 		item := a.dto()
 		addAnimeMeta(item, a.row.AnidbAid.Int64, a.row.AnidbAid.Valid, meta, franchises)
 		item["owned_elsewhere"] = ownedDTO(owned.Of(int(a.row.AnidbAid.Int64)))
+		extras.add(item, a)
 		items = append(items, item)
 	}
-	return writeJSON(w, http.StatusOK, p.envelope(items, len(kept)))
+	out := p.envelope(items, len(kept))
+	out["types"] = types
+	return writeJSON(w, http.StatusOK, out)
 }
 
 func likeEscape(s string) string {
@@ -264,11 +290,31 @@ func (s *Server) animeByID(ctx context.Context, id int64) (animeAgg, error) {
 // episodeList builds the per-episode availability of an anime: every
 // episode row, plus an empty entry for each regular episode up to the
 // highest known number that the library does not hold.
-func (s *Server) episodeList(ctx context.Context, a animeAgg) ([]M, error) {
+func (s *Server) episodeList(ctx context.Context, a animeAgg) ([]M, *animeQuality, error) {
+	eps, q, err := s.episodeRows(ctx, a)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, ep := range eps {
+		n, _ := ep["number"].(int64)
+		if v, ok := ep["number"].(int); ok {
+			n = int64(v)
+		}
+		kind, _ := ep["kind"].(string)
+		ep["upgrade_wanted"] = q.upgradeWanted(kind, n)
+	}
+	return eps, q, nil
+}
+
+func (s *Server) episodeRows(ctx context.Context, a animeAgg) ([]M, *animeQuality, error) {
 	rd := s.app.Store.ReadDB()
 	roots, err := s.app.Store.R().ListStorageRoots(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	aq, err := s.animeQuality(ctx, a)
+	if err != nil {
+		return nil, nil, err
 	}
 	rootByID := map[int64]db.StorageRoot{}
 	for _, r := range roots {
@@ -292,19 +338,19 @@ func (s *Server) episodeList(ctx context.Context, a animeAgg) ([]M, error) {
 			ON l.presentation_id = p.id AND l.key >= ?1 AND l.key < ?2 ORDER BY l.presentation_id, l.rel_path`,
 			prefix, prefix[:len(prefix)-1]+";")
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		defer pr.Close()
 		for pr.Next() {
 			var l pubLink
 			var target string
 			if err := pr.Scan(&l.pres, &l.rel, &target); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			published[target] = append(published[target], l)
 		}
 		if err := pr.Err(); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	rows, err := rd.QueryContext(ctx, `SELECT e.id, e.kind, e.number, e.anidb_eid, e.title,
@@ -317,7 +363,7 @@ func (s *Server) episodeList(ctx context.Context, a animeAgg) ([]M, error) {
 		WHERE e.anime_id = ?
 		ORDER BY CASE e.kind WHEN 'R' THEN 0 WHEN 'S' THEN 1 ELSE 2 END, e.kind, e.number, a.id`, a.row.ID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 	var out []M
@@ -333,7 +379,7 @@ func (s *Server) episodeList(ctx context.Context, a animeAgg) ([]M, error) {
 		)
 		if err := rows.Scan(&epID, &kind, &number, &eid, &title, &assetID, &ps, &pe, &rootID, &rel, &size, &state, &res, &ver,
 			&identID, &status, &tier, &conf, &manual); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		key := [2]any{kind, number}
 		i, ok := index[key]
@@ -353,6 +399,7 @@ func (s *Server) episodeList(ctx context.Context, a animeAgg) ([]M, error) {
 			"state": state.String, "resolution": res.Int64, "release_version": ver.Int64, "percent_start": ps.Int64, "percent_end": pe.Int64,
 			"identification_id": identID.Int64, "status": status.String, "tier": tier.String, "tier_label": tierLabel(tier.String), "confidence": conf.Float64, "manual": manual.Int64 != 0,
 			"published": len(published[target]) > 0}
+		aq.addAssetQuality(asset, assetID.Int64)
 		ep := out[i]
 		ep["assets"] = append(ep["assets"].([]M), asset)
 		if usable && state.String == "available" {
@@ -367,7 +414,7 @@ func (s *Server) episodeList(ctx context.Context, a animeAgg) ([]M, error) {
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// An alternate exists only next to a published asset.
 	for _, ep := range out {
@@ -379,7 +426,7 @@ func (s *Server) episodeList(ctx context.Context, a animeAgg) ([]M, error) {
 	var titleOrder []string
 	if a.row.AnidbAid.Valid {
 		if epMeta, titleOrder, err = s.episodeMetaIndex(ctx, a.row.AnidbAid.Int64); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	for n := 1; n <= a.expected && n <= 5000; n++ {
@@ -428,7 +475,7 @@ func (s *Server) episodeList(ctx context.Context, a animeAgg) ([]M, error) {
 	if out == nil {
 		out = []M{}
 	}
-	return out, nil
+	return out, aq, nil
 }
 
 func (s *Server) handleGetAnime(w http.ResponseWriter, r *http.Request) error {
@@ -522,11 +569,14 @@ func (s *Server) writeAnime(w http.ResponseWriter, r *http.Request, id int64) er
 	if err := lr.Err(); err != nil {
 		return err
 	}
-	eps, err := s.episodeList(ctx, a)
+	eps, aq, err := s.episodeList(ctx, a)
 	if err != nil {
 		return err
 	}
-	out["titles"], out["links"], out["episodes"] = titles, links, eps
+	out["titles"], out["links"], out["episodes"], out["quality"] = titles, links, eps, nil
+	if aq != nil {
+		out["quality"] = aq.info
+	}
 	return writeJSON(w, http.StatusOK, out)
 }
 
@@ -547,7 +597,7 @@ func (s *Server) handleAnimeEpisodes(w http.ResponseWriter, r *http.Request) err
 	if err != nil {
 		return err
 	}
-	eps, err := s.episodeList(r.Context(), a)
+	eps, _, err := s.episodeList(r.Context(), a)
 	if err != nil {
 		return err
 	}

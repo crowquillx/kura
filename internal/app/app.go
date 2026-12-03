@@ -108,8 +108,10 @@ type App struct {
 	outbound map[[2]string]uint64
 	notified map[int64]map[string]bool // job ID -> directories already accepted
 	acquire  *acquireState
-	anidbSt  anidbState
-	azFiles  anizipFilesState
+	// progressBook holds the last backend status per acquisition (queue.go).
+	progressBook *progressBook
+	anidbSt      anidbState
+	azFiles      anizipFilesState
 	// imgIdx caches which image belongs to which anime and episode for
 	// the routes that serve images (imageIndex).
 	imgIdx  atomic.Pointer[imageIndex]

@@ -6,6 +6,13 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 
 ### Added
 
+- **Download queue.** Activity opens on a queue with progress, size, time in state, the release being tried and a reason when something is stuck, and bulk retry, cancel, blocklist and remove.
+- **Calendar.** A Calendar page (agenda, week, month) of the library's and the monitored anime's episodes, and an iCal feed for a calendar application through a calendar-only API key (scope `read:calendar`).
+- **One Wanted list.** Wanted shows every monitor's episodes on one paged list and can search them all at once.
+- **An anime's history and file quality.** The anime page has a History tab, and shows each file's release group, source, score and whether it meets the profile's cutoff.
+- **Library filters and bulk changes.** Filter by monitored, profile, type and airing, and monitor, unmonitor, change the profile or mode of, or search many anime at once.
+- **Re-identify a file** from its anime's page or the "Why" drawer, also when Kura matched it on its own.
+- **Manual import.** Browse a storage root, preview what Kura reads each file as, correct it and import; reference roots are listed only.
 - **Requests from Seerr and other request managers.** A Sonarr-compatible API under `/api/v3` lets a request manager add Kura as a "Sonarr" server; a requested series and its seasons become monitors of the AniDB anime the datasets map them to. It takes only API keys with the new scope `sonarr_compat`. See [docs/sonarr-compat.md](docs/sonarr-compat.md). Tested against stand-ins only.
 - **More notification services.** ntfy, Gotify, Pushover, Telegram and Apprise, chosen in Settings → Notifications next to webhooks and Discord. Tested against stand-ins only.
 - **Import from Sonarr.** `kura arr import`, the API, or Settings → Arr sources previews one monitor per AniDB anime of a Sonarr instance's series, with its mode and profile, and creates the ones you tick. Sonarr is only read.
@@ -48,6 +55,7 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 
 ### Changed
 
+- Confirming an identification (in Review or with "Re-identify") now queues a publish when automatic publishing is on.
 - **Remote storage is more forgiving.** When files vanish from a debrid mount, Kura first tries the same release again. An acquisition marked permanently removed comes back when its files return (`acquire.removed_recheck_hours`). A pass in which most of a root's files vanish at once is treated as a mount problem (`acquire.missing_brake_percent`). An entry Decypharr keeps reporting broken is checked, added again, then replaced (`acquire.broken_grace_hours`), and a confirmed loss starts a search at once. Decypharr links are resolved through `import.path_map`, and a job that never resolves is given up after `acquire.resolve_timeout_hours`. Stall detection catches progress stuck at any percentage. Each storage root has its own filesystem client, so one hung mount no longer stalls the others. Health checks use job lists and folder listings instead of one stat per file. Not tried against a live Decypharr.
 - The mass-removal gate now holds back only removals, so new links still appear during an outage, and a link can move off an unhealthy mount. A storage root that overlaps a presentation root is refused.
 - **Seasons follow release date.** A franchise show's seasons are kept in order of release by default (ADR 0027). A publish renumbers a show when an earlier member arrives or start dates come in later, and moves its links, but only while its mounts are healthy. Release dates use the best known date, including the first episode's air date. `tvshow.nfo` and `season.nfo` carry a year and a full premiere date, so Silo can sort by them. Set a presentation to `season_order: frozen` for the old rule, where numbers never change by themselves. Seasons placed by hand before this change are reordered once.

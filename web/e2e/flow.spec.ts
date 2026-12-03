@@ -290,8 +290,8 @@ const FRIEREN = "[SubsPlease] Sousou no Frieren - 03 (1080p) [8C5B2A1F].mkv";
       await expect(detail.getByRole("button", { name: "Retry" })).toBeVisible();
 
       // Activity lists it, and the dashboard counts it.
-      await page.goto("/activity?tab=acquisitions");
-      await expect(page.getByTestId("acquisition-row").first()).toHaveAttribute("data-state", "failed");
+      await page.goto("/activity");
+      await expect(page.getByTestId("queue-row").first()).toHaveAttribute("data-state", "failed");
       await page.goto("/activity?tab=blocklist");
       await expect(page.getByText("The blocklist is empty").or(page.getByTestId("blocklist-table"))).toBeVisible();
       await page.goto("/activity?tab=rss");

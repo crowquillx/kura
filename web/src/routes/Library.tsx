@@ -1,8 +1,11 @@
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
-import { animeByAidQuery, animeListQuery, monitorsQuery } from "../api/queries";
-import { type Anime, displayTitle } from "../api/types";
+import { useEffect, useRef, useState } from "react";
+import { animeListQuery, profilesQuery, wantedAllQuery } from "../api/queries";
+import { type Anime, type AnimeListItem, type BulkMonitorAction, displayTitle } from "../api/types";
+import { BulkMonitorDialog } from "../features/librarybulk";
+import { MODE } from "../features/monitor";
+import { shortDate } from "../lib/dates";
 import { cx, num } from "../lib/format";
 import { readPref, writePref } from "../lib/prefs";
 import type { LibrarySearch, LibrarySort } from "../router";
@@ -10,7 +13,7 @@ import { OwnedBadge } from "../features/ownership";
 import { Cover } from "../ui/Cover";
 import { IconGrid, IconPlus, IconRows, IconSearch } from "../ui/icons";
 import { Pagination } from "../ui/Pagination";
-import { Badge, buttonClass, Card, EmptyState, ErrorState, Input, PageHeader, Progress, Select, Skeleton } from "../ui/primitives";
+import { Badge, Button, buttonClass, Card, EmptyState, ErrorState, Input, PageHeader, Progress, Select, Skeleton } from "../ui/primitives";
 
 const route = getRouteApi("/app/library");
 const PAGE = 60;
@@ -54,6 +57,51 @@ export function Completeness({ a, compact }: { a: Anime; compact?: boolean }) {
   );
 }
 
+/** Whether an anime is monitored, as a badge; nothing when it has no monitor. */
+function MonitorBadge({ a, className }: { a: AnimeListItem; className?: string }) {
+  if (!a.monitor) return null;
+  return a.monitor.enabled ? (
+    <Badge tone="accent" className={className} title={`Monitored: ${MODE[a.monitor.mode]?.name ?? a.monitor.mode}`}>
+      monitored
+    </Badge>
+  ) : (
+    <Badge className={className} title="The monitor is switched off">
+      not monitored
+    </Badge>
+  );
+}
+
+const BULK_ACTIONS: [BulkMonitorAction, string][] = [
+  ["monitor", "Monitor…"],
+  ["unmonitor", "Stop monitoring…"],
+  ["set_profile", "Change profile…"],
+  ["set_mode", "Change mode…"],
+  ["search", "Search now…"],
+];
+
+/** A card is a link to the anime, or, while selecting, a checkbox for it. */
+function CardLink({ a, selecting, checked, onToggle, children }: { a: AnimeListItem; selecting: boolean; checked: boolean; onToggle: (aid: number) => void; children: React.ReactNode }) {
+  if (!selecting)
+    return (
+      <Link to="/anime/$id" params={{ id: String(a.id) }} className="group flex flex-col gap-2 rounded-lg">
+        {children}
+      </Link>
+    );
+  return (
+    <label className={cx("group relative flex cursor-pointer flex-col gap-2 rounded-lg", a.aid === null && "cursor-not-allowed opacity-50", checked && "ring-2 ring-accent ring-offset-2 ring-offset-bg")}>
+      <input
+        type="checkbox"
+        className="absolute left-2 top-2 z-10 size-5 accent-accent"
+        aria-label={`Select ${displayTitle(a)}`}
+        disabled={a.aid === null}
+        checked={checked}
+        onChange={() => a.aid !== null && onToggle(a.aid)}
+      />
+      {children}
+    </label>
+  );
+}
+
 function ToggleChip({ pressed, onChange, children }: { pressed: boolean; onChange: (v: boolean) => void; children: React.ReactNode }) {
   return (
     <button
@@ -73,8 +121,24 @@ function ToggleChip({ pressed, onChange, children }: { pressed: boolean; onChang
 export function LibraryPage() {
   const search = route.useSearch();
   const navigate = route.useNavigate();
+  return <LibraryView search={search} onSearch={(next, replace) => void navigate({ search: next, replace })} />;
+}
+
+/** The library, driven by its search parameters. */
+export function LibraryView({ search, onSearch }: { search: LibrarySearch; onSearch: (next: LibrarySearch, replace?: boolean) => void }) {
+  // The latest callback, for the debounced search box.
+  const onSearchRef = useRef(onSearch);
+  const searchRef = useRef(search);
+  useEffect(() => {
+    onSearchRef.current = onSearch;
+    searchRef.current = search;
+  });
   const [view, setView] = useState<View>(() => (readPref(VIEW_KEY) === "table" ? "table" : "grid"));
   const [text, setText] = useState(search.q ?? "");
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [bulk, setBulk] = useState<BulkMonitorAction | null>(null);
+  const profiles = useQuery(profilesQuery);
 
   const page = search.page ?? 1;
   const q = useQuery(
@@ -83,28 +147,43 @@ export function LibraryPage() {
       sort: search.sort ?? "title",
       has_review: search.review,
       incomplete: search.incomplete,
+      monitored: search.monitored === undefined ? undefined : search.monitored === "yes",
+      profile_id: search.profile,
+      type: search.type,
+      airing: search.airing,
       limit: PAGE,
       offset: (page - 1) * PAGE,
     }),
   );
 
   const update = (patch: Partial<LibrarySearch>, replace = false) =>
-    void navigate({ search: (prev) => ({ ...prev, page: undefined, ...patch }), replace });
+    onSearch({ ...search, page: undefined, ...patch }, replace);
 
   // The search box writes to the URL after a pause, so typing does not fill the history.
   useEffect(() => {
     const next = text.trim() || undefined;
     if (next === search.q) return;
-    const t = setTimeout(() => void navigate({ search: (prev) => ({ ...prev, page: undefined, q: next }), replace: true }), 250);
+    const t = setTimeout(() => onSearchRef.current({ ...searchRef.current, page: undefined, q: next }, true), 250);
     return () => clearTimeout(t);
-  }, [text, search.q, navigate]);
+  }, [text, search.q]);
 
   function chooseView(v: View) {
     setView(v);
     writePref(VIEW_KEY, v);
   }
 
-  const filtered = !!(search.q || search.review || search.incomplete);
+  const filtered = !!(search.q || search.review || search.incomplete || search.monitored || search.profile || search.type || search.airing);
+  const items: AnimeListItem[] = q.data?.items ?? [];
+  const selectable = items.filter((a) => a.aid !== null);
+  const toggle = (aid: number) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(aid)) next.delete(aid);
+      else next.add(aid);
+      return next;
+    });
+  const allOnPage = selectable.length > 0 && selectable.every((a) => selected.has(a.aid as number));
+  const types = [...new Set([...(q.data?.types ?? []), ...(search.type ? [search.type] : [])])];
 
   return (
     <>
@@ -133,8 +212,46 @@ export function LibraryPage() {
           Has review items
         </ToggleChip>
         <ToggleChip pressed={!!search.incomplete} onChange={(v) => update({ incomplete: v ? true : undefined })}>
-          Incomplete
+          Missing episodes
         </ToggleChip>
+        <Select aria-label="Monitored" className="w-auto" value={search.monitored ?? ""} onChange={(e) => update({ monitored: (e.target.value || undefined) as "yes" | "no" | undefined })}>
+          <option value="">Monitored or not</option>
+          <option value="yes">Monitored</option>
+          <option value="no">Not monitored</option>
+        </Select>
+        <Select aria-label="Quality profile" className="w-auto" value={search.profile ?? ""} onChange={(e) => update({ profile: e.target.value ? Number(e.target.value) : undefined })}>
+          <option value="">Any profile</option>
+          {(profiles.data?.items ?? []).map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </Select>
+        <Select aria-label="Type" className="w-auto" value={search.type ?? ""} onChange={(e) => update({ type: e.target.value || undefined })}>
+          <option value="">Any type</option>
+          {types.map((t) => (
+            <option key={t} value={t}>
+              {t}
+            </option>
+          ))}
+        </Select>
+        <Select aria-label="Airing" className="w-auto" value={search.airing ?? ""} onChange={(e) => update({ airing: (e.target.value || undefined) as LibrarySearch["airing"] })}>
+          <option value="">Airing or not</option>
+          <option value="airing">Airing</option>
+          <option value="finished">Finished</option>
+          <option value="upcoming">Not started</option>
+          <option value="unknown">Unknown</option>
+        </Select>
+        <Button
+          variant={selecting ? "primary" : "secondary"}
+          aria-pressed={selecting}
+          onClick={() => {
+            setSelecting(!selecting);
+            setSelected(new Set());
+          }}
+        >
+          {selecting ? "Done selecting" : "Select"}
+        </Button>
         <div className="ml-auto flex rounded-md border border-line bg-surface p-0.5" role="group" aria-label="View">
           {(
             [
@@ -157,7 +274,47 @@ export function LibraryPage() {
         </div>
       </div>
 
-      {!filtered && page === 1 ? <Waiting /> : null}
+      {selecting ? (
+        <div role="toolbar" aria-label="Selected anime" className="sticky top-12 z-10 mb-4 flex flex-wrap items-center gap-2 rounded-md border border-accent/40 bg-accent-soft px-3 py-2 text-sm lg:top-0" data-testid="library-toolbar">
+          <span className="font-medium tnum" aria-live="polite">
+            {num(selected.size)} selected
+          </span>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() =>
+              setSelected((prev) => {
+                const next = new Set(prev);
+                for (const a of selectable) {
+                  if (allOnPage) next.delete(a.aid as number);
+                  else next.add(a.aid as number);
+                }
+                return next;
+              })
+            }
+          >
+            {allOnPage ? "Clear this page" : "Select this page"}
+          </Button>
+          <span className="flex-1" />
+          {BULK_ACTIONS.map(([action, label]) => (
+            <Button key={action} size="sm" variant={action === "unmonitor" ? "danger" : "secondary"} disabled={selected.size === 0} onClick={() => setBulk(action)}>
+              {label}
+            </Button>
+          ))}
+        </div>
+      ) : null}
+      {bulk ? (
+        <BulkMonitorDialog
+          action={bulk}
+          aids={[...selected]}
+          onClose={() => setBulk(null)}
+          onDone={(refused) => {
+            setBulk(null);
+            setSelected(new Set(refused));
+          }}
+        />
+      ) : null}
+      {!filtered && page === 1 && !selecting ? <Waiting /> : null}
       {q.isPending ? (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(10.5rem,1fr))] gap-4" aria-busy="true">
           {Array.from({ length: 12 }, (_, i) => (
@@ -183,9 +340,9 @@ export function LibraryPage() {
         </Card>
       ) : view === "grid" ? (
         <ul className={cx("grid grid-cols-[repeat(auto-fill,minmax(10.5rem,1fr))] gap-x-4 gap-y-6 max-sm:grid-cols-2", q.isPlaceholderData && "opacity-60")} data-testid="library-grid">
-          {q.data.items.map((a) => (
-            <li key={a.id} data-testid="anime-card">
-              <Link to="/anime/$id" params={{ id: String(a.id) }} className="group flex flex-col gap-2 rounded-lg">
+          {items.map((a) => (
+            <li key={a.id} data-testid="anime-card" data-selected={a.aid !== null && selected.has(a.aid) ? true : undefined}>
+              <CardLink a={a} selecting={selecting} checked={a.aid !== null && selected.has(a.aid)} onToggle={toggle}>
                 <div className="relative">
                   <Cover aid={a.aid} id={a.id} title={displayTitle(a)} src={a.poster_url} className="transition-transform duration-150 group-hover:-translate-y-0.5" />
                   {a.review_count > 0 ? (
@@ -199,15 +356,16 @@ export function LibraryPage() {
                     </Badge>
                   ) : null}
                   {a.owned_elsewhere ? <OwnedBadge owned={a.owned_elsewhere} className="absolute bottom-1.5 left-1.5 shadow-pop" /> : null}
+                  <MonitorBadge a={a} className="absolute bottom-1.5 right-1.5 shadow-pop" />
                 </div>
                 <div className="min-w-0">
                   <p className="line-clamp-2 text-sm font-medium leading-snug group-hover:text-accent" title={displayTitle(a)}>
                     {displayTitle(a)}
                   </p>
-                  <p className="mb-1.5 mt-0.5 text-xs text-faint">{[a.type, a.year].filter(Boolean).join(" · ") || " "}</p>
+                  <p className="mb-1.5 mt-0.5 text-xs text-faint">{[a.type, a.year, a.next_air_date ? `next ${shortDate(a.next_air_date)}` : ""].filter(Boolean).join(" · ") || " "}</p>
                   <Completeness a={a} compact />
                 </div>
-              </Link>
+              </CardLink>
             </li>
           ))}
         </ul>
@@ -216,17 +374,36 @@ export function LibraryPage() {
           <table className="rtable" data-testid="library-table">
             <thead>
               <tr>
+                {selecting ? (
+                  <th className="w-8">
+                    <span className="sr-only">Selected</span>
+                  </th>
+                ) : null}
                 <th>Title</th>
                 <th>Type</th>
                 <th className="num">AniDB</th>
                 <th className="w-56">Episodes</th>
                 <th className="num">Missing</th>
                 <th className="num">Review</th>
+                <th>Monitor</th>
+                <th>Next episode</th>
               </tr>
             </thead>
             <tbody>
-              {q.data.items.map((a) => (
-                <tr key={a.id}>
+              {items.map((a) => (
+                <tr key={a.id} data-testid="anime-row">
+                  {selecting ? (
+                    <td data-label="">
+                      <input
+                        type="checkbox"
+                        className="size-4 accent-accent"
+                        aria-label={`Select ${displayTitle(a)}`}
+                        disabled={a.aid === null}
+                        checked={a.aid !== null && selected.has(a.aid)}
+                        onChange={() => a.aid !== null && toggle(a.aid)}
+                      />
+                    </td>
+                  ) : null}
                   <td data-label="Title">
                     <Link to="/anime/$id" params={{ id: String(a.id) }} className="font-medium hover:text-accent">
                       {displayTitle(a)}
@@ -249,6 +426,10 @@ export function LibraryPage() {
                   <td data-label="Review" className="num">
                     {a.review_count > 0 ? <Badge tone="warn">{num(a.review_count)}</Badge> : <span className="text-faint">0</span>}
                   </td>
+                  <td data-label="Monitor">{a.monitor ? <MonitorBadge a={a} /> : <span className="text-faint">–</span>}</td>
+                  <td data-label="Next episode" className="text-muted">
+                    {a.next_air_date ? shortDate(a.next_air_date) : <span className="text-faint">–</span>}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -256,7 +437,7 @@ export function LibraryPage() {
         </Card>
       )}
       {q.data ? (
-        <Pagination total={q.data.total} limit={PAGE} offset={(page - 1) * PAGE} onChange={(o) => void navigate({ search: (prev) => ({ ...prev, page: o / PAGE + 1 > 1 ? o / PAGE + 1 : undefined }) })} label="Library pages" />
+        <Pagination total={q.data.total} limit={PAGE} offset={(page - 1) * PAGE} onChange={(o) => onSearch({ ...search, page: o / PAGE + 1 > 1 ? o / PAGE + 1 : undefined })} label="Library pages" />
       ) : null}
     </>
   );
@@ -267,13 +448,10 @@ export function LibraryPage() {
  * page, waiting for a search or RSS to find their episodes. A poster shows
  * once their metadata was fetched, which starting a monitor queues.
  */
-function Waiting() {
-  const monitors = useQuery(monitorsQuery);
-  const list = monitors.data?.items ?? [];
-  // A 404 is the answer "not in the library"; the cards wait for every answer.
-  const lookups = useQueries({ queries: list.map((m) => animeByAidQuery(m.aid)) });
-  if (lookups.some((l) => l.isPending)) return null;
-  const waiting = list.filter((_, i) => !lookups[i]?.data);
+export function Waiting() {
+  // GET /wanted answers with a summary of every monitor; one item is enough.
+  const q = useQuery(wantedAllQuery({ page_size: 1 }));
+  const waiting = (q.data?.monitors ?? []).filter((m) => m.anime_id === null);
   if (waiting.length === 0) return null;
   return (
     <section className="mb-6" aria-labelledby="waiting-heading" data-testid="library-waiting">
@@ -289,11 +467,11 @@ function Waiting() {
         {waiting.slice(0, 24).map((m) => {
           const title = m.title || `AniDB ${m.aid}`;
           return (
-            <li key={m.id} data-testid="waiting-card" data-aid={m.aid}>
+            <li key={m.monitor_id} data-testid="waiting-card" data-aid={m.aid}>
               <Link to="/search/$aid" params={{ aid: String(m.aid) }} className="group flex flex-col gap-1.5 rounded-lg" title={`Search for ${title}`}>
                 <div className="relative opacity-80 transition-opacity group-hover:opacity-100">
-                  <Cover aid={m.aid} id={m.id} title={title} src={`/api/v1/catalog/${m.aid}/poster`} />
-                  <Badge className="absolute left-1 top-1 shadow-pop">{m.enabled ? "wanted" : "disabled"}</Badge>
+                  <Cover aid={m.aid} id={m.monitor_id} title={title} src={m.poster_url} />
+                  <Badge className="absolute left-1 top-1 shadow-pop">{m.enabled ? (m.missing > 0 ? `${num(m.missing)} missing` : "wanted") : "disabled"}</Badge>
                 </div>
                 <p className="line-clamp-2 text-xs font-medium leading-snug group-hover:text-accent">{title}</p>
               </Link>

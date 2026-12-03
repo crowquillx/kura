@@ -6,15 +6,16 @@ import { getEventStream, type StreamState, useEventStream } from "../api/events"
 import { dashboardQuery, healthQuery, meQuery } from "../api/queries";
 import { cx } from "../lib/format";
 import { type ThemeChoice, useTheme } from "../lib/theme";
-import { IconActivity, IconHome, IconLibrary, IconLogout, IconMap, IconMonitor, IconMoon, IconReview, IconSettings, IconSun, IconWanted } from "../ui/icons";
+import { IconActivity, IconCalendar, IconHome, IconLibrary, IconLogout, IconMap, IconMonitor, IconMoon, IconReview, IconSettings, IconSun, IconWanted } from "../ui/icons";
 import { IconButton } from "../ui/primitives";
 import { toast } from "../ui/Toast";
 import { Brand } from "./Auth";
 
-const NAV: { to: "/" | "/library" | "/wanted" | "/review" | "/mapping" | "/activity" | "/settings"; label: string; short?: string; icon: ComponentType<{ size?: number }>; exact?: boolean }[] = [
+const NAV: { to: "/" | "/library" | "/wanted" | "/calendar" | "/review" | "/mapping" | "/activity" | "/settings"; label: string; short?: string; icon: ComponentType<{ size?: number }>; exact?: boolean }[] = [
   { to: "/", label: "Dashboard", short: "Home", icon: IconHome, exact: true },
   { to: "/library", label: "Library", icon: IconLibrary },
   { to: "/wanted", label: "Wanted", icon: IconWanted },
+  { to: "/calendar", label: "Calendar", icon: IconCalendar },
   { to: "/review", label: "Review", icon: IconReview },
   { to: "/mapping", label: "Mapping", icon: IconMap },
   { to: "/activity", label: "Activity", icon: IconActivity },
@@ -160,7 +161,7 @@ export function AppShell() {
       </main>
 
       {/* Phone and tablet bottom navigation */}
-      <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-7 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] lg:hidden">
+      <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-8 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] lg:hidden">
         {NAV.map((n) => (
           <Link
             key={n.to}

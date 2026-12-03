@@ -1,13 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
-import { type ReactNode, useState } from "react";
+import { Link } from "@tanstack/react-router";
+import { useState } from "react";
 import { api, ApiError } from "../api/client";
-import { acquisitionsQuery, backendsQuery, blocklistQuery, qk, rssQuery } from "../api/queries";
-import type { Acquisition, AcquisitionDetail, AcquisitionState, BlocklistEntry, Enqueued, Transition, TriedCandidate } from "../api/types";
-import { ACQUISITION_STATES } from "../api/types";
+import { backendsQuery, blocklistQuery, qk, rssQuery } from "../api/queries";
+import type { AcquisitionDetail, AcquisitionState, BlocklistEntry, Enqueued, Transition, TriedCandidate } from "../api/types";
 import { bytes, clock, cx, dateTime, episodeText, humanize, num, relative } from "../lib/format";
 import { Dialog } from "../ui/Dialog";
-import { IconPlus } from "../ui/icons";
 import { Pagination } from "../ui/Pagination";
 import { Badge, Button, Card, CardHeader, EmptyState, ErrorState, Field, Input, Loading, Select, StateBadge } from "../ui/primitives";
 import { toast } from "../ui/Toast";
@@ -238,118 +236,6 @@ export function ManualAcquisitionDialog({ onClose, onCreated }: { onClose: () =>
         </form>
       )}
     </Dialog>
-  );
-}
-
-const ACQ_PAGE = 50;
-
-/** Activity → Acquisitions: every release Kura is getting or has got. Kept current by the event stream. */
-export function AcquisitionList({ state, onState, status }: { state: AcquisitionState | undefined; onState: (s: AcquisitionState | undefined) => void; status?: ReactNode }) {
-  const [offset, setOffset] = useState(0);
-  const [adding, setAdding] = useState(false);
-  const navigate = useNavigate();
-  const q = useQuery(acquisitionsQuery({ state, limit: ACQ_PAGE, offset }));
-  const backends = useQuery(backendsQuery);
-  const backendName = (id: number | null) => (id === null ? "–" : (backends.data?.items.find((b) => b.id === id)?.name ?? `backend ${id}`));
-  const by = q.data?.by_state ?? {};
-  return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-3">
-        <Select
-          aria-label="Acquisition state"
-          className="w-auto"
-          value={state ?? ""}
-          onChange={(e) => {
-            setOffset(0);
-            onState((ACQUISITION_STATES as readonly string[]).includes(e.target.value) ? (e.target.value as AcquisitionState) : undefined);
-          }}
-        >
-          <option value="">All states</option>
-          {ACQUISITION_STATES.map((s) => (
-            <option key={s} value={s}>
-              {humanize(s)}
-              {by[s] ? ` (${by[s]})` : ""}
-            </option>
-          ))}
-        </Select>
-        {status}
-        {q.data ? <span className="text-sm text-muted tnum">{num(q.data.total)} acquisitions</span> : null}
-        <Button icon={<IconPlus />} className="ml-auto" onClick={() => setAdding(true)}>
-          Add from a manual directory
-        </Button>
-      </div>
-      {adding ? (
-        <ManualAcquisitionDialog
-          onClose={() => setAdding(false)}
-          onCreated={(id) => {
-            setAdding(false);
-            void navigate({ to: "/acquisitions/$id", params: { id: String(id) } });
-          }}
-        />
-      ) : null}
-      {q.isPending ? (
-        <Loading />
-      ) : q.isError ? (
-        <ErrorState error={q.error} retry={() => void q.refetch()} />
-      ) : q.data.items.length === 0 ? (
-        <Card>
-          <EmptyState title="No acquisitions">{state ? "No acquisition is in this state." : "A release Kura grabs, from a monitor, from RSS or from an interactive search, appears here with its whole history."}</EmptyState>
-        </Card>
-      ) : (
-        <Card>
-          <table className="rtable" data-testid="acquisitions-table">
-            <thead>
-              <tr>
-                <th className="num">ID</th>
-                <th>Release</th>
-                <th>Anime · episodes</th>
-                <th>State</th>
-                <th>Backend</th>
-                <th>Age</th>
-              </tr>
-            </thead>
-            <tbody>
-              {q.data.items.map((a: Acquisition) => (
-                <tr key={a.id} data-testid="acquisition-row" data-state={a.state}>
-                  <td data-label="ID" className="num text-muted">
-                    {a.id}
-                  </td>
-                  <td data-label="Release">
-                    <div className="min-w-0">
-                    <Link to="/acquisitions/$id" params={{ id: String(a.id) }} className="font-mono text-xs text-accent underline decoration-accent/40 underline-offset-2 wrap-anywhere hover:decoration-accent">
-                      {a.title || `acquisition ${a.id}`}
-                    </Link>
-                    {a.last_error ? <span className="mt-0.5 block text-xs text-danger wrap-anywhere">{a.last_error}</span> : null}
-                    </div>
-                  </td>
-                  <td data-label="Anime">
-                    <div className="min-w-0">
-                    {a.anime_title || `AniDB ${a.aid}`}
-                    <span className="block text-xs text-muted tnum">{a.episodes.length > 0 ? `ep ${episodeText(a.episodes)}` : "no episode claimed"}</span>
-                    </div>
-                  </td>
-                  <td data-label="State">
-                    <div className="min-w-0">
-                    <AcquisitionStateBadge state={a.state} />
-                    {a.candidates_total > 1 ? (
-                      <span className="mt-0.5 block text-xs text-faint tnum">
-                        candidate {Math.min(a.candidate_index + 1, a.candidates_total)} of {a.candidates_total}
-                      </span>
-                    ) : null}
-                    </div>
-                  </td>
-                  <td data-label="Backend">{backendName(a.backend_id)}</td>
-                  <td data-label="Age" title={dateTime(a.created_at)} className="whitespace-nowrap">
-                    {relative(a.created_at).replace(" ago", "")}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Card>
-      )}
-      {q.data ? <Pagination total={q.data.total} limit={ACQ_PAGE} offset={offset} onChange={setOffset} label="Acquisition pages" /> : null}
-    </div>
   );
 }
 

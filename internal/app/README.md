@@ -67,7 +67,7 @@ What this does not do: a client that is not connected has no cursor here. If it 
 `acquire.go` wires `internal/acquire`:
 
 - **Clients that live longer than a job.** `IndexerClient`, `BackendAdapter`, `SeaDexClient` and the external-index client are kept per row and rebuilt when the row's `updated_at` or `network.allow_private` changes. They hold rate limiters, response caches and a qBittorrent session.
-- **`AcquireEngine`** builds an engine over the current settings. The engine holds nothing between calls. Its callbacks are: `Data`, `Indexers`, `SeaDex`, `ExtIndex`, `Backend`, `Importer` (the import engine), `Publish` (every presentation, only when `publish.auto` is on), `Notify` (the directories that hold links to the given content paths, through `NotifyChanged`), `RootHealthy` (the mount probe) and `Wake` (queue the advance job).
+- **`AcquireEngine`** builds an engine over the current settings. The engine holds nothing between calls. Its callbacks are: `Data`, `Indexers`, `SeaDex`, `ExtIndex`, `Backend`, `Importer` (the import engine), `Publish` (every presentation, only when `publish.auto` is on), `Notify` (the directories that hold links to the given content paths, through `NotifyChanged`), `RootHealthy` (the mount probe) and `Wake` (queue the advance job). `Observed` records each backend status answer in memory (`queue.go`): `AcquisitionProgress(id)` returns the last one with the downloaded share, size and an ETA at the average rate since the first poll of that backend job. Nothing is stored; a restart forgets it until the next poll.
 - **Interactive searches** are kept in memory for 15 minutes (`KeepSearch`, `KeptSearch`), so a result can be grabbed by its key.
 
 | Kind | Dedupe key | Work | Scheduled |

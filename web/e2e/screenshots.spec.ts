@@ -177,8 +177,8 @@ test("acquisition screenshots @screenshots", async ({ browser, server, indexer, 
     await page.goto("/wanted");
     await expect(page.getByTestId("wanted-episode").first()).toBeVisible();
     await shot("wanted");
-    await page.goto("/activity?tab=acquisitions");
-    await expect(page.getByTestId("acquisition-row").first()).toBeVisible();
+    await page.goto("/activity");
+    await expect(page.getByTestId("queue-row").first()).toBeVisible();
     await shot("acquisitions");
     await page.goto(`/anime/${animeId}`);
     await expect(page.getByTestId("monitor-control")).toBeVisible();
@@ -324,7 +324,7 @@ test("screens of 2026-12-01 @screenshots", async ({ browser, server, seedName })
     await expect(page.getByTestId("connection-state").first()).toHaveAttribute("data-state", "open");
     await shot("dashboard-2026-12-01");
 
-    await page.goto("/activity");
+    await page.goto("/activity?tab=jobs");
     await expect(page.getByTestId("jobs-table")).toBeVisible();
     await shot("activity-jobs", false);
 

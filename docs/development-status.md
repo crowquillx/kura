@@ -12,6 +12,17 @@ This file is the hand-over between sessions. It is updated in the same commit as
 
 **Summary of the remote storage reliability session of 2026-12-03.** A review of how Kura handles media on a remote mount found that a short provider glitch made files missing for good, that the same release could never be grabbed again, that `import.path_map` was not applied to Decypharr's links (a completed job could wait forever), that Decypharr's broken report led nowhere, that one hung mount stalled every root, and that the mass-removal gate froze all publishing. All twelve findings were fixed: recovery from `permanently_removed`, same hash first, translated links with a resolve deadline, stall by unchanged progress, a per-root filesystem client, a brake on mass misses, health from job lists and folder listings, a check-then-re-add-then-replace path for broken entries, a gate that holds removals only, and refusal of overlapping roots. Migration `0022`. **Nothing of it ran against a live Decypharr, debrid mount or Silo.** Details under "Remote storage reliability, added on 2026-12-03".
 
+**Summary of the calendar, queue, history and bulk actions session of 2026-12-03.** The interface lacked the screens a Sonarr user reaches for every day. Added:
+- a download queue that Activity opens on, with progress, a reason when stuck, and bulk actions;
+- one paged Wanted list across all monitors, with "Search all";
+- a Calendar (agenda, week, month) and an iCal feed through a calendar-only key;
+- a History tab and per-file quality on an anime's page;
+- Library filters and a select mode for changing many monitors at once;
+- "Re-identify" for any file;
+- a manual Import page that browses a storage root, previews and imports a folder.
+
+Eight routes; no migration. **Nothing was checked in a browser.** Details under "Calendar, queue, history and bulk actions, added on 2026-12-03".
+
 **Summary of the home-network security change of 2026-12-03 (latest).** The owner got "cross-origin" refusals opening `http://kura` on a phone and did not want a long password. Kura is meant for a home network only, so the defaults now favour use over hardening ([ADR 0025](adr/0025-home-network-security-defaults.md)): no Host check unless `--allowed-host` is given; CSRF refuses only `Sec-Fetch-Site: cross-site` or an `Origin` that names a public host other than this server (scheme and port ignored, local names and addresses always pass, no header passes); any non-empty password; sessions of 90 days idle and 365 days absolute; no setup token from loopback, private, link-local or carrier-grade NAT addresses. Tests: `internal/api` `TestRelaxedCSRF` (15 cases), `TestPasswordRules`, `TestSetupToken`, `TestSessionExpiryAndLogout`, `TestEndToEnd`; `cmd/kura` `TestServe` still covers the strict allow-list through `--allowed-host`. **Not tried from a real phone or browser**: the cause of the owner's refusal was inferred from the code (the Host allow-list's `421`, or the whole-origin comparison behind a proxy), not observed.
 
 **Summary of the adding anime and hand-off session of 2026-12-02.** Two owner requests: a way to add new shows to the library, and a way to pass a torrent or NZB a person found to Decypharr, linked to the anime it is for. It also fixes missing posters (below). Added: a catalogue search over every title the datasets and stored metadata hold, by AniDB or AniList address or ID, and optionally AniList's own search (`GET /catalog/search`); an "Add anime" page that starts a monitor and a search from a result; and a hand-off (`POST /acquisitions/handoff`) that takes a magnet, a `.torrent`, an NZB link or an `.nzb`, reads it, judges it, and makes it an acquisition whose import identifies the files as the anime named. No migration. **Not run against a live AniList or Decypharr**: the AniList search was tested against the fake only, and the uploads against the Decypharr fake. Details under "Adding anime and hand-off, added on 2026-12-02".
@@ -558,6 +569,36 @@ The library had no way to add a show except an AniDB ID typed into the Wanted pa
   - The broken grace is global, not per backend.
   - The re-add step can repeat a check every grace period while Decypharr reports `repairing` or `unknown`.
   - Kura does not read Silo's `scanner.file_removal_grace`.
+
+### Calendar, queue, history and bulk actions, added on 2026-12-03
+
+| Problem | Change |
+|---|---|
+| Activity showed every acquisition, with no queue view or bulk actions | Activity opens on a queue (in flight and stuck) with live progress, size, ETA, time in state, the current candidate and a reason when stuck; `POST /acquisitions/bulk` retries, cancels, blocklists or removes many at once |
+| Wanted made one request per monitor | `GET /wanted` is one paged list with counts per monitor. "Search all" calls `POST /wanted/search` (air-date session) |
+| No view of upcoming episodes | `/calendar` with agenda, week and month views; `GET /calendar`, and `GET /calendar.ics` for a calendar application, which takes a key with the new scope `read:calendar` in `?api_key=` |
+| An anime's page had no history and no quality information | History tab (`GET /anime/{id}/history`: acquisition history and events); per file the group, source, score, whether it meets the cutoff, and an "upgrade wanted" badge |
+| The library could not be filtered by monitor, profile, type or airing, nor changed in bulk | Filters on `GET /anime`; select mode with `POST /monitors/bulk` |
+| A wrong automatic identification could only be fixed from Review | "Re-identify" on each file and in the Why drawer; the evidence to be recorded is shown before the confirm; a confirm queues a publish when `publish.auto` is on (Review's confirm too) |
+| A folder Kura did not acquire could not be imported | Import page: `GET /storage/roots/{id}/browse`, `POST …/import/preview`, `POST …/import`. It browses without following links (`Lstat`, or only `ReadDir` on a reference root), previews, lets a person correct the anime and episode per file, leaves ambiguous files out until a person decides, imports with manual identifications, then publishes. Reference roots are listed only (409) |
+
+- **Tests.**
+  - `internal/api`: `TestQueueThroughTheAPI`, `TestStuckOf`, `TestWantedThroughTheAPI`, `TestCalendarThroughTheAPI`, `TestFoldICS`, `TestScopedKeyRouteTable`, `TestAnimeHistoryAndQuality`, `TestLibraryFiltersAndBulkMonitors`, `TestReidentifyFromTheAnimePage`, `TestManualImport`, `TestManualImportThroughTheAPI`.
+  - `internal/app`: `TestAcquisitionProgress`.
+  - web: vitest, 243 tests after the merge.
+- **Merge notes.**
+  - The calendar's query key (`?api_key=`, `Route.QueryKey`) and the Sonarr-compatible API's (`?apikey=`, `Route.SonarrCompat`) are both read by `authenticate`. OpenAPI has two query-key schemes, `apiKeyQuery` and `calendarKeyQuery`.
+  - The manual import resolves links through `import.path_map` (`App.TargetMapper`), like the acquisition engine since the remote-storage session.
+  - The queue falls back to the progress the engine stores for its stall clock (migration `0022`) when the acquisition was not polled since start-up; that fallback has no test of its own.
+  - "Search all" now calls the real route instead of a cast path.
+- **Not verified.** Nothing was checked in a browser or against a live service, and Playwright was not run on these screens.
+- **Weaknesses left.**
+  - Size and ETA in the queue are in memory and lost at a restart; only the fraction is stored.
+  - `air_time` is always null, because no stored source gives a time of day.
+  - A file imported by hand from a mount is marked `unreferenced` by the next library scan. The manual decision still wins when one file per episode is published.
+  - The import preview applies the release-folder consensus only among the files of the previewed folder.
+  - The manual import publishes every presentation even when `publish.auto` is off, unless "Publish afterwards" is unticked.
+  - Quality for an unmonitored anime is scored against the default profile without SeaDex.
 
 ### Back-end gaps closed on 2026-11-30
 

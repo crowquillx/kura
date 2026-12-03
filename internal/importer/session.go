@@ -1014,10 +1014,7 @@ func (e *Engine) Confirm(ctx context.Context, assetID int64, refs []domain.Episo
 	} else if err != nil {
 		return err
 	}
-	res := identify.Result{Status: identify.StatusConfirmed, Tier: domain.TierInferred, Confidence: 1, Refs: refs,
-		Summary: "confirmed by a person: " + identify.RefsLabel(refs),
-		Evidence: []identify.Evidence{{Kind: "manual", Provenance: "user", Verdict: identify.VerdictSupports, Weight: 1,
-			Detail: map[string]any{"note": note}, Readings: []identify.Reading{{Via: "manual", Refs: refs}}}}}
+	res := manualResult(refs, note)
 	return e.Store.Tx(ctx, func(q *db.Queries) error {
 		return s.persist(ctx, q, assetID, res, res.Hash(), true, nil)
 	})

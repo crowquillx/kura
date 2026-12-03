@@ -5,7 +5,7 @@ import type { EventRow } from "../api/types";
 import { clock, humanize, num } from "../lib/format";
 import { Button, Input, Select } from "../ui/primitives";
 
-function payloadText(p: EventRow["payload"]): string {
+export function payloadText(p: EventRow["payload"]): string {
   if (!p) return "";
   return Object.entries(p)
     .slice(0, 4)

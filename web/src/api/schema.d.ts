@@ -563,6 +563,14 @@ export interface paths {
                     has_review?: boolean;
                     /** @description Keep anime with (or without) missing regular episodes, where the count is known. */
                     incomplete?: boolean;
+                    /** @description Keep anime with (or without) an enabled monitor. */
+                    monitored?: boolean;
+                    /** @description Keep anime whose monitor uses this quality profile. */
+                    profile_id?: number;
+                    /** @description Keep anime of this type (as the datasets name it, such as TV or Movie), ignoring case. */
+                    type?: string;
+                    /** @description Keep anime by airing status, from a metadata source's own status or else the stored start and end dates. */
+                    airing?: "airing" | "finished" | "upcoming" | "unknown";
                     sort?: "title" | "-title" | "aid" | "-aid" | "year" | "-year" | "missing" | "-missing" | "review" | "-review" | "added" | "-added";
                     limit?: components["parameters"]["limit"];
                     offset?: components["parameters"]["offset"];
@@ -580,7 +588,21 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["Page"] & {
-                            items?: components["schemas"]["Anime"][];
+                            /** @description Every anime type the library holds, whatever the filter. */
+                            types?: string[];
+                            items?: (components["schemas"]["Anime"] & {
+                                /** @description The anime's monitor, or null. */
+                                monitor: {
+                                    id: number;
+                                    enabled: boolean;
+                                    mode: string;
+                                    profile_id: number;
+                                } | null;
+                                /** @enum {string} */
+                                airing: "airing" | "finished" | "upcoming" | "unknown";
+                                /** @description The earliest stored episode air date from the server's local date on. */
+                                next_air_date: string | null;
+                            })[];
                         };
                     };
                 };
@@ -627,6 +649,7 @@ export interface paths {
                             titles?: Record<string, never>[];
                             links?: Record<string, never>[];
                             episodes?: components["schemas"]["EpisodeAvailability"][];
+                            quality?: components["schemas"]["AnimeQuality"] | null;
                         };
                     };
                 };
@@ -718,6 +741,59 @@ export interface paths {
                     content: {
                         "application/json": components["schemas"]["Page"] & {
                             items?: components["schemas"]["EpisodeAvailability"][];
+                        };
+                    };
+                };
+                404: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/anime/{id}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What happened to an anime, newest first.
+         * @description Two sources merged by time: the history of the anime's acquisitions
+         *     (`source: acquisition`, kept as long as the acquisition), and the
+         *     events whose payload names the anime (`aid` or `anime_id`) or one of
+         *     its acquisitions (`source: event`, kept as long as event retention
+         *     allows). An event of kind `acquisition.transition` repeats a history
+         *     row and is left out. Each source contributes at most its 2000 newest
+         *     rows.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    limit?: components["parameters"]["limit"];
+                    offset?: components["parameters"]["offset"];
+                };
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description One page of history. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Page"] & {
+                            items?: components["schemas"]["AnimeHistoryEntry"][];
                         };
                     };
                 };
@@ -2761,6 +2837,163 @@ export interface paths {
         };
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/storage/roots/{id}/browse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List one folder of a storage root.
+         * @description One `ReadDir` of the folder and nothing else: no entry is stated, followed or opened, so a reference library is listed the same way and nothing in it is read. Folders come first, then names in order; at most 2000 entries (`truncated`). `video` marks a file or link whose name has a video extension. `importable` is false for a reference root.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description A folder inside the root, relative and clean; empty for the root itself. */
+                    path?: string;
+                };
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The folder's entries. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RootListing"];
+                    };
+                };
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/storage/roots/{id}/import/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * What the identifier makes of a folder's video files, before anything is recorded.
+         * @description Resolves the folder with metadata calls only (`ReadDir`, `Readlink` on a link, `Stat` for the size; up to four levels deep, at most 1000 files) and identifies each file from its names, as a scan would, applying the release-folder consensus among the files of one folder. Nothing is written. `proposed` is set only when the identifier would decide on its own (`status` `auto`); otherwise the person picks a candidate or enters the episodes. Refused for a reference root (`reference_root`), a root whose probe is not healthy (`root_unhealthy`), a folder without video files (`no_media_files`), a link that points at nothing (`dangling_link`) and a file under no storage root (`unmapped_target`).
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description The folder, relative to the root; empty for the root itself. */
+                        path?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description A row per video file. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ImportPreview"];
+                    };
+                };
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/storage/roots/{id}/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record files of a folder with the episodes a person chose.
+         * @description The folder is resolved again and every listed `content_path` must be one of its video files. Each file needs at least one episode; a file the request does not list is left out (`left_out`), so a file the person could not decide is never guessed. Each listed file becomes an asset (or the known one is marked available) with a manual identification, the same decision a confirm in Review records, in one transaction. Unless `publish` is false, a publish of every presentation is queued. The same refusals as the preview apply.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        path?: string;
+                        files: {
+                            /** @description The file's `content_path` from the preview. */
+                            content_path: string;
+                            /** @description Without a percent range; one is set in Review afterwards. */
+                            episodes: components["schemas"]["EpisodeInput"][];
+                        }[];
+                        note?: string;
+                        /** @default true */
+                        publish?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description The files recorded. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ImportResult"];
+                    };
+                };
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -6237,6 +6470,67 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/monitors/bulk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * One monitor action on many anime, with a result for each.
+         * @description `monitor` creates a monitor (`profile_id` required, `mode` default `all`) or enables a disabled one; `unmonitor` disables a monitor and keeps its settings; `set_profile` and `set_mode` change one; `search` queues a search now. Each anime is handled on its own, in the order given; a refusal (`not_monitored`, `monitor_disabled`, `validation_failed`, `no_datasets`, `already_monitored`) is a result, not an error. `code` is `created`, `enabled`, `disabled`, `updated`, `queued` or `unchanged` on success.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        aids: number[];
+                        /** @enum {string} */
+                        action: "monitor" | "unmonitor" | "set_profile" | "set_mode" | "search";
+                        profile_id?: number;
+                        mode?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description A result per anime. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            action: string;
+                            succeeded: number;
+                            failed: number;
+                            results: {
+                                aid: number;
+                                ok: boolean;
+                                code: string;
+                                message: string;
+                                monitor_id: number | null;
+                            }[];
+                        };
+                    };
+                };
+                422: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/monitors/{id}": {
         parameters: {
             query?: never;
@@ -6444,6 +6738,142 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/wanted": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What every monitor wants, as one paged list.
+         * @description One flat list across all monitors, in monitor order and then episode order, with each anime's title, poster and stored air date, and a summary per monitor (counted before the `kind` filter, with `shown` the number on the filtered list). `anime_id` is null for an anime the library does not hold yet.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    kind?: "all" | "missing" | "upgrades" | "in_flight";
+                    page?: number;
+                    page_size?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Wanted episodes across monitors. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["WantedAll"];
+                    };
+                };
+                409: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/calendar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Episodes with a stored air date in a range.
+         * @description The episodes of the library's anime and of the monitored anime whose stored air date (merged metadata, in `metadata.source_order`) is between `start` and `end`, both included, oldest first. The range is at most 366 days. `status` is decided in this order: `in_flight` (an acquisition is getting it), `upgrade_wanted` (its monitor wants a better file), `have`, `not_aired` (the air date is after the server's local date) and `missing`. `air_time` is always null: no stored source gives a time of day. A key with the scope `read:calendar` may call this route.
+         */
+        get: {
+            parameters: {
+                query: {
+                    start: string;
+                    end: string;
+                    monitored_only?: boolean;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Episodes, oldest first. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Calendar"];
+                    };
+                };
+                422: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/calendar.ics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The calendar as iCalendar, for a calendar application.
+         * @description The episodes of `GET /calendar` as all-day events. Without `start` and `end` it covers 30 days back and 120 ahead. A calendar application cannot send a header, so this route also takes the API key in `api_key`; only a key whose single scope is `read:calendar` is accepted there, and any other key is refused with `key_not_for_address`. The access log never holds the query.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    api_key?: string;
+                    start?: string;
+                    end?: string;
+                    monitored_only?: boolean;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description An iCalendar document. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/calendar": string;
+                    };
+                };
+                401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/search": {
         parameters: {
             query?: never;
@@ -6553,6 +6983,8 @@ export interface paths {
                     state?: string;
                     /** @description AniDB anime ID */
                     aid?: number;
+                    /** @description Only what is on its way or waits for a person: the in-flight states, failed, auth_failure, mount_unavailable and temporarily_unavailable. */
+                    queue?: boolean;
                 };
                 header?: never;
                 path?: never;
@@ -6600,6 +7032,54 @@ export interface paths {
                     };
                 };
                 409: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/acquisitions/bulk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply one action to many acquisitions.
+         * @description Each acquisition is handled on its own: a refusal of one (a state
+         *     the action does not apply to) does not stop the others, and the
+         *     answer lists the outcome of every ID in the order given. `remove`
+         *     is the same as `POST /acquisitions/{id}/remove`, with `blocklist`
+         *     to block each release too.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["BulkAcquisitionInput"];
+                };
+            };
+            responses: {
+                /** @description The outcome per acquisition. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["BulkAcquisitionResult"];
+                    };
+                };
                 422: components["responses"]["Error"];
             };
         };
@@ -8328,9 +8808,12 @@ export interface components {
          *     Sonarr-compatible API under /api/v3 and nothing else; those routes
          *     take no other key. It is the scope for a key stored in a request
          *     manager such as Seerr.
+         *     `read:calendar` allows `GET
+         *     /calendar` and `GET /calendar.ics`, and only a key with that scope
+         *     alone may be sent in an address (`?api_key=`, on `GET /calendar.ics`).
          * @enum {string}
          */
-        APIKeyScope: "read:mapping" | "sonarr_compat";
+        APIKeyScope: "read:mapping" | "sonarr_compat" | "read:calendar";
         /**
          * @description Which provider ID the `tvshow.nfo` of a franchise show carries.
          *     `none`: no ID; the media server keeps the show apart from every other
@@ -8759,11 +9242,48 @@ export interface components {
             length_minutes?: number | null;
             summary?: string | null;
             available: boolean;
-            assets: Record<string, never>[];
+            /** @description The anime's monitor wants a better file of the episode. */
+            upgrade_wanted?: boolean;
+            assets: {
+                release_group?: string | null;
+                /** @description The source tier (`bd`, `web_dl`, …) the release attributes say. */
+                source?: string | null;
+                /** @description The score under the profile in `quality`; null for a file no profile judged (missing, or of a provisional anime). */
+                quality_score?: number | null;
+                meets_cutoff?: boolean | null;
+            }[];
             /** @description Published links whose target is one of the assets. */
             published: Record<string, never>[];
             /** @description IDs of usable assets that are not the published one. */
             alternates: number[];
+        };
+        /** @description The profile that judges an anime's files; the monitor's, or the default profile when nothing monitors the anime. */
+        AnimeQuality: {
+            profile_id: number | null;
+            profile_name: string;
+            monitored: boolean;
+            cutoff: {
+                source: string;
+                resolution: number;
+            };
+            /** @description The profile scores as an arr does; its cutoff is then a quality rank and a format score. */
+            arr_scored: boolean;
+            upgrades_allowed: boolean;
+        };
+        AnimeHistoryEntry: {
+            /** @enum {string} */
+            source: "acquisition" | "event";
+            /** @description The history row's ID or the event's ID, by `source`. */
+            id: number;
+            ts: string;
+            kind: string;
+            acquisition_id: number | null;
+            acquisition_title: string | null;
+            from: string | null;
+            to: string | null;
+            cause: string | null;
+            detail: unknown;
+            payload: unknown;
         };
         StorageRoot: {
             id?: number;
@@ -9999,6 +10519,168 @@ export interface components {
             in_flight?: number;
             episodes_in_library?: number;
         };
+        Calendar: {
+            /** Format: date */
+            start: string;
+            /** Format: date */
+            end: string;
+            /**
+             * Format: date
+             * @description The server's local date, which `not_aired` is decided against.
+             */
+            today: string;
+            total: number;
+            items: components["schemas"]["CalendarEntry"][];
+        };
+        CalendarEntry: {
+            /** @description Null for a monitored anime the library holds no file of. */
+            anime_id: number | null;
+            aid: number;
+            title: string;
+            poster_url: string | null;
+            /** @description An enabled monitor wants this anime. */
+            monitored: boolean;
+            monitor_id: number | null;
+            kind: components["schemas"]["EpisodeKind"];
+            number: number;
+            label: string;
+            episode_title: string;
+            /** Format: date */
+            air_date: string;
+            air_time: null;
+            /** @enum {string} */
+            status: "in_flight" | "upgrade_wanted" | "have" | "not_aired" | "missing";
+        };
+        RootBrief: {
+            id: number;
+            name: string;
+            /** @enum {string} */
+            kind: "library" | "mount" | "reference";
+            path: string;
+        };
+        RootListing: {
+            root: components["schemas"]["RootBrief"];
+            path: string;
+            /** @description The folder above, empty for the root; null at the root. */
+            parent: string | null;
+            items: {
+                name: string;
+                path: string;
+                /** @enum {string} */
+                type: "file" | "dir" | "symlink" | "other";
+                video: boolean;
+            }[];
+            total: number;
+            videos: number;
+            truncated: boolean;
+            importable: boolean;
+        };
+        LabelledEpisodeRef: {
+            aid: number;
+            kind: components["schemas"]["EpisodeKind"];
+            number: number;
+            label: string;
+        };
+        ImportPreview: {
+            root: components["schemas"]["RootBrief"];
+            path: string;
+            total: number;
+            /** @description The title of every anime a row names, by AniDB ID. */
+            titles: {
+                [key: string]: string;
+            };
+            files: {
+                name: string;
+                /** @description The link inside the browsed root, when the folder holds a link rather than the file. */
+                link_path: string | null;
+                content_path: string;
+                /** @description The storage root the content is in. */
+                root: string;
+                rel_path: string;
+                size: number;
+                /** @description The asset already recorded for the file. */
+                asset_id: number | null;
+                /** @description The status of the asset's current identification; empty for a new file. */
+                current: string;
+                manual: boolean;
+                /** @description `auto` when the identifier would decide on its own, `review` when a person must; a match rule may give `ignored`. */
+                status: string;
+                tier: string;
+                tier_label: string;
+                confidence: number;
+                reason: string;
+                summary: string;
+                proposed: components["schemas"]["LabelledEpisodeRef"][] | null;
+                candidates: {
+                    refs: components["schemas"]["EpisodeRef"][];
+                    label: string;
+                    via: string[];
+                }[];
+                parsed: {
+                    title: string;
+                    episodes: number[];
+                    kind: string;
+                };
+            }[];
+        };
+        ImportResult: {
+            root: components["schemas"]["RootBrief"];
+            path: string;
+            imported: {
+                asset_id: number;
+                content_path: string;
+                new: boolean;
+                episodes: components["schemas"]["LabelledEpisodeRef"][];
+            }[];
+            created: number;
+            left_out: number;
+            publish_job_ids: number[];
+        };
+        WantedAll: {
+            items: {
+                monitor_id: number;
+                aid: number;
+                anime_id: number | null;
+                title: string;
+                poster_url: string | null;
+                kind: components["schemas"]["EpisodeKind"];
+                number: number;
+                label: string;
+                /** @enum {string} */
+                reason: "missing" | "upgrade";
+                in_flight: boolean;
+                /** @description The stored air date (YYYY-MM-DD), or null when none is stored. */
+                air_date: string | null;
+            }[];
+            total: number;
+            page: number;
+            page_size: number;
+            /** @enum {string} */
+            kind: "all" | "missing" | "upgrades" | "in_flight";
+            counts: {
+                all: number;
+                missing: number;
+                upgrades: number;
+                in_flight: number;
+            };
+            monitors: {
+                monitor_id: number;
+                aid: number;
+                anime_id: number | null;
+                title: string;
+                poster_url: string | null;
+                mode: string;
+                profile_id: number;
+                enabled: boolean;
+                last_search_at: string | null;
+                episodes_in_library: number;
+                total: number;
+                missing: number;
+                upgrades: number;
+                in_flight: number;
+                shown: number;
+            }[];
+        };
         SearchInput: {
             aid: number;
             /** @description Default is what the anime's monitor wants, or every missing episode when it has no monitor. */
@@ -10123,6 +10805,37 @@ export interface components {
          * @enum {string}
          */
         AcquisitionState: "pending" | "searching" | "submitted" | "processing" | "available" | "not_cached" | "failed" | "temporarily_unavailable" | "mount_unavailable" | "auth_failure" | "permanently_removed" | "replacement_pending" | "retired";
+        AcquisitionProgress: {
+            /** @enum {string} */
+            backend_state: "queued" | "downloading" | "processing" | "complete" | "failed" | "gone";
+            /** @description From 0 to 1. */
+            fraction: number;
+            size: number;
+            downloaded: number;
+            /** Format: date-time */
+            at: string;
+            /** @description At the average rate since the first poll of this backend job; null while unknown. */
+            eta_seconds: number | null;
+        };
+        BulkAcquisitionInput: {
+            ids: number[];
+            /** @enum {string} */
+            action: "retry" | "cancel" | "blocklist" | "remove";
+            reason?: string;
+            /** @description With action remove only. */
+            blocklist?: boolean;
+        };
+        BulkAcquisitionResult: {
+            action: string;
+            succeeded: number;
+            failed: number;
+            results: {
+                id: number;
+                ok: boolean;
+                code: string | null;
+                message: string | null;
+            }[];
+        };
         Acquisition: {
             missing_checks: number;
             id: number;
@@ -10149,6 +10862,33 @@ export interface components {
             candidates_total: number;
             last_error: string;
             in_flight: boolean;
+            /** @description List only. The display title of the release being got (the current candidate). */
+            candidate_title?: string | null;
+            /** @description List only. The current candidate's size in bytes, or the backend's when the candidate states none. */
+            size?: number | null;
+            /**
+             * @description List only. What the last status call to the backend said about
+             *     the job, from the polls the engine makes anyway; null when the
+             *     acquisition is not in flight or was not polled since the server
+             *     started.
+             */
+            progress?: null | components["schemas"]["AcquisitionProgress"];
+            /** @description List only. When the acquisition entered its current state. */
+            state_since?: string | null;
+            /**
+             * @description List only. Why the acquisition is not moving, when it has been
+             *     in a state long enough to say so; null otherwise. Codes:
+             *     not_cached, backend_auth, mount_unavailable, file_missing,
+             *     failed, slow_search (pending or searching for an hour),
+             *     no_progress (a backend job with no progress for an hour),
+             *     waiting_for_files (finished at the backend 15 minutes ago and
+             *     its files are not visible yet).
+             */
+            stuck?: null | {
+                code: string;
+                since: string | null;
+                detail: string | null;
+            };
             episodes: Record<string, never>[];
             /** @description Only on the detail route. One row per state transition. */
             history?: {

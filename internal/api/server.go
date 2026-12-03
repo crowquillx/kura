@@ -136,6 +136,9 @@ type Route struct {
 	// scopes may call every route its access rule allows; a key with
 	// scopes may call only the routes that name one of them.
 	Scopes []string
+	// QueryKey lets the route take an API key in ?api_key= when no header
+	// carries one; authenticate accepts only a read:calendar key there.
+	QueryKey bool
 	// MaxBody replaces MaxBodyBytes for a route that takes a file.
 	MaxBody int64
 	// SonarrCompat marks a route of the Sonarr-compatible API (ADR 0029):
@@ -560,7 +563,7 @@ func (s *Server) wrap(rt Route) http.Handler {
 				_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Minute))
 			}
 			need := rt.Access == Authenticated || (rt.Access == MetricsAccess && !s.app.SettingBool(r.Context(), app.SettingMetricsPublic))
-			p, err := s.authenticate(w, r, rt.SonarrCompat)
+			p, err := s.authenticate(w, r, rt.SonarrCompat, rt.QueryKey)
 			if err != nil {
 				return err
 			}
@@ -616,6 +619,11 @@ func (s *Server) table() []Route {
 		rt.Scopes = append(rt.Scopes, ScopeReadMapping)
 		return rt
 	}
+	// calendar marks a route the scope read:calendar may call.
+	calendar := func(rt Route) Route {
+		rt.Scopes = append(rt.Scopes, ScopeReadCalendar)
+		return rt
+	}
 	const get, post, patch, put, del = http.MethodGet, http.MethodPost, http.MethodPatch, http.MethodPut, http.MethodDelete
 	return append([]Route{
 		mapping(pub(get, "/health", s.handleHealth)),
@@ -635,6 +643,7 @@ func (s *Server) table() []Route {
 		auth(get, "/anime/{id}", s.handleGetAnime),
 		{Method: get, Path: "/anime/by-aid/{aid}", Access: Authenticated, Literal: true, handler: s.handleGetAnimeByAID},
 		auth(get, "/anime/{id}/episodes", s.handleAnimeEpisodes),
+		auth(get, "/anime/{id}/history", s.handleAnimeHistory),
 		auth(post, "/anime/{id}/promote", s.handlePromoteAnime),
 		auth(post, "/anime/{id}/refresh-metadata", s.handleRefreshMetadata),
 		auth(get, "/anime/{id}/related", s.handleRelatedAnime),
@@ -681,6 +690,9 @@ func (s *Server) table() []Route {
 		auth(post, "/storage/roots/{id}/test", s.handleTestRoot),
 		auth(post, "/storage/roots/{id}/scan", s.handleScanRoot),
 		auth(get, "/storage/roots/{id}/health", s.handleRootHealth),
+		auth(get, "/storage/roots/{id}/browse", s.handleBrowseRoot),
+		auth(post, "/storage/roots/{id}/import/preview", s.handleImportPreview),
+		auth(post, "/storage/roots/{id}/import", s.handleImport),
 
 		auth(get, "/presentations", s.handleListPresentations),
 		auth(post, "/presentations", s.handleCreatePresentation),
@@ -773,18 +785,27 @@ func (s *Server) table() []Route {
 
 		auth(get, "/monitors", s.handleListMonitors),
 		auth(post, "/monitors", s.handleCreateMonitor),
+		auth(post, "/monitors/bulk", s.handleBulkMonitors),
 		auth(get, "/monitors/{id}", s.handleGetMonitor),
 		auth(patch, "/monitors/{id}", s.handleUpdateMonitor),
 		auth(del, "/monitors/{id}", s.handleDeleteMonitor),
 		auth(get, "/monitors/{id}/wanted", s.handleMonitorWanted),
 		auth(post, "/monitors/{id}/search", s.handleMonitorSearch),
 		auth(post, "/wanted/search", s.handleWantedSearch),
+		auth(get, "/wanted", s.handleWanted),
+		calendar(auth(get, "/calendar", s.handleCalendar)),
+		func() Route {
+			rt := calendar(auth(get, "/calendar.ics", s.handleCalendarICS))
+			rt.QueryKey = true
+			return rt
+		}(),
 
 		auth(post, "/search", s.handleSearch),
 		auth(post, "/search/grab", s.handleGrab),
 
 		auth(get, "/acquisitions", s.handleListAcquisitions),
 		auth(post, "/acquisitions", s.handleCreateAcquisition),
+		auth(post, "/acquisitions/bulk", s.handleBulkAcquisitions),
 		{Method: post, Path: "/acquisitions/handoff", Access: Authenticated, MaxBody: handoffMaxBody, handler: s.handleHandoff},
 		auth(get, "/acquisitions/{id}", s.handleGetAcquisition),
 		auth(post, "/acquisitions/{id}/cancel", s.handleCancelAcquisition),

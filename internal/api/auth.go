@@ -99,6 +99,16 @@ const ScopeReadMapping = store.ScopeReadMapping
 // the only kind of key that API takes (ADR 0029).
 const ScopeSonarrCompat = store.ScopeSonarrCompat
 
+// ScopeReadCalendar limits an API key to GET /calendar and GET
+// /calendar.ics. Only a key with this scope and no other is accepted in
+// an address, because a calendar application cannot send a header and an
+// address ends up in its settings, history and logs.
+const ScopeReadCalendar = store.ScopeReadCalendar
+
+// queryKeyParam carries an API key in the address, on a route that allows
+// it (Route.QueryKey).
+const queryKeyParam = "api_key"
+
 // Scopes lists every API key scope.
 var Scopes = store.APIKeyScopes
 
@@ -191,16 +201,22 @@ func (s *Server) isHTTPS(r *http.Request) bool {
 // authenticate resolves the caller from the API key header or the session
 // cookie. It returns nil, nil when the request carries no valid credential;
 // a bad API key is an error, so a client learns that its key is wrong.
-// queryKey also reads the key from the apikey query parameter, which only
-// the Sonarr-compatible routes do: Seerr sends its key that way. No log
-// line holds a query string.
-func (s *Server) authenticate(w http.ResponseWriter, r *http.Request, queryKey bool) (*principal, error) {
+// sonarr reads the key from the apikey query parameter as well, which only
+// the Sonarr-compatible routes do: Seerr sends its key that way. queryKey
+// reads it from ?api_key=, where only a key limited to read:calendar is
+// accepted. No log line holds a query string.
+func (s *Server) authenticate(w http.ResponseWriter, r *http.Request, sonarr, queryKey bool) (*principal, error) {
 	ctx := r.Context()
 	q := s.app.Store.Q()
 	now := s.app.Store.Clock()
-	key := r.Header.Get(apiKeyHeader)
-	if key == "" && queryKey {
+	key, inAddress := r.Header.Get(apiKeyHeader), false
+	switch {
+	case key != "":
+	case sonarr:
 		key = r.URL.Query().Get("apikey")
+	case queryKey:
+		key = r.URL.Query().Get(queryKeyParam)
+		inAddress = key != ""
 	}
 	if key != "" {
 		row, err := q.GetAPIKeyByHash(ctx, hashToken(key))
@@ -211,6 +227,10 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request, queryKey b
 			return nil, err
 		}
 		p := &principal{Username: store.SystemUsername, Via: "api_key", Scopes: parseScopes(row.Scopes)}
+		if inAddress && (len(p.Scopes) != 1 || p.Scopes[0] != ScopeReadCalendar) {
+			return nil, &Error{Status: http.StatusForbidden, Code: "key_not_for_address",
+				Message: "only a key limited to the scope " + ScopeReadCalendar + " may be sent in the address"}
+		}
 		if row.UserID.Valid {
 			u, err := q.GetUser(ctx, row.UserID.Int64)
 			if err != nil {

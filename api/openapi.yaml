@@ -390,6 +390,29 @@ paths:
           description: Keep anime with (or without) missing regular episodes, where the count is known.
           schema:
             type: boolean
+        - name: monitored
+          in: query
+          description: Keep anime with (or without) an enabled monitor.
+          schema:
+            type: boolean
+        - name: profile_id
+          in: query
+          description: Keep anime whose monitor uses this quality profile.
+          schema:
+            type: integer
+            minimum: 1
+        - name: type
+          in: query
+          description: Keep anime of this type (as the datasets name it, such as TV or Movie), ignoring case.
+          schema:
+            type: string
+            maxLength: 100
+        - name: airing
+          in: query
+          description: Keep anime by airing status, from a metadata source's own status or else the stored start and end dates.
+          schema:
+            type: string
+            enum: [airing, finished, upcoming, unknown]
         - name: sort
           in: query
           schema:
@@ -408,10 +431,40 @@ paths:
                   - $ref: "#/components/schemas/Page"
                   - type: object
                     properties:
+                      types:
+                        type: array
+                        description: Every anime type the library holds, whatever the filter.
+                        items:
+                          type: string
                       items:
                         type: array
                         items:
-                          $ref: "#/components/schemas/Anime"
+                          allOf:
+                            - $ref: "#/components/schemas/Anime"
+                            - type: object
+                              required: [monitor, airing, next_air_date]
+                              properties:
+                                monitor:
+                                  description: The anime's monitor, or null.
+                                  oneOf:
+                                    - type: object
+                                      required: [id, enabled, mode, profile_id]
+                                      properties:
+                                        id:
+                                          type: integer
+                                        enabled:
+                                          type: boolean
+                                        mode:
+                                          type: string
+                                        profile_id:
+                                          type: integer
+                                    - type: "null"
+                                airing:
+                                  type: string
+                                  enum: [airing, finished, upcoming, unknown]
+                                next_air_date:
+                                  type: [string, "null"]
+                                  description: The earliest stored episode air date from the server's local date on.
         "422":
           $ref: "#/components/responses/Error"
   /anime/{id}:
@@ -443,6 +496,10 @@ paths:
                         type: array
                         items:
                           $ref: "#/components/schemas/EpisodeAvailability"
+                      quality:
+                        oneOf:
+                          - $ref: "#/components/schemas/AnimeQuality"
+                          - type: "null"
         "404":
           $ref: "#/components/responses/Error"
   /anime/by-aid/{aid}:
@@ -497,6 +554,38 @@ paths:
                         type: array
                         items:
                           $ref: "#/components/schemas/EpisodeAvailability"
+        "404":
+          $ref: "#/components/responses/Error"
+  /anime/{id}/history:
+    get:
+      tags: [library]
+      summary: What happened to an anime, newest first.
+      description: |
+        Two sources merged by time: the history of the anime's acquisitions
+        (`source: acquisition`, kept as long as the acquisition), and the
+        events whose payload names the anime (`aid` or `anime_id`) or one of
+        its acquisitions (`source: event`, kept as long as event retention
+        allows). An event of kind `acquisition.transition` repeats a history
+        row and is left out. Each source contributes at most its 2000 newest
+        rows.
+      parameters:
+        - $ref: "#/components/parameters/id"
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/offset"
+      responses:
+        "200":
+          description: One page of history.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/AnimeHistoryEntry"
         "404":
           $ref: "#/components/responses/Error"
   /anime/{id}/promote:
@@ -1910,6 +1999,121 @@ paths:
               schema:
                 type: object
         "404":
+          $ref: "#/components/responses/Error"
+  /storage/roots/{id}/browse:
+    get:
+      tags: [storage]
+      summary: List one folder of a storage root.
+      description: |
+        One `ReadDir` of the folder and nothing else: no entry is stated, followed or opened, so a reference library is listed the same way and nothing in it is read. Folders come first, then names in order; at most 2000 entries (`truncated`). `video` marks a file or link whose name has a video extension. `importable` is false for a reference root.
+      parameters:
+        - $ref: "#/components/parameters/id"
+        - name: path
+          in: query
+          description: A folder inside the root, relative and clean; empty for the root itself.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The folder's entries.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RootListing"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /storage/roots/{id}/import/preview:
+    post:
+      tags: [storage]
+      summary: What the identifier makes of a folder's video files, before anything is recorded.
+      description: |
+        Resolves the folder with metadata calls only (`ReadDir`, `Readlink` on a link, `Stat` for the size; up to four levels deep, at most 1000 files) and identifies each file from its names, as a scan would, applying the release-folder consensus among the files of one folder. Nothing is written. `proposed` is set only when the identifier would decide on its own (`status` `auto`); otherwise the person picks a candidate or enters the episodes. Refused for a reference root (`reference_root`), a root whose probe is not healthy (`root_unhealthy`), a folder without video files (`no_media_files`), a link that points at nothing (`dangling_link`) and a file under no storage root (`unmapped_target`).
+      parameters:
+        - $ref: "#/components/parameters/id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                path:
+                  type: string
+                  description: The folder, relative to the root; empty for the root itself.
+      responses:
+        "200":
+          description: A row per video file.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImportPreview"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /storage/roots/{id}/import:
+    post:
+      tags: [storage]
+      summary: Record files of a folder with the episodes a person chose.
+      description: |
+        The folder is resolved again and every listed `content_path` must be one of its video files. Each file needs at least one episode; a file the request does not list is left out (`left_out`), so a file the person could not decide is never guessed. Each listed file becomes an asset (or the known one is marked available) with a manual identification, the same decision a confirm in Review records, in one transaction. Unless `publish` is false, a publish of every presentation is queued. The same refusals as the preview apply.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [files]
+              properties:
+                path:
+                  type: string
+                files:
+                  type: array
+                  minItems: 1
+                  maxItems: 1000
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [content_path, episodes]
+                    properties:
+                      content_path:
+                        type: string
+                        description: The file's `content_path` from the preview.
+                      episodes:
+                        type: array
+                        minItems: 1
+                        maxItems: 200
+                        description: Without a percent range; one is set in Review afterwards.
+                        items:
+                          $ref: "#/components/schemas/EpisodeInput"
+                note:
+                  type: string
+                  maxLength: 2000
+                publish:
+                  type: boolean
+                  default: true
+      responses:
+        "200":
+          description: The files recorded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImportResult"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
           $ref: "#/components/responses/Error"
   /presentations:
     get:
@@ -4096,6 +4300,69 @@ paths:
           $ref: "#/components/responses/Error"
         "422":
           $ref: "#/components/responses/Error"
+  /monitors/bulk:
+    post:
+      tags: [acquisition]
+      summary: "One monitor action on many anime, with a result for each."
+      description: |
+        `monitor` creates a monitor (`profile_id` required, `mode` default `all`) or enables a disabled one; `unmonitor` disables a monitor and keeps its settings; `set_profile` and `set_mode` change one; `search` queues a search now. Each anime is handled on its own, in the order given; a refusal (`not_monitored`, `monitor_disabled`, `validation_failed`, `no_datasets`, `already_monitored`) is a result, not an error. `code` is `created`, `enabled`, `disabled`, `updated`, `queued` or `unchanged` on success.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [aids, action]
+              properties:
+                aids:
+                  type: array
+                  minItems: 1
+                  maxItems: 500
+                  uniqueItems: true
+                  items:
+                    type: integer
+                    minimum: 1
+                action:
+                  type: string
+                  enum: [monitor, unmonitor, set_profile, set_mode, search]
+                profile_id:
+                  type: integer
+                mode:
+                  type: string
+      responses:
+        "200":
+          description: "A result per anime."
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [action, results, succeeded, failed]
+                properties:
+                  action:
+                    type: string
+                  succeeded:
+                    type: integer
+                  failed:
+                    type: integer
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      required: [aid, ok, code, message, monitor_id]
+                      properties:
+                        aid:
+                          type: integer
+                        ok:
+                          type: boolean
+                        code:
+                          type: string
+                        message:
+                          type: string
+                        monitor_id:
+                          type: [integer, "null"]
+        "422":
+          $ref: "#/components/responses/Error"
   /monitors/{id}:
     get:
       tags: [acquisition]
@@ -4203,6 +4470,117 @@ paths:
           $ref: "#/components/responses/Enqueued"
         "400":
           $ref: "#/components/responses/Error"
+  /wanted:
+    get:
+      tags: [acquisition]
+      summary: "What every monitor wants, as one paged list."
+      description: |
+        One flat list across all monitors, in monitor order and then episode order, with each anime's title, poster and stored air date, and a summary per monitor (counted before the `kind` filter, with `shown` the number on the filtered list). `anime_id` is null for an anime the library does not hold yet.
+      parameters:
+        - name: kind
+          in: query
+          schema:
+            type: string
+            enum: [all, missing, upgrades, in_flight]
+            default: all
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: page_size
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 100
+      responses:
+        "200":
+          description: "Wanted episodes across monitors."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WantedAll"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /calendar:
+    get:
+      tags: [acquisition]
+      summary: "Episodes with a stored air date in a range."
+      description: |
+        The episodes of the library's anime and of the monitored anime whose stored air date (merged metadata, in `metadata.source_order`) is between `start` and `end`, both included, oldest first. The range is at most 366 days. `status` is decided in this order: `in_flight` (an acquisition is getting it), `upgrade_wanted` (its monitor wants a better file), `have`, `not_aired` (the air date is after the server's local date) and `missing`. `air_time` is always null: no stored source gives a time of day. A key with the scope `read:calendar` may call this route.
+      parameters:
+        - name: start
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - name: end
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - name: monitored_only
+          in: query
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: "Episodes, oldest first."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Calendar"
+        "422":
+          $ref: "#/components/responses/Error"
+  /calendar.ics:
+    get:
+      tags: [acquisition]
+      summary: "The calendar as iCalendar, for a calendar application."
+      description: |
+        The episodes of `GET /calendar` as all-day events. Without `start` and `end` it covers 30 days back and 120 ahead. A calendar application cannot send a header, so this route also takes the API key in `api_key`; only a key whose single scope is `read:calendar` is accepted there, and any other key is refused with `key_not_for_address`. The access log never holds the query.
+      security:
+        - apiKey: []
+        - calendarKeyQuery: []
+        - session: []
+      parameters:
+        - name: api_key
+          in: query
+          schema:
+            type: string
+        - name: start
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: end
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: monitored_only
+          in: query
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: "An iCalendar document."
+          content:
+            text/calendar:
+              schema:
+                type: string
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
   /search:
     post:
       tags: [acquisition]
@@ -4268,6 +4646,11 @@ paths:
           schema:
             type: integer
           description: "AniDB anime ID"
+        - name: queue
+          in: query
+          schema:
+            type: boolean
+          description: "Only what is on its way or waits for a person: the in-flight states, failed, auth_failure, mount_unavailable and temporarily_unavailable."
       responses:
         "200":
           description: "A page of acquisitions with counts by state."
@@ -4297,6 +4680,31 @@ paths:
                 $ref: "#/components/schemas/AcquisitionCreated"
         "409":
           $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /acquisitions/bulk:
+    post:
+      tags: [acquisition]
+      summary: "Apply one action to many acquisitions."
+      description: |
+        Each acquisition is handled on its own: a refusal of one (a state
+        the action does not apply to) does not stop the others, and the
+        answer lists the outcome of every ID in the order given. `remove`
+        is the same as `POST /acquisitions/{id}/remove`, with `blocklist`
+        to block each release too.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BulkAcquisitionInput"
+      responses:
+        "200":
+          description: "The outcome per acquisition."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BulkAcquisitionResult"
         "422":
           $ref: "#/components/responses/Error"
   /acquisitions/handoff:
@@ -5325,6 +5733,11 @@ components:
       in: query
       name: apikey
       description: Read on the Sonarr-compatible routes under /api/v3 only, which take only a key with the scope sonarr_compat.
+    calendarKeyQuery:
+      type: apiKey
+      in: query
+      name: api_key
+      description: Only on `GET /calendar.ics`, and only a key whose single scope is `read:calendar`.
   parameters:
     sonarrId:
       name: id
@@ -5549,7 +5962,7 @@ components:
           type: [string, "null"]
     APIKeyScope:
       type: string
-      enum: ["read:mapping", "sonarr_compat"]
+      enum: ["read:mapping", "sonarr_compat", "read:calendar"]
       description: |
         `read:mapping` allows `GET /episodes/resolve`, `GET /mapping/lookup`,
         `GET /presentations/resolve-episode`, `GET /presentations/{id}/shows`
@@ -5558,6 +5971,9 @@ components:
         Sonarr-compatible API under /api/v3 and nothing else; those routes
         take no other key. It is the scope for a key stored in a request
         manager such as Seerr.
+        `read:calendar` allows `GET
+        /calendar` and `GET /calendar.ics`, and only a key with that scope
+        alone may be sent in an address (`?api_key=`, on `GET /calendar.ics`).
     ShowIDMode:
       type: string
       enum: [none, synthetic_imdb, tmdb]
@@ -6329,10 +6745,24 @@ components:
           type: [string, "null"]
         available:
           type: boolean
+        upgrade_wanted:
+          type: boolean
+          description: The anime's monitor wants a better file of the episode.
         assets:
           type: array
           items:
             type: object
+            properties:
+              release_group:
+                type: [string, "null"]
+              source:
+                type: [string, "null"]
+                description: The source tier (`bd`, `web_dl`, …) the release attributes say.
+              quality_score:
+                type: [integer, "null"]
+                description: The score under the profile in `quality`; null for a file no profile judged (missing, or of a provisional anime).
+              meets_cutoff:
+                type: [boolean, "null"]
         published:
           type: array
           description: Published links whose target is one of the assets.
@@ -6343,6 +6773,56 @@ components:
           description: IDs of usable assets that are not the published one.
           items:
             type: integer
+    AnimeQuality:
+      type: object
+      description: The profile that judges an anime's files; the monitor's, or the default profile when nothing monitors the anime.
+      required: [profile_id, profile_name, monitored, cutoff, arr_scored, upgrades_allowed]
+      properties:
+        profile_id:
+          type: [integer, "null"]
+        profile_name:
+          type: string
+        monitored:
+          type: boolean
+        cutoff:
+          type: object
+          required: [source, resolution]
+          properties:
+            source:
+              type: string
+            resolution:
+              type: integer
+        arr_scored:
+          type: boolean
+          description: The profile scores as an arr does; its cutoff is then a quality rank and a format score.
+        upgrades_allowed:
+          type: boolean
+    AnimeHistoryEntry:
+      type: object
+      required: [source, id, ts, kind, acquisition_id, acquisition_title, from, to, cause, detail, payload]
+      properties:
+        source:
+          type: string
+          enum: [acquisition, event]
+        id:
+          type: integer
+          description: The history row's ID or the event's ID, by `source`.
+        ts:
+          type: string
+        kind:
+          type: string
+        acquisition_id:
+          type: [integer, "null"]
+        acquisition_title:
+          type: [string, "null"]
+        from:
+          type: [string, "null"]
+        to:
+          type: [string, "null"]
+        cause:
+          type: [string, "null"]
+        detail: {}
+        payload: {}
     StorageRoot:
       type: object
       properties:
@@ -8673,6 +9153,330 @@ components:
           type: integer
         episodes_in_library:
           type: integer
+    Calendar:
+      type: object
+      required: [start, end, today, items, total]
+      properties:
+        start:
+          type: string
+          format: date
+        end:
+          type: string
+          format: date
+        today:
+          type: string
+          format: date
+          description: The server's local date, which `not_aired` is decided against.
+        total:
+          type: integer
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/CalendarEntry"
+    CalendarEntry:
+      type: object
+      required: [anime_id, aid, title, poster_url, monitored, monitor_id, kind, number, label, episode_title, air_date, air_time, status]
+      properties:
+        anime_id:
+          type: [integer, "null"]
+          description: Null for a monitored anime the library holds no file of.
+        aid:
+          type: integer
+        title:
+          type: string
+        poster_url:
+          type: [string, "null"]
+        monitored:
+          type: boolean
+          description: An enabled monitor wants this anime.
+        monitor_id:
+          type: [integer, "null"]
+        kind:
+          $ref: "#/components/schemas/EpisodeKind"
+        number:
+          type: integer
+        label:
+          type: string
+        episode_title:
+          type: string
+        air_date:
+          type: string
+          format: date
+        air_time:
+          type: "null"
+        status:
+          type: string
+          enum: [in_flight, upgrade_wanted, have, not_aired, missing]
+    RootBrief:
+      type: object
+      required: [id, name, kind, path]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        kind:
+          type: string
+          enum: [library, mount, reference]
+        path:
+          type: string
+    RootListing:
+      type: object
+      required: [root, path, parent, items, total, videos, truncated, importable]
+      properties:
+        root:
+          $ref: "#/components/schemas/RootBrief"
+        path:
+          type: string
+        parent:
+          type: [string, "null"]
+          description: The folder above, empty for the root; null at the root.
+        items:
+          type: array
+          items:
+            type: object
+            required: [name, path, type, video]
+            properties:
+              name:
+                type: string
+              path:
+                type: string
+              type:
+                type: string
+                enum: [file, dir, symlink, other]
+              video:
+                type: boolean
+        total:
+          type: integer
+        videos:
+          type: integer
+        truncated:
+          type: boolean
+        importable:
+          type: boolean
+    LabelledEpisodeRef:
+      type: object
+      required: [aid, kind, number, label]
+      properties:
+        aid:
+          type: integer
+        kind:
+          $ref: "#/components/schemas/EpisodeKind"
+        number:
+          type: integer
+        label:
+          type: string
+    ImportPreview:
+      type: object
+      required: [root, path, files, total, titles]
+      properties:
+        root:
+          $ref: "#/components/schemas/RootBrief"
+        path:
+          type: string
+        total:
+          type: integer
+        titles:
+          type: object
+          description: The title of every anime a row names, by AniDB ID.
+          additionalProperties:
+            type: string
+        files:
+          type: array
+          items:
+            type: object
+            required: [name, link_path, content_path, root, rel_path, size, asset_id, current, manual, status, tier, tier_label, confidence, reason, summary, proposed, candidates, parsed]
+            properties:
+              name:
+                type: string
+              link_path:
+                type: [string, "null"]
+                description: The link inside the browsed root, when the folder holds a link rather than the file.
+              content_path:
+                type: string
+              root:
+                type: string
+                description: The storage root the content is in.
+              rel_path:
+                type: string
+              size:
+                type: integer
+              asset_id:
+                type: [integer, "null"]
+                description: The asset already recorded for the file.
+              current:
+                type: string
+                description: The status of the asset's current identification; empty for a new file.
+              manual:
+                type: boolean
+              status:
+                type: string
+                description: "`auto` when the identifier would decide on its own, `review` when a person must; a match rule may give `ignored`."
+              tier:
+                type: string
+              tier_label:
+                type: string
+              confidence:
+                type: number
+              reason:
+                type: string
+              summary:
+                type: string
+              proposed:
+                type: [array, "null"]
+                items:
+                  $ref: "#/components/schemas/LabelledEpisodeRef"
+              candidates:
+                type: array
+                items:
+                  type: object
+                  required: [refs, label, via]
+                  properties:
+                    refs:
+                      type: array
+                      items:
+                        $ref: "#/components/schemas/EpisodeRef"
+                    label:
+                      type: string
+                    via:
+                      type: array
+                      items:
+                        type: string
+              parsed:
+                type: object
+                required: [title, episodes, kind]
+                properties:
+                  title:
+                    type: string
+                  episodes:
+                    type: array
+                    items:
+                      type: integer
+                  kind:
+                    type: string
+    ImportResult:
+      type: object
+      required: [root, path, imported, created, left_out, publish_job_ids]
+      properties:
+        root:
+          $ref: "#/components/schemas/RootBrief"
+        path:
+          type: string
+        imported:
+          type: array
+          items:
+            type: object
+            required: [asset_id, content_path, new, episodes]
+            properties:
+              asset_id:
+                type: integer
+              content_path:
+                type: string
+              new:
+                type: boolean
+              episodes:
+                type: array
+                items:
+                  $ref: "#/components/schemas/LabelledEpisodeRef"
+        created:
+          type: integer
+        left_out:
+          type: integer
+        publish_job_ids:
+          type: array
+          items:
+            type: integer
+    WantedAll:
+      type: object
+      required: [items, total, page, page_size, kind, counts, monitors]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [monitor_id, aid, anime_id, title, poster_url, kind, number, label, reason, in_flight, air_date]
+            properties:
+              monitor_id:
+                type: integer
+              aid:
+                type: integer
+              anime_id:
+                type: [integer, "null"]
+              title:
+                type: string
+              poster_url:
+                type: [string, "null"]
+              kind:
+                $ref: "#/components/schemas/EpisodeKind"
+              number:
+                type: integer
+              label:
+                type: string
+              reason:
+                type: string
+                enum: [missing, upgrade]
+              in_flight:
+                type: boolean
+              air_date:
+                type: [string, "null"]
+                description: The stored air date (YYYY-MM-DD), or null when none is stored.
+        total:
+          type: integer
+        page:
+          type: integer
+        page_size:
+          type: integer
+        kind:
+          type: string
+          enum: [all, missing, upgrades, in_flight]
+        counts:
+          type: object
+          required: [all, missing, upgrades, in_flight]
+          properties:
+            all:
+              type: integer
+            missing:
+              type: integer
+            upgrades:
+              type: integer
+            in_flight:
+              type: integer
+        monitors:
+          type: array
+          items:
+            type: object
+            required: [monitor_id, aid, anime_id, title, poster_url, mode, profile_id, enabled, last_search_at, episodes_in_library, total, missing, upgrades, in_flight, shown]
+            properties:
+              monitor_id:
+                type: integer
+              aid:
+                type: integer
+              anime_id:
+                type: [integer, "null"]
+              title:
+                type: string
+              poster_url:
+                type: [string, "null"]
+              mode:
+                type: string
+              profile_id:
+                type: integer
+              enabled:
+                type: boolean
+              last_search_at:
+                type: [string, "null"]
+              episodes_in_library:
+                type: integer
+              total:
+                type: integer
+              missing:
+                type: integer
+              upgrades:
+                type: integer
+              in_flight:
+                type: integer
+              shown:
+                type: integer
     SearchInput:
       type: object
       additionalProperties: false
@@ -8918,6 +9722,69 @@ components:
       type: string
       description: "`retired` is the end of a replaced acquisition and of one a person removed; the history's cause tells them apart (`removed`)."
       enum: [pending, searching, submitted, processing, available, not_cached, failed, temporarily_unavailable, mount_unavailable, auth_failure, permanently_removed, replacement_pending, retired]
+    AcquisitionProgress:
+      type: object
+      required: [backend_state, fraction, size, downloaded, at, eta_seconds]
+      properties:
+        backend_state:
+          type: string
+          enum: [queued, downloading, processing, complete, failed, gone]
+        fraction:
+          type: number
+          description: "From 0 to 1."
+        size:
+          type: integer
+        downloaded:
+          type: integer
+        at:
+          type: string
+          format: date-time
+        eta_seconds:
+          type: [integer, "null"]
+          description: "At the average rate since the first poll of this backend job; null while unknown."
+    BulkAcquisitionInput:
+      type: object
+      required: [ids, action]
+      properties:
+        ids:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items:
+            type: integer
+        action:
+          type: string
+          enum: [retry, cancel, blocklist, remove]
+        reason:
+          type: string
+          maxLength: 500
+        blocklist:
+          type: boolean
+          description: "With action remove only."
+    BulkAcquisitionResult:
+      type: object
+      required: [action, results, succeeded, failed]
+      properties:
+        action:
+          type: string
+        succeeded:
+          type: integer
+        failed:
+          type: integer
+        results:
+          type: array
+          items:
+            type: object
+            required: [id, ok, code, message]
+            properties:
+              id:
+                type: integer
+              ok:
+                type: boolean
+              code:
+                type: [string, "null"]
+              message:
+                type: [string, "null"]
     Acquisition:
       type: object
       required: [id, aid, title, anime_title, monitor_id, profile_id, backend_id, ownership, state, resume_state, import_step, protocol, info_hash, job_id, score, action, content_path, candidate_index, candidates_total, missing_checks, last_error, in_flight, episodes, created_at, updated_at]
@@ -8969,6 +9836,44 @@ components:
           type: string
         in_flight:
           type: boolean
+        candidate_title:
+          type: [string, "null"]
+          description: "List only. The display title of the release being got (the current candidate)."
+        size:
+          type: [integer, "null"]
+          description: "List only. The current candidate's size in bytes, or the backend's when the candidate states none."
+        progress:
+          description: |
+            List only. What the last status call to the backend said about
+            the job, from the polls the engine makes anyway; null when the
+            acquisition is not in flight or was not polled since the server
+            started.
+          oneOf:
+            - type: "null"
+            - $ref: "#/components/schemas/AcquisitionProgress"
+        state_since:
+          type: [string, "null"]
+          description: "List only. When the acquisition entered its current state."
+        stuck:
+          description: |
+            List only. Why the acquisition is not moving, when it has been
+            in a state long enough to say so; null otherwise. Codes:
+            not_cached, backend_auth, mount_unavailable, file_missing,
+            failed, slow_search (pending or searching for an hour),
+            no_progress (a backend job with no progress for an hour),
+            waiting_for_files (finished at the backend 15 minutes ago and
+            its files are not visible yet).
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [code, since, detail]
+              properties:
+                code:
+                  type: string
+                since:
+                  type: [string, "null"]
+                detail:
+                  type: [string, "null"]
         episodes:
           type: array
           items:

@@ -317,6 +317,23 @@ func (a *App) importPathMap(ctx context.Context) (*fsmeta.PathMap, error) {
 	return fsmeta.NewPathMap(pairs...)
 }
 
+// TargetMapper translates a link target written in another manager's
+// namespace (a backend's, through import.path_map) into Kura's, for code
+// outside the engine that resolves a folder of links, such as a manual
+// import. It returns nil when no map is set or it cannot be read.
+func (a *App) TargetMapper(ctx context.Context) func(string) string {
+	m, err := a.importPathMap(ctx)
+	if err != nil || m == nil {
+		return nil
+	}
+	return func(p string) string {
+		if mapped, err := m.Forward(p); err == nil {
+			return mapped
+		}
+		return p
+	}
+}
+
 // AcquireEngine builds the acquisition engine over the current settings.
 // The engine keeps nothing between calls, so building one per job is cheap.
 func (a *App) AcquireEngine(ctx context.Context) (*acquire.Engine, error) {
@@ -328,7 +345,7 @@ func (a *App) AcquireEngine(ctx context.Context) (*acquire.Engine, error) {
 	st.mu.Lock()
 	hook, tune := st.engineHook, st.tune
 	st.mu.Unlock()
-	e := &acquire.Engine{Store: a.Store, Log: a.Log, FS: fsys, Data: a.Data, Importer: a.Engine, Hook: hook, PathMap: a.importPathMap,
+	e := &acquire.Engine{Store: a.Store, Log: a.Log, FS: fsys, Data: a.Data, Importer: a.Engine, Hook: hook, PathMap: a.importPathMap, Observed: a.observeProgress,
 		Settings: acquire.Settings{
 			RemoveReplaced: a.SettingBool(ctx, SettingRemoveReplaced),
 			NotCachedBlock: time.Duration(a.SettingInt(ctx, SettingNotCachedBlock)) * time.Hour,
