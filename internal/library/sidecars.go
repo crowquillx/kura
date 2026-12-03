@@ -63,6 +63,11 @@ type Meta struct {
 	PosterURL string
 	FanartURL string
 	BannerURL string
+	// PosterURLs is every source's poster URL, in the order the sources
+	// are read; PosterURL is the first of them. The application shows the
+	// first one its cache holds, so a poster of a source further down
+	// stands in while the preferred one is not downloaded.
+	PosterURLs []string
 	// Sources maps a field name ("title", "plot", "start_date", …) to the
 	// source that supplied it: "anidb", "anilist", "ani.zip" or "dataset".
 	Sources map[string]string

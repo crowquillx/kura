@@ -370,7 +370,7 @@ func (s *Server) animeMetaIndex(ctx context.Context) (map[int64]animeMeta, map[i
 		if am.end == "" {
 			am.end = m.EndDate
 		}
-		am.poster, am.sources = cached[m.PosterURL], m.Sources
+		am.poster, am.sources = app.FirstCachedPoster(m, cached) != "", m.Sources
 		out[int64(aid)] = am
 	}
 	franchises, err := s.app.FranchiseIDs(ctx)

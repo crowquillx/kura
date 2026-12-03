@@ -98,7 +98,7 @@ func init() {
 		SettingDef{Key: SettingAniZipEnabled, Type: "bool", Default: true,
 			Description: "Ask ani.zip (api.ani.zip) for episode titles, air dates, overviews and stills. It is an unofficial, undocumented community service with no published terms. Off sends nothing; what is already stored stays in use."},
 		SettingDef{Key: SettingSourceOrder, Type: "source_list", Default: DefaultSourceOrder,
-			Description: "The order the metadata sources (anizip, anilist, anidb) are read in, for titles, descriptions, dates, images and everything about an episode: for each field the first source in the list that has a value supplies it, so a later source fills only what the earlier ones leave empty. A source left out is read after the ones named. Tags come from AniDB whatever the order. With anizip ahead of anidb, the AniDB metadata backfill takes the anime ani.zip already covers last. It takes effect at the next publish or metadata refresh."},
+			Description: "The order the metadata sources (anizip, anilist, anidb) are read in, for titles, descriptions, dates, images and everything about an episode: for each field the first source in the list that has a value supplies it, so a later source fills only what the earlier ones leave empty. A source left out is read after the ones named. Tags come from AniDB whatever the order. With anizip ahead of anidb, the AniDB metadata backfill takes the anime ani.zip already covers last. It takes effect at the next publish or metadata refresh; images a new order prefers are queued for download at once."},
 		SettingDef{Key: SettingMetadataImages, Type: "bool", Default: true,
 			Description: "Download posters, backdrops and banners named by the metadata sources into Kura's image cache and publish them as regular files."},
 		SettingDef{Key: SettingEpisodeThumbnails, Type: "bool", Default: true,
@@ -149,6 +149,10 @@ type metaClients struct {
 type metaState struct {
 	once    sync.Once
 	clients *metaClients
+	// swept is the image settings (sourceOrder, images, stills) the last
+	// QueueMissingImages ran under; "" before the first run.
+	sweptMu sync.Mutex
+	swept   string
 }
 
 type anilistCache struct{ st *store.Store }
@@ -584,10 +588,14 @@ func (a *App) addImages(ctx context.Context, in *library.Inputs) {
 		}
 		// AniDB's poster, when it was read from its cache, gives way to
 		// the poster of a source read ahead of AniDB once that one is
-		// downloaded, and stands in for it until then.
+		// downloaded, and stands in for it until then. Without it, the
+		// first poster the cache holds is used, preferred source first.
 		if len(m.Poster) == 0 || m.Sources["poster"] != SourceAniDB {
-			if img := load(m.PosterURL); len(img.Data) > 0 {
-				m.Poster, m.PosterExt = img.Data, img.Ext
+			for _, u := range posterURLs(m) {
+				if img := load(u); len(img.Data) > 0 {
+					m.Poster, m.PosterExt = img.Data, img.Ext
+					break
+				}
 			}
 		}
 		m.Fanart, m.Banner = load(m.FanartURL), load(m.BannerURL)
@@ -603,13 +611,19 @@ func (a *App) addImages(ctx context.Context, in *library.Inputs) {
 	}
 }
 
-// PosterOf returns the cached poster of an anime.
+// PosterOf returns the cached poster of an anime: the preferred source's
+// when it is downloaded, else the first other source's that is.
 func (a *App) PosterOf(ctx context.Context, aid int) (data []byte, ext string, ok bool) {
 	idx, err := a.imageIndex(ctx)
 	if err != nil {
 		return nil, "", false
 	}
-	return a.cachedImage(ctx, idx.posters[aid])
+	for _, u := range idx.posters[aid] {
+		if data, ext, ok = a.cachedImage(ctx, u); ok {
+			return data, ext, true
+		}
+	}
+	return nil, "", false
 }
 
 // SourceRefresh is the outcome of refreshing one anime.
@@ -775,7 +789,25 @@ func (a *App) queueImages(ctx context.Context, aid int, layers []library.Facts) 
 		return 0, nil
 	}
 	type want struct{ url, kind string }
-	wants := []want{{m.PosterURL, "poster"}, {m.FanartURL, "fanart"}, {m.BannerURL, "banner"}}
+	// One poster is downloaded: the preferred source's, or, when that one
+	// failed for good or was refused, the next source's. A poster already
+	// in the cache from another source stands in meanwhile (PosterOf).
+	var wants []want
+	for _, u := range posterURLs(m) {
+		row, err := a.Store.Q().GetMetadataImage(ctx, u)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return 0, err
+		}
+		if err == nil && (row.State == "failed" || row.State == "refused") {
+			continue
+		}
+		wants = append(wants, want{u, "poster"})
+		if err != nil && a.metaClients(ctx).images.Check(u) != nil {
+			continue // recorded as refused below; the next one is wanted
+		}
+		break
+	}
+	wants = append(wants, want{m.FanartURL, "fanart"}, want{m.BannerURL, "banner"})
 	if a.SettingBool(ctx, SettingEpisodeThumbnails) {
 		rows, err := a.Store.Q().ListPublishableEpisodesOfAID(ctx, sql.NullInt64{Int64: int64(aid), Valid: true})
 		if err != nil {
@@ -814,6 +846,78 @@ func (a *App) queueImages(ctx context.Context, aid int, layers []library.Facts) 
 	return n, nil
 }
 
+// QueueMissingImages queues, for every anime with stored metadata, the
+// images its stored metadata names that were never queued. A refresh
+// queues an anime's images as the sources were ordered at the time, so a
+// change of metadata.source_order, or of metadata.images or
+// metadata.episode_thumbnails, leaves images nobody asked for; this asks
+// for them, from what is stored. It sends nothing.
+func (a *App) QueueMissingImages(ctx context.Context) (int, error) {
+	if !a.SettingBool(ctx, SettingMetadataImages) {
+		return 0, nil
+	}
+	ext, err := a.loadExternal(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var data *datasets.Loaded
+	if d, _, derr := a.Data(ctx); derr == nil {
+		data = d
+	}
+	aids := map[int]bool{}
+	for aid := range ext.states {
+		aids[aid] = true
+	}
+	for aid := range ext.zip {
+		aids[aid] = true
+	}
+	list := make([]int, 0, len(aids))
+	for aid := range aids {
+		list = append(list, aid)
+	}
+	sort.Ints(list)
+	return a.queueStoredImages(ctx, ext, data, list)
+}
+
+// queueStoredImages queues the images of the anime given from what the
+// sources have stored.
+func (a *App) queueStoredImages(ctx context.Context, ext *externalMeta, data *datasets.Loaded, list []int) (int, error) {
+	order := a.sourceOrder(ctx)
+	n := 0
+	for _, aid := range list {
+		before, after := ext.layers(data, aid, order)
+		k, err := a.queueImages(ctx, aid, append(before, after...))
+		if err != nil {
+			return n, err
+		}
+		n += k
+	}
+	return n, nil
+}
+
+// sweepImages runs QueueMissingImages once per process and again whenever
+// the settings that decide which images are wanted change.
+func (a *App) sweepImages(ctx context.Context) {
+	if !a.SettingBool(ctx, SettingMetadataImages) {
+		return
+	}
+	key := fmt.Sprint(a.sourceOrder(ctx), a.SettingBool(ctx, SettingEpisodeThumbnails))
+	a.meta.sweptMu.Lock()
+	defer a.meta.sweptMu.Unlock()
+	if a.meta.swept == key {
+		return
+	}
+	n, err := a.QueueMissingImages(ctx)
+	if err != nil {
+		a.Log.Warn("images the metadata names were not queued", "error", err)
+		return
+	}
+	if n > 0 {
+		a.Log.Info("queued images the stored metadata names", "images", n)
+	}
+	a.meta.swept = key
+}
+
 // ImageDownloads is the outcome of one run of the image downloader.
 type ImageDownloads struct {
 	Downloaded int   `json:"downloaded"`
@@ -836,7 +940,7 @@ func (a *App) DownloadImages(ctx context.Context, limit, maxThumbs int, beat fun
 	cache := a.metaClients(ctx).images
 	q := a.Store.Q()
 	tried := map[string]bool{}
-	aids := map[int]bool{}
+	aids, lost := map[int]bool{}, map[int]bool{}
 	thumbs := 0
 	for limit <= 0 || res.Downloaded+res.Failed < limit {
 		rows, err := q.ListPendingMetadataImages(ctx, 50)
@@ -882,6 +986,9 @@ func (a *App) DownloadImages(ctx context.Context, limit, maxThumbs int, beat fun
 			if len(set.Error) > 300 {
 				set.Error = set.Error[:300]
 			}
+			if r.Kind == "poster" && (set.State == "failed" || set.State == "refused") {
+				lost[int(r.Aid)] = true
+			}
 			if err := q.SetMetadataImage(ctx, set); err != nil {
 				return res, err
 			}
@@ -897,6 +1004,25 @@ func (a *App) DownloadImages(ctx context.Context, limit, maxThumbs int, beat fun
 		res.AIDs = append(res.AIDs, aid)
 	}
 	sort.Ints(res.AIDs)
+	// A poster that failed for good gives way to the next source's.
+	if len(lost) > 0 {
+		list := make([]int, 0, len(lost))
+		for aid := range lost {
+			list = append(list, aid)
+		}
+		sort.Ints(list)
+		if ext, err := a.loadExternal(ctx); err != nil {
+			return res, err
+		} else {
+			var data *datasets.Loaded
+			if d, _, derr := a.Data(ctx); derr == nil {
+				data = d
+			}
+			if _, err := a.queueStoredImages(ctx, ext, data, list); err != nil {
+				return res, err
+			}
+		}
+	}
 	n, err := q.CountPendingMetadataImages(ctx)
 	res.Remaining = n
 	return res, err
@@ -1109,6 +1235,9 @@ func (a *App) metadataSchedules(ctx context.Context) []worker.Schedule {
 	var out []worker.Schedule
 	if al, az := a.MetadataSources(ctx); al || az {
 		out = append(out, worker.Schedule{Kind: KindMetadataRefresh, DedupeKey: KindMetadataRefresh, Payload: metadataPayload{}, Every: MetadataRefreshInterval, MaxAttempts: 1})
+	}
+	if a.opts.Metadata.AniListEndpoint != "" || a.opts.Metadata.AniZipURL != "" {
+		a.sweepImages(ctx)
 	}
 	if n, err := a.Store.Q().CountPendingMetadataImages(ctx); err == nil && n > 0 && a.SettingBool(ctx, SettingMetadataImages) && (a.opts.Metadata.AniListEndpoint != "" || a.opts.Metadata.AniZipURL != "") {
 		out = append(out, worker.Schedule{Kind: KindMetadataImages, DedupeKey: KindMetadataImages, Payload: struct{}{}, Every: MetadataImagesInterval, MaxAttempts: 1})

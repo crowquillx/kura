@@ -3,11 +3,13 @@ package app
 import (
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/crowquillx/kura/internal/anizip"
 	"github.com/crowquillx/kura/internal/library"
+	"github.com/crowquillx/kura/internal/store"
 	"github.com/crowquillx/kura/internal/testfakes"
 )
 
@@ -221,3 +223,94 @@ func TestAniZipCovers(t *testing.T) {
 }
 
 func parseZip(body string) (*anizip.Mapping, error) { return anizip.Parse([]byte(body)) }
+
+// TestPosterFallsBackAndFollowsTheOrder: a poster another source supplied
+// stands in while the preferred one is not downloaded; a change of
+// metadata.source_order queues the newly preferred poster from what is
+// stored, without asking a source; and a poster that cannot be had gives
+// way to the next source's.
+func TestPosterFallsBackAndFollowsTheOrder(t *testing.T) {
+	m := newMetaRig(t, library.ModeAniDB) // AniList ahead of ani.zip
+	// ani.zip's poster differs from AniList's cover by its bytes.
+	zipPoster := append(append([]byte(nil), testfakes.TinyJPEG...), 0x00)
+	m.img.Put("/poster/zip.jpg", zipPoster)
+	m.acquire(shiro1, shiroSize, "")
+	m.refreshAll()
+	poster := func() []byte {
+		t.Helper()
+		data, _, ok := m.a.PosterOf(m.ctx, testfakes.AIDShiro)
+		if !ok {
+			t.Fatal("no poster")
+		}
+		return data
+	}
+	if !reflect.DeepEqual(poster(), testfakes.TinyJPEG) || m.img.Hits["/poster/zip.jpg"] != 0 {
+		t.Fatalf("AniList first: the cover is the poster, and ani.zip's was not downloaded (%d)", m.img.Hits["/poster/zip.jpg"])
+	}
+
+	// ani.zip first: AniList's cover stands in until ani.zip's poster is
+	// downloaded, and the scheduler's pass queues it from the stored reply.
+	m.must(m.a.SetSettingText(m.ctx, SettingSourceOrder, "anizip,anilist,anidb"))
+	if !reflect.DeepEqual(poster(), testfakes.TinyJPEG) {
+		t.Fatal("no stand-in while the preferred poster is not downloaded")
+	}
+	alBefore, azBefore := m.al.Requests(), m.az.Total()
+	scheds, err := m.a.Schedules(m.ctx)
+	m.must(err)
+	queued := false
+	for _, s := range scheds {
+		queued = queued || s.Kind == KindMetadataImages
+	}
+	if !queued {
+		t.Fatal("the image job is not scheduled after the order changed")
+	}
+	_, _, err = m.a.enqueue(m.ctx, KindMetadataImages, KindMetadataImages, struct{}{}, store.EnqueueOptions{MaxAttempts: 1}) // as the scheduler would
+	m.must(err)
+	m.run(KindMetadataImages)
+	if m.al.Requests() != alBefore || m.az.Total() != azBefore {
+		t.Error("queueing the newly preferred images asked a source")
+	}
+	if m.img.Hits["/poster/zip.jpg"] != 1 || !reflect.DeepEqual(poster(), zipPoster) {
+		t.Fatalf("ani.zip first: ani.zip's poster was not downloaded and shown (%d hits)", m.img.Hits["/poster/zip.jpg"])
+	}
+	merged, err := m.a.MergedMeta(m.ctx)
+	m.must(err)
+	cached, err := m.a.CachedImages(m.ctx)
+	m.must(err)
+	if got := FirstCachedPoster(merged[testfakes.AIDShiro], cached); !strings.HasSuffix(got, "/poster/zip.jpg") {
+		t.Errorf("first cached poster %q", got)
+	}
+	// The pass runs once per order, not at every tick.
+	before := m.img.Total()
+	_, err = m.a.Schedules(m.ctx)
+	m.must(err)
+	if n, _ := m.a.Store.Q().CountPendingMetadataImages(m.ctx); n != 0 || m.img.Total() != before {
+		t.Errorf("a second pass queued %d images", n)
+	}
+}
+
+// TestPosterGivesWayWhenItCannotBeHad: the preferred source's poster is
+// refused (a host not allowed) or is not an image; the next source's is
+// downloaded instead.
+func TestPosterGivesWayWhenItCannotBeHad(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		set  func(m *metaRig) string
+	}{
+		{"host not allowed", func(m *metaRig) string { return "https://evil.example/poster.jpg" }},
+		{"not an image", func(m *metaRig) string { return m.img.Put("/poster/html.jpg", []byte("<html>nope</html>")) }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m := newMetaRig(t, library.ModeAniDB)
+			m.must(m.a.SetSettingText(m.ctx, SettingSourceOrder, "anizip,anilist,anidb"))
+			m.az.Replies[testfakes.AIDShiro] = testfakes.AniZipReply(testfakes.AIDShiro, alShiro, "Zip Shiro",
+				map[string]string{"Poster": c.set(m)}, testfakes.AniZipEpisode{Label: "1", Title: "The Gate", AirDate: "2020-01-05"})
+			m.acquire(shiro1, shiroSize, "")
+			m.refreshAll()
+			m.run(KindMetadataImages) // the next source's poster, queued when the first failed
+			if data, _, ok := m.a.PosterOf(m.ctx, testfakes.AIDShiro); !ok || !reflect.DeepEqual(data, testfakes.TinyJPEG) || m.img.Hits["/cover/shiro.jpg"] != 1 {
+				t.Fatalf("AniList's cover did not take the place of ani.zip's poster (ok %v, %d hits)", ok, m.img.Hits["/cover/shiro.jpg"])
+			}
+		})
+	}
+}

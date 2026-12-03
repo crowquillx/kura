@@ -22,8 +22,9 @@ const imageIndexTTL = 15 * time.Second
 // is what the image routes need from the merged metadata, kept so that a
 // page of fifty stills does not merge the whole library fifty times.
 type imageIndex struct {
-	at      time.Time
-	posters map[int]string
+	at time.Time
+	// posters are an anime's poster URLs, preferred first.
+	posters map[int][]string
 	thumbs  map[int]map[library.EpisodeKey]string
 }
 
@@ -35,13 +36,13 @@ func (a *App) imageIndex(ctx context.Context) (*imageIndex, error) {
 	if err != nil {
 		return nil, err
 	}
-	idx := &imageIndex{at: time.Now(), posters: map[int]string{}, thumbs: map[int]map[library.EpisodeKey]string{}}
+	idx := &imageIndex{at: time.Now(), posters: map[int][]string{}, thumbs: map[int]map[library.EpisodeKey]string{}}
 	for aid, m := range meta {
 		if m == nil {
 			continue
 		}
-		if m.PosterURL != "" {
-			idx.posters[aid] = m.PosterURL
+		if urls := posterURLs(m); len(urls) > 0 {
+			idx.posters[aid] = urls
 		}
 		for k, e := range m.Episodes {
 			if e.ThumbURL == "" {
@@ -55,6 +56,31 @@ func (a *App) imageIndex(ctx context.Context) (*imageIndex, error) {
 	}
 	a.imgIdx.Store(idx)
 	return idx, nil
+}
+
+// posterURLs lists an anime's poster URLs, preferred first.
+func posterURLs(m *library.Meta) []string {
+	if len(m.PosterURLs) > 0 {
+		return m.PosterURLs
+	}
+	if m.PosterURL != "" {
+		return []string{m.PosterURL}
+	}
+	return nil
+}
+
+// FirstCachedPoster returns the first of an anime's poster URLs that the
+// image cache holds, or "". cached is CachedImages.
+func FirstCachedPoster(m *library.Meta, cached map[string]bool) string {
+	if m == nil {
+		return ""
+	}
+	for _, u := range posterURLs(m) {
+		if cached[u] {
+			return u
+		}
+	}
+	return ""
 }
 
 // cachedImage loads an image from the cache by its source URL. It never

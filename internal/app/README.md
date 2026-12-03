@@ -167,6 +167,8 @@ Limits: the session is per process; a lookup whose files were all decided by a p
 |---|---|
 | `RefreshMetadata(aid, force)` | ani.zip for the episodes; AniList for the anime and, over the relation types of `metadata.franchise_relations`, everything reachable from it; queues the images; records when the anime is due again. A source that is off or down is skipped |
 | `DownloadImages(limit, maxThumbs, beat)` | Posters, backdrops and banners first, then stills; a failure is recorded and tried again later, three times in all |
+| `QueueMissingImages()` | Queues, from stored replies only, the images the current settings want that were never queued; the scheduler runs it once per process and after a change of the image settings. One poster per anime is downloaded; one refused or failed for good gives way to the next source's |
+| `PosterOf(aid)` | The first cached poster of the anime's sources, preferred source first |
 | `DueMetadata` | Library anime never fetched, then those past `next_at` |
 | `runMetadataRefresh` | The job: a batch of 40 within three minutes, show-level images, then `PublishMetadata` for what changed, then the automatic publish when a scan asked for it. Stills are left to `metadata_images` |
 | `metadataBeforePublish` | Called by the scan job instead of `AutoPublish` when a source can be asked and something is due: the refresh job publishes when it ends, whatever it achieved |

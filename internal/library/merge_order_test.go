@@ -1,6 +1,7 @@
 package library
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/crowquillx/kura/internal/domain"
@@ -47,6 +48,14 @@ func TestMergeOrderedDefault(t *testing.T) {
 	}
 	if len(m.Tags) != 1 || m.Tags[0] != "castle" {
 		t.Errorf("tags %v: AniDB's tags are kept whatever the order", m.Tags)
+	}
+	// Every poster, in the order the sources are read: the second stands in
+	// while the first is not downloaded.
+	if got := fmt.Sprint(m.PosterURLs); got != "[https://img.example/zip.jpg https://img.example/list.jpg]" {
+		t.Errorf("poster URLs %s", got)
+	}
+	if m := MergeOrdered(base, nil, []Facts{list}, []Facts{zip, list}); fmt.Sprint(m.PosterURLs) != "[https://img.example/list.jpg https://img.example/zip.jpg]" {
+		t.Errorf("AniList first, a repeated URL once: %v", m.PosterURLs)
 	}
 	if e := ep(1); e.Title != "Zip One" || e.Sources["title"] != "ani.zip" || e.AirDate != "2020-01-06" || e.Plot != "They arrive." ||
 		e.Runtime != 25 || e.Sources["runtime"] != "anidb" || e.EID != 11 {

@@ -73,6 +73,17 @@ func MergeOrdered(base *Meta, order []string, before, after []Facts) *Meta {
 			*dst, m.Sources[field] = v, source
 		}
 	}
+	posterURL := func(u string) {
+		if u == "" {
+			return
+		}
+		for _, have := range m.PosterURLs {
+			if have == u {
+				return
+			}
+		}
+		m.PosterURLs = append(m.PosterURLs, u)
+	}
 	apply := func(l Facts) {
 		if l.Source == "" {
 			return
@@ -91,6 +102,7 @@ func MergeOrdered(base *Meta, order []string, before, after []Facts) *Meta {
 		} else if m.PosterURL == "" {
 			m.PosterURL = l.PosterURL
 		}
+		posterURL(l.PosterURL)
 		str("fanart", &m.FanartURL, l.FanartURL, l.Source)
 		str("banner", &m.BannerURL, l.BannerURL, l.Source)
 		if len(m.Genres) == 0 && len(l.Genres) > 0 {
@@ -160,6 +172,7 @@ func MergeOrdered(base *Meta, order []string, before, after []Facts) *Meta {
 		if m.PosterURL == "" && (len(base.Poster) > 0 || base.PosterURL != "") {
 			m.PosterURL, m.Sources["poster"] = base.PosterURL, src
 		}
+		posterURL(base.PosterURL)
 		m.Fanart, m.Banner = base.Fanart, base.Banner
 		str("fanart", &m.FanartURL, base.FanartURL, src)
 		str("banner", &m.BannerURL, base.BannerURL, src)
