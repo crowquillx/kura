@@ -11,7 +11,9 @@ import (
 	"github.com/crowquillx/kura/internal/anilist"
 	"github.com/crowquillx/kura/internal/anizip"
 	"github.com/crowquillx/kura/internal/domain"
+	"github.com/crowquillx/kura/internal/library"
 	"github.com/crowquillx/kura/internal/monitor"
+	"github.com/crowquillx/kura/internal/quality"
 	"github.com/crowquillx/kura/internal/store/db"
 	"github.com/crowquillx/kura/internal/testfakes"
 )
@@ -188,5 +190,89 @@ func TestWantedFollowsAirDates(t *testing.T) {
 	r.must(err)
 	if got := numbersOf(wants); !reflect.DeepEqual(got, []int{1, 2, 3, 4, 5}) {
 		t.Fatalf("wanted after episode 5 aired: %v", got)
+	}
+}
+
+// TestAiringRefreshCadence: an airing anime is refreshed daily, or two
+// hours after its next episode airs when that is sooner, and then only its
+// own records are asked for again; a monitored anime the library does not
+// hold is refreshed too; a finished one waits a month.
+func TestAiringRefreshCadence(t *testing.T) {
+	m := newMetaRig(t, library.ModeFranchise)
+	ctx := m.ctx
+	now := m.clock.Now()
+	m.al.Media[alZoku] = testfakes.AniListNextAiring(m.al.Media[alZoku], 2, now.Add(15*time.Hour))
+	m.acquire(zoku1, shiroSize+2, "")
+	// Nagai Tabi is monitored and not in the library.
+	doc, _ := json.Marshal(quality.Default())
+	q := m.a.Store.Q()
+	profile, err := q.InsertQualityProfile(ctx, db.InsertQualityProfileParams{Name: "default", SchemaVersion: quality.SchemaVersion, Document: string(doc),
+		CreatedAt: m.a.Store.Now(), UpdatedAt: m.a.Store.Now()})
+	m.must(err)
+	_, err = q.InsertMonitor(ctx, db.InsertMonitorParams{AnidbAid: testfakes.AIDNagai, Mode: monitor.ModeAll, ProfileID: profile, Episodes: "[]", Baseline: "{}",
+		Enabled: 1, CreatedAt: m.a.Store.Now(), UpdatedAt: m.a.Store.Now()})
+	m.must(err)
+
+	res := m.refreshAll()
+	got := map[int]bool{}
+	for _, r := range res.Refreshed {
+		got[r.AID] = true
+	}
+	if !got[testfakes.AIDShiroZoku] || !got[testfakes.AIDNagai] || len(got) != 2 {
+		t.Fatalf("refreshed %v", got)
+	}
+	next := func(aid int) time.Duration {
+		st, err := q.GetMetadataState(ctx, int64(aid))
+		m.must(err)
+		at, _ := time.Parse(time.RFC3339Nano, st.NextAt)
+		return at.Sub(m.clock.Now())
+	}
+	if d := next(testfakes.AIDShiroZoku); d != 17*time.Hour {
+		t.Errorf("Zoku is due again in %v, want two hours after its next episode (17 h)", d)
+	}
+	if d := next(testfakes.AIDNagai); d != finishedRefreshAge {
+		t.Errorf("Nagai Tabi is due again in %v", d)
+	}
+	// Two hours after the episode aired: one request to AniList for Zoku's
+	// own record, not the whole franchise, and one to ani.zip.
+	m.al.Media[alZoku] = testfakes.AniListNextAiring(m.al.Media[alZoku], 3, now.Add(15*time.Hour+7*24*time.Hour))
+	al, az := m.al.Requests(), m.az.Total()
+	m.clock.Advance(17 * time.Hour)
+	res = m.refreshAll()
+	if len(res.Refreshed) != 1 || res.Refreshed[0].AID != testfakes.AIDShiroZoku {
+		t.Fatalf("refreshed after the episode aired: %+v", res.Refreshed)
+	}
+	if m.al.Requests()-al != 1 || m.az.Total()-az != 1 {
+		t.Errorf("requests after the episode aired: AniList %d, ani.zip %d", m.al.Requests()-al, m.az.Total()-az)
+	}
+	// The next episode is a week away: a day it is.
+	if d := next(testfakes.AIDShiroZoku); d != airingRefreshAge {
+		t.Errorf("Zoku is due again in %v, want a day", d)
+	}
+	if s := m.a.AiringSchedule(ctx, testfakes.AIDShiroZoku); len(s.Episodes) == 0 || s.Finished {
+		t.Errorf("schedule of Zoku: %+v", s)
+	}
+}
+
+func TestAiringRefreshAt(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	at := func(d time.Duration) monitor.Schedule {
+		return monitor.Schedule{Episodes: []monitor.Airing{{Kind: "R", Number: 1, At: now.Add(-7 * 24 * time.Hour)}, {Kind: "R", Number: 2, At: now.Add(d)}}}
+	}
+	cases := []struct {
+		name string
+		s    monitor.Schedule
+		want time.Duration
+	}{
+		{"nothing known: a day", monitor.Schedule{}, 24 * time.Hour},
+		{"next episode in a week: a day", at(7 * 24 * time.Hour), 24 * time.Hour},
+		{"next episode in 15 h: two hours after it", at(15 * time.Hour), 17 * time.Hour},
+		{"next episode in an hour: not before twelve hours", at(time.Hour), 12 * time.Hour},
+		{"a day-only date counts from the end of the day", monitor.Schedule{Episodes: []monitor.Airing{{Kind: "R", Number: 2, At: time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC), Day: true}}}, 14 * time.Hour},
+	}
+	for _, c := range cases {
+		if got := airingRefreshAt(now, c.s).Sub(now); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
 	}
 }

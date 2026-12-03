@@ -21,6 +21,7 @@ import (
 	"github.com/crowquillx/kura/internal/datasets"
 	"github.com/crowquillx/kura/internal/domain"
 	"github.com/crowquillx/kura/internal/library"
+	"github.com/crowquillx/kura/internal/monitor"
 	"github.com/crowquillx/kura/internal/store"
 	"github.com/crowquillx/kura/internal/store/db"
 	"github.com/crowquillx/kura/internal/worker"
@@ -85,7 +86,13 @@ const (
 	// take: a publish never waits longer than this on metadata.
 	metadataBudget     = 3 * time.Minute
 	imagesBudget       = 4 * time.Minute
-	airingRefreshAge   = 7 * 24 * time.Hour
+	// An airing anime is refreshed daily, and soon after its next episode
+	// airs when that comes first, but never inside the twelve hours in
+	// which AniList's and ani.zip's clients answer from their cache
+	// whatever is asked (anilist.MinAge, anizip.MinAge).
+	airingRefreshAge   = 24 * time.Hour
+	airingRefreshFloor = 12 * time.Hour
+	airedRefreshAfter  = 2 * time.Hour
 	finishedRefreshAge = 30 * 24 * time.Hour
 	failedRefreshAge   = 6 * time.Hour
 	imageMaxAttempts   = 3
@@ -649,6 +656,15 @@ type SourceRefresh struct {
 // refresh succeeds with what the others gave, and an anime no source can be
 // asked about is tried again in six hours.
 func (a *App) RefreshMetadata(ctx context.Context, aid int, force bool) (SourceRefresh, error) {
+	return a.refreshMetadata(ctx, aid, force, false)
+}
+
+// refreshMetadata is RefreshMetadata. own, without force, asks again for
+// the anime's own records (ani.zip's reply and its AniList entries) even
+// when the cache holds them for less than a day, and walks the rest of the
+// franchise from the cache as usual. The clients still never ask inside
+// twelve hours.
+func (a *App) refreshMetadata(ctx context.Context, aid int, force, own bool) (SourceRefresh, error) {
 	defer a.imgIdx.Store(nil)
 	res := SourceRefresh{AID: aid, AniListIDs: []int{}, AniZip: "disabled", AniList: "disabled"}
 	if aid <= 0 {
@@ -665,7 +681,7 @@ func (a *App) RefreshMetadata(ctx context.Context, aid int, force bool) (SourceR
 	var zip *anizip.Mapping
 	if useAZ {
 		asked++
-		r, err := c.anizip.Get(ctx, aid, force)
+		r, err := c.anizip.Get(ctx, aid, force || own)
 		zip = r.Mapping
 		switch {
 		case errors.Is(err, anizip.ErrNotFound):
@@ -698,12 +714,17 @@ func (a *App) RefreshMetadata(ctx context.Context, aid int, force bool) (SourceR
 	}
 	res.AniListIDs, res.LinkSource = append(res.AniListIDs, ids...), source
 	airing := false
-	var own *anilist.Media
+	var self *anilist.Media
 	switch {
 	case useAL && len(ids) == 0:
 		res.AniList = "no_link"
 	case useAL:
 		asked++
+		if own && !force {
+			// The walk below then finds them fresh in the cache. An error
+			// is the walk's to report.
+			_, _ = c.anilist.Media(ctx, ids, true)
+		}
 		found, truncated, err := c.anilist.Walk(ctx, ids, a.franchiseRelations(ctx), 0, force)
 		res.Related, res.Truncated = len(found), truncated
 		res.AniList = "fetched"
@@ -715,12 +736,12 @@ func (a *App) RefreshMetadata(ctx context.Context, aid int, force bool) (SourceR
 			res.Errors = append(res.Errors, err.Error())
 		}
 		ext := &externalMeta{media: found}
-		if own = ext.primary(ids); own == nil && err == nil {
+		if self = ext.primary(ids); self == nil && err == nil {
 			res.AniList = "not_found"
 		}
 	}
-	if own != nil {
-		airing = !own.Finished()
+	if self != nil {
+		airing = !self.Finished()
 	} else if zip != nil {
 		for _, e := range zip.Episodes {
 			if e.Kind == "R" && e.AirDate > a.Store.Clock().Add(-30*24*time.Hour).UTC().Format("2006-01-02") {
@@ -732,7 +753,7 @@ func (a *App) RefreshMetadata(ctx context.Context, aid int, force bool) (SourceR
 	// What the sidecars of this anime are rendered from, in the order the
 	// sources are read in. The order is part of the hash below, so a refresh
 	// after a change of metadata.source_order counts as a change.
-	before, after := orderLayers(a.sourceOrder(ctx), own, zip)
+	before, after := orderLayers(a.sourceOrder(ctx), self, zip)
 	layers := append(append([]library.Facts(nil), before...), after...)
 	// fmt prints a map in key order, whatever the key type: the episode
 	// maps have struct keys, which encoding/json refuses.
@@ -749,7 +770,7 @@ func (a *App) RefreshMetadata(ctx context.Context, aid int, force bool) (SourceR
 	now := a.Store.Clock()
 	next := now.Add(finishedRefreshAge)
 	if airing {
-		next = now.Add(airingRefreshAge)
+		next = airingRefreshAt(now, a.AiringSchedule(ctx, aid))
 	}
 	if asked == 0 || failed == asked {
 		next = now.Add(failedRefreshAge)
@@ -771,6 +792,27 @@ func (a *App) RefreshMetadata(ctx context.Context, aid int, force bool) (SourceR
 		return res, err
 	}
 	return res, nil
+}
+
+// airingRefreshAt is when an airing anime is refreshed next: a day from
+// now, or two hours after its next episode airs when that is sooner, and
+// not before the twelve hours in which the clients would answer from
+// their cache anyway.
+func airingRefreshAt(now time.Time, s monitor.Schedule) time.Time {
+	next := now.Add(airingRefreshAge)
+	for _, e := range s.Episodes {
+		at := e.AiredAt()
+		if at.IsZero() || !at.After(now) {
+			continue
+		}
+		if t := at.Add(airedRefreshAfter); t.Before(next) {
+			next = t
+		}
+	}
+	if floor := now.Add(airingRefreshFloor); next.Before(floor) {
+		next = floor
+	}
+	return next
 }
 
 // queueImages records the images an anime's sidecars need, so that the
@@ -1049,6 +1091,34 @@ func (a *App) DueMetadata(ctx context.Context) ([]int, error) {
 	if err != nil {
 		return nil, err
 	}
+	return a.dueOf(ctx, aids)
+}
+
+// dueRefresh is DueMetadata with the monitored anime the library does not
+// hold yet: their air dates decide when an episode is wanted.
+func (a *App) dueRefresh(ctx context.Context) ([]int, error) {
+	aids, err := a.libraryAIDs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[int]bool{}
+	for _, aid := range aids {
+		seen[aid] = true
+	}
+	monitors, err := a.Store.Q().ListMonitors(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range monitors {
+		if aid := int(m.AnidbAid); m.Enabled != 0 && m.Mode != monitor.ModeNone && !seen[aid] {
+			seen[aid] = true
+			aids = append(aids, aid)
+		}
+	}
+	return a.dueOf(ctx, aids)
+}
+
+func (a *App) dueOf(ctx context.Context, aids []int) ([]int, error) {
 	states, err := a.Store.Q().ListMetadataState(ctx)
 	if err != nil {
 		return nil, err
@@ -1137,7 +1207,7 @@ func (a *App) runMetadataRefresh(ctx context.Context, j worker.Job) (res any, er
 	}
 	aids := p.AIDs
 	if len(aids) == 0 {
-		if aids, err = a.DueMetadata(ctx); err != nil {
+		if aids, err = a.dueRefresh(ctx); err != nil {
 			return nil, err
 		}
 		if len(aids) > metadataBatch {
@@ -1148,6 +1218,12 @@ func (a *App) runMetadataRefresh(ctx context.Context, j worker.Job) (res any, er
 	if al, az := a.MetadataSources(ctx); !al && !az {
 		out.Stopped = "no metadata source is enabled"
 		return out, nil
+	}
+	airing := map[int]bool{}
+	if states, err := a.Store.Q().ListMetadataState(ctx); err == nil && len(p.AIDs) == 0 {
+		for _, st := range states {
+			airing[int(st.Aid)] = st.Airing != 0
+		}
 	}
 	deadline := a.Store.Clock().Add(metadataBudget)
 	var changed []int
@@ -1166,7 +1242,10 @@ func (a *App) runMetadataRefresh(ctx context.Context, j worker.Job) (res any, er
 			}
 			break
 		}
-		r, err := a.RefreshMetadata(ctx, aid, p.Force)
+		// An airing anime that is due is asked again although its cached
+		// reply is younger than a day: it is due because an episode aired.
+		// The clients still answer from the cache inside twelve hours.
+		r, err := a.refreshMetadata(ctx, aid, p.Force, airing[aid])
 		if err != nil {
 			return nil, err
 		}

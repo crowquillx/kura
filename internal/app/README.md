@@ -165,12 +165,13 @@ Limits: the session is per process; a lookup whose files were all decided by a p
 
 | Function | What it does |
 |---|---|
-| `RefreshMetadata(aid, force)` | ani.zip for the episodes; AniList for the anime and, over the relation types of `metadata.franchise_relations`, everything reachable from it; queues the images; records when the anime is due again. A source that is off or down is skipped |
+| `RefreshMetadata(aid, force)` | ani.zip for the episodes; AniList for the anime and, over the relation types of `metadata.franchise_relations`, everything reachable from it; queues the images; records when the anime is due again: a month when finished, six hours after a failure, and while airing a day or two hours after its next known episode airs, whichever is sooner, never inside twelve hours. A source that is off or down is skipped |
 | `DownloadImages(limit, maxThumbs, beat)` | Posters, backdrops and banners first, then stills; a failure is recorded and tried again later, three times in all |
 | `QueueMissingImages()` | Queues, from stored replies only, the images the current settings want that were never queued; the scheduler runs it once per process and after a change of the image settings. One poster per anime is downloaded; one refused or failed for good gives way to the next source's |
 | `PosterOf(aid)` | The first cached poster of the anime's sources, preferred source first |
 | `DueMetadata` | Library anime never fetched, then those past `next_at` |
-| `runMetadataRefresh` | The job: a batch of 40 within three minutes, show-level images, then `PublishMetadata` for what changed, then the automatic publish when a scan asked for it. Stills are left to `metadata_images` |
+| `AiringSchedule(aid)` (`airing.go`) | From stored metadata only: per episode its air time or day (source order; ani.zip's `airDateUtc` where it agrees with the date; AniList's next episode when there is one AniList entry) and whether the anime has finished. The monitor's wanted set and the refresh cadence read it |
+| `runMetadataRefresh` | The job: due library anime and enabled monitored anime the library does not hold yet, a batch of 40 within three minutes (an airing anime that is due asks again for its own ani.zip reply and AniList entries, not its franchise), show-level images, then `PublishMetadata` for what changed, then the automatic publish when a scan asked for it. Stills are left to `metadata_images` |
 | `metadataBeforePublish` | Called by the scan job instead of `AutoPublish` when a source can be asked and something is due: the refresh job publishes when it ends, whatever it achieved |
 | `franchiseRoots`, `franchiseGroups` (`franchise.go`) | The connected components over AniDB's relations and AniList's, and the planner's group per anime with the overrides resolved |
 | `PresentationShows`, `RenumberShow`, `RenameShow`, `PlaceSeason`, `ConvertPresentation` (`layout.go`) | The stored layout and the explicit actions on it. Each of the first four changes rows only; the next publish moves links |
