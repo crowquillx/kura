@@ -140,6 +140,12 @@ type Settings struct {
 	// AirDelay is how long after it aired an episode is wanted by a
 	// search. An RSS sync takes an aired episode without it.
 	AirDelay time.Duration
+	// PackMin is the number of missing regular episodes of a finished
+	// anime from which a search looks for packs first (default 3;
+	// negative: never). PackRetry is how long a pack search that found
+	// nothing is not repeated (default 7 days).
+	PackMin   int
+	PackRetry time.Duration
 	// StallTimeout is how long a backend job may show no progress at all
 	// before its candidate is given up with cause "stalled" (default 6 h).
 	// Negative: never.
@@ -173,6 +179,12 @@ func (s *Settings) defaults() {
 	}
 	if s.StallTimeout == 0 {
 		s.StallTimeout = 6 * time.Hour
+	}
+	if s.PackMin == 0 {
+		s.PackMin = 3
+	}
+	if s.PackRetry <= 0 {
+		s.PackRetry = 7 * 24 * time.Hour
 	}
 }
 

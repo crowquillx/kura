@@ -27,6 +27,7 @@ Searches indexers, normalises what they return, plans the queries for an anime a
 - Per wanted episode: the AniDB-relative number, the series-absolute number when `ToProvider(ref, "tvdb", "absolute")` gives a different one, and `SxxEyy` from `ToProvider(ref, "tvdb", "aired")`.
 - Batch forms: the bare title, `Title Batch`, `Title BD`, `Title Sxx`.
 - Up to two wanted episodes: the bare title, the episode queries, then the batch forms. More: the batch forms first.
+- `PlanOptions.Only` keeps the batch forms alone (`OnlyBatch`: the titles and their batch forms) or the episode queries alone (`OnlyEpisodes`). The engine's pack-first search of a finished anime sends the first, then the second for what no pack covers.
 
 ## Resolution
 

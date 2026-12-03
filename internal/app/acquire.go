@@ -34,6 +34,8 @@ const (
 	SettingSearchInterval    = "search.interval_hours"
 	SettingSearchFloor       = "search.floor_minutes"
 	SettingSearchMaxQueries  = "search.max_queries"
+	SettingPackMinMissing    = "search.pack_min_missing"
+	SettingPackRetry         = "search.pack_retry_hours"
 	SettingRSSInterval       = "rss.interval_minutes"
 	SettingAnimeToshoEnabled = "index.animetosho.enabled"
 	SettingAnimeToshoURL     = "index.animetosho.base_url"
@@ -59,6 +61,10 @@ func init() {
 			Description: "Least minutes between two searches of the same monitor, whoever asks."},
 		SettingDef{Key: SettingSearchMaxQueries, Type: "int", Default: 8, Min: 1, Max: 50,
 			Description: "Most queries one search of one anime sends to each indexer."},
+		SettingDef{Key: SettingPackMinMissing, Type: "int", Default: 3, Min: 0, Max: 10000,
+			Description: "For an anime that has finished airing with at least this many regular episodes missing, a search looks for season packs and batches first, and for single episodes only where no acceptable pack covers them. 0: never."},
+		SettingDef{Key: SettingPackRetry, Type: "int", Default: 168, Min: 1, Max: 8760,
+			Description: "Hours a pack search of an anime that found no acceptable pack is not repeated; its searches meanwhile look for single episodes only."},
 		SettingDef{Key: SettingRSSInterval, Type: "int", Default: 15, Min: 0, Max: 1440,
 			Description: "Minutes between RSS syncs. 0 disables them."},
 		SettingDef{Key: SettingAnimeToshoEnabled, Type: "bool", Default: false,
@@ -306,7 +312,12 @@ func (a *App) AcquireEngine(ctx context.Context) (*acquire.Engine, error) {
 			SearchFloor:    time.Duration(a.SettingInt(ctx, SettingSearchFloor)) * time.Minute,
 			MaxQueries:     int(a.SettingInt(ctx, SettingSearchMaxQueries)),
 			AirDelay:       a.AirDelay(ctx),
+			PackMin:        int(a.SettingInt(ctx, SettingPackMinMissing)),
+			PackRetry:      time.Duration(a.SettingInt(ctx, SettingPackRetry)) * time.Hour,
 		}}
+	if e.Settings.PackMin == 0 {
+		e.Settings.PackMin = -1 // the setting's 0 is "never"
+	}
 	if v, ok := a.settingValue(ctx, SettingMinConfidence).(float64); ok {
 		e.Settings.MinConfidence = v
 	}

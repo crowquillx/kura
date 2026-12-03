@@ -206,6 +206,12 @@ func TestPlan(t *testing.T) {
 			[]string{"Kura no Shiro", "Kura no Shiro Batch", "Kura no Shiro BD", "Kura no Shiro S01", "Kura no Shiro 01", "Kura no Shiro S01E01"}},
 		{"the year AniDB adds is not searched, and the second TVDB season gives S02", testfakes.AIDNagai, []domain.EpisodeRef{ep(testfakes.AIDNagai, 15)}, PlanOptions{},
 			[]string{"Nagai Tabi", "Nagai Tabi 15", "Nagai Tabi S02E03", "Nagai Tabi Batch", "Nagai Tabi BD", "Nagai Tabi S02"}},
+		{"batch queries only", testfakes.AIDShiro,
+			[]domain.EpisodeRef{ep(testfakes.AIDShiro, 1), ep(testfakes.AIDShiro, 2), ep(testfakes.AIDShiro, 3)}, PlanOptions{Only: OnlyBatch},
+			[]string{"Kura no Shiro", "Kura no Shiro Batch", "Kura no Shiro BD", "Kura no Shiro S01"}},
+		{"episode queries only", testfakes.AIDShiro,
+			[]domain.EpisodeRef{ep(testfakes.AIDShiro, 1), ep(testfakes.AIDShiro, 2), ep(testfakes.AIDShiro, 3)}, PlanOptions{Only: OnlyEpisodes, MaxQueries: 4},
+			[]string{"Kura no Shiro 01", "Kura no Shiro S01E01", "Kura no Shiro 02", "Kura no Shiro S01E02"}},
 		{"nothing wanted, nothing asked", testfakes.AIDShiro, nil, PlanOptions{}, nil},
 		{"an anime without titles cannot be searched", 123456, []domain.EpisodeRef{ep(123456, 1)}, PlanOptions{}, nil},
 	}

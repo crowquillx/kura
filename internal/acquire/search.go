@@ -411,11 +411,12 @@ func (e *Engine) Judge(ctx context.Context, aid int, results []indexer.Result, w
 
 // Search plans and runs the queries for an anime and judges the results.
 func (e *Engine) Search(ctx context.Context, aid int, wanted []domain.EpisodeRef, p quality.Profile, lib Library) (SearchResult, error) {
-	return e.search(ctx, aid, wanted, p, lib, nil)
+	return e.search(ctx, aid, wanted, p, lib, nil, "")
 }
 
-// search is Search over the indexers keep accepts (all when nil).
-func (e *Engine) search(ctx context.Context, aid int, wanted []domain.EpisodeRef, p quality.Profile, lib Library, keep func(*indexer.Client) bool) (SearchResult, error) {
+// search is Search over the indexers keep accepts (all when nil), with the
+// plan limited as indexer.PlanOptions.Only says.
+func (e *Engine) search(ctx context.Context, aid int, wanted []domain.EpisodeRef, p quality.Profile, lib Library, keep func(*indexer.Client) bool, only string) (SearchResult, error) {
 	data, titles, err := e.Data(ctx)
 	if err != nil {
 		return SearchResult{}, err
@@ -437,7 +438,7 @@ func (e *Engine) search(ctx context.Context, aid int, wanted []domain.EpisodeRef
 	if e.SearchTitles != nil {
 		source = e.SearchTitles(ctx, data)
 	}
-	queries := indexer.Plan(aid, source, wanted, data.Index, indexer.PlanOptions{MaxQueries: e.Settings.MaxQueries})
+	queries := indexer.Plan(aid, source, wanted, data.Index, indexer.PlanOptions{MaxQueries: e.Settings.MaxQueries, Only: only})
 	sc := &identify.Context{AID: aid, Wanted: wanted}
 	if e.Facts != nil {
 		// What stored metadata knows about the anime, for the resolver's
@@ -689,6 +690,41 @@ type SearchReport struct {
 	// OwnedElsewhere is set when the search was skipped because a
 	// reference library holds the anime or its franchise.
 	OwnedElsewhere *library.Ownership `json:"owned_elsewhere,omitempty"`
+	// Pack is the last search for packs of the anime, carried from one
+	// report to the next.
+	Pack *PackSearch `json:"pack_search,omitempty"`
+}
+
+// PackSearch is the outcome of a search for season packs and batches.
+type PackSearch struct {
+	At string `json:"at"`
+	// Found: the plan chose a release that covers more than one episode.
+	Found bool `json:"found"`
+}
+
+func (p *PackSearch) at() time.Time {
+	t, _ := store.ParseTime(p.At)
+	return t
+}
+
+// packFirst reports whether a search should look for packs first: the
+// anime has finished airing and at least Settings.PackMin regular episodes
+// are missing and grabbable.
+func (e *Engine) packFirst(w wantedState, grabbable []domain.EpisodeRef) bool {
+	if e.Settings.PackMin <= 0 || !w.input.Schedule.Finished {
+		return false
+	}
+	can := map[domain.EpisodeRef]bool{}
+	for _, ref := range grabbable {
+		can[ref] = true
+	}
+	n := 0
+	for _, x := range w.wants {
+		if x.Reason == monitor.ReasonMissing && x.Ref.Kind == domain.KindRegular && can[x.Ref] {
+			n++
+		}
+	}
+	return n >= e.Settings.PackMin
 }
 
 // RunMonitorSearch searches for the wanted episodes of one monitor and
@@ -772,23 +808,67 @@ func (e *Engine) RunMonitorSearchWith(ctx context.Context, monitorID int64, opt 
 		rep.Skipped = "nothing of that kind is wanted"
 		return rep, nil
 	}
-	if len(grabbable) > 0 {
-		res, err := e.search(ctx, rep.AID, grabbable, p, lib, opt.Indexers)
+	var prev SearchReport
+	_ = json.Unmarshal([]byte(m.LastSearch), &prev)
+	rep.Pack = prev.Pack
+	pass := func(wanted []domain.EpisodeRef, only string) (SearchResult, error) {
+		res, err := e.search(ctx, rep.AID, wanted, p, lib, opt.Indexers, only)
 		if err != nil {
-			return rep, err
+			return res, err
 		}
-		rep.Queries, rep.Candidates, rep.Failures, rep.Uncovered = len(res.Queries), len(res.Candidates), res.Failures, len(res.Plan.Uncovered)
-		rep.Reasons = res.Plan.Explanation
+		rep.Queries += len(res.Queries)
+		rep.Candidates += len(res.Candidates)
+		rep.Failures = append(rep.Failures, res.Failures...)
+		rep.Uncovered = len(res.Plan.Uncovered)
+		rep.Reasons = append(rep.Reasons, res.Plan.Explanation...)
 		for _, c := range res.Candidates {
 			if c.Decision.Accepted {
 				rep.Accepted++
 			}
 		}
-		if rep.Grabbed, rep.Duplicates, err = e.GrabPlan(ctx, res, m.ID, m.ProfileID, lib, opt.Cause); err != nil {
+		grabbed, dup, err := e.GrabPlan(ctx, res, m.ID, m.ProfileID, lib, opt.Cause)
+		rep.Grabbed = append(rep.Grabbed, grabbed...)
+		rep.Duplicates += dup
+		return res, err
+	}
+	switch {
+	case len(grabbable) == 0:
+	case e.packFirst(w, grabbable):
+		// A finished anime with several regular episodes missing: season
+		// packs and batches first, single episodes only for what no
+		// acceptable pack covers. A pack search that found nothing is not
+		// repeated for Settings.PackRetry; meanwhile only single episodes
+		// are searched for.
+		if last := rep.Pack; last != nil && !last.Found && e.Store.Clock().Sub(last.at()) < e.Settings.PackRetry {
+			rep.Reasons = append(rep.Reasons, "no acceptable pack was found on "+last.At+"; single episodes only until the pack search is tried again")
+			if _, err := pass(grabbable, indexer.OnlyEpisodes); err != nil {
+				return rep, err
+			}
+			break
+		}
+		res, err := pass(grabbable, indexer.OnlyBatch)
+		if err != nil {
 			return rep, err
 		}
-		if rep.Grabbed == nil {
-			rep.Grabbed = []int64{}
+		found := false
+		for _, ch := range res.Plan.Chosen {
+			found = found || len(ch.Covers) > 1
+		}
+		rep.Pack = &PackSearch{At: e.Store.Now(), Found: found}
+		// What the pack search left: single episodes, or, after a pack,
+		// the usual plan for the few it did not cover.
+		if rest := res.Plan.Uncovered; len(rest) > 0 {
+			only := indexer.OnlyEpisodes
+			if found {
+				only = ""
+			}
+			if _, err := pass(rest, only); err != nil {
+				return rep, err
+			}
+		}
+	default:
+		if _, err := pass(grabbable, ""); err != nil {
+			return rep, err
 		}
 	}
 	raw, _ := json.Marshal(rep)

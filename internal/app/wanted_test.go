@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -188,5 +189,75 @@ func TestAirSearch(t *testing.T) {
 	clock.Advance(5 * time.Hour)
 	if res := r.runSweep(); len(res.AirSearches) != 0 {
 		t.Fatalf("air searches while switched off: %+v", res)
+	}
+}
+
+// queriesSince returns the search texts the fake Prowlarr got after its
+// first n searches.
+func (r *acqRig) queriesSince(n int) []string { return r.prow.SearchQueries()[n:] }
+
+// TestPackFirst: a finished anime with several episodes missing is
+// searched for packs first; a pack search that found none is not repeated
+// for a week, and meanwhile only single episodes are searched for; once a
+// pack is listed it is taken.
+func TestPackFirst(t *testing.T) {
+	r := newAcqRig(t)
+	ctx := r.ctx
+	clock := testfakes.NewFakeClock()
+	r.a.Store.Clock = clock.Now
+	putAniZip(t, r.a, testfakes.AIDShiro, true,
+		testfakes.AniZipEpisode{Label: "1", AirDate: "2020-01-05"}, testfakes.AniZipEpisode{Label: "2", AirDate: "2020-01-12"},
+		testfakes.AniZipEpisode{Label: "3", AirDate: "2020-01-19"}, testfakes.AniZipEpisode{Label: "4", AirDate: "2020-01-26"})
+
+	// The indexer lists single releases of episode 3 and a dubbed pack the
+	// profile rejects: no acceptable pack. Episode 3 is taken from what the
+	// pack search found; the rest is searched for one by one.
+	n := r.prow.Searches()
+	rep, err := r.engine().RunMonitorSearch(ctx, r.monitor, true)
+	r.must(err)
+	if rep.Pack == nil || rep.Pack.Found || len(rep.Grabbed) != 1 {
+		t.Fatalf("first search: %+v", rep)
+	}
+	got := r.queriesSince(n)
+	if len(got) < 5 || got[0] != "Kura no Shiro" || got[1] != "Kura no Shiro Batch" || !strings.HasPrefix(got[4], "Kura no Shiro 0") {
+		t.Fatalf("queries of the first search: %q", got)
+	}
+
+	// Inside the week: no batch query.
+	clock.Advance(24 * time.Hour)
+	n = r.prow.Searches()
+	rep, err = r.engine().RunMonitorSearch(ctx, r.monitor, true)
+	r.must(err)
+	for _, q := range r.queriesSince(n) {
+		if strings.HasSuffix(q, "Batch") || strings.HasSuffix(q, " BD") || q == "Kura no Shiro" {
+			t.Fatalf("a batch query inside the week: %q", r.queriesSince(n))
+		}
+	}
+	if rep.Pack == nil || rep.Pack.Found || rep.Queries == 0 {
+		t.Fatalf("search inside the week: %+v", rep)
+	}
+
+	// A week on, a pack is listed: it is taken for the episodes left.
+	r.prow.Add(nyaa(relBatch, 'c', 103, 4, 4<<30+10))
+	clock.Advance(7 * 24 * time.Hour)
+	rep, err = r.engine().RunMonitorSearch(ctx, r.monitor, true)
+	r.must(err)
+	if rep.Pack == nil || !rep.Pack.Found || len(rep.Grabbed) != 1 {
+		t.Fatalf("search with a pack listed: %+v", rep)
+	}
+	a, err := r.a.Store.Q().GetAcquisition(ctx, rep.Grabbed[0])
+	r.must(err)
+	if a.Title != relBatch {
+		t.Errorf("grabbed %q", a.Title)
+	}
+
+	// With packs first switched off the search is the usual one, and the
+	// last pack search stays on the report.
+	r.must(r.a.SetSettingText(ctx, SettingPackMinMissing, "0"))
+	clock.Advance(time.Hour)
+	rep, err = r.engine().RunMonitorSearch(ctx, r.monitor, true)
+	r.must(err)
+	if rep.Pack == nil || !rep.Pack.Found {
+		t.Errorf("the last pack search is kept on the report: %+v", rep.Pack)
 	}
 }
