@@ -14,6 +14,8 @@ import (
 
 	"github.com/crowquillx/kura/internal/acquire"
 	"github.com/crowquillx/kura/internal/extindex"
+	"github.com/crowquillx/kura/internal/fsmeta"
+	"github.com/crowquillx/kura/internal/importer"
 	"github.com/crowquillx/kura/internal/indexer"
 	"github.com/crowquillx/kura/internal/library"
 	"github.com/crowquillx/kura/internal/monitor"
@@ -278,6 +280,16 @@ func (a *App) extIndex(ctx context.Context) *extindex.Client {
 	return st.extindex
 }
 
+// importPathMap reads import.path_map: how paths the backends and other
+// managers wrote translate into Kura's namespace.
+func (a *App) importPathMap(ctx context.Context) (*fsmeta.PathMap, error) {
+	var pairs []fsmeta.Mapping
+	if _, err := a.Store.Setting(ctx, importer.SettingPathMap, &pairs); err != nil {
+		return nil, fmt.Errorf("setting %s: %w", importer.SettingPathMap, err)
+	}
+	return fsmeta.NewPathMap(pairs...)
+}
+
 // AcquireEngine builds the acquisition engine over the current settings.
 // The engine keeps nothing between calls, so building one per job is cheap.
 func (a *App) AcquireEngine(ctx context.Context) (*acquire.Engine, error) {
@@ -289,7 +301,7 @@ func (a *App) AcquireEngine(ctx context.Context) (*acquire.Engine, error) {
 	st.mu.Lock()
 	hook, tune := st.engineHook, st.tune
 	st.mu.Unlock()
-	e := &acquire.Engine{Store: a.Store, Log: a.Log, FS: fsys, Data: a.Data, Importer: a.Engine, Hook: hook,
+	e := &acquire.Engine{Store: a.Store, Log: a.Log, FS: fsys, Data: a.Data, Importer: a.Engine, Hook: hook, PathMap: a.importPathMap,
 		Settings: acquire.Settings{
 			RemoveReplaced: a.SettingBool(ctx, SettingRemoveReplaced),
 			NotCachedBlock: time.Duration(a.SettingInt(ctx, SettingNotCachedBlock)) * time.Hour,

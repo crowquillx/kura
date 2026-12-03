@@ -197,6 +197,10 @@ type Engine struct {
 	Backend func(ctx context.Context, id int64) (Backend, Config, error)
 	// Importer builds the import engine over the current mapping data.
 	Importer func(ctx context.Context) (*importer.Engine, error)
+	// PathMap returns import.path_map, which translates a path the backend
+	// wrote (the target of its symlinks) into Kura's namespace. Nil, or a
+	// nil map, translates nothing.
+	PathMap func(ctx context.Context) (*fsmeta.PathMap, error)
 	// Publish applies every presentation when automatic publishing is on;
 	// it is not called otherwise. It must be idempotent.
 	Publish     func(ctx context.Context) error
@@ -261,6 +265,25 @@ func ownedText(aid int, o *library.Ownership) string {
 		return fmt.Sprintf("owned elsewhere: reference library %q holds AniDB anime %d in %q", o.Root, aid, o.ShowFolder)
 	}
 	return fmt.Sprintf("owned elsewhere: reference library %q holds AniDB anime %d of the same franchise in %q", o.Root, o.ViaAID, o.ShowFolder)
+}
+
+// mapTarget returns the translation of backend paths into Kura's namespace,
+// or nil when there is none. An unreadable setting translates nothing: the
+// import that follows reads it again and reports the error.
+func (e *Engine) mapTarget(ctx context.Context) func(string) string {
+	if e.PathMap == nil {
+		return nil
+	}
+	m, err := e.PathMap(ctx)
+	if err != nil || m == nil {
+		return nil
+	}
+	return func(p string) string {
+		if mapped, err := m.Forward(p); err == nil {
+			return mapped
+		}
+		return p
+	}
 }
 
 func (e *Engine) hook(point string) error {

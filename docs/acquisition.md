@@ -212,7 +212,7 @@ From the research ([research/acquisition-and-storage.md](research/acquisition-an
 - `skip_multi_season: true`, so a multi-season pack is not split into synthetic entries.
 - `folder_naming: infohash` makes mount paths stable across a rebuild of Decypharr's database.
 - Know what `hearsay.publish` and `hearsay.participate` do: by default Decypharr shares cache hits and misses, by content hash, with a public peer network.
-- In Kura: add the mount as a storage root of kind `mount` with sentinel `__all__`; set the backend's `download_dir` to Decypharr's download folder as Kura sees it; if Kura and Decypharr see the mount under different paths, add an `import.path_map` entry.
+- In Kura: add the mount as a storage root of kind `mount` with sentinel `__all__`; set the backend's `download_dir` to Decypharr's download folder as Kura sees it; if Kura and Decypharr see the mount under different paths, add an `import.path_map` entry from Decypharr's path to Kura's. The targets of Decypharr's links are translated with it before they are stat'ed (since 2026-12-03; before, such a job never resolved).
 
 ## Taking the scoring from Sonarr
 

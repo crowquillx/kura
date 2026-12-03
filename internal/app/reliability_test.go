@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -126,5 +127,47 @@ func TestEachRootHasItsOwnFS(t *testing.T) {
 	t.Cleanup(func() { a.Close() })
 	if got := a.RootsFS().Prefixes(); len(got) != 2 {
 		t.Fatalf("after a restart: %q", got)
+	}
+}
+
+// TestAcquisitionAcrossNamespaces: Decypharr sees the mount at another path
+// than Kura. With import.path_map the job resolves and imports; without it
+// the job does not resolve.
+func TestAcquisitionAcrossNamespaces(t *testing.T) {
+	for _, mapped := range []bool{true, false} {
+		t.Run(fmt.Sprintf("mapped=%v", mapped), func(t *testing.T) {
+			r := newAcqRig(t)
+			ctx := r.ctx
+			r.dec.LinkMountDir = "/decypharr/mnt"
+			if mapped {
+				raw, _ := json.Marshal([]fsmeta.Mapping{{From: "/decypharr/mnt", To: "/mnt/debrid"}})
+				if invalid, err := r.a.SetSettings(ctx, map[string]json.RawMessage{"import.path_map": raw}); err != nil || len(invalid) != 0 {
+					t.Fatal(invalid, err)
+				}
+			}
+			rep, err := r.engine().RunMonitorSearch(ctx, r.monitor, true)
+			r.must(err)
+			r.must(r.drive())
+			a, err := r.a.Store.Q().GetAcquisition(ctx, rep.Grabbed[0])
+			r.must(err)
+			if !mapped {
+				if a.State == "available" {
+					t.Fatalf("resolved without a path map: %s", a.State)
+				}
+				return
+			}
+			if a.State != "available" || a.ImportStep != "settled" {
+				t.Fatalf("acquisition %s %q", a.State, a.ImportStep)
+			}
+			assets, err := r.a.Store.Q().ListAssetsOfAcquisition(ctx, sql.NullInt64{Int64: a.ID, Valid: true})
+			r.must(err)
+			if len(assets) != 1 || assets[0].Size != 700<<20 || !strings.HasPrefix(assets[0].RelPath, "__all__/") {
+				t.Fatalf("assets %+v", assets)
+			}
+			if links := r.links(); len(links) != 1 {
+				t.Fatalf("links %v", links)
+			}
+			r.assertMountUntouched()
+		})
 	}
 }

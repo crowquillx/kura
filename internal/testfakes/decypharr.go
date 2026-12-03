@@ -69,6 +69,11 @@ type Decypharr struct {
 	// DownloadDir and MountDir are the paths the fake writes to in Tree.
 	DownloadDir string
 	MountDir    string
+	// LinkMountDir, when set, is where Decypharr itself sees the mount:
+	// its symlinks point there instead of at MountDir, as when Kura and
+	// Decypharr run in containers that mount the same FUSE path at
+	// different places.
+	LinkMountDir string
 	// DownloadUncached makes an uncached add start a download instead of
 	// answering 404.
 	DownloadUncached bool
@@ -222,9 +227,13 @@ func (d *Decypharr) complete(e *fakeEntry) {
 }
 
 func (d *Decypharr) link(e *fakeEntry) {
+	mount := d.MountDir
+	if d.LinkMountDir != "" {
+		mount = d.LinkMountDir
+	}
 	for _, f := range e.files {
 		base := path.Base(f.Name)
-		_ = d.tree.AddSymlink(path.Join(d.linkDir(e), base), path.Join(d.MountDir, "__all__", e.name, base))
+		_ = d.tree.AddSymlink(path.Join(d.linkDir(e), base), path.Join(mount, "__all__", e.name, base))
 	}
 	e.linked = true
 }

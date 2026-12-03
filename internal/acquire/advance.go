@@ -501,7 +501,7 @@ func (e *Engine) stepPoll(ctx context.Context, a db.Acquisition) (waiting bool, 
 	if !ok {
 		return true, nil // Decypharr names the folder before it exists
 	}
-	targets, err := ResolveFolder(ctx, e.FS, dir)
+	targets, err := ResolveFolder(ctx, e.FS, dir, e.mapTarget(ctx))
 	switch {
 	case errors.Is(err, ErrNotReady):
 		return true, nil
@@ -548,7 +548,7 @@ func (e *Engine) stepImport(ctx context.Context, a db.Acquisition) (waiting bool
 		if err := e.hook("before_import"); err != nil {
 			return false, err
 		}
-		targets, err := ResolveFolder(ctx, e.FS, a.ContentPath)
+		targets, err := ResolveFolder(ctx, e.FS, a.ContentPath, e.mapTarget(ctx))
 		if errors.Is(err, ErrNotReady) {
 			return true, nil
 		}
@@ -1083,7 +1083,7 @@ func (e *Engine) AddManual(ctx context.Context, backendID int64, dir string, aid
 		return 0, fmt.Errorf("%w: the directory is empty", ErrNotAllowed)
 	}
 	full := path.Join(cfg.DownloadDir, dir)
-	targets, err := ResolveFolder(ctx, e.FS, full)
+	targets, err := ResolveFolder(ctx, e.FS, full, e.mapTarget(ctx))
 	if err != nil {
 		return 0, fmt.Errorf("%w: %v", ErrNotAllowed, err)
 	}

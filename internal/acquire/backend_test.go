@@ -111,7 +111,7 @@ func TestDecypharrTorrent(t *testing.T) {
 	}
 	// The symlink folder is flat under <download>/<category>/<name>/ and
 	// read with ReadDir, Readlink and Stat only.
-	targets, err := ResolveFolder(ctx, r.mem, "/downloads/kura/[G] Kura no Shiro - 03 [1080p]")
+	targets, err := ResolveFolder(ctx, r.mem, "/downloads/kura/[G] Kura no Shiro - 03 [1080p]", nil)
 	if err != nil || len(targets) != 1 || targets[0].Path != "/mnt/debrid/__all__/[G] Kura no Shiro - 03 [1080p].mkv/[G] Kura no Shiro - 03 [1080p].mkv" || targets[0].Size != 700 {
 		t.Fatalf("targets %+v %v", targets, err)
 	}
@@ -150,7 +150,7 @@ func TestDecypharrTorrent(t *testing.T) {
 	if r.fake.QueueLen() != 0 || len(r.fake.DebridRemoves) != 0 || len(r.fake.MountPaths()) != 2 {
 		t.Fatalf("after forget: queue %d, debrid removes %v, mount %v", r.fake.QueueLen(), r.fake.DebridRemoves, r.fake.MountPaths())
 	}
-	if _, err := ResolveFolder(ctx, r.mem, "/downloads/kura/[G] Kura no Shiro - 03 [1080p]"); !errors.Is(err, ErrNotReady) {
+	if _, err := ResolveFolder(ctx, r.mem, "/downloads/kura/[G] Kura no Shiro - 03 [1080p]", nil); !errors.Is(err, ErrNotReady) {
 		t.Fatalf("the symlink folder should be gone: %v", err)
 	}
 	if _, err := b.Manifest(ctx, id); !errors.Is(err, ErrNotFound) {
@@ -254,7 +254,7 @@ func TestManualAndValidation(t *testing.T) {
 		t.Errorf("remove: %v", err)
 	}
 	st, _ := b.Status(ctx, "Show")
-	targets, err := ResolveFolder(ctx, mem, st.ContentHint)
+	targets, err := ResolveFolder(ctx, mem, st.ContentHint, nil)
 	if err != nil || len(targets) != 2 || targets[0].LinkPath != "" || targets[0].Path != "/media/manual/Show/Season 1/Show - 01.mkv" {
 		t.Fatalf("targets %+v %v", targets, err)
 	}
@@ -308,5 +308,63 @@ func TestStateMachine(t *testing.T) {
 		if InFlight(s) != (s == StPending || s == StSearching || s == StSubmitted || s == StProcessing || s == StNotCached) {
 			t.Errorf("InFlight(%s) is wrong", s)
 		}
+	}
+}
+
+// TestResolveFolderMapsTargets: Decypharr writes its links in its own
+// namespace. The target is mapped into Kura's before it is stat'ed, as the
+// library importer does; a Stat of the link would follow the unmapped
+// target in Kura's namespace.
+func TestResolveFolderMapsTargets(t *testing.T) {
+	ctx := context.Background()
+	mem := fsmeta.NewMemFS()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(mem.Mount("/mnt/debrid", 7))
+	must(mem.AddFile("/mnt/debrid/__all__/Show/Show - 01.mkv", 700))
+	// Decypharr sees the mount at /data/debrid.
+	must(mem.AddSymlink("/downloads/kura/Show/Show - 01.mkv", "/data/debrid/__all__/Show/Show - 01.mkv"))
+	// In Kura's namespace something else happens to be at the unmapped
+	// path: following the link there would read the wrong size.
+	must(mem.AddFile("/data/debrid/__all__/Show/Show - 01.mkv", 3))
+	pm, err := fsmeta.NewPathMap(fsmeta.Mapping{From: "/data/debrid", To: "/mnt/debrid"})
+	must(err)
+	mapped := func(p string) string {
+		if q, err := pm.Forward(p); err == nil {
+			return q
+		}
+		return p
+	}
+	cases := []struct {
+		name     string
+		mapTo    func(string) string
+		wantSize int64
+		wantErr  error
+	}{
+		{"mapped", mapped, 700, nil},
+		{"no map: the target as written", nil, 3, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := ResolveFolder(ctx, mem, "/downloads/kura/Show", c.mapTo)
+			if !errors.Is(err, c.wantErr) {
+				t.Fatalf("err %v", err)
+			}
+			if len(got) != 1 || got[0].Size != c.wantSize || got[0].Path != "/data/debrid/__all__/Show/Show - 01.mkv" || got[0].LinkPath != "/downloads/kura/Show/Show - 01.mkv" {
+				t.Fatalf("targets %+v", got)
+			}
+		})
+	}
+	// The mapped target is gone: not ready, whatever the unmapped path holds.
+	must(mem.Remove("/mnt/debrid/__all__/Show"))
+	if _, err := ResolveFolder(ctx, mem, "/downloads/kura/Show", mapped); !errors.Is(err, ErrNotReady) {
+		t.Fatalf("mapped target gone: %v", err)
+	}
+	if v := mem.Violations(); len(v) != 0 {
+		t.Fatalf("content was opened: %v", v)
 	}
 }

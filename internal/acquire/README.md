@@ -33,7 +33,7 @@ Rules the adapters hold to:
 - No request is retried inside an adapter. A submit is not idempotent on a SABnzbd-like backend; the acquisition job retries with its own backoff.
 - An error never holds the request URL.
 
-`ResolveFolder` lists a finished job's media files with `ReadDir`, `Readlink` and `Stat` only. `CheckManifest` compares them with the backend's manifest by base name; a listed file of another size is `ErrSizeMismatch`, a hard failure.
+`ResolveFolder` lists a finished job's media files with `ReadDir`, `Readlink` and `Stat` only. A symlink's target is written in the backend's namespace: since 2026-12-03 it is translated with `import.path_map` (`Engine.PathMap`) and the translated path is stat'ed, the order the library importer uses. Before, the link itself was stat'ed, which followed the untranslated target in Kura's namespace and never resolved when Kura and Decypharr see the mount at different paths. `CheckManifest` compares them with the backend's manifest by base name; a listed file of another size is `ErrSizeMismatch`, a hard failure.
 
 ## Lifecycle
 
