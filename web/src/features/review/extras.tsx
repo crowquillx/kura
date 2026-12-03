@@ -8,6 +8,7 @@ import { Dialog } from "../../ui/Dialog";
 import { IconRefresh } from "../../ui/icons";
 import { Pagination } from "../../ui/Pagination";
 import { Badge, Button, Card, EmptyState, ErrorState, Loading, PageHeader, Select } from "../../ui/primitives";
+import { Term } from "../../ui/Term";
 import { toast } from "../../ui/Toast";
 import { WhyDrawer } from "../why";
 
@@ -28,7 +29,7 @@ export function FindingsPanel() {
       <PageHeader
         title={
           <>
-            Link findings {q.data ? <span className="ml-1 text-muted tnum">{num(q.data.open)}</span> : null}
+            <Term term="link_findings">Link findings</Term> {q.data ? <span className="ml-1 text-muted tnum">{num(q.data.open)}</span> : null}
           </>
         }
         description="A library link that claims one episode while the release name and another link agree the file is a different one. Kura identifies the file and lists the dissenting link here. Fix or remove the link in your library; the finding resolves at the next scan."
@@ -77,7 +78,7 @@ export function FindingsPanel() {
                     <span className="font-mono text-xs wrap-anywhere">{f.link_path}</span>
                     <span className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-faint">
                       {f.storage_root}
-                      {!f.link_present ? <Badge>link gone</Badge> : null}
+                      {!f.link_present ? <Badge help="The link is no longer in the library. The finding resolves at the next scan.">link gone</Badge> : null}
                       {f.resolved ? <Badge tone="ok">resolved {relative(f.resolved_at)}</Badge> : null}
                     </span>
                   </td>
