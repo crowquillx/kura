@@ -44,6 +44,12 @@ func TestManifestEvidenceNeverVerifies(t *testing.T) {
 	if len(tor.Manifest("/x/"+name, 734003201)) != 0 || len(tor.Manifest("other.mkv", 734003200)) != 0 {
 		t.Error("a file of another size or name gave manifest evidence")
 	}
+	if m := tor.BySize(734003200); len(m) != 1 || m[0].Name != name || m[0].ED2K == "" || m[0].MatchedBy != identify.MatchedBySize {
+		t.Errorf("by size %+v", m)
+	}
+	if len(tor.BySize(734003201)) != 0 {
+		t.Error("a size the torrent has no file of gave entries")
+	}
 	manifest := tor.Manifest("/downloads/kura/x/"+name, 734003200)
 	if len(manifest) != 1 || manifest[0].ED2K == "" || manifest[0].AIDs[0] != testfakes.AIDShiro {
 		t.Fatalf("manifest %+v", manifest)

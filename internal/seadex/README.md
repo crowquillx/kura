@@ -10,7 +10,7 @@ Reads SeaDex, the list of the best release per anime, and uses it two ways.
 
 Marking search results: `Listing.Mark(infoHash, files)` returns `best`, `alt` or nothing. The info hash decides when both sides have one. For a private tracker SeaDex writes the literal `<redacted>` instead of the hash; such a record, and any release without a hash, matches only when the file list is equal: the same number of files, each with the same base name and the same byte length.
 
-Manifest evidence: `Listing.Manifest(infoHash, name, size)` returns an `identify.ManifestEntry` when a SeaDex record of the anime lists a file of exactly that base name and size. `internal/identify` uses it to raise confidence (see [docs/identification.md](../../docs/identification.md)).
+Manifest evidence: `Listing.Manifest(infoHash, name, size)` returns an `identify.ManifestEntry` when a SeaDex record of the anime lists a file of exactly that base name and size. `internal/identify` uses it to raise confidence (see [docs/identification.md](../../docs/identification.md)). `Listing.BySize(size)` returns every file of the anime's records with exactly that byte length, whatever its name and info hash (one entry per base name, the best-marked record's), for an acquired file whose own name is obfuscated; the importer accepts such a match only one-to-one.
 
 ## Limits
 

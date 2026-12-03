@@ -121,6 +121,18 @@ Added on 2026-11-30 for acquired files and for search results. `Input.Context` i
 
 Tests: `TestHints`, `TestManifestEvidenceRecordsTheHash`.
 
+## Grab coverage (added 2026-12-03)
+
+For an acquired file whose names give no episode (a usenet file with an obfuscated name, a film without a number). `Input.GrabFiles` is the number of video files the acquisition delivered (0 when the file was not acquired); `Context.Wanted` is what it was grabbed for. When `GrabFiles` is 1, `Wanted` holds one episode, no positional evidence exists at all, and no ID tag, match rule or candidate anime points elsewhere, `grab_coverage` is positional evidence for that episode. Its claim is tier `inferred` at `ConfGrab` (0.70, one name: the release title as the search read it); the search context does not raise it, because it is the same account. In every other case where the names give no episode it is neutral evidence with `not_applied`. It never chooses between episodes and never meets a name, so it can neither agree nor disagree with one. See [docs/identification.md](../../docs/identification.md#obfuscated-usenet-releases).
+
+Tests: `TestGrabCoverage`.
+
+## Catalogue name by size (added 2026-12-03)
+
+A `ManifestEntry` with `MatchedBy: "size"` was matched by exact byte length alone, for a file whose own name is obfuscated; the caller (`importer.ImportAcquired`) sets it only for a match it accepted as unique and one-to-one across the acquisition. When `Input.Release` carries the parser's `Obfuscated` flag and every such entry of `Input.Size` carries one base name (`catalogueName`), `Identify` parses that name joined to the release folder and uses it as the release name: `release_numbering` gets provenance `manifest_name:…`, `release_tags` gets `name_from`, and the `manifest_match` evidence `matched_by` and `name_lent`. As an anime hint it counts at `ConfManifestSize` (0.80), below an exact name-and-size match. A size-matched entry for a readable name, or beside a second name, lends nothing and is recorded as `ignored`. An entry's ED2K is recorded as for any manifest entry. Tier stays `inferred`.
+
+Tests: `TestCatalogueNameBySize`, `TestSizeMatchRecordsTheHash`.
+
 ## AniDB file records
 
 Added on 2026-11-30. `ExternalIndex` is implemented by `internal/extindex`: the file list by info hash, and `AniDBFile` through the AniDB UDP client that `internal/app` hands it. Not validated against AniDB.

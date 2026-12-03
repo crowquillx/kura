@@ -375,3 +375,41 @@ func (l Listing) Manifest(infoHash, name string, size int64) []identify.Manifest
 	}
 	return []identify.ManifestEntry{*found}
 }
+
+// BySize returns the manifest evidence of every file of exactly this byte
+// length in any torrent record of the anime, whatever its name and info
+// hash, with MatchedBy "size": one entry per distinct base name, the
+// best-marked record's when several list it, sorted by name. It is for a
+// file whose own name is obfuscated; the caller decides whether a match is
+// unique and one-to-one.
+func (l Listing) BySize(size int64) []identify.ManifestEntry {
+	if size <= 0 {
+		return nil
+	}
+	found := map[string]identify.ManifestEntry{}
+	for _, e := range l.Entries {
+		for _, t := range e.Torrents {
+			for _, f := range t.Files {
+				name := path.Base(f.Name)
+				if f.Length != size || name == "" || name == "." || name == "/" {
+					continue
+				}
+				if cur, ok := found[name]; ok && !(t.IsBest && !strings.Contains(cur.Note, "SeaDex "+MarkBest)) {
+					continue
+				}
+				found[name] = identify.ManifestEntry{Provider: "seadex", Name: name, Size: f.Length, AIDs: []int{l.AID},
+					Note: "SeaDex " + mark(t) + " (" + t.Group + ", " + t.Tracker + ")", MatchedBy: identify.MatchedBySize}
+			}
+		}
+	}
+	names := make([]string, 0, len(found))
+	for n := range found {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	out := make([]identify.ManifestEntry, 0, len(names))
+	for _, n := range names {
+		out = append(out, found[n])
+	}
+	return out
+}

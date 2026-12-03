@@ -205,3 +205,26 @@ func (t *Torrent) Manifest(name string, size int64) []identify.ManifestEntry {
 	}
 	return nil
 }
+
+// BySize returns the manifest evidence of every file of the torrent record
+// with exactly this byte length, whatever its name, with MatchedBy "size".
+// It is for a backend file whose own name is obfuscated; the caller decides
+// whether a match is unique and one-to-one.
+func (t *Torrent) BySize(size int64) []identify.ManifestEntry {
+	if t == nil || size <= 0 {
+		return nil
+	}
+	var out []identify.ManifestEntry
+	for _, f := range t.Files {
+		if f.Size != size {
+			continue
+		}
+		e := identify.ManifestEntry{Provider: "animetosho", Name: path.Base(f.Name), Size: f.Size, ED2K: f.ED2K, CRC32: f.CRC32,
+			Note: "file list of the index's torrent record", MatchedBy: identify.MatchedBySize}
+		if t.AID > 0 {
+			e.AIDs = []int{t.AID}
+		}
+		out = append(out, e)
+	}
+	return out
+}

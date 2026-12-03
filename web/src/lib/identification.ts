@@ -58,6 +58,7 @@ export const EVIDENCE_KIND_NAMES: Record<string, string> = {
   size_plausibility: "File size check",
   search_context: "The search that found it",
   manifest_match: "Catalogue file list",
+  grab_coverage: "The episode the download was grabbed for",
   folder_consensus: "Release-folder consensus",
   manual: "A person's decision",
 };
@@ -77,6 +78,8 @@ export const ORIGIN_NAMES: Record<string, string> = {
   size: "File size",
   user: "A person",
   manifest: "Catalogue",
+  manifest_name: "Catalogue's name for this file size",
+  acquisition: "The download",
   context: "Search",
   anidb: "AniDB",
 };
@@ -104,6 +107,8 @@ export function viaText(via: string): string {
           return "the episodes of every library link together";
         case "anidb_file_record":
           return "AniDB's file record";
+        case "grab_coverage":
+          return "the one episode the download was grabbed for";
         default:
           return v.replace(/_/g, " ");
       }

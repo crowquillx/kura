@@ -244,7 +244,12 @@ func (d *identifier) decide() Result {
 	if len(origins) >= 2 {
 		conf, basis = ConfAgreed, "library link and release name agree"
 	}
-	if conf == ConfSingle {
+	if origins[originGrab] {
+		// Only when no name gives an episode, so it is the only origin.
+		// The search context is the same account and adds nothing.
+		conf, basis = ConfGrab, "no name gives an episode; the acquisition is one video file and its grab covered exactly this episode"
+	}
+	if conf == ConfSingle && !origins[originGrab] {
 		// One name only. A second account of the anime, from outside the
 		// names, raises the confidence; it never names the episode.
 		for _, hint := range d.animeHints() {
@@ -708,7 +713,7 @@ func (d *identifier) animeHints() []animeHint {
 	byProvider := map[string]map[int]bool{}
 	var order []string
 	for _, m := range d.in.Manifest {
-		if m.Size <= 0 || m.Size != d.in.Size || len(m.AIDs) == 0 {
+		if m.Size <= 0 || m.Size != d.in.Size || len(m.AIDs) == 0 || m.MatchedBy == MatchedBySize {
 			continue
 		}
 		if byProvider[m.Provider] == nil {
@@ -723,6 +728,27 @@ func (d *identifier) animeHints() []animeHint {
 	for _, p := range order {
 		out = append(out, animeHint{aids: byProvider[p], conf: ConfManifest,
 			what: fmt.Sprintf("the %s file list, which holds a file of this exact name and size,", p)})
+	}
+	// Entries matched by size alone count only when their name was read in
+	// place of the obfuscated one, and below an exact name-and-size match.
+	bySize := map[string]map[int]bool{}
+	var sizeOrder []string
+	for _, m := range d.in.Manifest {
+		if d.lent == nil || m.MatchedBy != MatchedBySize || m.Size != d.in.Size || len(m.AIDs) == 0 {
+			continue
+		}
+		if bySize[m.Provider] == nil {
+			bySize[m.Provider] = map[int]bool{}
+			sizeOrder = append(sizeOrder, m.Provider)
+		}
+		for _, a := range m.AIDs {
+			bySize[m.Provider][a] = true
+		}
+	}
+	sort.Strings(sizeOrder)
+	for _, p := range sizeOrder {
+		out = append(out, animeHint{aids: bySize[p], conf: ConfManifestSize,
+			what: fmt.Sprintf("the %s file list, whose only file of this exact size lent the name,", p)})
 	}
 	if c := d.in.Context; c != nil && c.AID > 0 {
 		out = append(out, animeHint{aids: map[int]bool{c.AID: true}, conf: ConfContext, what: "the search that found the release"})
@@ -762,10 +788,21 @@ func (d *identifier) hintEvidence(refs []domain.EpisodeRef) {
 		if m.CRC32 != "" {
 			e.Detail["crc32_from_index"] = m.CRC32
 		}
-		if m.Size <= 0 || m.Size != d.in.Size {
+		if m.MatchedBy == MatchedBySize {
+			e.Detail["matched_by"] = MatchedBySize
+			e.Detail["note"] = "exact size alone: the file's own name is obfuscated, and this is the only file of this size in the anime's catalogue file lists and in the acquisition; not a check of the content"
+			if d.lent != nil && m.Size == d.in.Size {
+				e.Detail["name_lent"] = path.Base(d.lent.Name)
+			}
+		}
+		switch {
+		case m.Size <= 0 || m.Size != d.in.Size:
 			e.Verdict = VerdictNeutral
 			e.Detail["ignored"] = "the size differs from the file's"
-		} else {
+		case m.MatchedBy == MatchedBySize && d.lent == nil:
+			e.Verdict = VerdictNeutral
+			e.Detail["ignored"] = "matched by size only, and the file's own name is readable or the catalogue names differ"
+		default:
 			e.Verdict = in(aids)
 		}
 		d.ev = append(d.ev, e)

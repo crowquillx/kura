@@ -13,6 +13,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -59,9 +60,25 @@ const (
 	// KindManifestMatch is an exact name-and-size correspondence between
 	// the file and a file list a catalogue publishes for a release (SeaDex,
 	// an external index). It ties the file to the catalogue's anime. It is
-	// not a content check and never yields tier "verified".
+	// not a content check and never yields tier "verified". An entry
+	// matched by size alone (ManifestEntry.MatchedBy "size") also lends its
+	// name to a file whose own name is obfuscated; see Input.Manifest.
 	KindManifestMatch = "manifest_match"
+	// KindGrabCoverage is the episode an acquisition was grabbed for, given
+	// to the acquisition's only video file when no name of the file carries
+	// an episode (a usenet file with an obfuscated name, a film without a
+	// number). It is positional only in that case: the acquisition has
+	// exactly one video file (Input.GrabFiles) and the grab covered exactly
+	// one episode (Context.Wanted). It never applies when any name of the
+	// file gives an episode, so it never overrules or contradicts a name,
+	// and it never chooses between two episodes. Its claim is tier
+	// "inferred" at ConfGrab.
+	KindGrabCoverage = "grab_coverage"
 )
+
+// MatchedBySize is the value of ManifestEntry.MatchedBy for an entry found
+// by exact byte length alone.
+const MatchedBySize = "size"
 
 // Verdicts of one piece of evidence relative to the decision.
 const (
@@ -111,12 +128,27 @@ const (
 	ConfContext = 0.80
 	// ConfManifest: one name, and a catalogue's file list holds a file of
 	// this exact name and size under the same anime.
-	ConfManifest     = 0.90
+	ConfManifest = 0.90
+	// ConfManifestSize: one name, and that name is a catalogue's file of
+	// exactly this byte length, the only one of that length in the anime's
+	// file lists and in the acquisition. The catalogue names the anime, as
+	// the search context does; the name it lends is not a second,
+	// independent account of the episode, so it stays below an exact
+	// name-and-size correspondence (0.90) and level with the search
+	// context (0.80).
+	ConfManifestSize = 0.80
+	// ConfGrab: no name gives an episode; the acquisition is one video file
+	// and the grab covered one episode. The grab's episode is the release
+	// title as the search read it, one name only, so it is level with one
+	// name (0.70). The search context is the same account and does not
+	// raise it. It meets the default auto threshold and no stricter one.
+	ConfGrab         = 0.70
 	PenaltyConflict  = 0.15
 	PenaltyDefault   = 0.10
 	maxNumbers       = 100 // a longer range names a batch, not a file
 	originContext    = "context"
 	originManifest   = "manifest"
+	originGrab       = "grab"
 	originLibrary    = "library"
 	originRelease    = "release"
 	DefaultThreshold = 0.70
@@ -236,7 +268,19 @@ type Input struct {
 	// Manifest holds catalogue file-list entries whose name and size equal
 	// this file's. The caller establishes the correspondence; Identify
 	// checks the size again and ignores an entry that differs.
+	//
+	// An entry with MatchedBy "size" was found by exact byte length alone,
+	// for a file whose own name is obfuscated. The caller sets it only for
+	// a match it accepted for the whole acquisition: the length is unique
+	// among the anime's catalogue files and among the acquisition's files.
+	// When the release name is flagged obfuscated and every such entry of
+	// this size carries one base name, Identify reads that name in place
+	// of the file's (see catalogueName).
 	Manifest []ManifestEntry
+	// GrabFiles is the number of video files of the acquisition that
+	// brought this file; 0 when the file was not acquired or the number is
+	// not known. KindGrabCoverage applies only when it is 1.
+	GrabFiles int
 }
 
 // Context is the search context of a release: the anime the query was for
@@ -268,6 +312,9 @@ type ManifestEntry struct {
 	CRC32 string `json:"crc32,omitempty"`
 	// Note is the catalogue's own label, such as "best" on SeaDex.
 	Note string `json:"note,omitempty"`
+	// MatchedBy is "size" (MatchedBySize) for an entry matched by exact
+	// byte length alone; empty for a match by name and size.
+	MatchedBy string `json:"matched_by,omitempty"`
 }
 
 // Options tunes the decision rule.
@@ -390,6 +437,9 @@ type identifier struct {
 	offset    int
 	// title is the release title when the name carries one.
 	title string
+	// lent is the catalogue entry whose name stands in for the file's
+	// obfuscated name; nil when the file's own name is read.
+	lent *ManifestEntry
 }
 
 // Identify applies every evidence producer and the decision rule.
@@ -409,6 +459,10 @@ func Identify(in Input, ix *mapping.Index, titles *TitleIndex, opt Options) Resu
 		return withAniDBFile(Identify(names, ix, titles, opt), x)
 	}
 	d := &identifier{in: in, ix: ix, titles: titles, opt: opt, pin: map[int]bool{}, titleAIDs: map[int]bool{}}
+	if m, ok := catalogueName(in); ok {
+		d.lent = &m
+		d.in.Release = parse.ParsePath(path.Join(path.Dir(in.Release.Raw), path.Base(m.Name)))
+	}
 	if res, done := d.rules(); done {
 		return res
 	}
@@ -416,8 +470,107 @@ func Identify(in Input, ix *mapping.Index, titles *TitleIndex, opt Options) Resu
 	d.titleMatch()
 	d.library()
 	d.release()
+	d.grabCoverage()
 	d.releaseTags()
 	return d.decide()
+}
+
+// catalogueName returns the catalogue entry whose name is read in place of
+// the file's own: the release name is flagged obfuscated, and the manifest
+// entries matched by size alone for this exact size all carry one base
+// name. The caller has already made sure the match is unique and
+// one-to-one across the acquisition.
+func catalogueName(in Input) (ManifestEntry, bool) {
+	if !in.HasRelease || in.Size <= 0 || !Obfuscated(in.Release) {
+		return ManifestEntry{}, false
+	}
+	var found *ManifestEntry
+	for i, m := range in.Manifest {
+		if m.MatchedBy != MatchedBySize || m.Size != in.Size {
+			continue
+		}
+		name := path.Base(m.Name)
+		if name == "." || name == "/" || name == "" {
+			continue
+		}
+		if found != nil && path.Base(found.Name) != name {
+			return ManifestEntry{}, false
+		}
+		if found == nil {
+			found = &in.Manifest[i]
+		}
+	}
+	if found == nil {
+		return ManifestEntry{}, false
+	}
+	return *found, true
+}
+
+// Obfuscated reports whether the parser flagged a name as obfuscated: one
+// long scrambled run with nothing readable in it. ParsePath never takes the
+// flag from a folder, so it describes the file name.
+func Obfuscated(p parse.Result) bool {
+	for _, f := range p.Flags {
+		if f == "Obfuscated" {
+			return true
+		}
+	}
+	return false
+}
+
+// grabCoverage gives the acquisition's only video file the one episode the
+// grab covered, when no name of the file gives an episode. When the names
+// give none and the rule does not apply, it records why, as neutral
+// evidence, so that the review explains it.
+func (d *identifier) grabCoverage() {
+	c := d.in.Context
+	if c == nil || d.in.GrabFiles <= 0 {
+		return
+	}
+	for _, e := range d.ev {
+		if e.positional {
+			return // a name gives an episode: the names decide
+		}
+	}
+	e := Evidence{Kind: KindGrabCoverage, Provenance: "acquisition", Verdict: VerdictNeutral,
+		Detail: map[string]any{"video_files": d.in.GrabFiles, "grab_episodes": len(c.Wanted),
+			"note": "the episode the acquisition was grabbed for; no name of the file gives one"}}
+	notApplied := ""
+	switch {
+	case d.in.GrabFiles != 1:
+		notApplied = fmt.Sprintf("the acquisition has %d video files; the grab's episode is given only to a single file", d.in.GrabFiles)
+	case len(c.Wanted) != 1:
+		notApplied = fmt.Sprintf("the grab covered %d episodes; the rule never chooses between episodes", len(c.Wanted))
+	}
+	var ref domain.EpisodeRef
+	if notApplied == "" {
+		ref = c.Wanted[0]
+		inCand := len(d.cand) == 0
+		for _, a := range d.cand {
+			inCand = inCand || a == ref.AID
+		}
+		switch {
+		case ref.AID <= 0 || ref.Number < 1:
+			notApplied = "the grab's episode is not a valid AniDB episode"
+		case len(d.pin) > 0 && !d.pin[ref.AID]:
+			notApplied = fmt.Sprintf("an ID tag or match rule names anime %v, not anime %d of the grab", sortedKeys(d.pin), ref.AID)
+		case !inCand:
+			notApplied = fmt.Sprintf("the names point at anime %v, not anime %d of the grab", d.cand, ref.AID)
+		}
+	}
+	if notApplied != "" {
+		e.Detail["not_applied"] = notApplied
+		d.ev = append(d.ev, e)
+		return
+	}
+	e.positional, e.origin, e.originKey = true, originGrab, originGrab
+	e.written = RefsLabel([]domain.EpisodeRef{ref})
+	e.Detail["episode"] = ref
+	e.Readings = []Reading{{Via: "grab_coverage", Refs: []domain.EpisodeRef{ref}}}
+	if len(d.cand) == 0 {
+		d.cand = []int{ref.AID}
+	}
+	d.ev = append(d.ev, e)
 }
 
 // rules applies match rules. An "ignore" rule ends identification.
@@ -855,6 +1008,9 @@ func (d *identifier) release() {
 		p, origin = d.in.Sources[0].Parsed, originLibrary
 	}
 	prov := "release:" + p.Raw
+	if d.lent != nil && origin == originRelease {
+		prov = "manifest_name:" + p.Raw
+	}
 	originKey := originRelease
 	if origin == originLibrary {
 		originKey = "link:" + d.in.Sources[0].Path
@@ -948,6 +1104,10 @@ func (d *identifier) releaseTags() {
 		return
 	}
 	detail["note"] = "taken from the name; not checked against content"
+	if d.lent != nil && d.in.HasRelease {
+		detail["name_from"] = d.lent.Provider
+		detail["note"] = "taken from the catalogue's name for a file of this exact size, read in place of the obfuscated name; not checked against content"
+	}
 	d.ev = append(d.ev, Evidence{Kind: KindReleaseTags, Provenance: "name:" + p.Raw, Verdict: VerdictNeutral, Detail: detail})
 }
 

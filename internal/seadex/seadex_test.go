@@ -9,6 +9,7 @@ import (
 
 	"github.com/crowquillx/kura/internal/fsmeta"
 	"github.com/crowquillx/kura/internal/release"
+	"github.com/crowquillx/kura/internal/identify"
 	"github.com/crowquillx/kura/internal/testfakes"
 )
 
@@ -75,6 +76,19 @@ func TestEntryAndMarks(t *testing.T) {
 	}
 	if len(l.Manifest(hash('a'), "[Kulot] Kura no Shiro - 01 [BD 1080p].mkv", 1001)) != 1 {
 		t.Error("with another known hash, only the redacted record may still match")
+	}
+
+	// By size alone, for an obfuscated file: every record, whatever its
+	// hash; one entry per name, the same file on two trackers counted once.
+	if m := l.BySize(1002); len(m) != 1 || m[0].Name != "[Kulot] Kura no Shiro - 02 [BD 1080p].mkv" || m[0].MatchedBy != identify.MatchedBySize ||
+		m[0].AIDs[0] != testfakes.AIDShiro || !strings.Contains(m[0].Note, "best") {
+		t.Errorf("by size %+v", m)
+	}
+	if m := l.BySize(3003); len(m) != 1 || !strings.Contains(m[0].Note, "alt") {
+		t.Errorf("by size, another record %+v", m)
+	}
+	if len(l.BySize(1000)) != 0 || len(l.BySize(0)) != 0 {
+		t.Error("a size no file has gave entries")
 	}
 
 	// Cached: no second request. Polite: a User-Agent that names Kura.
