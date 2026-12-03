@@ -1,4 +1,5 @@
 import { cloneElement, type ReactElement, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { cx } from "../lib/format";
 
 export interface TooltipProps {
@@ -29,13 +30,16 @@ function keyboardFocus(el: Element): boolean {
  * Text about an element, reachable by every way of pointing: mouse hover,
  * keyboard focus and, with `toggle`, a tap. The text is always in the
  * document and named by aria-describedby, so a screen reader reads it with
- * the element whether or not it is shown. Escape hides it. It is placed in
- * the viewport, so a scrolling table or drawer does not clip it.
+ * the element whether or not it is shown. Escape hides it. It lives at the
+ * end of the body and is placed in the viewport, so a scrolling table or
+ * drawer does not clip it and the text around the trigger does not include
+ * it (a search of the page, a copy, a row's text content).
  */
 export function Tooltip({ text, children, side = "top", toggle = false }: TooltipProps) {
   const id = useId();
   const wrap = useRef<HTMLSpanElement>(null);
   const leave = useRef<number | undefined>(undefined);
+  const tip = useRef<HTMLSpanElement>(null);
   const [hover, setHover] = useState(false);
   const [focus, setFocus] = useState(false);
   const [pinned, setPinned] = useState(false);
@@ -59,7 +63,8 @@ export function Tooltip({ text, children, side = "top", toggle = false }: Toolti
       setPinned(false);
     };
     const outside = (e: PointerEvent) => {
-      if (wrap.current && !wrap.current.contains(e.target as Node)) hide();
+      const t = e.target as Node;
+      if (wrap.current && !wrap.current.contains(t) && !tip.current?.contains(t)) hide();
     };
     window.addEventListener("scroll", hide, true);
     window.addEventListener("resize", hide);
@@ -119,18 +124,27 @@ export function Tooltip({ text, children, side = "top", toggle = false }: Toolti
             }
           : {}),
       })}
-      <span
-        role="tooltip"
-        id={id}
-        hidden={!open}
-        style={pos ? { left: pos.left, top: pos.top } : undefined}
-        className={cx(
-          "fixed z-[60] w-max max-w-64 -translate-x-1/2 whitespace-normal rounded-md border border-line-strong bg-raised px-2 py-1 text-left text-xs font-normal leading-snug text-fg shadow-pop",
-          pos && !pos.below && "-translate-y-full",
-        )}
-      >
-        {text}
-      </span>
+      {createPortal(
+        // The text can be pointed at too, so the pointer can rest on it while reading.
+        <span
+          ref={tip}
+          role="tooltip"
+          id={id}
+          hidden={!open}
+          onPointerEnter={() => window.clearTimeout(leave.current)}
+          onPointerLeave={(e) => {
+            if (e.pointerType === "mouse") leave.current = window.setTimeout(() => setHover(false), 120);
+          }}
+          style={pos ? { left: pos.left, top: pos.top } : undefined}
+          className={cx(
+            "fixed z-[60] w-max max-w-64 -translate-x-1/2 whitespace-normal rounded-md border border-line-strong bg-raised px-2 py-1 text-left text-xs font-normal leading-snug text-fg shadow-pop",
+            pos && !pos.below && "-translate-y-full",
+          )}
+        >
+          {text}
+        </span>,
+        document.body,
+      )}
     </span>
   );
 }

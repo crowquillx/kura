@@ -52,7 +52,7 @@ describe("SearchTable", () => {
     const list = row.getByTestId("candidate-rejections");
     expect(within(list).getByRole("button", { name: "Group rejected" })).toHaveAccessibleDescription(/rejected list.*group_rejected/);
     expect(list).toHaveTextContent(REJECTED.decision.rejections?.[0]?.detail ?? "missing detail");
-    expect(within(list).getByText("group_rejected")).not.toBeVisible();
+    expect(screen.getByText("group_rejected")).not.toBeVisible();
     expect(row.getByText("rejected")).toBeInTheDocument();
     expect(rowOf(REJECTED)).toHaveAttribute("data-accepted", "false");
     expect(within(rowOf(PLAIN)).queryByText("rejected")).not.toBeInTheDocument();

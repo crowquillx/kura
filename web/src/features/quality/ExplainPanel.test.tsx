@@ -54,7 +54,7 @@ describe("ExplanationView", () => {
     expect(sum).toBe(EXPLANATION.decision.score);
   });
 
-  it("lists rejections with their codes, the attribute and its provenance", () => {
+  it("lists rejections in words with their codes on focus, the attribute and its provenance", () => {
     const rejected: Explanation = {
       ...EXPLANATION,
       decision: {
@@ -69,10 +69,10 @@ describe("ExplanationView", () => {
     render(<ExplanationView result={rejected} />);
     expect(screen.getByText("rejected")).toBeInTheDocument();
     const list = within(screen.getByTestId("rejections"));
-    expect(list.getByText("unconfirmed_subtitle_format")).toBeInTheDocument();
+    expect(list.getByRole("button", { name: "Subtitle format not confirmed" })).toHaveAccessibleDescription(/unconfirmed_subtitle_format/);
     expect(list.getByText("ASS subtitles are required and the release does not say")).toBeInTheDocument();
     expect(list.getByText("unknown")).toBeInTheDocument();
-    expect(list.getByText("size_too_small")).toBeInTheDocument();
+    expect(list.getByRole("button", { name: "Too small" })).toHaveAccessibleDescription(/size_too_small/);
     // A rejected release still has its score.
     expect(screen.getByTestId("score-total")).toHaveTextContent("100,500");
   });
