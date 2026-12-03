@@ -270,6 +270,15 @@ A quality profile carries `arr_sync` (`source`, `arr_profile`, the three times, 
 
 `GET /acquisitions` takes `queue=true` (in-flight states plus `failed`, `auth_failure`, `mount_unavailable`, `temporarily_unavailable`), and each list item gains `candidate_title` (the current candidate's display title), `size`, `progress` (`{backend_state, fraction, size, downloaded, at, eta_seconds}` from the engine's last status poll; null when not in flight or not polled since start-up), `state_since` (the newest transition's time) and `stuck` (`{code, since, detail}` or null; codes `not_cached`, `backend_auth`, `mount_unavailable`, `file_missing`, `failed`, `slow_search`, `no_progress`, `waiting_for_files`). Nothing here asks a backend: progress is what `acquire.Engine.Observed` was told by the poll the engine makes anyway. `TestQueueThroughTheAPI`, `TestStuckOf`, `internal/app` `TestAcquisitionProgress`.
 
+## System tasks and setup counts (added 2026-12-03)
+
+| Route | Body | Answer |
+|---|---|---|
+| `GET /system/tasks` | none | `{items, total}`. Each item is `{key, kind, name, description, scheduled, every_seconds, off_reason, runnable, last_job, next_run_at}`, built by `App.SystemTasks` from the scheduler's plan (`App.Schedules`) and the newest job of each dedupe key; nothing is stored for it. A catalogued task the plan does not hold now is listed with `off_reason`, the sentence that says what would schedule it; a planned kind the catalogue does not know is listed under its kind. One row per library root and per reference root; `monitor_search` (one per monitor, off by default) is left out. `next_run_at` follows the scheduler's rule (the newest job's creation plus the interval, or now when that has passed or no job exists) and is null while a run is queued or running or the task is not scheduled. `TestSystemTasksThroughTheAPI` |
+| `POST /system/tasks/{key}/run` | none | `202 {job_id, created}`. Queues the task under the scheduler's key and payload, so a run already queued or running is answered instead (`created` false) and the next scheduled run counts from this one. A task that is not scheduled runs only when it does something anyway (`runnable`: dataset update, backup, a library scan, a reference listing); others answer `409 task_off`, an unknown key `404`. `TestSystemTasksThroughTheAPI` |
+
+`GET /dashboard` gains `setup` (`{indexers, backends, monitors, quality_profiles}`; the first three count enabled rows), so the interface can prompt for what automatic downloads need. `TestDashboardSetupCounts`.
+
 ## Events
 
 `GET /events/stream` is Server-Sent Events over the `events` table. Each stream has its own cursor and reads the table itself; the in-process broadcaster (`hub`) only tells the streams that the table has grown, on a 500 ms poll and at once after a request that changed state. So an event written by any code path, in any transaction, also by the command line in another process, reaches the stream in ID order.

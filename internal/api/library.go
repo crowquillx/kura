@@ -953,5 +953,13 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) error {
 	if out["ownership_conflicts"], err = q.CountOwnershipConflicts(ctx); err != nil {
 		return err
 	}
+	// What automatic downloads need: the interface prompts for setup while
+	// any of the first three is 0. Disabled rows do not count.
+	var indexers, backends, monitors, profiles int64
+	if err := rd.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM indexers WHERE enabled = 1), (SELECT COUNT(*) FROM backends WHERE enabled = 1),
+		(SELECT COUNT(*) FROM monitors WHERE enabled = 1), (SELECT COUNT(*) FROM quality_profiles)`).Scan(&indexers, &backends, &monitors, &profiles); err != nil {
+		return err
+	}
+	out["setup"] = M{"indexers": indexers, "backends": backends, "monitors": monitors, "quality_profiles": profiles}
 	return writeJSON(w, http.StatusOK, out)
 }

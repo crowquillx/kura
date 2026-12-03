@@ -719,6 +719,8 @@ func (s *Server) table() []Route {
 		auth(get, "/jobs/{id}", s.handleGetJob),
 		auth(post, "/jobs/{id}/retry", s.handleRetryJob),
 		auth(post, "/jobs/{id}/cancel", s.handleCancelJob),
+		auth(get, "/system/tasks", s.handleSystemTasks),
+		auth(post, "/system/tasks/{key}/run", s.handleRunSystemTask),
 
 		auth(get, "/events", s.handleListEvents),
 		auth(get, "/events/kinds", s.handleEventKinds),

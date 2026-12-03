@@ -342,3 +342,51 @@ func (s *Server) handleTestMediaServer(w http.ResponseWriter, r *http.Request) e
 		// Nothing here was checked beyond "the server answered this request".
 		"note": "a passing test shows that the server accepted the credential for its scan capability endpoint; it does not show that scans work"})
 }
+
+// --- System tasks ---
+
+func systemTaskDTO(t app.SystemTask) M {
+	out := M{"key": t.Key, "kind": t.Kind, "name": t.Name, "description": t.Description, "scheduled": t.Scheduled,
+		"every_seconds": int64(t.Every / time.Second), "off_reason": t.OffReason, "runnable": t.Runnable, "last_job": nil, "next_run_at": nil}
+	if t.Last != nil {
+		out["last_job"] = jobDTO(*t.Last)
+	}
+	if !t.NextAt.IsZero() {
+		out["next_run_at"] = store.FormatTime(t.NextAt)
+	}
+	return out
+}
+
+// handleSystemTasks lists the recurring work: what the scheduler's plan
+// holds now, with the newest run of each, and the known tasks it does not
+// hold, with what would schedule them.
+func (s *Server) handleSystemTasks(w http.ResponseWriter, r *http.Request) error {
+	tasks, err := s.app.SystemTasks(r.Context())
+	if err != nil {
+		return err
+	}
+	items := make([]M, 0, len(tasks))
+	for _, t := range tasks {
+		items = append(items, systemTaskDTO(t))
+	}
+	return writeJSON(w, http.StatusOK, M{"items": items, "total": len(items)})
+}
+
+// handleRunSystemTask queues a task now under its own key: a run already
+// queued or running is answered instead of a second one (created false).
+func (s *Server) handleRunSystemTask(w http.ResponseWriter, r *http.Request) error {
+	key := r.PathValue("key")
+	if key == "" || len(key) > 128 {
+		return errBadRequest("key must be 1 to 128 characters")
+	}
+	id, created, err := s.app.RunSystemTask(r.Context(), key)
+	switch {
+	case errors.Is(err, app.ErrNoSuchTask):
+		return errNotFound("task")
+	case errors.Is(err, app.ErrTaskNotRunnable):
+		return errConflict("task_off", "this task does not apply now; its setting is off or nothing needs it")
+	case err != nil:
+		return err
+	}
+	return writeJSON(w, http.StatusAccepted, M{"job_id": id, "created": created})
+}
