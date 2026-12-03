@@ -159,7 +159,7 @@ Nothing below has run yet. The workflow files pass `actionlint`; the first tag w
 |---|---|---|
 | Image `ghcr.io/crowquillx/kura:<version>` and `:latest`, `linux/amd64` and `linux/arm64`, with an SBOM and a provenance attestation | GitHub Container Registry | `.github/workflows/release.yml`, on a tag `v*` |
 | `kura_<version>_linux_amd64.tar.gz`, `kura_<version>_linux_arm64.tar.gz`, `SHA256SUMS` | The GitHub release of the tag | The same workflow |
-| Image `ghcr.io/crowquillx/kura:nightly` from `main` | GitHub Container Registry | `.github/workflows/nightly.yml`, Mondays and on request |
+| Image `ghcr.io/crowquillx/kura:nightly` from `main` | GitHub Container Registry | `.github/workflows/nightly.yml`, Mondays (amd64 and arm64) and on request (amd64 only unless the run asks for both; it replaces the tag) |
 
 To release version `X.Y.Z`:
 

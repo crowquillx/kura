@@ -3,12 +3,30 @@
 # that fails. There is no GitHub release and no binary for a nightly.
 #
 # A schedule runs the copy of this file on the default branch.
+#
+# A run on request builds linux/amd64 only unless asked for both: it is
+# how a deployment is updated, and the arm64 half doubles the compile. It
+# replaces the tag, so an arm64 host has no nightly until the next
+# two-platform run (the Monday schedule builds both).
+#
+# The Go module and build caches and the pnpm store are BuildKit cache
+# mounts, which the type=gha cache does not keep. buildkit-cache-dance
+# moves them in and out of an actions/cache entry, so a run compiles only
+# the packages that changed.
 name: Nightly
 
 on:
   schedule:
     - cron: "23 4 * * 1" # Mondays, 04:23 UTC
   workflow_dispatch:
+    inputs:
+      platforms:
+        description: Platforms to build
+        type: choice
+        default: linux/amd64
+        options:
+          - linux/amd64
+          - linux/amd64,linux/arm64
 
 permissions:
   contents: read
@@ -32,7 +50,7 @@ jobs:
       full: true
 
   image:
-    name: Image (linux/amd64, linux/arm64)
+    name: Image (${{ inputs.platforms || 'linux/amd64,linux/arm64' }})
     needs: ci
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -51,6 +69,29 @@ jobs:
             echo "date=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ)"
           } >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@v4
+      - name: Restore the build caches
+        id: cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            cache-go-mod
+            cache-go-build
+            cache-pnpm
+          key: image-build-${{ hashFiles('go.sum', 'web/pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: |
+            image-build-${{ hashFiles('go.sum', 'web/pnpm-lock.yaml') }}-
+            image-build-
+      # The keys are the directories above; the targets are the cache
+      # mounts of the Dockerfile, whose IDs default to their targets.
+      - uses: reproducible-containers/buildkit-cache-dance@v3
+        with:
+          cache-map: |
+            {
+              "cache-go-mod": "/go/pkg/mod",
+              "cache-go-build": "/root/.cache/go-build",
+              "cache-pnpm": "/pnpm/store"
+            }
+          skip-extraction: ${{ steps.cache.outputs.cache-hit }}
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
@@ -72,7 +113,7 @@ jobs:
           SOURCE_DATE_EPOCH: ${{ steps.v.outputs.epoch }}
         with:
           context: .
-          platforms: linux/amd64,linux/arm64
+          platforms: ${{ inputs.platforms || 'linux/amd64,linux/arm64' }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
