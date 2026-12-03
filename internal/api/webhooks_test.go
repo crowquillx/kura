@@ -12,6 +12,7 @@ import (
 	"github.com/crowquillx/kura/internal/app"
 	"github.com/crowquillx/kura/internal/netguard"
 	"github.com/crowquillx/kura/internal/notify"
+	"github.com/crowquillx/kura/internal/testfakes"
 )
 
 // TestWebhooksThroughTheAPI: create, list, change, test, the delivery log
@@ -128,5 +129,90 @@ func TestWebhooksThroughTheAPI(t *testing.T) {
 	}
 	if strings.Contains(h.logs.String(), token) || strings.Contains(h.logs.String(), secret) || strings.Contains(h.logs.String(), generated) {
 		t.Error("the server log holds a webhook URL or secret")
+	}
+}
+
+// TestNotificationServicesThroughTheAPI creates one webhook of each push
+// service against the fake receiver, sends each a test message, and checks
+// that the secret, the recipient and the URL never come back.
+func TestNotificationServicesThroughTheAPI(t *testing.T) {
+	fake := testfakes.NewPushReceiver()
+	t.Cleanup(fake.Close)
+	h := newHarness(t, harnessOptions{appOptions: func(o *app.Options) {
+		o.TuneWebhooks = func(c *netguard.Client) { c.HTTP = fake.Server.Client() }
+	}})
+	h.setupAndLogin()
+
+	kinds := h.want(h.do("GET", "/webhooks/kinds", nil), 200)
+	if svc, _ := kinds.Body["services"].([]any); len(svc) != 7 {
+		t.Fatalf("services: %s", kinds.Raw)
+	}
+	// Pushover and Telegram fill in the public address.
+	def := h.want(h.do("POST", "/webhooks", M{"name": "tg-default", "format": "telegram", "secret": fake.TelegramToken, "recipient": fake.TelegramChat}), 201)
+	if def.Body["url_host"] != "api.telegram.org" || def.Body["recipient_set"] != true {
+		t.Errorf("telegram default: %s", def.Raw)
+	}
+	for _, bad := range []M{
+		{"name": "x", "format": "gotify", "url": fake.URL() + "/gotify"},
+		{"name": "x", "format": "pushover", "secret": fake.PushoverToken},
+		{"name": "x", "format": "ntfy", "url": fake.URL() + "/ntfy/kura", "priority": 9},
+		{"name": "x", "format": "discord", "url": fake.URL(), "priority": 1},
+	} {
+		if r := h.do("POST", "/webhooks", bad); r.Status != 422 {
+			t.Errorf("%v: %d %s", bad, r.Status, r.Raw)
+		}
+	}
+	secrets := []string{fake.NtfyToken, fake.GotifyToken, fake.PushoverToken, fake.PushoverUser, fake.TelegramToken, fake.TelegramChat}
+	for _, in := range []M{
+		{"name": "ntfy", "format": "ntfy", "url": fake.URL() + "/ntfy/kura-topic", "secret": fake.NtfyToken, "priority": 4},
+		{"name": "gotify", "format": "gotify", "url": fake.URL() + "/gotify", "secret": fake.GotifyToken},
+		{"name": "pushover", "format": "pushover", "url": fake.URL(), "secret": fake.PushoverToken, "recipient": fake.PushoverUser},
+		{"name": "telegram", "format": "telegram", "url": fake.URL(), "secret": fake.TelegramToken, "recipient": fake.TelegramChat},
+		{"name": "apprise", "format": "apprise", "url": fake.URL() + "/notify/" + fake.AppriseKey},
+	} {
+		made := h.want(h.do("POST", "/webhooks", in), 201)
+		assertRequired(t, "Webhook", made.Body)
+		for _, s := range secrets {
+			if strings.Contains(string(made.Raw), s) {
+				t.Errorf("%s: the answer holds a secret: %s", in["name"], made.Raw)
+			}
+		}
+		res := h.want(h.do("POST", fmt.Sprintf("/webhooks/%v/test", made.Body["id"]), nil), 200)
+		if res.Body["ok"] != true {
+			t.Errorf("%s: test: %s", in["name"], res.Raw)
+		}
+	}
+	got := fake.Received()
+	if len(got) != 5 {
+		t.Fatalf("received %d messages", len(got))
+	}
+	for i, svc := range []string{"ntfy", "gotify", "pushover", "telegram", "apprise"} {
+		if got[i].Service != svc || !strings.Contains(got[i].Raw, "This is a test message from Kura.") {
+			t.Errorf("message %d: %s %s", i, got[i].Service, got[i].Raw)
+		}
+	}
+	// A changed format forgets the secret: a Gotify token is no Pushover
+	// token.
+	list := h.want(h.do("GET", "/webhooks", nil), 200)
+	gotifyID := 0.0
+	for _, it := range items(list) {
+		if it["name"] == "gotify" {
+			gotifyID = it["id"].(float64)
+		}
+	}
+	if r := h.do("PATCH", fmt.Sprintf("/webhooks/%v", gotifyID), M{"format": "pushover"}); r.Status != 422 {
+		t.Errorf("format change without secrets: %d %s", r.Status, r.Raw)
+	}
+	for _, s := range secrets {
+		if strings.Contains(string(list.Raw), s) {
+			t.Errorf("the list holds a secret")
+		}
+	}
+	// No event holds a secret either.
+	ev := h.want(h.do("GET", "/events?kind=webhook.changed&limit=50", nil), 200)
+	for _, s := range secrets {
+		if strings.Contains(string(ev.Raw), s) {
+			t.Errorf("an event holds a secret")
+		}
 	}
 }

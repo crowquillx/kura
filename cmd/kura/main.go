@@ -75,7 +75,7 @@ Commands:
                                      re-create the published tree from the database on an empty root
   arr add --name NAME --url URL --api-key-file PATH [--profile NAME|ID]
                                      register a Sonarr instance whose quality profile and custom formats a
-                                     Kura profile can take its scoring from; also list, test, remove, status, sync
+                                     Kura profile can take its scoring from; also list, test, remove, status, sync, import
   profile sync-arr --profile NAME|ID [--source NAME] [--arr-profile NAME|ID] [--dry-run]
                                      replace the Sonarr section of a Kura profile with the instance's current one
   profile from-arr --source NAME [--arr-profile NAME|ID] [--name NAME]

@@ -274,7 +274,29 @@ After that the job `arr_sync` refreshes every linked profile every `arr.sync_int
 
 `kura profile unlink-arr --profile NAME` (`DELETE /api/v1/quality-profiles/{id}/arr-link`) stops the sync and keeps the copy; with `--remove` (`?remove=true`) the profile goes back to Kura's own model. An instance that profiles are linked to cannot be removed.
 
-Registering an instance has no screen in the web interface yet.
+Registering an instance has no screen in the web interface yet; Settings → Arr sources lists the registered ones, tests them, and holds the import below.
+
+## Importing monitors from Sonarr
+
+A registered Sonarr instance can also be read for its series, to start Kura's monitors from what Sonarr monitors. Sonarr is only read (`GET /api/v3/series`, `/tag`, `/qualityprofile`); nothing is written to it, and no path it reports is kept or shown. The mapping is the one the Sonarr-compatible API uses ([sonarr-compat.md](sonarr-compat.md), ADR 0029).
+
+```sh
+kura arr import --name sonarr                         # a dry run: one row per AniDB anime, nothing written
+kura arr import --name sonarr --tag anime --mode missing --kura-profile 2
+kura arr import --name sonarr --apply                 # creates the suggested rows (marked * in the dry run)
+kura arr import --name sonarr --apply --select 11:800002,12:800003 --search
+```
+
+Through the API: `POST /api/v1/arr-sources/{id}/import/preview` and `POST /api/v1/arr-sources/{id}/import` with `keys`; in the web interface, Settings → Arr sources → Import from Sonarr, a table of rows to tick and an Apply button.
+
+- **Which series.** Those of type `anime` (`--filter all` takes every series), and with `--tag`, only those with that Sonarr tag.
+- **Rows.** Each TVDB series and its seasons are mapped to AniDB anime; a series gives one row per anime, or one row with AniDB ID 0 when it maps to none. Season 0 is left out unless Sonarr monitors it. A season the datasets do not place is `unmapped`, one several anime could hold is `ambiguous`; nothing is guessed.
+- **Mode.** An anime of a season Sonarr monitors (in a monitored series) is proposed with `--mode` (`all`, the default, or `missing`) and ticked. The anime of an unmonitored season or series is proposed with mode `none` and not ticked; ticking it monitors it without acquiring anything.
+- **Profile.** The Kura profile synced from the series' Sonarr quality profile on that instance; otherwise `--kura-profile`; otherwise the row is `no_profile` and cannot be applied.
+- **Conflicts.** `already_monitored` (Kura has a monitor; it is never changed), `owned_elsewhere` (a reference library holds the anime and `acquire.owned_elsewhere` is `refuse`), `no_profile`, `unmapped`, `ambiguous`. Only `new` rows can be applied.
+- **Apply** reads Sonarr again and creates the monitors of the selected rows that are still `new`, with origin `sonarr_import` and `origin_ref` `sonarr:<source>:<series id>`; the others are listed as skipped. `--search` queues a search of each new monitor whose mode is not `none`. Applying twice creates nothing the second time.
+
+Not validated live: tested against Kura's fake of Sonarr's `/api/v3/series` and `/tag`, whose rows are synthetic. Sonarr's real answer has many more fields; the import reads `id`, `title`, `tvdbId`, `year`, `seriesType`, `monitored`, `qualityProfileId`, `tags` and `seasons[].seasonNumber`/`monitored`.
 
 ## Anime another library already holds
 

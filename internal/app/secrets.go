@@ -387,7 +387,7 @@ func (a *App) ResetSecrets(ctx context.Context) (int, error) {
 		for _, w := range hooks {
 			// A webhook without its URL can send nothing: it is switched
 			// off until the URL is entered again.
-			if secretbox.IsSealed(w.Url) || secretbox.IsSealed(w.Secret) {
+			if secretbox.IsSealed(w.Url) || secretbox.IsSealed(w.Secret) || secretbox.IsSealed(w.Recipient) {
 				if err := q.ClearWebhookSecrets(ctx, w.ID); err != nil {
 					return err
 				}

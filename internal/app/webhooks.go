@@ -26,8 +26,9 @@ const KindWebhooks = "webhooks"
 const (
 	// UseWebhookURL and UseWebhookSecret bind the sealed values of a
 	// webhook to what they are for.
-	UseWebhookURL    = "webhook.url"
-	UseWebhookSecret = "webhook.secret"
+	UseWebhookURL       = "webhook.url"
+	UseWebhookSecret    = "webhook.secret"
+	UseWebhookRecipient = "webhook.recipient"
 
 	// settingWebhookCursor is the ID of the last event the dispatcher
 	// read.
@@ -48,19 +49,23 @@ const (
 	webhookMinSecret = 16
 )
 
-// Webhook is a webhook as the API shows it: neither the URL nor the
-// secret, only the host and whether a secret is set.
+// Webhook is a webhook, or a notification service, as the API shows it:
+// neither the URL, nor the secret, nor the recipient, only the host and
+// whether the others are set.
 type Webhook struct {
-	ID        int64    `json:"id"`
-	Name      string   `json:"name"`
-	Format    string   `json:"format"`
-	Enabled   bool     `json:"enabled"`
-	Kinds     []string `json:"kinds"`
-	URLHost   string   `json:"url_host"`
-	URLSet    bool     `json:"url_set"`
-	SecretSet bool     `json:"secret_set"`
-	CreatedAt string   `json:"created_at"`
-	UpdatedAt string   `json:"updated_at"`
+	ID           int64    `json:"id"`
+	Name         string   `json:"name"`
+	Format       string   `json:"format"`
+	Enabled      bool     `json:"enabled"`
+	Kinds        []string `json:"kinds"`
+	URLHost      string   `json:"url_host"`
+	URLSet       bool     `json:"url_set"`
+	SecretSet    bool     `json:"secret_set"`
+	RecipientSet bool     `json:"recipient_set"`
+	// Priority is the format's priority option; nil is its default.
+	Priority  *int   `json:"priority"`
+	CreatedAt string `json:"created_at"`
+	UpdatedAt string `json:"updated_at"`
 	// Secret is set once, in the answer to the request that generated it.
 	Secret string `json:"secret,omitempty"`
 }
@@ -73,6 +78,10 @@ type WebhookInput struct {
 	Format  *string   `json:"format"`
 	Enabled *bool     `json:"enabled"`
 	Kinds   *[]string `json:"kinds"`
+	// Recipient is the Pushover user or group key, or the Telegram chat.
+	Recipient *string `json:"recipient"`
+	// Priority sets the priority option of ntfy, Gotify and Pushover.
+	Priority *int `json:"priority"`
 	// GenerateSecret replaces the secret by a random one, which the
 	// answer carries once.
 	GenerateSecret bool `json:"generate_secret"`
@@ -86,9 +95,20 @@ func (e *ErrInvalidWebhook) Error() string { return "the webhook is not valid" }
 // ErrNoSuchWebhook reports an unknown webhook ID.
 var ErrNoSuchWebhook = errors.New("no such webhook")
 
+// webhookOptions is the stored options object.
+type webhookOptions struct {
+	Priority *int `json:"priority,omitempty"`
+}
+
+func optionsOf(w db.Webhook) webhookOptions {
+	var o webhookOptions
+	_ = json.Unmarshal([]byte(w.Options), &o)
+	return o
+}
+
 func webhookView(w db.Webhook) Webhook {
 	out := Webhook{ID: w.ID, Name: w.Name, Format: w.Format, Enabled: w.Enabled != 0, Kinds: []string{}, URLHost: w.UrlHost, URLSet: w.Url != "",
-		SecretSet: w.Secret != "", CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt}
+		SecretSet: w.Secret != "", RecipientSet: w.Recipient != "", Priority: optionsOf(w).Priority, CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt}
 	_ = json.Unmarshal([]byte(w.Kinds), &out.Kinds)
 	if out.Kinds == nil {
 		out.Kinds = []string{}
@@ -126,10 +146,14 @@ func newWebhookSecret() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-// SaveWebhook creates a webhook (id 0) or changes one. The URL and the
-// secret are stored sealed. A generic webhook must have a secret, because
-// its messages are signed; one is generated when none is given, and then
-// returned once.
+// SaveWebhook creates a webhook (id 0) or changes one. The URL, the secret
+// and the recipient are stored sealed. A generic webhook must have a
+// secret, because its messages are signed; one is generated when none is
+// given, and then returned once. A push service is checked against its
+// format (notify.CheckTarget); changing the format of a webhook forgets
+// its secret and recipient unless new ones are given, and a service with a
+// public address (Pushover, Telegram) gets that address when none is
+// given.
 func (a *App) SaveWebhook(ctx context.Context, id int64, in WebhookInput) (Webhook, error) {
 	q := a.Store.Q()
 	var cur db.Webhook
@@ -141,28 +165,45 @@ func (a *App) SaveWebhook(ctx context.Context, id int64, in WebhookInput) (Webho
 			return Webhook{}, err
 		}
 	} else {
-		cur = db.Webhook{Format: notify.FormatGeneric, Enabled: 1, Kinds: "[]"}
+		cur = db.Webhook{Format: notify.FormatGeneric, Enabled: 1, Kinds: "[]", Options: "{}"}
 	}
 	bad := map[string]string{}
 	url, secret := a.OpenSecret(UseWebhookURL, cur.Url), a.OpenSecret(UseWebhookSecret, cur.Secret)
+	recipient := a.OpenSecret(UseWebhookRecipient, cur.Recipient)
+	opts := optionsOf(cur)
 	if in.Name != nil {
 		cur.Name = strings.TrimSpace(*in.Name)
 	}
 	if cur.Name == "" || len(cur.Name) > 100 {
 		bad["name"] = "1 to 100 characters"
 	}
-	if in.Format != nil {
+	if in.Format != nil && *in.Format != cur.Format {
+		// A secret or a recipient means something else to another
+		// service; neither is carried over.
+		if id != 0 {
+			secret, recipient, opts.Priority = "", "", nil
+		}
 		cur.Format = *in.Format
 	}
-	if cur.Format != notify.FormatGeneric && cur.Format != notify.FormatDiscord {
-		bad["format"] = "generic or discord"
+	spec, known := notify.SpecOf(cur.Format)
+	if !known {
+		bad["format"] = "one of " + strings.Join(notify.Formats(), ", ")
 	}
 	if in.URL != nil && *in.URL != "" {
 		url = strings.TrimSpace(*in.URL)
+	} else if spec.URL == notify.Defaulted && (url == "" || (in.Format != nil && id != 0 && in.URL == nil)) {
+		url = spec.DefaultURL
 	}
 	host, err := notify.CheckURL(url)
 	if err != nil {
 		bad["url"] = err.Error()
+	}
+	if in.Recipient != nil {
+		recipient = strings.TrimSpace(*in.Recipient)
+	}
+	if in.Priority != nil {
+		p := *in.Priority
+		opts.Priority = &p
 	}
 	generated := ""
 	switch {
@@ -181,10 +222,22 @@ func (a *App) SaveWebhook(ctx context.Context, id int64, in WebhookInput) (Webho
 	if cur.Format == notify.FormatGeneric && (len(secret) < webhookMinSecret || len(secret) > 256) {
 		bad["secret"] = fmt.Sprintf("%d to 256 characters; a generic webhook signs every message", webhookMinSecret)
 	}
-	if cur.Format == notify.FormatDiscord {
+	if spec.Secret == notify.Unused {
 		// A Discord webhook is authenticated by its URL; a secret would
 		// sign nothing.
 		secret = ""
+	}
+	if spec.Recipient == notify.Unused {
+		recipient = ""
+	}
+	if known && cur.Format != notify.FormatGeneric && cur.Format != notify.FormatDiscord {
+		for field, msg := range notify.CheckTarget(notify.Target{Format: cur.Format, URL: url, Secret: secret, Recipient: recipient, Priority: opts.Priority}) {
+			if _, ok := bad[field]; !ok {
+				bad[field] = msg
+			}
+		}
+	} else if in.Priority != nil {
+		bad["priority"] = "this format has no priority"
 	}
 	if in.Kinds != nil {
 		seen := map[string]bool{}
@@ -216,6 +269,11 @@ func (a *App) SaveWebhook(ctx context.Context, id int64, in WebhookInput) (Webho
 	if cur.Secret, err = a.SealSecret(UseWebhookSecret, secret); err != nil {
 		return Webhook{}, err
 	}
+	if cur.Recipient, err = a.SealSecret(UseWebhookRecipient, recipient); err != nil {
+		return Webhook{}, err
+	}
+	ob, _ := json.Marshal(opts)
+	cur.Options = string(ob)
 	cur.UrlHost = host
 	now := a.Store.Now()
 	err = a.Store.Tx(ctx, func(q *db.Queries) error {
@@ -241,13 +299,15 @@ func (a *App) SaveWebhook(ctx context.Context, id int64, in WebhookInput) (Webho
 		if id == 0 {
 			change = "created"
 			cur.CreatedAt = now
-			nid, err := q.InsertWebhook(ctx, db.InsertWebhookParams{Name: cur.Name, Url: cur.Url, UrlHost: cur.UrlHost, Secret: cur.Secret, Format: cur.Format,
+			nid, err := q.InsertWebhook(ctx, db.InsertWebhookParams{Name: cur.Name, Url: cur.Url, UrlHost: cur.UrlHost, Secret: cur.Secret, Recipient: cur.Recipient,
+				Options: cur.Options, Format: cur.Format,
 				Enabled: cur.Enabled, Kinds: cur.Kinds, SinceEventID: cur.SinceEventID, CreatedAt: now, UpdatedAt: now})
 			if err != nil {
 				return err
 			}
 			cur.ID = nid
-		} else if err := q.UpdateWebhook(ctx, db.UpdateWebhookParams{Name: cur.Name, Url: cur.Url, UrlHost: cur.UrlHost, Secret: cur.Secret, Format: cur.Format,
+		} else if err := q.UpdateWebhook(ctx, db.UpdateWebhookParams{Name: cur.Name, Url: cur.Url, UrlHost: cur.UrlHost, Secret: cur.Secret, Recipient: cur.Recipient,
+			Options: cur.Options, Format: cur.Format,
 			Enabled: cur.Enabled, Kinds: cur.Kinds, SinceEventID: cur.SinceEventID, UpdatedAt: now, ID: id}); err != nil {
 			return err
 		}
@@ -292,7 +352,8 @@ func (a *App) webhookSender(ctx context.Context) *notify.Sender {
 }
 
 func (a *App) webhookTarget(w db.Webhook) notify.Target {
-	return notify.Target{Format: w.Format, URL: a.OpenSecret(UseWebhookURL, w.Url), Secret: a.OpenSecret(UseWebhookSecret, w.Secret)}
+	return notify.Target{Format: w.Format, URL: a.OpenSecret(UseWebhookURL, w.Url), Secret: a.OpenSecret(UseWebhookSecret, w.Secret),
+		Recipient: a.OpenSecret(UseWebhookRecipient, w.Recipient), Priority: optionsOf(w).Priority}
 }
 
 // WebhookTestResult is the outcome of a test message.
@@ -304,7 +365,7 @@ type WebhookTestResult struct {
 
 // TestWebhook sends one message of kind "test" to a webhook at once, as it
 // would send any other: signed for a generic receiver, as an embed for
-// Discord. It is not written to the delivery log and is never retried.
+// Discord, as plain text to a push service. It is not written to the delivery log and is never retried.
 func (a *App) TestWebhook(ctx context.Context, id int64) (WebhookTestResult, error) {
 	w, err := a.Store.Q().GetWebhook(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {

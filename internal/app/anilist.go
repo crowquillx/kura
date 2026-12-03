@@ -708,6 +708,11 @@ func (a *App) planAniListSync(ctx context.Context, cfg AniListAccount, lists []a
 // createMonitor inserts a monitor the way POST /monitors does: the
 // baseline of mode "future" is the datasets' last episode per kind.
 func (a *App) createMonitor(ctx context.Context, q *db.Queries, data *datasets.Loaded, aid int, mode string, profileID int64) (int64, error) {
+	return a.createMonitorBy(ctx, q, data, aid, mode, profileID, "anilist")
+}
+
+// createMonitorBy is createMonitor for another client, named in the event.
+func (a *App) createMonitorBy(ctx context.Context, q *db.Queries, data *datasets.Loaded, aid int, mode string, profileID int64, by string) (int64, error) {
 	baseline := []byte("{}")
 	if data != nil {
 		if rec, ok := data.Index.Anime(aid); ok && rec.Last != nil {
@@ -720,7 +725,7 @@ func (a *App) createMonitor(ctx context.Context, q *db.Queries, data *datasets.L
 	if err != nil {
 		return 0, err
 	}
-	return id, a.Store.Emit(ctx, q, "monitor.changed", map[string]any{"monitor_id": id, "aid": aid, "change": "created", "mode": mode, "by": "anilist"})
+	return id, a.Store.Emit(ctx, q, "monitor.changed", map[string]any{"monitor_id": id, "aid": aid, "change": "created", "mode": mode, "by": by})
 }
 
 func (a *App) applyAniListSync(ctx context.Context, p *aniListPlan) error {

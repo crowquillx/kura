@@ -1178,6 +1178,7 @@ export interface AniListSuggestions extends ItemList<AniListSuggestion> {
 export type Webhook = S["Webhook"];
 export type WebhookInput = S["WebhookInput"];
 export type WebhookFormat = Webhook["format"];
+export type WebhookService = S["WebhookService"];
 export type WebhookDelivery = Omit<S["WebhookDelivery"], "data"> & { data: Record<string, unknown> | null };
 export type WebhookDeliveryStatus = WebhookDelivery["status"];
 
@@ -1186,6 +1187,8 @@ export interface WebhookKinds {
   items: { kind: string; title: string; description: string }[];
   payload_version: string;
   formats: string[];
+  /** Every format with the fields it takes. */
+  services?: WebhookService[];
   window_seconds: number;
   max_attempts: number;
   signature_header: string;
@@ -1829,3 +1832,13 @@ export interface RssStatus {
   indexers: RssIndexer[];
   last_job: { id: number; state: JobState; created_at: string; finished_at: string | null; last_error: string; result: unknown } | null;
 }
+
+/* ---------- Arr sources and the import from Sonarr ---------- */
+
+export type ArrSource = S["ArrSource"];
+export type ArrSourceTest = S["ArrSourceTest"];
+export type SonarrImportInput = S["SonarrImportInput"];
+export type SonarrImportRow = S["SonarrImportRow"];
+export type SonarrImportStatus = SonarrImportRow["status"];
+export type SonarrImportPreview = S["SonarrImportPreview"];
+export type SonarrImportResult = S["SonarrImportResult"];

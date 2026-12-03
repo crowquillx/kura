@@ -30,10 +30,11 @@ func (s *Server) handleListWebhooks(w http.ResponseWriter, r *http.Request) erro
 }
 
 // handleWebhookKinds lists the kinds of message a webhook can filter on,
-// with the coalescing window, the retry bound and the payload version.
+// with the coalescing window, the retry bound, the payload version and the
+// formats (services) a webhook can have, with the fields each takes.
 func (s *Server) handleWebhookKinds(w http.ResponseWriter, _ *http.Request) error {
 	return writeJSON(w, http.StatusOK, M{"items": notify.Kinds(), "total": len(notify.Kinds()), "payload_version": notify.Version,
-		"formats": []string{notify.FormatGeneric, notify.FormatDiscord}, "window_seconds": int(app.WebhookWindow.Seconds()),
+		"formats": notify.Formats(), "services": notify.Specs(), "window_seconds": int(app.WebhookWindow.Seconds()),
 		"max_attempts": notify.MaxAttempts, "signature_header": notify.SignatureHeader})
 }
 
@@ -42,7 +43,11 @@ func (s *Server) handleCreateWebhook(w http.ResponseWriter, r *http.Request) err
 	if err := decode(r, &in); err != nil {
 		return err
 	}
-	if in.URL == nil || *in.URL == "" {
+	format := notify.FormatGeneric
+	if in.Format != nil {
+		format = *in.Format
+	}
+	if spec, ok := notify.SpecOf(format); ok && spec.URL != notify.Defaulted && (in.URL == nil || *in.URL == "") {
 		return errField("url", "the address messages are sent to")
 	}
 	out, err := s.app.SaveWebhook(r.Context(), 0, in)

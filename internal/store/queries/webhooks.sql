@@ -8,11 +8,11 @@ SELECT * FROM webhooks WHERE id = ?;
 SELECT COUNT(*) FROM webhooks WHERE enabled = 1;
 
 -- name: InsertWebhook :one
-INSERT INTO webhooks (name, url, url_host, secret, format, enabled, kinds, since_event_id, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id;
+INSERT INTO webhooks (name, url, url_host, secret, recipient, options, format, enabled, kinds, since_event_id, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id;
 
 -- name: UpdateWebhook :exec
-UPDATE webhooks SET name = ?, url = ?, url_host = ?, secret = ?, format = ?, enabled = ?, kinds = ?, since_event_id = ?, updated_at = ? WHERE id = ?;
+UPDATE webhooks SET name = ?, url = ?, url_host = ?, secret = ?, recipient = ?, options = ?, format = ?, enabled = ?, kinds = ?, since_event_id = ?, updated_at = ? WHERE id = ?;
 
 -- name: DeleteWebhook :execrows
 DELETE FROM webhooks WHERE id = ?;
@@ -47,4 +47,4 @@ SELECT * FROM webhook_deliveries WHERE id = ?;
 DELETE FROM webhook_deliveries WHERE status <> 'pending' AND updated_at < ?;
 
 -- name: ClearWebhookSecrets :exec
-UPDATE webhooks SET url = '', secret = '', enabled = 0 WHERE id = ?;
+UPDATE webhooks SET url = '', secret = '', recipient = '', enabled = 0 WHERE id = ?;

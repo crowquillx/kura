@@ -28,7 +28,9 @@ One record per significant decision: context, decision, consequences. A record i
 | [0022](0022-show-id-modes.md) | A show may carry a provider ID, by an explicit mode (`none`, `synthetic_imdb`, `tmdb`); amends "no provider IDs in NFOs" of 0006 and 0015 | Accepted |
 | [0023](0023-anizip-first-anidb-gap-filler.md) | ani.zip is read first for metadata and for file records (`files.ani.zip`, unofficial); AniDB fills the gaps. Changes the merge order and the lookup order | Accepted |
 | [0024](0024-sonarr-profile-as-scoring-source.md) | A quality profile may carry a synced copy of a Sonarr quality profile (qualities, custom formats, scores) that replaces the typed ranking; adds `regexp2` (MIT); amends 0012 | Accepted |
+| [0025](0025-home-network-security-defaults.md) | Security defaults for a home network: no Host check unless `--allowed-host`, CSRF refuses only a positive cross-site signal, any non-empty password, long sessions, no setup token from the local network | Accepted |
 | [0027](0027-season-order-follows-release-date.md) | A franchise show's seasons follow release date by default; a plan renumbers a show that is out of order while its mounts are healthy; manual order per show, `frozen` per presentation; amends 0015 | Accepted |
+| [0029](0029-sonarr-compatible-request-api.md) | A Sonarr-compatible `/api/v3` for request managers: a series is a TVDB series, a request becomes one monitor per AniDB anime; only keys with the scope `sonarr_compat` | Accepted |
 
 ## Writing a new record
 

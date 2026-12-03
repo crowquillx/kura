@@ -8,6 +8,8 @@ This file is the hand-over between sessions. It is updated in the same commit as
 
 **Summary of the season-order session of 2026-12-03.** The owner saw Silo list a franchise's seasons out of order by year, and asked for release order by default and a way to reorder in Kura that reaches Silo. Season numbers had been assigned once (ADR 0015); a show published before its dates arrived stayed in AniDB ID order. Now a franchise show follows release date by default: a publish renumbers a show that is out of order, moving its links, only while its mounts are healthy ([ADR 0027](adr/0027-season-order-follows-release-date.md), migration `0020`). A person can set a manual order per show (drag and drop in the Shows view, `PUT …/season-order`, `kura presentation season-order`). A presentation can be set to `season_order: frozen` for the old rule. Release dates use the best known date, and `tvshow.nfo`/`season.nfo` carry a year and a full premiere date. AGENTS.md invariant 6 and its "Never" line were amended. **Silo's ordering and its handling of moved season paths were read in its source, not tested.** Details under "Season order by release date, added on 2026-12-03".
 
+**Summary of the Sonarr-compatible API, notification and Sonarr import session of 2026-12-03.** Request managers (Seerr and the like) speak only Sonarr's API, notifications reached only webhooks and Discord, and moving from Sonarr meant typing every series again. Added: a Sonarr-compatible `/api/v3` subset (18 operations, [ADR 0029](adr/0029-sonarr-compatible-request-api.md), [sonarr-compat.md](sonarr-compat.md)) where a TVDB series maps to AniDB anime through the datasets and a request becomes monitors, for keys with the new scope `sonarr_compat` only; ntfy, Gotify, Pushover, Telegram and Apprise as notification services; and an import of a Sonarr instance's series as monitors, with a dry run (`kura arr import`, the API, Settings → Arr sources). Migration `0021`. **Nothing of it ran against a live Seerr, Sonarr or push service.** Details under "Sonarr-compatible API, notification services and Sonarr import, added on 2026-12-03".
+
 **Summary of the home-network security change of 2026-12-03 (latest).** The owner got "cross-origin" refusals opening `http://kura` on a phone and did not want a long password. Kura is meant for a home network only, so the defaults now favour use over hardening ([ADR 0025](adr/0025-home-network-security-defaults.md)): no Host check unless `--allowed-host` is given; CSRF refuses only `Sec-Fetch-Site: cross-site` or an `Origin` that names a public host other than this server (scheme and port ignored, local names and addresses always pass, no header passes); any non-empty password; sessions of 90 days idle and 365 days absolute; no setup token from loopback, private, link-local or carrier-grade NAT addresses. Tests: `internal/api` `TestRelaxedCSRF` (15 cases), `TestPasswordRules`, `TestSetupToken`, `TestSessionExpiryAndLogout`, `TestEndToEnd`; `cmd/kura` `TestServe` still covers the strict allow-list through `--allowed-host`. **Not tried from a real phone or browser**: the cause of the owner's refusal was inferred from the code (the Host allow-list's `421`, or the whole-origin comparison behind a proxy), not observed.
 
 **Summary of the adding anime and hand-off session of 2026-12-02.** Two owner requests: a way to add new shows to the library, and a way to pass a torrent or NZB a person found to Decypharr, linked to the anime it is for. It also fixes missing posters (below). Added: a catalogue search over every title the datasets and stored metadata hold, by AniDB or AniList address or ID, and optionally AniList's own search (`GET /catalog/search`); an "Add anime" page that starts a monitor and a search from a result; and a hand-off (`POST /acquisitions/handoff`) that takes a magnet, a `.torrent`, an NZB link or an `.nzb`, reads it, judges it, and makes it an acquisition whose import identifies the files as the anime named. No migration. **Not run against a live AniList or Decypharr**: the AniList search was tested against the fake only, and the uploads against the Decypharr fake. Details under "Adding anime and hand-off, added on 2026-12-02".
@@ -499,6 +501,32 @@ The library had no way to add a show except an AniDB ID typed into the Wanted pa
   - `POST …/renumber` now sets the show back to release order, and placing a season by number makes the show manual.
   - With `publish.auto` off, a renumber waits for the next publish someone runs.
   - A layout preview's show card shows the stored numbers, while the publish plan in the same preview may already include an automatic renumber.
+
+### Sonarr-compatible API, notification services and Sonarr import, added on 2026-12-03
+
+| Problem | Change |
+|---|---|
+| Request managers (Seerr and the like) speak only Sonarr | `/api/v3` subset of 18 operations (ADR 0029, [sonarr-compat.md](sonarr-compat.md)). A series is a TVDB series, mapped to AniDB anime by the datasets. A request creates one monitor per anime, with origin `sonarr_compat`, mode `sonarr_compat.mode` and the profile named by `qualityProfileId`. Ambiguous or unmapped seasons are reported, never guessed. The ownership guard is respected. Only keys with the new scope `sonarr_compat` are taken (header or `apikey` query); sessions are refused. The API switches off and deletes only the monitors it made |
+| Webhooks reached only generic receivers and Discord | Formats for ntfy, Gotify, Pushover, Telegram and Apprise: plain text from named fields, the token and recipient sealed and write-only, one attempt per send under the existing retries and coalescing. Settings → Notifications shows only the chosen service's fields (migration `0021`) |
+| Moving from Sonarr meant typing every series again | `kura arr import`, `POST /arr-sources/{id}/import/preview` and `/import`, and Settings → Arr sources. A dry run proposes one row per AniDB anime with a mode, a profile and a status (`new`, `already_monitored`, `owned_elsewhere`, `no_profile`, `unmapped`, `ambiguous`). Apply creates monitors of origin `sonarr_import` for the ticked rows. Sonarr is only read |
+
+- **Tests.**
+  - `internal/api`: `TestSonarrCompatAuth`, `TestSonarrCompatRequestFlow`, `TestEpisodeIDRoundTrip`, `TestNotificationServicesThroughTheAPI`, `TestSonarrImport`.
+  - `internal/notify`: `TestServicesAgainstFakes`, `TestServiceRefusals`, `TestCheckTarget`, `TestPlain`.
+  - `internal/mapping`: `TestSeriesPlacements`.
+  - `cmd/kura`: `TestArrImportCLI`.
+  - web: `webhooks.test.tsx`, `arr.test.tsx`.
+- **Merge note.** The branch numbered its migration `0022`, with placeholders for `0020` and `0021`; at the merge into `review-fixes` it became `0021`.
+- **Not validated live.**
+  - No Seerr, Overseerr, Jellyseerr, Sonarr, ntfy, Gotify, Pushover, Telegram or Apprise instance was used; every shape was tested against `internal/testfakes`.
+  - The `/api/v3` field names come from reading Seerr's public Sonarr client; no code was copied.
+- **Weaknesses left.**
+  - The facade has no episode titles or air dates, and its queue has no progress.
+  - It reports `appName` "Kura", so a client that checks for "Sonarr" refuses it.
+  - An API key sent in the query string can reach a proxy's access log.
+  - Arr sources cannot be added from the web interface.
+  - The import reads Sonarr again on apply, so a row that changed in between is skipped.
+  - The facade and the import are only as good as the datasets' TVDB placements.
 
 ### Back-end gaps closed on 2026-11-30
 

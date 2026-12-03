@@ -83,3 +83,55 @@ func TestArrCLI(t *testing.T) {
 		t.Fatalf("setting: %s", out)
 	}
 }
+
+// TestArrImportCLI previews an import of the fake's synthetic series and
+// applies the suggested rows.
+func TestArrImportCLI(t *testing.T) {
+	fake := testfakes.NewSonarr("cli-sonarr-key-123456")
+	defer fake.Close()
+	dir := t.TempDir()
+	dataDir := filepath.Join(dir, "data")
+	keyFile := filepath.Join(dir, "key")
+	if err := os.WriteFile(keyFile, []byte(fake.APIKey+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lists, animap, err := testfakes.WriteDatasets(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kura := func(wantCode int, args ...string) string {
+		t.Helper()
+		var out, errOut bytes.Buffer
+		code := run(context.Background(), append([]string{"--data-dir", dataDir}, args...), &out, &errOut)
+		if code != wantCode {
+			t.Fatalf("kura %s: exit %d, want %d\n%s\n%s", strings.Join(args, " "), code, wantCode, out.String(), errOut.String())
+		}
+		return out.String() + errOut.String()
+	}
+	kura(0, "datasets", "import-file", "anime-lists", lists)
+	kura(0, "datasets", "import-file", "animap", animap)
+	kura(0, "arr", "add", "--name", "sonarr", "--url", fake.Server.URL, "--api-key-file", keyFile)
+	kura(0, "profile", "from-arr", "--source", "sonarr", "--name", "Anime")
+
+	kura(1, "arr", "import")
+	kura(1, "arr", "import", "--name", "sonarr", "--mode", "selected")
+	out := kura(0, "arr", "import", "--name", "sonarr")
+	for _, want := range []string{"*11:800001", "*11:800002", "12:800003", "13:0", "unmapped", "3 of 4 series considered", "nothing was written"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("preview lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "*12:800003") {
+		t.Errorf("an unmonitored series is suggested:\n%s", out)
+	}
+	out = kura(0, "arr", "import", "--name", "sonarr", "--apply")
+	if !strings.Contains(out, "2 monitors created") || !strings.Contains(out, "created: AniDB 800001") {
+		t.Fatalf("apply: %s", out)
+	}
+	if out := kura(0, "arr", "import", "--name", "sonarr", "--apply", "--select", "11:800001,13:0"); !strings.Contains(out, "0 monitors created") || !strings.Contains(out, "skipped") {
+		t.Fatalf("a second apply: %s", out)
+	}
+	if out := kura(0, "arr", "import", "--name", "sonarr"); !strings.Contains(out, "already_monitored") || strings.Contains(out, "*11:") {
+		t.Fatalf("the preview after the apply: %s", out)
+	}
+}

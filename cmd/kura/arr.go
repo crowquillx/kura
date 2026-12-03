@@ -22,7 +22,11 @@ const arrUsage = `usage: kura arr add --name NAME --url URL --api-key-file PATH 
        kura arr test --name NAME   ask the instance who it is and list its quality profiles
        kura arr remove --name NAME
        kura arr status [--json]    the profiles that are synced from an instance, and how the last sync went
-       kura arr sync               sync every linked profile now (what the scheduled job does)`
+       kura arr sync               sync every linked profile now (what the scheduled job does)
+       kura arr import --name NAME [--filter anime|all] [--tag LABEL] [--kura-profile ID] [--mode all|missing]
+                       [--apply [--select suggested|KEY,KEY…] [--search]] [--json]
+                                   propose a monitor per AniDB anime of the instance's series (a dry run);
+                                   --apply creates the selected ones (default: the suggested rows)`
 
 // cmdArr is "kura arr …": the Arr instances a quality profile can take its
 // scoring from (ADR 0024).
@@ -37,11 +41,23 @@ func (a *env) cmdArr(args []string) error {
 	keyFile := fs.String("api-key-file", "", "file with the API key; - reads standard input. The key is never taken from the command line, which a shell history keeps")
 	profile := fs.String("profile", "", "the instance's quality profile to take when a sync names none: its name or its ID")
 	asJSON := fs.Bool("json", false, "print JSON")
+	filter := fs.String("filter", "anime", "import: anime (series of type anime) or all")
+	tag := fs.String("tag", "", "import: keep only the series with this Sonarr tag")
+	kuraProfile := fs.Int64("kura-profile", 0, "import: the Kura quality profile of series whose Sonarr profile no Kura profile is synced from")
+	mode := fs.String("mode", "all", "import: the mode of an anime of a monitored season: all or missing")
+	apply := fs.Bool("apply", false, "import: create the monitors; without it nothing is written")
+	sel := fs.String("select", "suggested", "import: the rows to apply: suggested, or keys separated by commas")
+	search := fs.Bool("search", false, "import: search each new monitor")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
 	ctx := a.ctx
 	switch args[0] {
+	case "import":
+		if *name == "" {
+			return errors.New(arrUsage)
+		}
+		return a.arrImport(app.SonarrImportOptions{Source: *name, Filter: *filter, Tag: *tag, ProfileID: *kuraProfile, Mode: *mode}, *apply, *sel, *search, *asJSON)
 	case "add":
 		if *name == "" {
 			return errors.New(arrUsage)
@@ -155,6 +171,81 @@ func (a *env) cmdArr(args []string) error {
 		return nil
 	}
 	return errors.New(arrUsage)
+}
+
+// arrImport is "kura arr import": a preview, or with --apply the monitors
+// of the selected rows.
+func (a *env) arrImport(opt app.SonarrImportOptions, apply bool, sel string, search, asJSON bool) error {
+	prev, err := a.app.PreviewSonarrImport(a.ctx, opt)
+	if err != nil {
+		return err
+	}
+	if !apply {
+		if asJSON {
+			return a.printJSON(prev)
+		}
+		a.printImportRows(prev.Rows)
+		fmt.Fprintf(a.out, "%d of %d series considered; a dry run: nothing was written (--apply creates the suggested rows)\n", prev.Considered, prev.Series)
+		return nil
+	}
+	var keys []string
+	if sel == "suggested" {
+		for _, r := range prev.Rows {
+			if r.Suggested {
+				keys = append(keys, r.Key)
+			}
+		}
+	} else {
+		for _, k := range strings.Split(sel, ",") {
+			if k = strings.TrimSpace(k); k != "" {
+				keys = append(keys, k)
+			}
+		}
+	}
+	if len(keys) == 0 {
+		fmt.Fprintln(a.out, "no row selected; nothing was written")
+		return nil
+	}
+	res, err := a.app.ApplySonarrImport(a.ctx, opt, keys, search)
+	if err != nil {
+		return err
+	}
+	if asJSON {
+		return a.printJSON(res)
+	}
+	for _, o := range res.Outcomes {
+		fmt.Fprintf(a.out, "%s: AniDB %d %s", o.Action, o.AID, o.Title)
+		if o.MonitorID != 0 {
+			fmt.Fprintf(a.out, " (monitor %d)", o.MonitorID)
+		}
+		if o.Reason != "" {
+			fmt.Fprintf(a.out, ": %s", o.Reason)
+		}
+		fmt.Fprintln(a.out)
+	}
+	if len(res.Skipped) > 0 {
+		fmt.Fprintf(a.out, "skipped (not new, or not in the preview): %s\n", strings.Join(res.Skipped, ", "))
+	}
+	fmt.Fprintf(a.out, "%d monitors created\n", res.Created)
+	return nil
+}
+
+func (a *env) printImportRows(rows []app.SonarrImportRow) {
+	w := a.table()
+	fmt.Fprintln(w, "KEY\tSTATUS\tMODE\tPROFILE\tSERIES\tTVDB\tSEASONS\tANIDB\tANIME\tNOTE")
+	for _, r := range rows {
+		mark := " "
+		if r.Suggested {
+			mark = "*"
+		}
+		aid := "-"
+		if r.AID != 0 {
+			aid = strconv.Itoa(r.AID)
+		}
+		fmt.Fprintf(w, "%s%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\n", mark, r.Key, r.Status, r.Mode, orDash(r.ProfileName), r.Title, r.TVDBID,
+			orDash(strings.Trim(fmt.Sprint(r.Seasons), "[]")), aid, orDash(r.AnimeTitle), r.Reason)
+	}
+	_ = w.Flush()
 }
 
 func setOrNot(set bool) string {

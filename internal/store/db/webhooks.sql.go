@@ -11,7 +11,7 @@ import (
 )
 
 const clearWebhookSecrets = `-- name: ClearWebhookSecrets :exec
-UPDATE webhooks SET url = '', secret = '', enabled = 0 WHERE id = ?
+UPDATE webhooks SET url = '', secret = '', recipient = '', enabled = 0 WHERE id = ?
 `
 
 func (q *Queries) ClearWebhookSecrets(ctx context.Context, id int64) error {
@@ -129,7 +129,7 @@ func (q *Queries) GetOpenWebhookDelivery(ctx context.Context, arg GetOpenWebhook
 }
 
 const getWebhook = `-- name: GetWebhook :one
-SELECT id, name, url, url_host, secret, format, enabled, kinds, since_event_id, created_at, updated_at FROM webhooks WHERE id = ?
+SELECT id, name, url, url_host, secret, format, enabled, kinds, since_event_id, created_at, updated_at, recipient, options FROM webhooks WHERE id = ?
 `
 
 func (q *Queries) GetWebhook(ctx context.Context, id int64) (Webhook, error) {
@@ -147,6 +147,8 @@ func (q *Queries) GetWebhook(ctx context.Context, id int64) (Webhook, error) {
 		&i.SinceEventID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Recipient,
+		&i.Options,
 	)
 	return i, err
 }
@@ -182,8 +184,8 @@ func (q *Queries) GetWebhookDelivery(ctx context.Context, id int64) (WebhookDeli
 }
 
 const insertWebhook = `-- name: InsertWebhook :one
-INSERT INTO webhooks (name, url, url_host, secret, format, enabled, kinds, since_event_id, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
+INSERT INTO webhooks (name, url, url_host, secret, recipient, options, format, enabled, kinds, since_event_id, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
 `
 
 type InsertWebhookParams struct {
@@ -191,6 +193,8 @@ type InsertWebhookParams struct {
 	Url          string
 	UrlHost      string
 	Secret       string
+	Recipient    string
+	Options      string
 	Format       string
 	Enabled      int64
 	Kinds        string
@@ -205,6 +209,8 @@ func (q *Queries) InsertWebhook(ctx context.Context, arg InsertWebhookParams) (i
 		arg.Url,
 		arg.UrlHost,
 		arg.Secret,
+		arg.Recipient,
+		arg.Options,
 		arg.Format,
 		arg.Enabled,
 		arg.Kinds,
@@ -309,7 +315,7 @@ func (q *Queries) ListDueWebhookDeliveries(ctx context.Context, arg ListDueWebho
 }
 
 const listWebhooks = `-- name: ListWebhooks :many
-SELECT id, name, url, url_host, secret, format, enabled, kinds, since_event_id, created_at, updated_at FROM webhooks ORDER BY id
+SELECT id, name, url, url_host, secret, format, enabled, kinds, since_event_id, created_at, updated_at, recipient, options FROM webhooks ORDER BY id
 `
 
 func (q *Queries) ListWebhooks(ctx context.Context) ([]Webhook, error) {
@@ -333,6 +339,8 @@ func (q *Queries) ListWebhooks(ctx context.Context) ([]Webhook, error) {
 			&i.SinceEventID,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Recipient,
+			&i.Options,
 		); err != nil {
 			return nil, err
 		}
@@ -383,7 +391,7 @@ func (q *Queries) PruneWebhookDeliveries(ctx context.Context, updatedAt string) 
 }
 
 const updateWebhook = `-- name: UpdateWebhook :exec
-UPDATE webhooks SET name = ?, url = ?, url_host = ?, secret = ?, format = ?, enabled = ?, kinds = ?, since_event_id = ?, updated_at = ? WHERE id = ?
+UPDATE webhooks SET name = ?, url = ?, url_host = ?, secret = ?, recipient = ?, options = ?, format = ?, enabled = ?, kinds = ?, since_event_id = ?, updated_at = ? WHERE id = ?
 `
 
 type UpdateWebhookParams struct {
@@ -391,6 +399,8 @@ type UpdateWebhookParams struct {
 	Url          string
 	UrlHost      string
 	Secret       string
+	Recipient    string
+	Options      string
 	Format       string
 	Enabled      int64
 	Kinds        string
@@ -405,6 +415,8 @@ func (q *Queries) UpdateWebhook(ctx context.Context, arg UpdateWebhookParams) er
 		arg.Url,
 		arg.UrlHost,
 		arg.Secret,
+		arg.Recipient,
+		arg.Options,
 		arg.Format,
 		arg.Enabled,
 		arg.Kinds,

@@ -26,8 +26,12 @@ const APIKeyPrefix = "kura_"
 // covers are named in the route table of internal/api.
 const ScopeReadMapping = "read:mapping"
 
+// ScopeSonarrCompat limits an API key to the Sonarr-compatible API under
+// /api/v3 (ADR 0029). Those routes take no other key.
+const ScopeSonarrCompat = "sonarr_compat"
+
 // APIKeyScopes lists every API key scope.
-var APIKeyScopes = []string{ScopeReadMapping}
+var APIKeyScopes = []string{ScopeReadMapping, ScopeSonarrCompat}
 
 // SystemUsername is the name a request carries when its API key has no
 // owning user.

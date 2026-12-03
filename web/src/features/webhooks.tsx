@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { api, ApiError } from "../api/client";
 import { qk, webhookDeliveriesQuery, webhookKindsQuery, webhooksQuery } from "../api/queries";
-import type { Webhook, WebhookDelivery, WebhookDeliveryStatus, WebhookFormat, WebhookInput, WebhookKinds, WebhookTest } from "../api/types";
+import type { Webhook, WebhookDelivery, WebhookDeliveryStatus, WebhookFormat, WebhookInput, WebhookKinds, WebhookService, WebhookTest } from "../api/types";
 import { dateTime, num, relative } from "../lib/format";
 import { Dialog } from "../ui/Dialog";
 import { IconAlert, IconCheck, IconCopy, IconPlus, IconRefresh, IconTrash, IconX } from "../ui/icons";
@@ -10,15 +10,35 @@ import { Pagination } from "../ui/Pagination";
 import { Badge, Button, Checkbox, EmptyState, ErrorState, Field, Input, Loading, Select, StateBadge } from "../ui/primitives";
 import { toast } from "../ui/Toast";
 
-/** One sentence per format. The header name and payload version come from the server when it has answered. */
-export function formatSentence(format: WebhookFormat, facts?: Pick<WebhookKinds, "payload_version" | "signature_header"> | undefined): string {
+/** One sentence per format. The header name, the payload version and the services' descriptions come from the server when it has answered. */
+export function formatSentence(format: WebhookFormat, facts?: Pick<WebhookKinds, "payload_version" | "signature_header" | "services"> | undefined): string {
   if (format === "discord") return "A compact embed for a Discord channel. The URL itself is the authentication, so there is no secret.";
+  if (format !== "generic") {
+    const what = facts?.services?.find((s) => s.format === format)?.description;
+    return `A plain-text message with the same named fields as a webhook: titles, AniDB IDs, counts and library paths, never a URL or a secret.${what ? " " + what : ""}`;
+  }
   const header = facts?.signature_header ?? "X-Kura-Signature";
   const version = facts?.payload_version ?? "v1";
   return `A JSON ${version} payload, signed with HMAC-SHA256 over the raw body in ${header}: sha256=<hex>. The event ID is sent as the idempotency key in Idempotency-Key.`;
 }
 
-const FORMAT_NAME: Record<WebhookFormat, string> = { generic: "Generic", discord: "Discord" };
+const FORMAT_NAME: Record<WebhookFormat, string> = {
+  generic: "Generic",
+  discord: "Discord",
+  ntfy: "ntfy",
+  gotify: "Gotify",
+  pushover: "Pushover",
+  telegram: "Telegram",
+  apprise: "Apprise API",
+};
+const FORMATS = Object.keys(FORMAT_NAME) as WebhookFormat[];
+
+/** What a push service takes, as the server describes it; a minimal stand-in until it has answered. */
+function serviceOf(format: WebhookFormat, facts: WebhookKinds | undefined): WebhookService {
+  const known = facts?.services?.find((s) => s.format === format);
+  if (known) return known;
+  return { format, title: FORMAT_NAME[format], url: "required", url_label: "URL", secret: format === "generic" ? "generated" : "unused", recipient: "unused", description: "" };
+}
 
 function kindsSummary(w: Webhook): string {
   return w.kinds.length === 0 ? "every kind" : `${num(w.kinds.length)} ${w.kinds.length === 1 ? "kind" : "kinds"}`;
@@ -116,6 +136,12 @@ export function WebhookForm({ webhook, onSaved, onCancel }: WebhookFormProps) {
   // A stored secret is kept unless asked otherwise; without one, the server generates it.
   const [choice, setChoice] = useState<SecretChoice>(webhook?.secret_set ? "keep" : "generate");
   const [secret, setSecret] = useState("");
+  const [recipient, setRecipient] = useState("");
+  const [priority, setPriority] = useState<string>(webhook?.priority == null ? "" : String(webhook.priority));
+  const service = serviceOf(format, facts.data);
+  const push = format !== "generic" && format !== "discord";
+  // A changed format forgets the stored secret and recipient on the server.
+  const formatChanged = webhook !== undefined && webhook.format !== format;
 
   const save = useMutation({
     mutationFn: () => {
@@ -126,6 +152,11 @@ export function WebhookForm({ webhook, onSaved, onCancel }: WebhookFormProps) {
         if (choice === "own" && secret !== "") body.secret = secret;
         // On create the server generates a secret when none is given; a rotation has to be asked for.
         if (choice === "generate" && webhook) body.generate_secret = true;
+      } else if (push) {
+        // Secret and recipient are write-only: an empty value keeps the stored one.
+        if (secret !== "" && service.secret !== "unused") body.secret = secret;
+        if (recipient.trim() !== "" && service.recipient !== "unused") body.recipient = recipient.trim();
+        if (priority !== "" && service.priority) body.priority = Number(priority);
       }
       return webhook ? api.patch<Webhook>("/webhooks/{id}", { params: { id: webhook.id }, body }) : api.post<Webhook>("/webhooks", { body });
     },
@@ -133,6 +164,7 @@ export function WebhookForm({ webhook, onSaved, onCancel }: WebhookFormProps) {
       toast.ok(webhook ? "Webhook saved" : "Webhook added", saved.name);
       setUrl("");
       setSecret("");
+      setRecipient("");
       // The list is read again; the answer, which may carry the secret, is not put into the cache.
       void client.invalidateQueries({ queryKey: qk.webhooks });
       onSaved?.(saved);
@@ -140,7 +172,7 @@ export function WebhookForm({ webhook, onSaved, onCancel }: WebhookFormProps) {
   });
   const err = save.error instanceof ApiError ? save.error : null;
   const fields = err?.fields ?? {};
-  const known = ["name", "url", "secret", "format", "kinds"];
+  const known = ["name", "url", "secret", "recipient", "priority", "format", "kinds"];
   const locked = err?.code === "secrets_locked";
   const other = save.error && !locked && !Object.keys(fields).some((f) => known.includes(f)) ? save.error : null;
 
@@ -159,8 +191,11 @@ export function WebhookForm({ webhook, onSaved, onCancel }: WebhookFormProps) {
         <Field label="Format" error={fields.format}>
           {(a) => (
             <Select {...a} value={format} onChange={(e) => setFormat(e.target.value as WebhookFormat)}>
-              <option value="generic">{FORMAT_NAME.generic}</option>
-              <option value="discord">{FORMAT_NAME.discord}</option>
+              {FORMATS.map((f) => (
+                <option key={f} value={f}>
+                  {FORMAT_NAME[f]}
+                </option>
+              ))}
             </Select>
           )}
         </Field>
@@ -175,17 +210,64 @@ export function WebhookForm({ webhook, onSaved, onCancel }: WebhookFormProps) {
         </p>
       ) : null}
       <Field
-        label="URL"
+        label={push ? service.url_label : "URL"}
         hint={
           <span data-testid="webhook-url-state">
-            {webhook?.url_set ? `A URL on ${webhook.url_host || "an unnamed host"} is set. Leave empty to keep it.` : "The address messages are sent to: http or https, without credentials."} It is write-only: Kura shows its host and never the URL
-            again.
+            {webhook?.url_set
+              ? `A URL on ${webhook.url_host || "an unnamed host"} is set. Leave empty to keep it.`
+              : service.url === "defaulted"
+                ? `Leave empty for ${service.default_url ?? "the service's public address"}.`
+                : "The address messages are sent to: http or https, without credentials."}{" "}
+            It is write-only: Kura shows its host and never the URL again.
           </span>
         }
         error={fields.url}
       >
-        {(a) => <Input {...a} value={url} onChange={(e) => setUrl(e.target.value)} required={!webhook?.url_set} autoComplete="off" spellCheck={false} className="font-mono" placeholder={webhook?.url_set ? "••••••••" : "https://"} />}
+        {(a) => (
+          <Input
+            {...a}
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
+            required={!webhook?.url_set && service.url !== "defaulted"}
+            autoComplete="off"
+            spellCheck={false}
+            className="font-mono"
+            placeholder={webhook?.url_set ? "••••••••" : (service.default_url ?? "https://")}
+          />
+        )}
       </Field>
+      {push && service.secret !== "unused" ? (
+        <Field
+          label={`${service.secret_label ?? "Secret"}${service.secret === "optional" ? " (optional)" : ""}`}
+          hint={webhook?.secret_set && !formatChanged ? "One is stored. Leave empty to keep it. It is write-only: Kura never shows it again." : "It is stored encrypted and is write-only: Kura never shows it again."}
+          error={fields.secret}
+        >
+          {(a) => <Input {...a} type="password" value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="new-password" required={service.secret === "required" && (!webhook?.secret_set || formatChanged)} />}
+        </Field>
+      ) : null}
+      {push && service.recipient !== "unused" ? (
+        <Field
+          label={service.recipient_label ?? "Recipient"}
+          hint={webhook?.recipient_set && !formatChanged ? "One is stored. Leave empty to keep it. Stored encrypted; Kura never shows it again." : "Stored encrypted; Kura never shows it again."}
+          error={fields.recipient}
+        >
+          {(a) => <Input {...a} value={recipient} onChange={(e) => setRecipient(e.target.value)} autoComplete="off" spellCheck={false} className="font-mono" required={!webhook?.recipient_set || formatChanged} />}
+        </Field>
+      ) : null}
+      {push && service.priority ? (
+        <Field label="Priority" hint={`From ${service.priority.min} to ${service.priority.max}. Empty is the service's default (${service.priority.default}).`} error={fields.priority}>
+          {(a) => (
+            <Select {...a} value={priority} onChange={(e) => setPriority(e.target.value)}>
+              <option value="">Default ({service.priority?.default})</option>
+              {Array.from({ length: (service.priority?.max ?? 0) - (service.priority?.min ?? 0) + 1 }, (_, i) => (service.priority?.min ?? 0) + i).map((p) => (
+                <option key={p} value={String(p)}>
+                  {p}
+                </option>
+              ))}
+            </Select>
+          )}
+        </Field>
+      ) : null}
       {format === "generic" ? (
         <fieldset className="flex flex-col gap-2" data-testid="webhook-secret-fields">
           <legend className="mb-1 text-xs font-medium text-muted">Signing secret</legend>

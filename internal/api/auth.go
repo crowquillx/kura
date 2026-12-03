@@ -95,6 +95,10 @@ const (
 // a media-server plugin, which then cannot change Kura.
 const ScopeReadMapping = store.ScopeReadMapping
 
+// ScopeSonarrCompat limits an API key to the Sonarr-compatible API, and is
+// the only kind of key that API takes (ADR 0029).
+const ScopeSonarrCompat = store.ScopeSonarrCompat
+
 // Scopes lists every API key scope.
 var Scopes = store.APIKeyScopes
 
@@ -187,11 +191,18 @@ func (s *Server) isHTTPS(r *http.Request) bool {
 // authenticate resolves the caller from the API key header or the session
 // cookie. It returns nil, nil when the request carries no valid credential;
 // a bad API key is an error, so a client learns that its key is wrong.
-func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (*principal, error) {
+// queryKey also reads the key from the apikey query parameter, which only
+// the Sonarr-compatible routes do: Seerr sends its key that way. No log
+// line holds a query string.
+func (s *Server) authenticate(w http.ResponseWriter, r *http.Request, queryKey bool) (*principal, error) {
 	ctx := r.Context()
 	q := s.app.Store.Q()
 	now := s.app.Store.Clock()
-	if key := r.Header.Get(apiKeyHeader); key != "" {
+	key := r.Header.Get(apiKeyHeader)
+	if key == "" && queryKey {
+		key = r.URL.Query().Get("apikey")
+	}
+	if key != "" {
 		row, err := q.GetAPIKeyByHash(ctx, hashToken(key))
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, &Error{Status: http.StatusUnauthorized, Code: "invalid_api_key", Message: "the API key is not valid"}

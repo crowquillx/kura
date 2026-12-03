@@ -515,6 +515,8 @@ type Monitor struct {
 	LastSearch   string
 	CreatedAt    string
 	UpdatedAt    string
+	Origin       string
+	OriginRef    string
 }
 
 type OwnershipConflict struct {
@@ -637,6 +639,12 @@ type Setting struct {
 	UpdatedAt string
 }
 
+type SonarrCompatTag struct {
+	ID        int64
+	Label     string
+	CreatedAt string
+}
+
 type StorageRoot struct {
 	ID              int64
 	Name            string
@@ -671,6 +679,8 @@ type Webhook struct {
 	SinceEventID int64
 	CreatedAt    string
 	UpdatedAt    string
+	Recipient    string
+	Options      string
 }
 
 type WebhookDelivery struct {

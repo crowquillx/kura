@@ -1,7 +1,8 @@
 // Package arr reads a quality profile and the custom formats of a Sonarr
 // instance and turns them into the "arr" section of a Kura quality profile
-// (ADR 0024). It only reads: two GET requests per sync, and one for a
-// connection test.
+// (ADR 0024), and reads its series and tags for an import into Kura's
+// monitors. It only reads: two GET requests per sync, one for a connection
+// test, three for an import preview.
 //
 // Radarr is not supported: its qualities carry a modifier next to the
 // source, and its custom formats have specification types of their own.
@@ -207,6 +208,45 @@ func (c *Client) Profiles(ctx context.Context) ([]QualityProfile, error) {
 func (c *Client) CustomFormats(ctx context.Context) ([]CustomFormat, error) {
 	var out []CustomFormat
 	return out, c.get(ctx, "/api/v3/customformat", &out)
+}
+
+// Series is an item of GET /api/v3/series, reduced to what an import reads.
+// The series' path on Sonarr's disk is not read.
+type Series struct {
+	ID               int            `json:"id"`
+	Title            string         `json:"title"`
+	TVDBID           int            `json:"tvdbId"`
+	Year             int            `json:"year"`
+	SeriesType       string         `json:"seriesType"`
+	Monitored        bool           `json:"monitored"`
+	QualityProfileID int            `json:"qualityProfileId"`
+	Tags             []int          `json:"tags"`
+	Seasons          []SeriesSeason `json:"seasons"`
+}
+
+// SeriesSeason is one season of a series and whether Sonarr monitors it.
+type SeriesSeason struct {
+	SeasonNumber int  `json:"seasonNumber"`
+	Monitored    bool `json:"monitored"`
+}
+
+// Tag is an item of GET /api/v3/tag.
+type Tag struct {
+	ID    int    `json:"id"`
+	Label string `json:"label"`
+}
+
+// AllSeries lists the series of the instance. Read-only, like every call
+// of this package.
+func (c *Client) AllSeries(ctx context.Context) ([]Series, error) {
+	var out []Series
+	return out, c.get(ctx, "/api/v3/series", &out)
+}
+
+// Tags lists the tags of the instance.
+func (c *Client) Tags(ctx context.Context) ([]Tag, error) {
+	var out []Tag
+	return out, c.get(ctx, "/api/v3/tag", &out)
 }
 
 // Status is what a connection test returns.

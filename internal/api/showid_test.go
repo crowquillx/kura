@@ -40,7 +40,7 @@ func TestScopedKeyRouteTable(t *testing.T) {
 		t.Fatalf("scopes of a key without limits: %s", got)
 	}
 	list := h.want(h.do("GET", "/auth/api-keys", nil), 200)
-	if got := fmt.Sprint(items(list)[0]["scopes"]) + fmt.Sprint(items(list)[1]["scopes"]) + fmt.Sprint(list.Body["available_scopes"]); got != "[read:mapping][][read:mapping]" {
+	if got := fmt.Sprint(items(list)[0]["scopes"]) + fmt.Sprint(items(list)[1]["scopes"]) + fmt.Sprint(list.Body["available_scopes"]); got != "[read:mapping][][read:mapping sonarr_compat]" {
 		t.Fatalf("listed scopes: %s", got)
 	}
 	var stored string
@@ -74,6 +74,8 @@ func TestScopedKeyRouteTable(t *testing.T) {
 			}
 		case !refused:
 			t.Errorf("%s is outside the scope and answered %d %s", name, r.Status, r.Raw)
+		case rt.SonarrCompat:
+			// Scoped to sonarr_compat; TestSonarrCompatAuth covers them.
 		case len(rt.Scopes) != 0:
 			t.Errorf("%s names scopes %v and is not in this test's list", name, rt.Scopes)
 		}

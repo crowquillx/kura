@@ -390,6 +390,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.getSettingStmt, err = db.PrepareContext(ctx, getSetting); err != nil {
 		return nil, fmt.Errorf("error preparing query GetSetting: %w", err)
 	}
+	if q.getSonarrCompatTagByLabelStmt, err = db.PrepareContext(ctx, getSonarrCompatTagByLabel); err != nil {
+		return nil, fmt.Errorf("error preparing query GetSonarrCompatTagByLabel: %w", err)
+	}
 	if q.getStorageRootStmt, err = db.PrepareContext(ctx, getStorageRoot); err != nil {
 		return nil, fmt.Errorf("error preparing query GetStorageRoot: %w", err)
 	}
@@ -530,6 +533,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.insertSessionStmt, err = db.PrepareContext(ctx, insertSession); err != nil {
 		return nil, fmt.Errorf("error preparing query InsertSession: %w", err)
+	}
+	if q.insertSonarrCompatTagStmt, err = db.PrepareContext(ctx, insertSonarrCompatTag); err != nil {
+		return nil, fmt.Errorf("error preparing query InsertSonarrCompatTag: %w", err)
 	}
 	if q.insertSourceFindingStmt, err = db.PrepareContext(ctx, insertSourceFinding); err != nil {
 		return nil, fmt.Errorf("error preparing query InsertSourceFinding: %w", err)
@@ -756,6 +762,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listMonitorsStmt, err = db.PrepareContext(ctx, listMonitors); err != nil {
 		return nil, fmt.Errorf("error preparing query ListMonitors: %w", err)
 	}
+	if q.listMonitorsByOriginStmt, err = db.PrepareContext(ctx, listMonitorsByOrigin); err != nil {
+		return nil, fmt.Errorf("error preparing query ListMonitorsByOrigin: %w", err)
+	}
 	if q.listOpenSourceFindingsStmt, err = db.PrepareContext(ctx, listOpenSourceFindings); err != nil {
 		return nil, fmt.Errorf("error preparing query ListOpenSourceFindings: %w", err)
 	}
@@ -824,6 +833,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listSettingsStmt, err = db.PrepareContext(ctx, listSettings); err != nil {
 		return nil, fmt.Errorf("error preparing query ListSettings: %w", err)
+	}
+	if q.listSonarrCompatTagsStmt, err = db.PrepareContext(ctx, listSonarrCompatTags); err != nil {
+		return nil, fmt.Errorf("error preparing query ListSonarrCompatTags: %w", err)
 	}
 	if q.listStorageRootsStmt, err = db.PrepareContext(ctx, listStorageRoots); err != nil {
 		return nil, fmt.Errorf("error preparing query ListStorageRoots: %w", err)
@@ -984,6 +996,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.setMonitorEnabledStmt, err = db.PrepareContext(ctx, setMonitorEnabled); err != nil {
 		return nil, fmt.Errorf("error preparing query SetMonitorEnabled: %w", err)
 	}
+	if q.setMonitorOriginStmt, err = db.PrepareContext(ctx, setMonitorOrigin); err != nil {
+		return nil, fmt.Errorf("error preparing query SetMonitorOrigin: %w", err)
+	}
 	if q.setMonitorSearchedStmt, err = db.PrepareContext(ctx, setMonitorSearched); err != nil {
 		return nil, fmt.Errorf("error preparing query SetMonitorSearched: %w", err)
 	}
@@ -1061,6 +1076,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.updateQualityProfileStmt, err = db.PrepareContext(ctx, updateQualityProfile); err != nil {
 		return nil, fmt.Errorf("error preparing query UpdateQualityProfile: %w", err)
+	}
+	if q.updateSonarrCompatTagStmt, err = db.PrepareContext(ctx, updateSonarrCompatTag); err != nil {
+		return nil, fmt.Errorf("error preparing query UpdateSonarrCompatTag: %w", err)
 	}
 	if q.updateStorageRootStmt, err = db.PrepareContext(ctx, updateStorageRoot); err != nil {
 		return nil, fmt.Errorf("error preparing query UpdateStorageRoot: %w", err)
@@ -1731,6 +1749,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing getSettingStmt: %w", cerr)
 		}
 	}
+	if q.getSonarrCompatTagByLabelStmt != nil {
+		if cerr := q.getSonarrCompatTagByLabelStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getSonarrCompatTagByLabelStmt: %w", cerr)
+		}
+	}
 	if q.getStorageRootStmt != nil {
 		if cerr := q.getStorageRootStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getStorageRootStmt: %w", cerr)
@@ -1964,6 +1987,11 @@ func (q *Queries) Close() error {
 	if q.insertSessionStmt != nil {
 		if cerr := q.insertSessionStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing insertSessionStmt: %w", cerr)
+		}
+	}
+	if q.insertSonarrCompatTagStmt != nil {
+		if cerr := q.insertSonarrCompatTagStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing insertSonarrCompatTagStmt: %w", cerr)
 		}
 	}
 	if q.insertSourceFindingStmt != nil {
@@ -2341,6 +2369,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listMonitorsStmt: %w", cerr)
 		}
 	}
+	if q.listMonitorsByOriginStmt != nil {
+		if cerr := q.listMonitorsByOriginStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listMonitorsByOriginStmt: %w", cerr)
+		}
+	}
 	if q.listOpenSourceFindingsStmt != nil {
 		if cerr := q.listOpenSourceFindingsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listOpenSourceFindingsStmt: %w", cerr)
@@ -2454,6 +2487,11 @@ func (q *Queries) Close() error {
 	if q.listSettingsStmt != nil {
 		if cerr := q.listSettingsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listSettingsStmt: %w", cerr)
+		}
+	}
+	if q.listSonarrCompatTagsStmt != nil {
+		if cerr := q.listSonarrCompatTagsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listSonarrCompatTagsStmt: %w", cerr)
 		}
 	}
 	if q.listStorageRootsStmt != nil {
@@ -2721,6 +2759,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing setMonitorEnabledStmt: %w", cerr)
 		}
 	}
+	if q.setMonitorOriginStmt != nil {
+		if cerr := q.setMonitorOriginStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setMonitorOriginStmt: %w", cerr)
+		}
+	}
 	if q.setMonitorSearchedStmt != nil {
 		if cerr := q.setMonitorSearchedStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing setMonitorSearchedStmt: %w", cerr)
@@ -2849,6 +2892,11 @@ func (q *Queries) Close() error {
 	if q.updateQualityProfileStmt != nil {
 		if cerr := q.updateQualityProfileStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing updateQualityProfileStmt: %w", cerr)
+		}
+	}
+	if q.updateSonarrCompatTagStmt != nil {
+		if cerr := q.updateSonarrCompatTagStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing updateSonarrCompatTagStmt: %w", cerr)
 		}
 	}
 	if q.updateStorageRootStmt != nil {
@@ -3102,6 +3150,7 @@ type Queries struct {
 	getQualityProfileStmt                  *sql.Stmt
 	getSessionByHashStmt                   *sql.Stmt
 	getSettingStmt                         *sql.Stmt
+	getSonarrCompatTagByLabelStmt          *sql.Stmt
 	getStorageRootStmt                     *sql.Stmt
 	getStorageRootByNameStmt               *sql.Stmt
 	getUserStmt                            *sql.Stmt
@@ -3149,6 +3198,7 @@ type Queries struct {
 	insertQualityProfileStmt               *sql.Stmt
 	insertReferenceEntryStmt               *sql.Stmt
 	insertSessionStmt                      *sql.Stmt
+	insertSonarrCompatTagStmt              *sql.Stmt
 	insertSourceFindingStmt                *sql.Stmt
 	insertStorageRootStmt                  *sql.Stmt
 	insertUserStmt                         *sql.Stmt
@@ -3224,6 +3274,7 @@ type Queries struct {
 	listMetadataStateStmt                  *sql.Stmt
 	listMonitoredAIDsOutsideLibraryStmt    *sql.Stmt
 	listMonitorsStmt                       *sql.Stmt
+	listMonitorsByOriginStmt               *sql.Stmt
 	listOpenSourceFindingsStmt             *sql.Stmt
 	listOwnershipConflictsStmt             *sql.Stmt
 	listPendingBackendAuditStmt            *sql.Stmt
@@ -3247,6 +3298,7 @@ type Queries struct {
 	listReviewStmt                         *sql.Stmt
 	listSeasonsOfShowStmt                  *sql.Stmt
 	listSettingsStmt                       *sql.Stmt
+	listSonarrCompatTagsStmt               *sql.Stmt
 	listStorageRootsStmt                   *sql.Stmt
 	listWebhooksStmt                       *sql.Stmt
 	markShowReorderedStmt                  *sql.Stmt
@@ -3300,6 +3352,7 @@ type Queries struct {
 	setJournalOpJSONStmt                   *sql.Stmt
 	setMetadataImageStmt                   *sql.Stmt
 	setMonitorEnabledStmt                  *sql.Stmt
+	setMonitorOriginStmt                   *sql.Stmt
 	setMonitorSearchedStmt                 *sql.Stmt
 	setPresentationModeStmt                *sql.Stmt
 	setPresentationSeasonNumberStmt        *sql.Stmt
@@ -3326,6 +3379,7 @@ type Queries struct {
 	updatePresentationStmt                 *sql.Stmt
 	updatePresentationShowStmt             *sql.Stmt
 	updateQualityProfileStmt               *sql.Stmt
+	updateSonarrCompatTagStmt              *sql.Stmt
 	updateStorageRootStmt                  *sql.Stmt
 	updateStorageRootFullStmt              *sql.Stmt
 	updateUserPasswordStmt                 *sql.Stmt
@@ -3472,6 +3526,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		getQualityProfileStmt:                  q.getQualityProfileStmt,
 		getSessionByHashStmt:                   q.getSessionByHashStmt,
 		getSettingStmt:                         q.getSettingStmt,
+		getSonarrCompatTagByLabelStmt:          q.getSonarrCompatTagByLabelStmt,
 		getStorageRootStmt:                     q.getStorageRootStmt,
 		getStorageRootByNameStmt:               q.getStorageRootByNameStmt,
 		getUserStmt:                            q.getUserStmt,
@@ -3519,6 +3574,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		insertQualityProfileStmt:               q.insertQualityProfileStmt,
 		insertReferenceEntryStmt:               q.insertReferenceEntryStmt,
 		insertSessionStmt:                      q.insertSessionStmt,
+		insertSonarrCompatTagStmt:              q.insertSonarrCompatTagStmt,
 		insertSourceFindingStmt:                q.insertSourceFindingStmt,
 		insertStorageRootStmt:                  q.insertStorageRootStmt,
 		insertUserStmt:                         q.insertUserStmt,
@@ -3594,6 +3650,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listMetadataStateStmt:                  q.listMetadataStateStmt,
 		listMonitoredAIDsOutsideLibraryStmt:    q.listMonitoredAIDsOutsideLibraryStmt,
 		listMonitorsStmt:                       q.listMonitorsStmt,
+		listMonitorsByOriginStmt:               q.listMonitorsByOriginStmt,
 		listOpenSourceFindingsStmt:             q.listOpenSourceFindingsStmt,
 		listOwnershipConflictsStmt:             q.listOwnershipConflictsStmt,
 		listPendingBackendAuditStmt:            q.listPendingBackendAuditStmt,
@@ -3617,6 +3674,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listReviewStmt:                         q.listReviewStmt,
 		listSeasonsOfShowStmt:                  q.listSeasonsOfShowStmt,
 		listSettingsStmt:                       q.listSettingsStmt,
+		listSonarrCompatTagsStmt:               q.listSonarrCompatTagsStmt,
 		listStorageRootsStmt:                   q.listStorageRootsStmt,
 		listWebhooksStmt:                       q.listWebhooksStmt,
 		markShowReorderedStmt:                  q.markShowReorderedStmt,
@@ -3670,6 +3728,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		setJournalOpJSONStmt:                   q.setJournalOpJSONStmt,
 		setMetadataImageStmt:                   q.setMetadataImageStmt,
 		setMonitorEnabledStmt:                  q.setMonitorEnabledStmt,
+		setMonitorOriginStmt:                   q.setMonitorOriginStmt,
 		setMonitorSearchedStmt:                 q.setMonitorSearchedStmt,
 		setPresentationModeStmt:                q.setPresentationModeStmt,
 		setPresentationSeasonNumberStmt:        q.setPresentationSeasonNumberStmt,
@@ -3696,6 +3755,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		updatePresentationStmt:                 q.updatePresentationStmt,
 		updatePresentationShowStmt:             q.updatePresentationShowStmt,
 		updateQualityProfileStmt:               q.updateQualityProfileStmt,
+		updateSonarrCompatTagStmt:              q.updateSonarrCompatTagStmt,
 		updateStorageRootStmt:                  q.updateStorageRootStmt,
 		updateStorageRootFullStmt:              q.updateStorageRootFullStmt,
 		updateUserPasswordStmt:                 q.updateUserPasswordStmt,

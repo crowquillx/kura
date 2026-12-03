@@ -136,6 +136,10 @@ On the 2026-11-30 files the two datasets disagree on 2,051 ranges: 1,923 on TVDB
 
 It never picks between two places. `Index.TMDBSeries(aid)` returns the TMDB series an anime's links name, which is what show ID mode `tmdb` writes. Tests: `TestResolveEpisode` (16 cases over a synthetic index), `TestTMDBSeries`.
 
+### `SeriesPlacements`: the AniDB anime of a provider series (added 2026-12-03)
+
+`Index.SeriesPlacements(provider, externalID)` (`series.go`) lists, for one series, where each AniDB anime's episodes of each kind sit: in an aired season, or in the absolute order, with the number of AniDB episodes placed (a floor when a segment is open) and the weakest confidence. Absent segments are left out. It answers "which anime make up season 2 of this TVDB series" and lists every anime a season holds; `internal/app` (`SeriesOfTVDB`, `Resolve`) decides what a request for a season means. Test: `TestSeriesPlacements`.
+
 ## Known gaps
 
 - No default is emitted for AniDB specials without a row. Consumers such as HAMA assume "special N is S00EN"; Animap does emit such defaults, so they appear when Animap is merged.
