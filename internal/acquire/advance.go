@@ -206,6 +206,58 @@ func adopt(ctx context.Context, b Backend, category string, c Candidate) (JobID,
 	return "", false
 }
 
+// forgetStale drops the backend's old entry of a release Kura is about to
+// add again because its files went missing. Decypharr keeps the queue entry
+// and its symlink folder, whose links now dangle, and answers an add of the
+// same hash with "already there"; the add would then adopt the stale entry
+// and never resolve. Forget removes the queue entry and Decypharr's own
+// symlink folder and leaves the content at the provider alone, so the add
+// asks the provider again. It is done only for the entry of a managed
+// acquisition of Kura's that ended permanently_removed, on the same
+// backend, and only while the backend lists the entry in Kura's category: a
+// backend holds one entry per hash, and an entry in another manager's
+// category is not Kura's to touch. Every call is audited.
+func (e *Engine) forgetStale(ctx context.Context, a db.Acquisition, b Backend, cfg Config, hash string) error {
+	olds, err := e.Store.Q().ListAcquisitionsByHash(ctx, hash)
+	if err != nil {
+		return err
+	}
+	var listed map[JobID]bool
+	for _, o := range olds {
+		if o.ID == a.ID || o.State != StPermanentlyRemoved || o.Ownership != Managed || !o.BackendID.Valid || o.BackendID.Int64 != cfg.ID || o.JobID == "" {
+			continue
+		}
+		if listed == nil {
+			jobs, err := b.List(ctx, cfg.Category)
+			if err != nil {
+				return nil // not known: the add decides, and the resolve deadline ends a stale adoption
+			}
+			listed = map[JobID]bool{}
+			for _, j := range jobs {
+				if j.State != StateGone {
+					listed[j.ID] = true
+				}
+			}
+		}
+		if !listed[JobID(o.JobID)] {
+			continue
+		}
+		reason := fmt.Sprintf("acquisition %d adds the same release again after its files went missing", a.ID)
+		if err := e.audit(ctx, e.Store.Q(), o, cfg.Name, "forget", reason, "requested", ""); err != nil {
+			return err
+		}
+		outcome, errText := "ok", ""
+		if ferr := b.Forget(ctx, JobID(o.JobID)); ferr != nil {
+			outcome, errText = "error", ferr.Error()
+		}
+		if err := e.audit(ctx, e.Store.Q(), o, cfg.Name, "forget", reason, outcome, errText); err != nil {
+			return err
+		}
+		delete(listed, JobID(o.JobID))
+	}
+	return nil
+}
+
 // submitTo sends a candidate to one backend and records the job.
 func (e *Engine) submitTo(ctx context.Context, a db.Acquisition, c Candidate, row db.Backend, uncached bool, cause string) error {
 	b, cfg, err := e.Backend(ctx, row.ID)
@@ -228,6 +280,11 @@ func (e *Engine) submitTo(ctx context.Context, a db.Acquisition, c Candidate, ro
 			p.TorrentFile = data
 		} else {
 			p.NZB = data
+		}
+	}
+	if c.Protocol == release.Torrent && c.InfoHash != "" {
+		if err := e.forgetStale(ctx, a, b, cfg, c.InfoHash); err != nil {
+			return err
 		}
 	}
 	job, found := adopt(ctx, b, cfg.Category, c)
@@ -472,11 +529,15 @@ func (e *Engine) stepPoll(ctx context.Context, a db.Acquisition) (waiting bool, 
 	}
 	switch st.State {
 	case StateQueued, StateDownloading, StateProcessing:
-		if late, age := e.stalled(ctx, a, st); late {
-			// Nothing arrived in all that time. The job is cancelled at the
+		late, age, err := e.stalled(ctx, a, st)
+		if err != nil {
+			return false, err
+		}
+		if late {
+			// Nothing changed in all that time. The job is cancelled at the
 			// backend, so it does not hold the release there, and the next
 			// candidate is tried.
-			reason := fmt.Sprintf("no progress in %s", age.Round(time.Minute))
+			reason := fmt.Sprintf("progress stuck at %.0f%% for %s", st.Progress*100, age.Round(time.Minute))
 			if _, err := e.cancelAtBackend(ctx, a, CauseStalled+": "+reason); err != nil {
 				return false, err
 			}
@@ -497,14 +558,36 @@ func (e *Engine) stepPoll(ctx context.Context, a db.Acquisition) (waiting bool, 
 	if err := e.hook("complete_seen"); err != nil {
 		return false, err
 	}
+	completeAt := a.CompleteAt
+	if completeAt == "" {
+		completeAt = e.Store.Now()
+		if err := e.Store.Q().SetAcquisitionCompleteAt(ctx, db.SetAcquisitionCompleteAtParams{CompleteAt: completeAt, ID: a.ID}); err != nil {
+			return false, err
+		}
+	}
+	// unresolved waits for the folder, until the resolve deadline: then
+	// the candidate is given up with a cause a person can read. The job
+	// stays at the backend; nothing destructive is asked for.
+	unresolved := func(why string) (bool, error) {
+		at, perr := store.ParseTime(completeAt)
+		if e.Settings.ResolveTimeout <= 0 || perr != nil {
+			return true, nil
+		}
+		age := e.Store.Clock().Sub(at)
+		if age < e.Settings.ResolveTimeout {
+			return true, nil
+		}
+		return false, giveUp(CauseUnresolvable, fmt.Sprintf("the backend reported the job complete %s ago, and %s", age.Round(time.Minute), why), e.Settings.FailedBlock)
+	}
 	dir, ok := e.locate(ctx, cfg, st)
 	if !ok {
-		return true, nil // Decypharr names the folder before it exists
+		// Decypharr names the folder before it exists.
+		return unresolved(fmt.Sprintf("no folder %q appeared under the download folder %s", path.Base(st.ContentHint), cfg.DownloadDir))
 	}
-	targets, err := ResolveFolder(ctx, e.FS, dir)
+	targets, err := ResolveFolder(ctx, e.FS, dir, e.mapTarget(ctx))
 	switch {
 	case errors.Is(err, ErrNotReady):
-		return true, nil
+		return unresolved(fmt.Sprintf("its files did not resolve on the mount (%v); check import.path_map and the mount", err))
 	case err != nil:
 		return false, err
 	case len(targets) == 0:
@@ -548,7 +631,7 @@ func (e *Engine) stepImport(ctx context.Context, a db.Acquisition) (waiting bool
 		if err := e.hook("before_import"); err != nil {
 			return false, err
 		}
-		targets, err := ResolveFolder(ctx, e.FS, a.ContentPath)
+		targets, err := ResolveFolder(ctx, e.FS, a.ContentPath, e.mapTarget(ctx))
 		if errors.Is(err, ErrNotReady) {
 			return true, nil
 		}
@@ -748,7 +831,10 @@ func (e *Engine) referenced(ctx context.Context, a db.Acquisition) (bool, string
 		return false, "", err
 	}
 	if len(assets) == 0 {
-		return false, "", nil
+		// Its files may have moved to another acquisition of the same
+		// release (a re-grab after they went missing): that one holds the
+		// content at the backend now.
+		return e.sameReleaseLive(ctx, a)
 	}
 	roots, err := q.ListStorageRoots(ctx)
 	if err != nil {
@@ -794,10 +880,23 @@ func (e *Engine) referenced(ctx context.Context, a db.Acquisition) (bool, string
 			}
 		}
 	}
-	if a.InfoHash != "" {
-		if other, err := q.GetLiveAcquisitionByHash(ctx, a.InfoHash); err == nil && other.ID != a.ID {
-			return true, fmt.Sprintf("acquisition %d holds the same release", other.ID), nil
-		}
+	return e.sameReleaseLive(ctx, a)
+}
+
+// sameReleaseLive reports whether another live acquisition holds the same
+// release as a.
+func (e *Engine) sameReleaseLive(ctx context.Context, a db.Acquisition) (bool, string, error) {
+	if a.InfoHash == "" {
+		return false, "", nil
+	}
+	other, err := e.Store.Q().GetLiveAcquisitionByHash(ctx, a.InfoHash)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return false, "", nil
+	case err != nil:
+		return false, "", err
+	case other.ID != a.ID:
+		return true, fmt.Sprintf("acquisition %d holds the same release", other.ID), nil
 	}
 	return false, "", nil
 }
@@ -1083,7 +1182,7 @@ func (e *Engine) AddManual(ctx context.Context, backendID int64, dir string, aid
 		return 0, fmt.Errorf("%w: the directory is empty", ErrNotAllowed)
 	}
 	full := path.Join(cfg.DownloadDir, dir)
-	targets, err := ResolveFolder(ctx, e.FS, full)
+	targets, err := ResolveFolder(ctx, e.FS, full, e.mapTarget(ctx))
 	if err != nil {
 		return 0, fmt.Errorf("%w: %v", ErrNotAllowed, err)
 	}

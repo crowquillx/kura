@@ -2548,7 +2548,7 @@ export interface paths {
         put?: never;
         /**
          * Add a storage root.
-         * @description The path must be absolute, clean, not `/`, and an existing directory.
+         * @description The path must be absolute, clean, not `/`, and an existing directory. Neither the path nor the media path may overlap a presentation root (422 on the field that does).
          */
         post: {
             parameters: {
@@ -2615,7 +2615,10 @@ export interface paths {
         };
         options?: never;
         head?: never;
-        /** Change a storage root. The kind cannot be changed. */
+        /**
+         * Change a storage root. The kind cannot be changed.
+         * @description Neither the path nor the media path may come to overlap a presentation root (422 on the field that does).
+         */
         patch: {
             parameters: {
                 query?: never;

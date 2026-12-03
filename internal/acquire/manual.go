@@ -77,9 +77,14 @@ const maxResolveDepth = 4
 // method that could.
 //
 // A symlink is followed one step by reading it, so the result names the
-// content the backend points at. A dangling symlink is ErrNotReady: on a
-// debrid mount it means the mount is not showing the entry (yet).
-func ResolveFolder(ctx context.Context, fsys fsmeta.FS, dir string) ([]Target, error) {
+// content the backend points at. The target is written in the backend's
+// namespace; mapTarget (import.path_map; nil for none) translates it into
+// Kura's before it is stat'ed, the order the library importer uses. A Stat
+// of the link itself would follow the target in Kura's namespace, where a
+// backend that sees the mount under another path points at nothing. A
+// dangling symlink is ErrNotReady: on a debrid mount it means the mount is
+// not showing the entry (yet).
+func ResolveFolder(ctx context.Context, fsys fsmeta.FS, dir string, mapTarget func(string) string) ([]Target, error) {
 	info, err := fsys.Lstat(ctx, dir)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -94,6 +99,7 @@ func ResolveFolder(ctx context.Context, fsys fsmeta.FS, dir string) ([]Target, e
 			return nil
 		}
 		tg := Target{Name: name, Path: p}
+		statPath := p
 		if t == fsmeta.TypeSymlink {
 			link, err := fsys.Readlink(ctx, p)
 			if err != nil {
@@ -103,8 +109,12 @@ func ResolveFolder(ctx context.Context, fsys fsmeta.FS, dir string) ([]Target, e
 				link = path.Join(path.Dir(p), link)
 			}
 			tg.LinkPath, tg.Path = p, path.Clean(link)
+			statPath = tg.Path
+			if mapTarget != nil {
+				statPath = mapTarget(tg.Path)
+			}
 		}
-		st, err := fsys.Stat(ctx, p)
+		st, err := fsys.Stat(ctx, statPath)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 			return fmt.Errorf("%w: %s points at nothing", ErrNotReady, name)

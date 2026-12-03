@@ -509,3 +509,68 @@ func must(t *testing.T, err error) {
 		t.Fatal(err)
 	}
 }
+
+// TestRouterIsolatesAHungMount: each prefix has its own OSFS, so a mount
+// that hangs fills its own in-flight slots and no other prefix's.
+func TestRouterIsolatesAHungMount(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	made := map[string]*OSFS{}
+	newFS := func(prefix string) FS {
+		o := NewOSFS(OSOptions{Timeout: 20 * time.Millisecond, MaxInFlight: 2})
+		if prefix == "/mnt/dead" {
+			o.lstat = func(string) (os.FileInfo, error) { <-release; return nil, syscall.ENOTCONN }
+		} else {
+			o.lstat = func(string) (os.FileInfo, error) { return os.Lstat("/") }
+		}
+		made[prefix] = o
+		return o
+	}
+	fallback := NewOSFS(OSOptions{})
+	r := NewRouter(fallback, newFS)
+	var _ FS = r
+	r.SetPrefixes([]string{"/mnt/dead", "/mnt/live", "/mnt/dead", "relative"})
+	if got := r.Prefixes(); len(got) != 2 {
+		t.Fatalf("prefixes %q", got)
+	}
+	cases := []struct {
+		path string
+		want FS
+	}{
+		{"/mnt/dead/a/b.mkv", made["/mnt/dead"]},
+		{"/mnt/dead", made["/mnt/dead"]},
+		{"/mnt/deadline/x", fallback},
+		{"/mnt/live/x", made["/mnt/live"]},
+		{"/srv/library", fallback},
+	}
+	for _, c := range cases {
+		if got := r.For(c.path); got != c.want {
+			t.Errorf("For(%s) = %p, want %p", c.path, got, c.want)
+		}
+	}
+	// A nested prefix wins over the one that contains it.
+	r.Add("/mnt/dead/inner")
+	r.Add("/mnt/dead/inner")
+	if r.For("/mnt/dead/inner/x") != made["/mnt/dead/inner"] || len(r.Prefixes()) != 3 {
+		t.Fatalf("nested prefix: %q", r.Prefixes())
+	}
+	// Saturate the dead mount.
+	for i := 0; i < 3; i++ {
+		if _, err := r.Lstat(bg, "/mnt/dead/x"); !errors.Is(err, ErrTimeout) {
+			t.Fatalf("dead %d: %v", i, err)
+		}
+	}
+	if made["/mnt/dead"].InFlight() != 2 {
+		t.Fatalf("dead in flight %d", made["/mnt/dead"].InFlight())
+	}
+	// The other root answers at once.
+	if _, err := r.Lstat(bg, "/mnt/live/x"); err != nil {
+		t.Fatalf("live root: %v", err)
+	}
+	// Keeping a prefix keeps its FS (and its stuck calls).
+	dead := made["/mnt/dead"]
+	r.SetPrefixes([]string{"/mnt/dead"})
+	if r.For("/mnt/dead/x") != dead || r.For("/mnt/live/x") != fallback {
+		t.Fatal("SetPrefixes did not keep the remaining prefix's FS")
+	}
+}

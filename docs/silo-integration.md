@@ -157,7 +157,7 @@ So Kura puts a franchise's seasons in the order of release by numbering them in 
 | Realtime monitoring | On | The tree is on local disk, so link creation and rename are seen within seconds. |
 | Provider chain at series, season and episode level | Local metadata only (`nfo`) | Keeps TVDB and TMDB from adding episodes at their own numbers and from attaching unique episode IDs (issues #4605, #4613). The `nfo` row covers both the text and the artwork: there is no separate local-artwork provider. |
 | `metadata.cache_images` | On (the default) | Local artwork is copied into Silo's artwork storage; it is not used with the setting off (`metadata/service.go`, `localArtworkUsable`). |
-| `scanner.file_removal_grace` | Well above the 24 h default | Protects items and watch state through a long outage. |
+| `scanner.file_removal_grace` | At least Kura's `library.missing_grace_hours` (72 h), and longer than the longest mount outage to ride out; the research suggests 30 days | Protects items and watch state through a long outage. During an outage Kura keeps its links, but Silo's own scans still see missing files and drop them after this grace. See [remote-storage.md](remote-storage.md), "Kura's grace and the media server's". |
 | `scanner.workers` | Lower than 8 if the mount throttles | Each worker probes a new file through the mount. |
 
 ## Metadata

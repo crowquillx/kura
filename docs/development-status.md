@@ -10,6 +10,8 @@ This file is the hand-over between sessions. It is updated in the same commit as
 
 **Summary of the Sonarr-compatible API, notification and Sonarr import session of 2026-12-03.** Request managers (Seerr and the like) speak only Sonarr's API, notifications reached only webhooks and Discord, and moving from Sonarr meant typing every series again. Added: a Sonarr-compatible `/api/v3` subset (18 operations, [ADR 0029](adr/0029-sonarr-compatible-request-api.md), [sonarr-compat.md](sonarr-compat.md)) where a TVDB series maps to AniDB anime through the datasets and a request becomes monitors, for keys with the new scope `sonarr_compat` only; ntfy, Gotify, Pushover, Telegram and Apprise as notification services; and an import of a Sonarr instance's series as monitors, with a dry run (`kura arr import`, the API, Settings → Arr sources). Migration `0021`. **Nothing of it ran against a live Seerr, Sonarr or push service.** Details under "Sonarr-compatible API, notification services and Sonarr import, added on 2026-12-03".
 
+**Summary of the remote storage reliability session of 2026-12-03.** A review of how Kura handles media on a remote mount found that a short provider glitch made files missing for good, that the same release could never be grabbed again, that `import.path_map` was not applied to Decypharr's links (a completed job could wait forever), that Decypharr's broken report led nowhere, that one hung mount stalled every root, and that the mass-removal gate froze all publishing. All twelve findings were fixed: recovery from `permanently_removed`, same hash first, translated links with a resolve deadline, stall by unchanged progress, a per-root filesystem client, a brake on mass misses, health from job lists and folder listings, a check-then-re-add-then-replace path for broken entries, a gate that holds removals only, and refusal of overlapping roots. Migration `0022`. **Nothing of it ran against a live Decypharr, debrid mount or Silo.** Details under "Remote storage reliability, added on 2026-12-03".
+
 **Summary of the home-network security change of 2026-12-03 (latest).** The owner got "cross-origin" refusals opening `http://kura` on a phone and did not want a long password. Kura is meant for a home network only, so the defaults now favour use over hardening ([ADR 0025](adr/0025-home-network-security-defaults.md)): no Host check unless `--allowed-host` is given; CSRF refuses only `Sec-Fetch-Site: cross-site` or an `Origin` that names a public host other than this server (scheme and port ignored, local names and addresses always pass, no header passes); any non-empty password; sessions of 90 days idle and 365 days absolute; no setup token from loopback, private, link-local or carrier-grade NAT addresses. Tests: `internal/api` `TestRelaxedCSRF` (15 cases), `TestPasswordRules`, `TestSetupToken`, `TestSessionExpiryAndLogout`, `TestEndToEnd`; `cmd/kura` `TestServe` still covers the strict allow-list through `--allowed-host`. **Not tried from a real phone or browser**: the cause of the owner's refusal was inferred from the code (the Host allow-list's `421`, or the whole-origin comparison behind a proxy), not observed.
 
 **Summary of the adding anime and hand-off session of 2026-12-02.** Two owner requests: a way to add new shows to the library, and a way to pass a torrent or NZB a person found to Decypharr, linked to the anime it is for. It also fixes missing posters (below). Added: a catalogue search over every title the datasets and stored metadata hold, by AniDB or AniList address or ID, and optionally AniList's own search (`GET /catalog/search`); an "Add anime" page that starts a monitor and a search from a result; and a hand-off (`POST /acquisitions/handoff`) that takes a magnet, a `.torrent`, an NZB link or an `.nzb`, reads it, judges it, and makes it an acquisition whose import identifies the files as the anime named. No migration. **Not run against a live AniList or Decypharr**: the AniList search was tested against the fake only, and the uploads against the Decypharr fake. Details under "Adding anime and hand-off, added on 2026-12-02".
@@ -527,6 +529,35 @@ The library had no way to add a show except an AniDB ID typed into the Wanted pa
   - Arr sources cannot be added from the web interface.
   - The import reads Sonarr again on apply, so a row that changed in between is skipped.
   - The facade and the import are only as good as the datasets' TVDB placements.
+
+### Remote storage reliability, added on 2026-12-03
+
+| Problem | Change | Tests |
+|---|---|---|
+| The mass-removal gate froze the whole plan | It holds back removals only (and the operations that depend on them); the rest is applied, and `publish.removals_refused` is emitted. Converting a presentation still refuses the whole plan | `TestRemoveFractionGate*`, `TestPublishGateHoldsRemovalsOnly` |
+| A link could not leave a dead mount | A retarget is gated on its new target only | `TestRetargetOffAnUnhealthyMount` |
+| A root that overlapped a presentation was skipped silently | Refused at publish time; creating or changing one through the API answers 422 | `TestPublishRefusesOverlap`, `TestEndToEnd` |
+| One `OSFS` was shared by every root, so one hung mount saturated all of them | `fsmeta.Router`: one `OSFS` per storage root (longest prefix wins), rebuilt when roots change | `TestRouterIsolatesAHungMount`, `TestEachRootHasItsOwnFS` |
+| A Decypharr link was stat'ed in Kura's namespace before `import.path_map`; a completed job could wait forever | The target is translated before the Stat; `acquire.resolve_timeout_hours` (6) gives up a job that stays unresolvable, with cause `unresolvable` | `TestResolveFolderMapsTargets`, `TestAcquisitionAcrossNamespaces`, `TestResolveDeadline` |
+| Stall detection saw only a progress of 0 | Progress unchanged for `acquire.stall_timeout_hours`, at any value; `progress`, `progress_at`, `complete_at` stored | `TestStalledAcquisition` |
+| A missing asset blocked its own release from being grabbed again | The same hash is tried first; Decypharr's stale queue entry is forgotten first (audited) | `TestSameReleaseAgain`, `TestSameReleaseFirst` |
+| `permanently_removed` was terminal | Checked again every `acquire.removed_recheck_hours` (24): back to `available` when the files return on a healthy mount, to `retired` when other files hold its episodes | `TestPermanentlyRemovedComesBack`, `TestPermanentlyRemovedRetiredWhenReplaced` |
+| A partial listing looked like a mass deletion | A brake per root: more than `acquire.missing_brake_percent` (50, and at least 3) missing in one pass re-probes the root, and if it is healthy moves none toward removal (`acquisition.reconcile_braked`) | `TestReconcileBrake` |
+| One Stat per file in every health pass, and the wrong signal on rclone | One job list per backend (recorded as evidence only) and one `ReadDir` per acquisition folder; a Stat per file only as the fallback | `TestHealthObservation` |
+| Decypharr's broken report led nowhere | After `acquire.broken_grace_hours` (24): ask Decypharr to check the entry, then add the same hash again, then want a replacement that takes over the link once imported. Only `broken` acts (`acquisition.broken_step`) | `TestBrokenReacquire`, `TestEntryHealth` |
+| Silo drops a missing item after 24 h, Kura keeps the link 72 h | A confirmed loss queues a search at once; [remote-storage.md](remote-storage.md) advises setting Silo's grace to at least 72 h | `TestPermanentlyRemovedComesBack`, `TestBrokenReacquire` |
+
+- **Merge note.** The branch numbered its migration `0020`; at the merge into `review-fixes` it became `0022`.
+- **Not validated live.**
+  - Everything in the table.
+  - Decypharr's per-entry health routes and reply shapes follow its documentation as cited in the task (v2.7.2, `guides/repair.mdx`); the fake's reply bodies are guesses.
+  - Whether a Forget followed by a re-add of the same hash makes Decypharr ask the provider again, and whether its folder names survive that, is not known.
+- **Weaknesses left.**
+  - The path where the brake's second probe fails is not tested.
+  - A loss that persists keeps tripping the brake until a person acts.
+  - The broken grace is global, not per backend.
+  - The re-add step can repeat a check every grace period while Decypharr reports `repairing` or `unknown`.
+  - Kura does not read Silo's `scanner.file_removal_grace`.
 
 ### Back-end gaps closed on 2026-11-30
 

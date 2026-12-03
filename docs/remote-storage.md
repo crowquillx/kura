@@ -74,13 +74,13 @@ For Decypharr the natural sentinels are `version.txt` at the mount root and a no
 An unmounted FUSE path looks exactly like a mass deletion: every target is gone at once. So:
 
 - A missing target is never interpreted while its mount is not `healthy`.
-- A publish operation that involves a target on an unhealthy mount is held, and held again at apply time if the mount drops in between.
-- The publisher refuses any plan that removes more than a fifth of the owned links unless forced.
+- A publish operation whose target is on an unhealthy mount is held, and held again at apply time if the mount drops in between. A retarget is judged by its **new** target only (since 2026-12-03): it replaces a Kura-owned link on local disk and touches nothing under the old target's mount, so a link can move off a mount that is down to a file on a healthy one. A removal still waits for the mount of the target it removes: the media server would drop the item at once, on the strength of a database state Kura cannot check while the mount is down, and an outage often comes with other wrong observations. A move and a create wait for the mount of the target they leave in place, because the media server probes that target next.
+- When a plan removes more than a fifth of the owned links, the publisher refuses the removals unless forced. Since 2026-12-03 only the removals: creates, retargets, moves and sidecars are still applied, so one wrong observation no longer freezes every replacement too. The job result counts the refused removals (`removals_refused`) and a `publish.removals_refused` event says so. A presentation conversion keeps the old all-or-nothing gate.
 - Scan requests are not sent to the media server for paths whose mount is unhealthy.
 
 ### Hung mounts
 
-A system call on a hung FUSE mount cannot be interrupted from Go. `OSFS` runs each call in a goroutine and gives up after a timeout (default 10 s), returning `ErrTimeout`. The goroutine stays blocked until the kernel answers. `MaxInFlight` (default 16) caps such calls per `OSFS`. Use one `OSFS` per mount root so that one dead mount cannot starve another.
+A system call on a hung FUSE mount cannot be interrupted from Go. `OSFS` runs each call in a goroutine and gives up after a timeout (default 10 s), returning `ErrTimeout`. The goroutine stays blocked until the kernel answers. `MaxInFlight` (default 16) caps such calls per `OSFS`. Since 2026-12-03 the application gives every storage root its own `OSFS` (`fsmeta.Router`, keyed by the root's path as Kura sees it; registered at start-up and whenever a root is created, changed or deleted), so one dead mount cannot starve another root's probes, listings or imports. Paths under no storage root (a backend's download folder, for one) share a separate fallback instance, and presentation roots use their own. Before, one instance served every root.
 
 `Stat` follows symlinks, so a `Stat` on a link into a hung mount blocks until the timeout. Use `Lstat` and `Readlink` to inspect a link without touching its target.
 
@@ -90,10 +90,35 @@ Planned, except where noted.
 
 | Setting | Purpose |
 |---|---|
-| Missing-file confirmation | A target is treated as lost only after two consecutive failed observations with a `healthy` probe. **Exists** for acquisitions (`internal/acquire`, `Reconcile`, every `acquire.health_interval_minutes`). |
-| Availability grace period | How long an asset may stay "temporarily unavailable" before Kura considers a replacement. Configurable per backend. |
+| Missing-file confirmation | A target is treated as lost only after two consecutive failed observations with a `healthy` probe. **Exists** for acquisitions (`internal/acquire`, `Reconcile`, every `acquire.health_interval_minutes`). An observation is one `ReadDir` per acquisition folder, with one job list per backend recorded as evidence; one Stat per file only for a manual backend or a backend whose list could not be read (since 2026-12-03). |
+| Mass-miss brake | When more than `acquire.missing_brake_percent` (50) of a root's acquisitions, and at least three, miss files in one pass on a healthy probe, the root is probed again; still healthy, the pass moves none of them toward removal and emits `acquisition.reconcile_braked`. A backend restart or a partial listing is not a deletion. **Exists** since 2026-12-03; not validated against a running backend. |
+| Availability grace period | How long an asset may stay "temporarily unavailable" before Kura considers a replacement. Configurable per backend. For an entry the backend reports broken, `acquire.broken_grace_hours` (24, global, not per backend) **exists** since 2026-12-03. |
 | Mount grace period | How long a mount may stay unhealthy before Kura raises it as a problem. A mount outage never starts a replacement by itself. |
-| Media-server grace | Silo keeps a missing file's item, metadata and progress for `scanner.file_removal_grace` (default 24 h). Kura's guidance is to raise it well above that. See [silo-integration.md](silo-integration.md). |
+| Media-server grace | Silo keeps a missing file's item, metadata and progress for `scanner.file_removal_grace` (default 24 h). Kura's guidance is to raise it to at least `library.missing_grace_hours` (72 h). See "Kura's grace and the media server's" below and [silo-integration.md](silo-integration.md). |
+
+### Kura's grace and the media server's (decided 2026-12-03)
+
+Two clocks run when a file goes away, and they are not the same.
+
+- **Silo** hides an item whose file is missing at once and keeps the item, its metadata and its watch state for `scanner.file_removal_grace`, 24 h by default ([silo-integration.md](silo-integration.md), from `docs/research/silo.md`, section 3). A file back at the same path within that time keeps everything; after it, the item comes back as a new one. Silo learns of a missing file from its own scans and realtime monitoring, not only from Kura's scan requests, so this clock also runs during a mount outage.
+- **Kura** keeps a link to a `mount_unavailable` asset for as long as the outage lasts, and a link to a `missing` asset for `library.missing_grace_hours` (72 h), unless an available asset covers the episode, in which case the link is retargeted at once. A link path is assigned once and a replacement retargets the same path.
+
+What follows from that:
+
+| Case | Kura | Silo with the default 24 h | Outcome |
+|---|---|---|---|
+| Mount outage, any length | `mount_unavailable`; link kept; nothing searched | hidden at once; dropped after 24 h if Silo scans meanwhile | Watch state lost after 24 h unless Silo's grace is longer than the outage |
+| File lost on a healthy mount, a cached replacement exists | missing after two passes (`acquire.health_interval_minutes`, so up to about 2 h); a search of the monitor is queued at once (since 2026-12-03; before, it waited up to `search.interval_hours`, 6 h); the import retargets the same path | hidden from the first missing observation until the retarget | Usually within the 24 h: the item and its watch state stay |
+| File lost, no replacement | link kept 72 h, then removed; the file coming back re-creates it at the same path | dropped after 24 h | Watch state lost after 24 h |
+| Backend reports the entry broken, file still on the mount | link kept; recheck after `acquire.broken_grace_hours` (24 h), re-add, then a replacement (about 48 h and more) | the file stats, so Silo keeps the item; whether playback works is another matter | Nothing dropped; the replacement is slower by design, because only `broken` acts |
+
+The decision:
+
+- Kura's own grace stays at 72 h. Lowering it to Silo's 24 h would save nothing: Silo hides the item at once and drops it on its own clock whatever Kura's link does, and a link Kura removes is re-created at the same path when the file returns.
+- What Kura changes is the speed of a replacement: a confirmed loss (`permanently_removed`, or a broken entry that reaches the `replace` step) queues a search of its monitor at once, keeping `search.floor_minutes`. Together with a retarget that may leave an unhealthy mount (only the new target is probed), a same-release re-grab and the recovery of `permanently_removed`, most replacements land at the same path within Silo's default grace.
+- The operator setting that matters is Silo's: set `scanner.file_removal_grace` to at least `library.missing_grace_hours` (72 h), and to longer than the longest mount outage you want to ride out without losing watch state; `docs/research/silo.md`, "Protect the item", suggests 30 days. Silo deletes the rows older than the grace after a scan (`scanner.empty_trash_after_scan`, on by default) and needs a restart for the setting (same file, "Missing rows"). Kura cannot read Silo's setting and does not check it.
+
+None of this is validated against a running Silo; the Silo behaviour is as `docs/research/silo.md` describes it.
 
 The schema already separates the cases: `media_assets.state` is `available`, `missing`, `mount_unavailable` or `retired`, and `missing_since` is set exactly when the state is `missing`.
 
@@ -127,7 +152,7 @@ Specification section 10 lists eleven states. Since 2026-11-30 they are implemen
 | `temporarily_unavailable` | A file was missing once on a healthy mount. | One failed observation in a reconciliation pass. |
 | `mount_unavailable` | Nothing can be said about the files: their mount is not healthy. | The mount probe is not `healthy`, or a stat timed out. |
 | `auth_failure` | The backend refused Kura's credential. | A typed error from the adapter. It returns to the state it interrupted when the backend answers again. |
-| `permanently_removed` | A file was missing in two consecutive passes on a healthy mount. | The second failed observation. The assets become `missing`. |
+| `permanently_removed` | A file was missing in two consecutive passes on a healthy mount. Not terminal: looked at again every `acquire.removed_recheck_hours` (24). | The second failed observation. The assets become `missing`. It goes back to `available` when the files are seen again on a healthy mount, and to `retired` when other files hold its episodes. |
 | `replacement_pending` | A better release for one of its episodes is on its way. | An upgrade acquisition was created. |
 | `retired` | Replaced, and nothing references it. | The replacement settled and the reference count is zero. Its assets become `retired`. |
 | `failed` | Gave up; a person can retry. | No candidate or backend left, a cancel, a configuration problem, or 30 runs that ended in an error. |
@@ -157,6 +182,7 @@ Rules:
 ### Rules
 
 1. **Nothing under a mount root is opened, unlinked or removed.** On Decypharr's mount, `rmdir` on an entry folder or `unlink` of the last file deletes the torrent from the debrid account (`research/acquisition-and-storage.md`, section 4). The publisher refuses any mutation whose path lies under an allowed target prefix, and performs every change through an `os.Root` handle on the library root, so the kernel also refuses a path that resolves outside it.
+   A storage root and a presentation root must not overlap. The check compares within one namespace: the presentation root against the storage root's path as Kura sees it (where Kura must never write), and against its media path (where links point, so no link points into the published tree). Since 2026-12-03 it is made when a storage root is created or changed as well as when a presentation is, and the publisher refuses an overlap with a configuration error naming the root; before, it compared the media path alone and silently left such a root out.
 2. **Cleanup never follows a symlink.** Every parent of a path Kura changes must be a real directory. A symlinked parent is refused even if it points inside the root.
 3. **Removals come only from the desired state.** Kura removes a link because the database no longer wants it, never because its target looks absent.
 4. **Identity is re-checked before removal.** Immediately before an unlink, the link must still point at the recorded target. Otherwise the operation is reported as drifted and the entry stays.

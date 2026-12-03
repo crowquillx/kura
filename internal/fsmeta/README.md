@@ -19,7 +19,7 @@ A directive without a reason, or one that excuses nothing, is itself a failure.
 
 ## Hung mounts
 
-A system call on a hung FUSE mount cannot be interrupted from Go. `OSFS` runs each call in a goroutine and gives up on it after the timeout. That goroutine and its OS thread stay blocked until the kernel answers. `OSOptions.MaxInFlight` (default 16) caps how many such calls exist per `OSFS`; once the cap is full, new calls wait one timeout and fail with `ErrSaturated` (which matches `ErrTimeout`) without starting a system call. Create one `OSFS` per mount root so one dead mount cannot starve another.
+A system call on a hung FUSE mount cannot be interrupted from Go. `OSFS` runs each call in a goroutine and gives up on it after the timeout. That goroutine and its OS thread stay blocked until the kernel answers. `OSOptions.MaxInFlight` (default 16) caps how many such calls exist per `OSFS`; once the cap is full, new calls wait one timeout and fail with `ErrSaturated` (which matches `ErrTimeout`) without starting a system call. Create one `OSFS` per mount root so one dead mount cannot starve another: `Router` does that, sending each call to the FS of the longest registered prefix that contains its path and every other call to a fallback. It routes by the path the caller names; `Stat` of a link follows it in the FS of the link's own prefix, so a caller that knows the target should `Readlink` and `Stat` the target.
 
 ## Other pieces
 

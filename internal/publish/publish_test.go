@@ -1004,41 +1004,97 @@ func TestRemoveFractionGate(t *testing.T) {
 	if pl := e.plan(two); pl.RemoveFraction() != 0.2 || pl.OwnedLinks != 10 {
 		t.Fatalf("fraction = %v", pl.RemoveFraction())
 	}
-	// 3 of 10 does not.
+	// 3 of 10 does not: the removals are refused, and there is nothing
+	// else in this plan.
 	three := Desired{Links: d.Links[:7]}
 	pl := e.plan(three)
 	res, err := e.pub.Apply(bg, pl, e.j, Options{})
-	if !errors.Is(err, ErrTooManyRemovals) {
-		t.Fatalf("Apply = %v, want ErrTooManyRemovals", err)
+	must(t, err)
+	if res.RemovalsRefused != 3 || res.Counts.Skipped != len(pl.Ops) || res.Counts.Done != 0 || !strings.Contains(res.Gate, "3 of 10") {
+		t.Fatalf("result = %+v, refused %d, gate %q", res.Counts, res.RemovalsRefused, res.Gate)
 	}
-	if res.Counts.Skipped != len(pl.Ops) || res.Counts.Done != 0 {
-		t.Fatalf("result = %+v", res.Counts)
+	for _, r := range res.Ops {
+		if r.Detail != "remove-fraction gate" {
+			t.Errorf("%s: %q", r.Op, r.Detail)
+		}
 	}
 	diffSnap(t, snapshot(t, e.root), full)
 	if len(e.j.Committed()) != 11 { // the first publish only
 		t.Fatalf("journal moved: %d", len(e.j.Committed()))
 	}
+	// The whole-plan gate refuses with an error, before any change.
+	if _, err := e.pub.Apply(bg, pl, e.j, Options{WholePlanGate: true}); !errors.Is(err, ErrTooManyRemovals) {
+		t.Fatalf("whole-plan gate = %v", err)
+	}
 	// A dry run reports the gate too.
-	if _, err := e.pub.Apply(bg, pl, e.j, Options{DryRun: true}); !errors.Is(err, ErrTooManyRemovals) {
-		t.Fatalf("dry run = %v", err)
+	if res, err := e.pub.Apply(bg, pl, e.j, Options{DryRun: true}); err != nil || res.RemovalsRefused != 3 {
+		t.Fatalf("dry run = %v, refused %d", err, res.RemovalsRefused)
+	}
+	if _, err := e.pub.Apply(bg, pl, e.j, Options{DryRun: true, WholePlanGate: true}); !errors.Is(err, ErrTooManyRemovals) {
+		t.Fatalf("dry run, whole plan = %v", err)
 	}
 	// An empty desired set (a caller bug, a database that failed to load).
-	if _, err := e.pub.Apply(bg, e.plan(Desired{}), e.j, Options{}); !errors.Is(err, ErrTooManyRemovals) {
-		t.Fatalf("empty desired = %v", err)
+	if res, err := e.pub.Apply(bg, e.plan(Desired{}), e.j, Options{}); err != nil || res.RemovalsRefused != 10 {
+		t.Fatalf("empty desired = %v, refused %d", err, res.RemovalsRefused)
 	}
 	diffSnap(t, snapshot(t, e.root), full)
 	// A custom limit, then Force.
-	if _, err := e.pub.Apply(bg, pl, e.j, Options{MaxRemoveFraction: 0.25}); !errors.Is(err, ErrTooManyRemovals) {
-		t.Fatalf("limit 0.25 = %v", err)
+	if res, err := e.pub.Apply(bg, pl, e.j, Options{MaxRemoveFraction: 0.25}); err != nil || res.RemovalsRefused != 3 {
+		t.Fatalf("limit 0.25 = %v, refused %d", err, res.RemovalsRefused)
 	}
-	if _, err := e.pub.Apply(bg, pl, e.j, Options{MaxRemoveFraction: 0.3}); err != nil {
-		t.Fatalf("limit 0.3 = %v", err)
+	if res, err := e.pub.Apply(bg, pl, e.j, Options{MaxRemoveFraction: 0.3}); err != nil || res.RemovalsRefused != 0 {
+		t.Fatalf("limit 0.3 = %v, refused %d", err, res.RemovalsRefused)
 	}
 	diffSnap(t, snapshot(t, e.root), expect(three, nil))
 	res = e.sync(Desired{}, Options{Force: true})
 	if res.Counts.Failed != 0 || len(snapshot(t, e.root)) != 0 {
 		t.Fatalf("forced removal: %+v", res.Counts)
 	}
+}
+
+// TestRemoveFractionGateAppliesTheRest: a plan over the gate still creates,
+// retargets and writes; only its removals, and what waits for one of them,
+// are held back.
+func TestRemoveFractionGateAppliesTheRest(t *testing.T) {
+	e := newEnv(t)
+	var d Desired
+	for i := 0; i < 10; i++ {
+		d.Links = append(d.Links, e.link(fmt.Sprintf("s/%02d.mkv", i), fmt.Sprintf("%02d", i), fmt.Sprintf("ep:%d", i)))
+	}
+	e.sync(d, Options{})
+	next := Desired{Links: []Link{
+		e.link("s/00.mkv", "00-v2", "ep:0"),     // retargeted
+		e.link("s/01.mkv", "01", "ep:1"),        // kept
+		e.link("t/new.mkv", "new", "ep:100"),    // created
+		e.link("s/02.mkv/x.mkv", "x", "ep:101"), // under a path a refused removal would free
+	}, Files: []Sidecar{{RelPath: "s/tvshow.nfo", Content: []byte("<a/>")}}}
+	pl := e.plan(next)
+	res, err := e.pub.Apply(bg, pl, e.j, Options{})
+	must(t, err)
+	if res.RemovalsRefused != 8 {
+		t.Fatalf("refused %d", res.RemovalsRefused)
+	}
+	got := snapshot(t, e.root)
+	if got["s/00.mkv"] != "L:"+e.target("00-v2") || got["t/new.mkv"] != "L:"+e.target("new") || got["s/tvshow.nfo"] != "F:<a/>" {
+		t.Fatalf("the rest of the plan was not applied: %v", got)
+	}
+	for i := 2; i < 10; i++ {
+		rel := fmt.Sprintf("s/%02d.mkv", i)
+		if got[rel] != "L:"+e.target(fmt.Sprintf("%02d", i)) {
+			t.Errorf("%s was removed past the gate: %q", rel, got[rel])
+		}
+	}
+	for _, r := range res.Ops {
+		if strings.HasPrefix(r.Op.RelPath, "s/02.mkv/") && (r.Outcome != OutcomeSkipped || !strings.Contains(r.Detail, "waits for a removal")) {
+			t.Errorf("%s: %s %q", r.Op, r.Outcome, r.Detail)
+		}
+	}
+	if res.Counts.Failed != 0 {
+		t.Fatalf("failed ops: %+v", res.Counts)
+	}
+	// Forced, the removals follow and the held create with them.
+	e.sync(next, Options{Force: true})
+	diffSnap(t, snapshot(t, e.root), expect(next, map[string]string{"s/tvshow.nfo": "F:<a/>"}))
 }
 
 func TestDryRun(t *testing.T) {
@@ -1162,7 +1218,9 @@ func TestHealthGateOnMemFS(t *testing.T) {
 	pl, err := pub.Plan(bg, desired, owned)
 	must(t, err)
 	// Only operations that involve the healthy mount alone survive.
-	if got := kinds(pl); !reflect.DeepEqual(got, []string{"create_link B/new.mkv", "remove_link B/1.mkv"}) {
+	// A retarget is judged by its new target alone: the link A/4.mkv moves
+	// off the mount that is down.
+	if got := kinds(pl); !reflect.DeepEqual(got, []string{"retarget_link A/4.mkv", "create_link B/new.mkv", "remove_link B/1.mkv"}) {
 		t.Fatalf("plan = %q", got)
 	}
 	var held []string
@@ -1174,7 +1232,7 @@ func TestHealthGateOnMemFS(t *testing.T) {
 	}
 	sort.Strings(held)
 	wantHeld := []string{"create_link A/new.mkv", "move_link A/moved/3.mkv", "remove_link A/1.mkv",
-		"retarget_link A/2.mkv", "retarget_link A/4.mkv", "retarget_link B/2.mkv"}
+		"retarget_link A/2.mkv", "retarget_link B/2.mkv"}
 	if !reflect.DeepEqual(held, wantHeld) {
 		t.Fatalf("held = %q", held)
 	}
@@ -1338,5 +1396,69 @@ func TestManifestOnlyCleanup(t *testing.T) {
 	o := e.j.Owned()
 	if len(o.Links) != 3 || len(o.Files) != 3 || len(o.Dirs) != 4 {
 		t.Fatalf("manifest = %+v", o)
+	}
+}
+
+// TestRetargetOffAnUnhealthyMount: a retarget whose old target is on a
+// mount that is down is applied when its new target's mount is healthy; a
+// removal and a retarget onto the mount that is down wait.
+func TestRetargetOffAnUnhealthyMount(t *testing.T) {
+	down := map[string]bool{}
+	var other string
+	e := newEnv(t, func(c *Config) {
+		other = filepath.Join(filepath.Dir(c.Root), "other-remote")
+		c.AllowedTargets = append(c.AllowedTargets, other)
+		c.TargetHealthy = func(target string) fsmeta.Health {
+			for prefix := range down {
+				if strings.HasPrefix(target, prefix+"/") {
+					return fsmeta.HealthMissing
+				}
+			}
+			return fsmeta.HealthHealthy
+		}
+	})
+	d := Desired{Links: []Link{e.link("s/1.mkv", "1", "ep:1"), e.link("s/2.mkv", "2", "ep:2"), e.link("s/3.mkv", "3", "ep:3")}}
+	e.sync(d, Options{})
+	down[e.remote] = true
+	next := Desired{Links: []Link{
+		{RelPath: "s/1.mkv", Target: other + "/1.mkv", Key: "ep:1"}, // off the mount that is down
+		e.link("s/3.mkv", "3-v2", "ep:3"),                           // onto it
+	}} // s/2.mkv is removed while its mount is down
+	pl := e.plan(next)
+	res, err := e.pub.Apply(bg, pl, e.j, Options{Force: true})
+	must(t, err)
+	got := snapshot(t, e.root)
+	cases := []struct{ rel, want string }{
+		{"s/1.mkv", "L:" + other + "/1.mkv"},
+		{"s/2.mkv", "L:" + e.target("2")},
+		{"s/3.mkv", "L:" + e.target("3")},
+	}
+	for _, c := range cases {
+		if got[c.rel] != c.want {
+			t.Errorf("%s = %q, want %q", c.rel, got[c.rel], c.want)
+		}
+	}
+	if len(pl.Held) != 2 || res.Counts.Failed != 0 {
+		t.Errorf("held %d, result %+v", len(pl.Held), res.Counts)
+	}
+	// The same at apply time: planned while healthy, applied after the old
+	// mount dropped.
+	delete(down, e.remote)
+	e2 := newEnv(t, func(c *Config) {
+		c.AllowedTargets = append(c.AllowedTargets, other)
+		c.TargetHealthy = func(target string) fsmeta.Health {
+			if down["all-old"] && !strings.HasPrefix(target, other+"/") {
+				return fsmeta.HealthMissing
+			}
+			return fsmeta.HealthHealthy
+		}
+	})
+	e2.sync(Desired{Links: []Link{e2.link("s/1.mkv", "1", "ep:1")}}, Options{})
+	pl = e2.plan(Desired{Links: []Link{{RelPath: "s/1.mkv", Target: other + "/1.mkv", Key: "ep:1"}}})
+	down["all-old"] = true
+	res, err = e2.pub.Apply(bg, pl, e2.j, Options{})
+	must(t, err)
+	if res.Counts.Done != 1 || snapshot(t, e2.root)["s/1.mkv"] != "L:"+other+"/1.mkv" {
+		t.Fatalf("retarget at apply time: %+v %v", res.Counts, snapshot(t, e2.root))
 	}
 }

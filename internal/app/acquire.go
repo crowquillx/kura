@@ -14,6 +14,8 @@ import (
 
 	"github.com/crowquillx/kura/internal/acquire"
 	"github.com/crowquillx/kura/internal/extindex"
+	"github.com/crowquillx/kura/internal/fsmeta"
+	"github.com/crowquillx/kura/internal/importer"
 	"github.com/crowquillx/kura/internal/indexer"
 	"github.com/crowquillx/kura/internal/library"
 	"github.com/crowquillx/kura/internal/monitor"
@@ -30,6 +32,10 @@ const (
 	SettingFailedBlock       = "acquire.failed_block_hours"
 	SettingMinConfidence     = "acquire.min_confidence"
 	SettingStallTimeout      = "acquire.stall_timeout_hours"
+	SettingResolveTimeout    = "acquire.resolve_timeout_hours"
+	SettingRemovedRecheck    = "acquire.removed_recheck_hours"
+	SettingMissingBrake      = "acquire.missing_brake_percent"
+	SettingBrokenGrace       = "acquire.broken_grace_hours"
 	SettingHealthInterval    = "acquire.health_interval_minutes"
 	SettingSearchInterval    = "search.interval_hours"
 	SettingSearchFloor       = "search.floor_minutes"
@@ -52,7 +58,15 @@ func init() {
 		SettingDef{Key: SettingMinConfidence, Type: "number", Default: 0.70, Min: 0.01, Max: 1,
 			Description: "Lowest confidence of a release's episode coverage that is grabbed without a person."},
 		SettingDef{Key: SettingStallTimeout, Type: "int", Default: 6, Min: 0, Max: 8760,
-			Description: "Hours a job may sit at its backend with no progress at all before it is cancelled there and the next candidate is tried (cause stalled). 0 disables the timeout."},
+			Description: "Hours a job's progress at its backend may stay the same, at 0 % or at 40 %, before it is cancelled there and the next candidate is tried (cause stalled). 0 disables the timeout."},
+		SettingDef{Key: SettingResolveTimeout, Type: "int", Default: 6, Min: 0, Max: 8760,
+			Description: "Hours a job the backend reports complete may stay without its files on the mount before the next candidate is tried (cause unresolvable). The job is left at the backend. 0 disables the deadline."},
+		SettingDef{Key: SettingRemovedRecheck, Type: "int", Default: 24, Min: 0, Max: 8760,
+			Description: "Hours between checks for the files of an acquisition marked permanently removed. When they are back on a healthy mount it becomes available again; when other files hold its episodes it is retired. 0 never checks again."},
+		SettingDef{Key: SettingMissingBrake, Type: "int", Default: 50, Min: 0, Max: 100,
+			Description: "Percent of a storage root's acquisitions that may miss files in one health check before the check is treated as a mount or backend problem: the root is probed again and no acquisition on it moves toward removal in that pass. At least 3 must miss. 0 disables the brake."},
+		SettingDef{Key: SettingBrokenGrace, Type: "int", Default: 24, Min: 0, Max: 8760,
+			Description: "Hours a backend may report an acquisition broken before Kura asks it to check the entry again. Still broken: the same release is added again; still broken after a second check: the episodes are wanted and a replacement takes over the link once imported. Only the state broken acts. 0: Kura only marks the acquisition unavailable."},
 		SettingDef{Key: SettingHealthInterval, Type: "int", Default: 60, Min: 0, Max: 10080,
 			Description: "Minutes between checks that the files of acquisitions are still on their mount. 0 disables the check."},
 		SettingDef{Key: SettingSearchInterval, Type: "int", Default: 0, Min: 0, Max: 8760,
@@ -293,6 +307,16 @@ func (a *App) extIndex(ctx context.Context) *extindex.Client {
 	return st.extindex
 }
 
+// importPathMap reads import.path_map: how paths the backends and other
+// managers wrote translate into Kura's namespace.
+func (a *App) importPathMap(ctx context.Context) (*fsmeta.PathMap, error) {
+	var pairs []fsmeta.Mapping
+	if _, err := a.Store.Setting(ctx, importer.SettingPathMap, &pairs); err != nil {
+		return nil, fmt.Errorf("setting %s: %w", importer.SettingPathMap, err)
+	}
+	return fsmeta.NewPathMap(pairs...)
+}
+
 // AcquireEngine builds the acquisition engine over the current settings.
 // The engine keeps nothing between calls, so building one per job is cheap.
 func (a *App) AcquireEngine(ctx context.Context) (*acquire.Engine, error) {
@@ -304,7 +328,7 @@ func (a *App) AcquireEngine(ctx context.Context) (*acquire.Engine, error) {
 	st.mu.Lock()
 	hook, tune := st.engineHook, st.tune
 	st.mu.Unlock()
-	e := &acquire.Engine{Store: a.Store, Log: a.Log, FS: fsys, Data: a.Data, Importer: a.Engine, Hook: hook,
+	e := &acquire.Engine{Store: a.Store, Log: a.Log, FS: fsys, Data: a.Data, Importer: a.Engine, Hook: hook, PathMap: a.importPathMap,
 		Settings: acquire.Settings{
 			RemoveReplaced: a.SettingBool(ctx, SettingRemoveReplaced),
 			NotCachedBlock: time.Duration(a.SettingInt(ctx, SettingNotCachedBlock)) * time.Hour,
@@ -327,6 +351,26 @@ func (a *App) AcquireEngine(ctx context.Context) (*acquire.Engine, error) {
 		e.Settings.StallTimeout = time.Duration(h) * time.Hour
 	} else {
 		e.Settings.StallTimeout = -1
+	}
+	if h := a.SettingInt(ctx, SettingRemovedRecheck); h > 0 {
+		e.Settings.RemovedRecheck = time.Duration(h) * time.Hour
+	} else {
+		e.Settings.RemovedRecheck = -1
+	}
+	if h := a.SettingInt(ctx, SettingBrokenGrace); h > 0 {
+		e.Settings.BrokenGrace = time.Duration(h) * time.Hour
+	} else {
+		e.Settings.BrokenGrace = -1
+	}
+	if p := a.SettingInt(ctx, SettingMissingBrake); p > 0 {
+		e.Settings.MissingBrake = float64(p) / 100
+	} else {
+		e.Settings.MissingBrake = -1
+	}
+	if h := a.SettingInt(ctx, SettingResolveTimeout); h > 0 {
+		e.Settings.ResolveTimeout = time.Duration(h) * time.Hour
+	} else {
+		e.Settings.ResolveTimeout = -1
 	}
 	if tune != nil {
 		tune(&e.Settings)
@@ -481,6 +525,11 @@ func (a *App) AcquireEngine(ctx context.Context) (*acquire.Engine, error) {
 			return false
 		}
 		return a.ProbeRoot(ctx, r).Health.OK()
+	}
+	e.SearchSoon = func(ctx context.Context, monitorID int64) {
+		if _, _, err := a.EnqueueMonitorSearch(ctx, monitorID, false); err != nil {
+			a.Log.Error("queue the monitor search", "monitor_id", monitorID, "error", err)
+		}
 	}
 	e.Wake = func(ctx context.Context, id int64) {
 		if _, _, err := a.EnqueueAdvance(ctx, id); err != nil {

@@ -104,6 +104,9 @@ SELECT * FROM acquisitions WHERE state = ? ORDER BY id;
 -- name: ListAcquisitionsOfAnime :many
 SELECT * FROM acquisitions WHERE anidb_aid = ? ORDER BY id;
 
+-- name: ListAcquisitionsByHash :many
+SELECT * FROM acquisitions WHERE info_hash = ? ORDER BY id;
+
 -- name: GetLiveAcquisitionByHash :one
 SELECT * FROM acquisitions WHERE info_hash = ? AND state NOT IN ('failed', 'retired', 'permanently_removed');
 
@@ -115,7 +118,28 @@ WHERE id = sqlc.arg(id) AND state = sqlc.arg(from_state);
 UPDATE acquisitions SET candidate_index = ?, uncached_tried = ?, info_hash = ?, title = ?, score = ?, backend_id = ?, job_id = ?, updated_at = ? WHERE id = ?;
 
 -- name: SetAcquisitionJob :exec
-UPDATE acquisitions SET backend_id = ?, job_id = ?, uncached_tried = ?, updated_at = ? WHERE id = ?;
+-- A new job (or none): the progress, the stall clock and the completion
+-- time start again.
+UPDATE acquisitions SET backend_id = ?, job_id = ?, uncached_tried = ?, progress = -1, progress_at = sqlc.arg(updated_at), complete_at = '',
+    updated_at = sqlc.arg(updated_at) WHERE id = sqlc.arg(id);
+
+-- name: SetAcquisitionProgress :exec
+UPDATE acquisitions SET progress = ?, progress_at = ? WHERE id = ?;
+
+-- name: SetAcquisitionCompleteAt :exec
+UPDATE acquisitions SET complete_at = ? WHERE id = ? AND complete_at = '';
+
+-- name: SetAcquisitionBrokenStep :exec
+UPDATE acquisitions SET broken_step = ?, broken_step_at = ? WHERE id = ?;
+
+-- name: ListBrokenReplacedAssets :many
+-- The assets of acquisitions their backend still reports broken after a
+-- recheck and a re-add: a replacement is wanted, and takes the link over.
+SELECT m.id AS asset_id, m.acquisition_id
+FROM media_assets m
+JOIN acquisitions a ON a.id = m.acquisition_id
+WHERE a.broken_step = 'replace' AND a.state IN ('temporarily_unavailable', 'replacement_pending') AND m.state <> 'retired'
+ORDER BY m.id;
 
 -- name: SetAcquisitionContent :exec
 UPDATE acquisitions SET content_path = ?, updated_at = ? WHERE id = ?;
@@ -127,7 +151,8 @@ UPDATE acquisitions SET import_step = ?, updated_at = ? WHERE id = ?;
 UPDATE acquisitions SET missing_checks = ?, updated_at = ? WHERE id = ?;
 
 -- name: ResetAcquisition :exec
-UPDATE acquisitions SET candidate_index = 0, uncached_tried = 0, job_id = '', import_step = '', missing_checks = 0, errors = 0, last_error = '', updated_at = ? WHERE id = ?;
+UPDATE acquisitions SET candidate_index = 0, uncached_tried = 0, job_id = '', import_step = '', missing_checks = 0, errors = 0, last_error = '',
+    progress = -1, progress_at = '', complete_at = '', updated_at = ? WHERE id = ?;
 
 -- name: NoteAcquisitionError :one
 UPDATE acquisitions SET errors = errors + 1, last_error = ?, updated_at = ? WHERE id = ?

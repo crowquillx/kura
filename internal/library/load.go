@@ -181,6 +181,14 @@ func Load(ctx context.Context, st *store.Store, last func(aid int) map[domain.Ep
 	if err != nil {
 		return in, err
 	}
+	brokenRows, err := q.ListBrokenReplacedAssets(ctx)
+	if err != nil {
+		return in, err
+	}
+	broken := map[int64]bool{}
+	for _, b := range brokenRows {
+		broken[b.AssetID] = true
+	}
 	for _, r := range rows {
 		it := Item{AssetID: r.AssetID, AnimeID: r.AnimeID, Kind: domain.EpKind(r.Kind), Number: int(r.Number),
 			Target: path.Join(roots[r.StorageRootID].MediaPath, r.RelPath), State: r.State,
@@ -188,7 +196,8 @@ func Load(ctx context.Context, st *store.Store, last func(aid int) map[domain.Ep
 			Score: r.QualityScore.Int64, HasScore: r.QualityScore.Valid,
 			// A root Kura manages has no external manager whose links
 			// could say anything about an asset.
-			Unreferenced: r.Unreferenced != 0 && roots[r.StorageRootID].Managed == 0}
+			Unreferenced: r.Unreferenced != 0 && roots[r.StorageRootID].Managed == 0,
+			Broken:       broken[r.AssetID]}
 		if r.MissingSince.Valid {
 			if t, err := store.ParseTime(r.MissingSince.String); err == nil {
 				it.MissingSince = t

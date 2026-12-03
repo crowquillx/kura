@@ -36,6 +36,10 @@ type Library struct {
 	AcquisitionOf map[domain.EpisodeRef]int64
 	InFlight      map[domain.EpisodeRef]bool
 	Hashes        map[string]bool // info hashes of assets in the library
+	// MissingHashes are the info hashes of assets that went missing. Such
+	// a release is not "in the library": grabbing it again is the cheapest
+	// way to heal a file a debrid provider dropped, and it is tried first.
+	MissingHashes map[string]bool
 }
 
 // attrsOfAsset returns the release attributes of an asset: the ones stored
@@ -69,7 +73,7 @@ func assetNames(relPath string) []string {
 // profile. listing may be the zero value.
 func (e *Engine) library(ctx context.Context, aid int, p quality.Profile, listing seadex.Listing) (Library, error) {
 	lib := Library{Have: map[domain.EpisodeRef]quality.Existing{}, State: map[domain.EpisodeRef]monitor.Have{},
-		AcquisitionOf: map[domain.EpisodeRef]int64{}, InFlight: map[domain.EpisodeRef]bool{}, Hashes: map[string]bool{}}
+		AcquisitionOf: map[domain.EpisodeRef]int64{}, InFlight: map[domain.EpisodeRef]bool{}, Hashes: map[string]bool{}, MissingHashes: map[string]bool{}}
 	q := e.Store.Q()
 	rows, err := q.ListEpisodeAssets(ctx, sql.NullInt64{Int64: int64(aid), Valid: true})
 	if err != nil {
@@ -92,12 +96,38 @@ func (e *Engine) library(ctx context.Context, aid int, p quality.Profile, listin
 		rootOf[r.ID] = r
 	}
 	listed := listing.Listed()
+	// The files of an acquisition its backend still reports broken after a
+	// recheck and a re-add do not hold their episodes: the episodes are
+	// wanted, and a replacement takes the acquisition's place (Replaces),
+	// so its link stays until the replacement is imported. The release is
+	// not grabbed again: it was added again in place already.
+	replace, err := q.ListBrokenReplacedAssets(ctx)
+	if err != nil {
+		return lib, err
+	}
+	brokenAsset := map[int64]bool{}
+	for _, b := range replace {
+		brokenAsset[b.AssetID] = true
+	}
+	brokenOf := map[domain.EpisodeRef]int64{}
 	for _, r := range rows {
-		if r.InfoHash != "" {
-			lib.Hashes[r.InfoHash] = true
+		if brokenAsset[r.AssetID] && r.AcquisitionID.Valid {
+			if r.InfoHash != "" {
+				lib.Hashes[r.InfoHash] = true
+			}
+			brokenOf[domain.EpisodeRef{AID: aid, Kind: domain.EpKind(r.Kind), Number: int(r.Number)}] = r.AcquisitionID.Int64
+			continue
 		}
 		if r.State == importer.StateMissing {
-			continue // a missing asset does not count as having the episode
+			// A missing asset does not count as having the episode, and
+			// does not hold its release against being grabbed again.
+			if r.InfoHash != "" {
+				lib.MissingHashes[r.InfoHash] = true
+			}
+			continue
+		}
+		if r.InfoHash != "" {
+			lib.Hashes[r.InfoHash] = true
 		}
 		ref := domain.EpisodeRef{AID: aid, Kind: domain.EpKind(r.Kind), Number: int(r.Number)}
 		attrs, mark := attrsOfAsset(r.Release, hintOf[r.AssetID])
@@ -122,6 +152,16 @@ func (e *Engine) library(ctx context.Context, aid int, p quality.Profile, listin
 		}
 		lib.State[ref] = monitor.Have{Identified: true, Published: links > 0, MeetsCutoff: ex.MeetsCutoff, Manual: ex.Manual}
 	}
+	for ref, id := range brokenOf {
+		if _, had := lib.Have[ref]; !had {
+			lib.AcquisitionOf[ref] = id
+		}
+	}
+	// A release with any file missing is not in the library as a whole:
+	// grabbing it again restores the missing files.
+	for h := range lib.MissingHashes {
+		delete(lib.Hashes, h)
+	}
 	flying, err := q.ListInFlightEpisodes(ctx, int64(aid))
 	if err != nil {
 		return lib, err
@@ -130,6 +170,28 @@ func (e *Engine) library(ctx context.Context, aid int, p quality.Profile, listin
 		lib.InFlight[domain.EpisodeRef{AID: aid, Kind: domain.EpKind(f.Kind), Number: int(f.Number)}] = true
 	}
 	return lib, nil
+}
+
+// SameReleaseFirst moves the candidates whose info hash is that of a
+// missing asset to the front, keeping the order otherwise. On a debrid
+// backend the same release is usually still cached, so adding it again is
+// the cheapest heal; the other candidates stay as fallbacks.
+func SameReleaseFirst(cands []Candidate, missing map[string]bool) []Candidate {
+	if len(missing) == 0 {
+		return cands
+	}
+	out := make([]Candidate, 0, len(cands))
+	for _, c := range cands {
+		if c.InfoHash != "" && missing[c.InfoHash] {
+			out = append(out, c)
+		}
+	}
+	for _, c := range cands {
+		if c.InfoHash == "" || !missing[c.InfoHash] {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 func (e *Engine) listing(ctx context.Context, aid int, p quality.Profile) (seadex.Listing, bool) {
@@ -580,6 +642,7 @@ func (e *Engine) GrabPlan(ctx context.Context, res SearchResult, monitorID, prof
 		for _, alt := range ch.Alternatives {
 			in.Candidates = append(in.Candidates, res.Candidates[alt].cand)
 		}
+		in.Candidates = SameReleaseFirst(in.Candidates, lib.MissingHashes)
 		seen := map[int64]bool{}
 		for _, ref := range ch.Covers {
 			if id, ok := lib.AcquisitionOf[ref]; ok && !seen[id] {

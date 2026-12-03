@@ -78,6 +78,10 @@ type Item struct {
 	// more and Kura did not acquire it, so the manager of that library has
 	// stopped using the file.
 	Unreferenced bool
+	// Broken: the asset's backend still reports it broken after a recheck
+	// and a re-add of the same release, and a replacement is wanted. It
+	// keeps its link until another available asset of the episode exists.
+	Broken bool
 }
 
 // The presentation modes.
@@ -251,7 +255,8 @@ type unit struct {
 }
 
 // better reports whether a is preferred over b: a manual pin, then an
-// available asset before one in any other state, then an asset a library
+// available asset before one in any other state, then one its backend does
+// not report broken past a recheck, then an asset a library
 // link still points at before an unreferenced one, then the higher quality
 // score when both assets have one, then the older heuristics: higher
 // resolution, higher release version, larger size, lower asset ID. The
@@ -269,6 +274,8 @@ func better(a, b *unit) bool {
 		return a.item.Manual
 	case aa != ba:
 		return aa
+	case a.item.Broken != b.item.Broken:
+		return !a.item.Broken
 	case a.item.Unreferenced != b.item.Unreferenced:
 		return !a.item.Unreferenced
 	case a.item.HasScore && b.item.HasScore && a.item.Score != b.item.Score:

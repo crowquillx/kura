@@ -38,7 +38,7 @@ const (
 	StTempUnavailable    = "temporarily_unavailable" // a file was missing once on a healthy mount
 	StMountUnavailable   = "mount_unavailable"       // the mount is not healthy; says nothing about the files
 	StAuthFailure        = "auth_failure"            // the backend refused the credential
-	StPermanentlyRemoved = "permanently_removed"     // missing twice in a row on a healthy mount
+	StPermanentlyRemoved = "permanently_removed"     // missing twice in a row on a healthy mount; rechecked, and back when the files are
 	StReplacementPending = "replacement_pending"     // a better release is on its way
 	StRetired            = "retired"                 // replaced and unreferenced, or removed by a person
 )
@@ -61,7 +61,7 @@ var transitions = map[string][]string{
 	StReplacementPending: {StAvailable, StRetired},
 	StAuthFailure:        {StFailed},
 	StFailed:             {StPending},
-	StPermanentlyRemoved: {},
+	StPermanentlyRemoved: {StAvailable, StRetired},
 	StRetired:            {},
 }
 
@@ -146,10 +146,25 @@ type Settings struct {
 	// nothing is not repeated (default 7 days).
 	PackMin   int
 	PackRetry time.Duration
-	// StallTimeout is how long a backend job may show no progress at all
+	// StallTimeout is how long a backend job's progress may stay the same
 	// before its candidate is given up with cause "stalled" (default 6 h).
 	// Negative: never.
 	StallTimeout time.Duration
+	// ResolveTimeout is how long a job the backend reports complete may
+	// stay unresolvable on the mount before its candidate is given up with
+	// cause "unresolvable" (default 6 h). Negative: never.
+	ResolveTimeout time.Duration
+	// RemovedRecheck is how often the files of a permanently_removed
+	// acquisition are looked for again (default 24 h). Negative: never.
+	RemovedRecheck time.Duration
+	// MissingBrake is the share of a storage root's acquisitions that may
+	// miss files in one reconciliation pass before the pass treats it as a
+	// mount or backend problem (default 0.5). Negative: no brake.
+	MissingBrake float64
+	// BrokenGrace is how long a backend may report an acquisition broken
+	// before Kura asks it to check again and then acts (default 24 h).
+	// Negative: Kura only marks it unavailable, as before.
+	BrokenGrace time.Duration
 }
 
 func (s *Settings) defaults() {
@@ -186,6 +201,18 @@ func (s *Settings) defaults() {
 	if s.PackRetry <= 0 {
 		s.PackRetry = 7 * 24 * time.Hour
 	}
+	if s.ResolveTimeout == 0 {
+		s.ResolveTimeout = 6 * time.Hour
+	}
+	if s.RemovedRecheck == 0 {
+		s.RemovedRecheck = 24 * time.Hour
+	}
+	if s.MissingBrake == 0 {
+		s.MissingBrake = 0.5
+	}
+	if s.BrokenGrace == 0 {
+		s.BrokenGrace = 24 * time.Hour
+	}
 }
 
 // Engine runs acquisitions. It holds no state of its own between calls:
@@ -213,6 +240,10 @@ type Engine struct {
 	Backend func(ctx context.Context, id int64) (Backend, Config, error)
 	// Importer builds the import engine over the current mapping data.
 	Importer func(ctx context.Context) (*importer.Engine, error)
+	// PathMap returns import.path_map, which translates a path the backend
+	// wrote (the target of its symlinks) into Kura's namespace. Nil, or a
+	// nil map, translates nothing.
+	PathMap func(ctx context.Context) (*fsmeta.PathMap, error)
 	// Publish applies every presentation when automatic publishing is on;
 	// it is not called otherwise. It must be idempotent.
 	Publish     func(ctx context.Context) error
@@ -231,6 +262,9 @@ type Engine struct {
 	// Wake is called after an acquisition was created or moved, so its
 	// advance job can be queued.
 	Wake func(ctx context.Context, acquisitionID int64)
+	// SearchSoon, when set, queues a search of a monitor now (it keeps the
+	// search floor): files were confirmed lost and a replacement is wanted.
+	SearchSoon func(ctx context.Context, monitorID int64)
 	// SealPayload and OpenPayload, when set, encrypt and decrypt the magnet
 	// and the download URL of a candidate where it is stored with its
 	// acquisition: either can carry an indexer key or a passkey.
@@ -281,6 +315,25 @@ func ownedText(aid int, o *library.Ownership) string {
 		return fmt.Sprintf("owned elsewhere: reference library %q holds AniDB anime %d in %q", o.Root, aid, o.ShowFolder)
 	}
 	return fmt.Sprintf("owned elsewhere: reference library %q holds AniDB anime %d of the same franchise in %q", o.Root, o.ViaAID, o.ShowFolder)
+}
+
+// mapTarget returns the translation of backend paths into Kura's namespace,
+// or nil when there is none. An unreadable setting translates nothing: the
+// import that follows reads it again and reports the error.
+func (e *Engine) mapTarget(ctx context.Context) func(string) string {
+	if e.PathMap == nil {
+		return nil
+	}
+	m, err := e.PathMap(ctx)
+	if err != nil || m == nil {
+		return nil
+	}
+	return func(p string) string {
+		if mapped, err := m.Forward(p); err == nil {
+			return mapped
+		}
+		return p
+	}
 }
 
 func (e *Engine) hook(point string) error {

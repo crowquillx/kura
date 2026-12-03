@@ -22,6 +22,10 @@ const (
 	// CauseStalled is the cause of leaving a candidate whose backend job
 	// made no progress within Settings.StallTimeout.
 	CauseStalled = "stalled"
+	// CauseUnresolvable is the cause of leaving a candidate whose job the
+	// backend reported complete while its files did not appear on the
+	// mount within Settings.ResolveTimeout.
+	CauseUnresolvable = "unresolvable"
 )
 
 // RemoveOptions say what a removal does besides ending the acquisition.
@@ -316,27 +320,57 @@ func (e *Engine) contentOutcome(ctx context.Context, a db.Acquisition, res *Remo
 	}
 }
 
-// stalled reports whether a backend job that shows no progress has been at
-// its backend longer than the stall timeout. The clock starts when the
-// backend accepted the current candidate.
-func (e *Engine) stalled(ctx context.Context, a db.Acquisition, st Status) (bool, time.Duration) {
-	if e.Settings.StallTimeout <= 0 || st.Progress > 0 {
-		return false, 0
+// stalled reports whether a backend job's progress has not changed for
+// longer than the stall timeout, however far it came: a download stuck at
+// 40 % is as stuck as one at 0 %. The clock starts when the backend accepted
+// the job and starts again whenever the reported progress changes; the
+// progress and the time it was first seen are stored with the acquisition,
+// so the clock survives a restart.
+func (e *Engine) stalled(ctx context.Context, a db.Acquisition, st Status) (bool, time.Duration, error) {
+	now := e.Store.Clock()
+	start := a.ProgressAt
+	if start == "" {
+		start = e.submittedAt(ctx, a) // a row from before progress was stored
 	}
+	q := e.Store.Q()
+	switch {
+	case a.Progress >= 0 && st.Progress != a.Progress:
+		// It moved: the clock starts again.
+		start = store.FormatTime(now)
+		if err := q.SetAcquisitionProgress(ctx, db.SetAcquisitionProgressParams{Progress: st.Progress, ProgressAt: start, ID: a.ID}); err != nil {
+			return false, 0, err
+		}
+	case a.Progress < 0 || a.ProgressAt == "":
+		// The first report since the submission.
+		if start == "" {
+			start = store.FormatTime(now)
+		}
+		if err := q.SetAcquisitionProgress(ctx, db.SetAcquisitionProgressParams{Progress: st.Progress, ProgressAt: start, ID: a.ID}); err != nil {
+			return false, 0, err
+		}
+	}
+	if e.Settings.StallTimeout <= 0 {
+		return false, 0, nil
+	}
+	at, err := store.ParseTime(start)
+	if err != nil {
+		return false, 0, nil
+	}
+	age := now.Sub(at)
+	return age >= e.Settings.StallTimeout, age, nil
+}
+
+// submittedAt returns when the current candidate was accepted by its
+// backend, from the history; "" when no submission is recorded.
+func (e *Engine) submittedAt(ctx context.Context, a db.Acquisition) string {
 	hist, err := e.Store.Q().ListAcquisitionHistory(ctx, a.ID)
 	if err != nil {
-		return false, 0
+		return ""
 	}
 	for i := len(hist) - 1; i >= 0; i-- {
-		if hist[i].ToState != StSubmitted {
-			continue
+		if hist[i].ToState == StSubmitted {
+			return hist[i].Ts
 		}
-		at, err := store.ParseTime(hist[i].Ts)
-		if err != nil {
-			return false, 0
-		}
-		age := e.Store.Clock().Sub(at)
-		return age >= e.Settings.StallTimeout, age
 	}
-	return false, 0
+	return ""
 }

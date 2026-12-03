@@ -13,8 +13,10 @@ type EventKind struct {
 // so the Events filter and the webhook settings can offer the whole list.
 var eventKindText = map[string]string{
 	"acquisition.candidate_skipped":     "A candidate release was passed over while an acquisition was searching.",
+	"acquisition.broken_step":           "Kura moved on what it does about an acquisition its backend keeps reporting broken: a recheck asked for, the same release added again, or a replacement wanted.",
 	"acquisition.imported":              "The files of an acquisition were imported into the library.",
 	"acquisition.owned_elsewhere":       "A grab was refused or allowed with a warning because a reference library holds the franchise.",
+	"acquisition.reconcile_braked":      "Too many acquisitions of one storage root missed files in one health check on a healthy mount; none of them moved toward removal in that pass.",
 	"acquisition.transition":            "An acquisition moved from one lifecycle state to another.",
 	"anidb.file_found":                  "A file lookup was answered with an AniDB file record, by ani.zip's file API or by AniDB.",
 	"anidb.metadata_stored":             "AniDB metadata of an anime was stored.",
@@ -69,6 +71,7 @@ var eventKindText = map[string]string{
 	"publish.applied":                   "A publish changed the symlink library.",
 	"publish.rebuilt":                   "The library was rebuilt from the database.",
 	"publish.recovered":                 "An interrupted publish was recovered at start-up.",
+	"publish.removals_refused":          "The mass-removal gate held back a publish's link removals; the rest of the plan was applied.",
 	"arr_source.changed":                "An Arr instance was registered, changed or removed.",
 	"quality_profile.arr_sync_failed":   "A quality profile could not be synced from its Arr instance; the last good copy stays in use.",
 	"quality_profile.arr_synced":        "A sync from an Arr instance changed a quality profile's formats, scores or qualities.",

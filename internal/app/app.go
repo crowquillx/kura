@@ -92,6 +92,12 @@ type App struct {
 
 	opts   Options
 	realFS fsmeta.FS
+	// rootsFS gives every storage root its own OSFS (its own timeout
+	// goroutines and in-flight cap), keyed by the root's path; paths under
+	// no root go to a separate fallback. One hung mount then cannot starve
+	// the probes, listings and imports of the others, nor the presentation
+	// roots, which use realFS.
+	rootsFS *fsmeta.Router
 
 	loadMu sync.Mutex
 	data   atomic.Pointer[dataState]
@@ -149,7 +155,9 @@ func Open(ctx context.Context, opts Options) (*App, error) {
 		}
 	}
 	a := &App{Store: st, Log: opts.Log, DataDir: opts.DataDir, opts: opts, realFS: fsmeta.NewOSFS(fsmeta.OSOptions{}),
+		rootsFS:  fsmeta.NewRouter(fsmeta.NewOSFS(fsmeta.OSOptions{}), func(string) fsmeta.FS { return fsmeta.NewOSFS(fsmeta.OSOptions{}) }),
 		counters: map[int64]*fsmeta.Counting{}, pubLocks: map[int64]*sync.Mutex{}, outbound: map[[2]string]uint64{}, notified: map[int64]map[string]bool{}}
+	a.RootsChanged(ctx)
 	if err := a.openSecrets(ctx); err != nil {
 		st.Close()
 		return nil, err
@@ -259,13 +267,36 @@ func (a *App) DataStatus() DataStatus {
 	return out
 }
 
-// FS returns the metadata-only filesystem for library roots and mounts.
+// FS returns the metadata-only filesystem for library roots and mounts: a
+// router that sends each path to the OSFS of the storage root it is under.
 func (a *App) FS() (fsmeta.FS, error) {
 	if a.opts.FS != nil {
 		return a.opts.FS()
 	}
-	return a.realFS, nil
+	return a.rootsFS, nil
 }
+
+// RootsChanged registers the paths of the storage roots with the
+// filesystem router, so that each has its own OSFS. Call it after a storage
+// root was created, changed or deleted; a failure to list the roots leaves
+// the router as it was, and a root it does not know yet is served by the
+// fallback until then.
+func (a *App) RootsChanged(ctx context.Context) {
+	roots, err := a.Store.Q().ListStorageRoots(ctx)
+	if err != nil {
+		a.Log.Warn("list storage roots for the filesystem router", "error", err)
+		return
+	}
+	paths := make([]string, 0, len(roots))
+	for _, r := range roots {
+		paths = append(paths, r.Path)
+	}
+	a.rootsFS.SetPrefixes(paths)
+}
+
+// RootsFS returns the filesystem router of the real filesystem, also when
+// Options.FS replaces FS.
+func (a *App) RootsFS() *fsmeta.Router { return a.rootsFS }
 
 // LocalFS returns the real metadata-only filesystem. Presentation roots are
 // always real directories on local disk, also when FS is replaced.
@@ -318,6 +349,7 @@ func (a *App) Engine(ctx context.Context) (*importer.Engine, error) {
 // ProbeRoot checks a storage root now. A mount gets the full mount probe; a
 // library root is healthy when it is a directory.
 func (a *App) ProbeRoot(ctx context.Context, r db.StorageRoot) fsmeta.ProbeResult {
+	a.rootsFS.Add(r.Path)
 	fsys, err := a.RootFS(r.ID)
 	if err != nil {
 		return fsmeta.ProbeResult{Health: fsmeta.HealthError, Reason: err.Error(), Err: err}
@@ -349,6 +381,7 @@ func (a *App) UpsertRoot(ctx context.Context, name, kind, path, mediaPath, senti
 	if mediaPath == "" {
 		mediaPath = path
 	}
+	defer a.RootsChanged(ctx)
 	q := a.Store.Q()
 	cur, err := q.GetStorageRootByName(ctx, name)
 	switch {

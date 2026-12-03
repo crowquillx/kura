@@ -33,7 +33,9 @@ Rules the adapters hold to:
 - No request is retried inside an adapter. A submit is not idempotent on a SABnzbd-like backend; the acquisition job retries with its own backoff.
 - An error never holds the request URL.
 
-`ResolveFolder` lists a finished job's media files with `ReadDir`, `Readlink` and `Stat` only. `CheckManifest` compares them with the backend's manifest by base name; a listed file of another size is `ErrSizeMismatch`, a hard failure.
+`Library.MissingHashes` holds the info hashes of `missing` assets; they are left out of `Library.Hashes`, so a release whose files went missing can be grabbed again, and `SameReleaseFirst` puts it first among a choice's candidates. `forgetStale` drops the stale backend entry of such a release (a `permanently_removed`, managed acquisition on the same backend, listed in Kura's category) with an audited `Forget` before the add.
+
+`ResolveFolder` lists a finished job's media files with `ReadDir`, `Readlink` and `Stat` only. A symlink's target is written in the backend's namespace: since 2026-12-03 it is translated with `import.path_map` (`Engine.PathMap`) and the translated path is stat'ed, the order the library importer uses. Before, the link itself was stat'ed, which followed the untranslated target in Kura's namespace and never resolved when Kura and Decypharr see the mount at different paths. `CheckManifest` compares them with the backend's manifest by base name; a listed file of another size is `ErrSizeMismatch`, a hard failure.
 
 ## Lifecycle
 
@@ -46,8 +48,15 @@ pending -> searching -> submitted -> processing -> available
           not_cached --> submitted (uncached backend) or failed
 available -> temporarily_unavailable | mount_unavailable | auth_failure
            | permanently_removed | replacement_pending | retired | failed
+permanently_removed -> available (files back) | retired (replaced)
 failed -> pending (retry)
 ```
+
+`permanently_removed` is not terminal (since 2026-12-03). `recheckRemoved` (`removed.go`) looks at such an acquisition again every `Settings.RemovedRecheck` (24 h) during `Reconcile`, with the same observation as every other acquisition: a mount that is not healthy concludes nothing; files still gone are noted (`missing_checks`, `updated_at`); every file back makes it `available` again with cause `targets_present_again` and its assets `available`, unless another live acquisition holds the same release (a re-grab will take the files over). When nothing references it any more (other files hold its episodes and no link points at its files, or a re-grab of the same release took its files over), it is retired with cause `removed_and_replaced`; a removal at the backend that follows is refused while another live acquisition holds the same release (`referenced` now asks that also for an acquisition with no asset left).
+
+`Reconcile` observes every imported acquisition before it moves any (`seen`), so it can brake (since 2026-12-03): when more than `Settings.MissingBrake` (0.5) of a storage root's acquisitions, and at least `brakeMinimum` (3), miss files on a healthy mount, `RootHealthy` probes the root again past the pass's cache. Unhealthy: the usual `mount_unavailable`. Healthy: the root is braked for the pass, its misses count against nothing (no transition, no `missing_checks`), an `acquisition.reconcile_braked` event is emitted, and the report counts `BrakedRoots` and `BrakeHeld`. Tested by `internal/app` `TestReconcileBrake`.
+
+Observation (`observe.go`, since 2026-12-03): `pollListings` reads one `List(category)` per backend that submits jobs, and `dirObserve` lists each acquisition folder once per pass (`ReadDir`, shared between acquisitions) instead of stat'ing every file. The job list never decides presence; its answer for the job (`complete`, `gone`, ...) goes into the transition's detail as `backend_job`. `statObserve`, one Stat per file, is the fallback for a manual backend and for a backend whose list could not be read. Tested by `internal/app` `TestHealthObservation` and, for a job the list no longer holds whose files are there, `TestReconcileBrake`.
 
 `Engine.Advance(id)` moves one acquisition as far as it can go now and may be interrupted anywhere. `Engine.Hook` is called at named points between steps; the tests stop there, reopen the application and check that it converges.
 
@@ -68,7 +77,7 @@ Restart: a job that was submitted and not recorded is found again with `List(cat
 3. Queue the media-server notification for the directories that hold links to the acquisition's files. The directories are computed from the stored links, so the step can be repeated after a stop.
 4. Settle: every acquisition of the anime that waits for a replacement is retired when nothing references it, and goes back to `available` when something does.
 
-`Remove` (`remove.go`) is the removal a person asks for, from any state: optional blocklist, a cancel at the backend when the job is unfinished, the transition to `retired` with cause `removed` (the one edge allowed from every state), the assets retired in the same transaction, a publish through `Republish` when `PublishAuto` says so, and the audited `Backend.Remove` when the acquisition is managed and nothing uses the content (`referenced`, `stillUsed`). `runRemovals` lets that removal through without `acquire.remove_replaced`. A job with a progress of 0 for `Settings.StallTimeout` is given up in `stepPoll` with cause `stalled`.
+`Remove` (`remove.go`) is the removal a person asks for, from any state: optional blocklist, a cancel at the backend when the job is unfinished, the transition to `retired` with cause `removed` (the one edge allowed from every state), the assets retired in the same transaction, a publish through `Republish` when `PublishAuto` says so, and the audited `Backend.Remove` when the acquisition is managed and nothing uses the content (`referenced`, `stillUsed`). `runRemovals` lets that removal through without `acquire.remove_replaced`. A job whose reported progress has not changed for `Settings.StallTimeout`, at whatever value, is given up in `stepPoll` with cause `stalled` (since 2026-12-03; before, only a progress of 0 counted). The last progress and the time it was first seen are stored with the acquisition (`progress`, `progress_at`, migration 0022), so the clock survives a restart, and are reset when a job is submitted. A job the backend reports complete whose folder does not appear, or whose links point at nothing, is given up after `Settings.ResolveTimeout`, counted from `complete_at`, with cause `unresolvable` and a detail that says which; the job is left at the backend.
 
 "References" are: a published link that points at one of its files; an episode for which one of its files is the only present asset; another live acquisition with the same info hash.
 
@@ -89,7 +98,7 @@ Tests: `internal/app` `TestOwnedElsewhereRefuse`, `TestOwnedElsewhereWarnAndAllo
 
 ## Repair awareness (added 2026-12-01)
 
-**Not validated against a running Decypharr.** `BrokenReporter` is an optional interface of a backend: `Broken(ctx)` lists the entries the backend itself found broken. The Decypharr torrent adapter implements it with one `GET /api/repair/health?status=broken` (bearer token) and declares the capability `repair_health`; plain qBittorrent and the SABnzbd-style adapters do not. It is read-only: Kura never calls a repair, check, fix or clear route. The fields read are the `EntryHealth` fields of `docs/research/acquisition-and-storage.md`, "Repair" (`entry_name`, `status`, `broken_files[]` with `file_name`, `info_hash`, `reason`, `size`); the research does not state the envelope of the reply, so a bare list and an object wrapping one under `entries`, `items`, `data`, `health` or `results` are both accepted, and an entry-level `info_hash` is read when present. A `404` means a version without the route and is not an error.
+**Not validated against a running Decypharr.** `BrokenReporter` is an optional interface of a backend: `Broken(ctx)` lists the entries the backend itself found broken. The Decypharr torrent adapter implements it with one `GET /api/repair/health?status=broken` (bearer token) and declares the capability `repair_health`; plain qBittorrent and the SABnzbd-style adapters do not. Reading the report is read-only. Since 2026-12-03 the adapter also implements `HealthChecker`: `EntryHealth` (`GET /api/repair/health/{name}`) and `CheckEntry` (`POST /api/repair/health/{name}/check`), the only write Kura sends to a repair API; it never calls a repair, fix or clear route. The per-entry routes and the states (`healthy`, `broken`, `repairing`, `unknown`, `stale`, `unsupported`) are taken from the task that added them, which cites Decypharr v2.7.2's `docs/src/content/docs/guides/repair.mdx`; they are not in `docs/research/` and were not read against a running Decypharr. A state Kura does not know is read as `unknown`. The fields read are the `EntryHealth` fields of `docs/research/acquisition-and-storage.md`, "Repair" (`entry_name`, `status`, `broken_files[]` with `file_name`, `info_hash`, `reason`, `size`); the research does not state the envelope of the reply, so a bare list and an object wrapping one under `entries`, `items`, `data`, `health` or `results` are both accepted, and an entry-level `info_hash` is read when present. A `404` means a version without the route and is not an error.
 
 `Reconcile` (the `acquisition_health` job) asks each such backend once per pass and maps broken info hashes to the acquisitions, and through them the assets, that carry that hash. A report that names files marks only the assets with those file names; one that names none marks the entry.
 
@@ -100,6 +109,18 @@ Tests: `internal/app` `TestOwnedElsewhereRefuse`, `TestOwnedElsewhereWarnAndAllo
 | `temporarily_unavailable` (reported) | cleared | present | `available`, cause `backend_cleared_and_targets_present` |
 | `temporarily_unavailable` (reported) | could not be read | present | unchanged |
 | any | any | missing | the two-observation rule, as before |
+
+What follows a report that does not go away (`brokenstep.go`, since 2026-12-03; `acquisitions.broken_step`, `broken_step_at`). Only the state `broken` ever acts; `unknown`, `repairing`, `stale` and `unsupported` conclude nothing, and Kura asks for a check again a grace period later. The link and the assets are not touched at any step.
+
+| Step | When | What Kura does | Next |
+|---|---|---|---|
+| `''` | `Settings.BrokenGrace` (`acquire.broken_grace_hours`, 24) after the report made it unavailable | `CheckEntry` | `checked` |
+| `checked` | the next pass | `EntryHealth`. `broken`: the same release is added again in place: the stale queue entry is forgotten (audited `forget`) and the stored payload submitted again; on a debrid backend that asks the provider for a fresh copy. `healthy`: back to `''`. Anything else: wait, and check again after the grace period | `readded`; `replace` when the re-add cannot be made (not managed, not a torrent, not cached any more) |
+| `readded` | a grace period after the re-add, still reported broken | `CheckEntry` | `rechecked` |
+| `rechecked` | the next pass | `EntryHealth`. `broken` | `replace` |
+| `replace` | | `library()` leaves the acquisition's episodes out of `Have` but keeps them in `AcquisitionOf`, so the scheduled search wants them and the grab names the broken acquisition in `Replaces` (it becomes `replacement_pending`); its hash stays in `Hashes`, so the same release is not grabbed again. The publisher prefers any other available asset over a `replace` one, so the link moves when the replacement is imported, and `settle` retires the broken acquisition. | |
+
+Reaching `replace`, like a `permanently_removed` transition, calls `Engine.SearchSoon` (the app queues a non-forced `monitor_search`), so the replacement does not wait for the schedule. The step is cleared when the backend stops reporting the entry broken. Each step emits `acquisition.broken_step`. Tests: `internal/app` `TestBrokenReacquire` (re-add heals, still broken through to the replacement taking the link, `unknown` and `repairing` wait), `internal/acquire` `TestEntryHealth`, `internal/library` `TestReferenceAndReplacement`.
 | any | any | mount not healthy | `mount_unavailable`, as before |
 
 The report never marks an asset `missing` and never leads to `permanently_removed`; the asset rows keep their state, so the published link stays while the backend repairs the entry. Nothing is searched again on the strength of a report. `internal/app` `TestBackendReportsBroken`.

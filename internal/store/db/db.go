@@ -579,6 +579,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listAcquisitionsStmt, err = db.PrepareContext(ctx, listAcquisitions); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAcquisitions: %w", err)
 	}
+	if q.listAcquisitionsByHashStmt, err = db.PrepareContext(ctx, listAcquisitionsByHash); err != nil {
+		return nil, fmt.Errorf("error preparing query ListAcquisitionsByHash: %w", err)
+	}
 	if q.listAcquisitionsByStateStmt, err = db.PrepareContext(ctx, listAcquisitionsByState); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAcquisitionsByState: %w", err)
 	}
@@ -695,6 +698,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listBlocklistStmt, err = db.PrepareContext(ctx, listBlocklist); err != nil {
 		return nil, fmt.Errorf("error preparing query ListBlocklist: %w", err)
+	}
+	if q.listBrokenReplacedAssetsStmt, err = db.PrepareContext(ctx, listBrokenReplacedAssets); err != nil {
+		return nil, fmt.Errorf("error preparing query ListBrokenReplacedAssets: %w", err)
 	}
 	if q.listCurrentIdentificationsStmt, err = db.PrepareContext(ctx, listCurrentIdentifications); err != nil {
 		return nil, fmt.Errorf("error preparing query ListCurrentIdentifications: %w", err)
@@ -900,11 +906,17 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.runQueuedJobsNowStmt, err = db.PrepareContext(ctx, runQueuedJobsNow); err != nil {
 		return nil, fmt.Errorf("error preparing query RunQueuedJobsNow: %w", err)
 	}
+	if q.setAcquisitionBrokenStepStmt, err = db.PrepareContext(ctx, setAcquisitionBrokenStep); err != nil {
+		return nil, fmt.Errorf("error preparing query SetAcquisitionBrokenStep: %w", err)
+	}
 	if q.setAcquisitionCandidateStmt, err = db.PrepareContext(ctx, setAcquisitionCandidate); err != nil {
 		return nil, fmt.Errorf("error preparing query SetAcquisitionCandidate: %w", err)
 	}
 	if q.setAcquisitionCandidatesStmt, err = db.PrepareContext(ctx, setAcquisitionCandidates); err != nil {
 		return nil, fmt.Errorf("error preparing query SetAcquisitionCandidates: %w", err)
+	}
+	if q.setAcquisitionCompleteAtStmt, err = db.PrepareContext(ctx, setAcquisitionCompleteAt); err != nil {
+		return nil, fmt.Errorf("error preparing query SetAcquisitionCompleteAt: %w", err)
 	}
 	if q.setAcquisitionContentStmt, err = db.PrepareContext(ctx, setAcquisitionContent); err != nil {
 		return nil, fmt.Errorf("error preparing query SetAcquisitionContent: %w", err)
@@ -920,6 +932,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.setAcquisitionMissingChecksStmt, err = db.PrepareContext(ctx, setAcquisitionMissingChecks); err != nil {
 		return nil, fmt.Errorf("error preparing query SetAcquisitionMissingChecks: %w", err)
+	}
+	if q.setAcquisitionProgressStmt, err = db.PrepareContext(ctx, setAcquisitionProgress); err != nil {
+		return nil, fmt.Errorf("error preparing query SetAcquisitionProgress: %w", err)
 	}
 	if q.setAniDBFileLookupFoundStmt, err = db.PrepareContext(ctx, setAniDBFileLookupFound); err != nil {
 		return nil, fmt.Errorf("error preparing query SetAniDBFileLookupFound: %w", err)
@@ -2064,6 +2079,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listAcquisitionsStmt: %w", cerr)
 		}
 	}
+	if q.listAcquisitionsByHashStmt != nil {
+		if cerr := q.listAcquisitionsByHashStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listAcquisitionsByHashStmt: %w", cerr)
+		}
+	}
 	if q.listAcquisitionsByStateStmt != nil {
 		if cerr := q.listAcquisitionsByStateStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listAcquisitionsByStateStmt: %w", cerr)
@@ -2257,6 +2277,11 @@ func (q *Queries) Close() error {
 	if q.listBlocklistStmt != nil {
 		if cerr := q.listBlocklistStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listBlocklistStmt: %w", cerr)
+		}
+	}
+	if q.listBrokenReplacedAssetsStmt != nil {
+		if cerr := q.listBrokenReplacedAssetsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listBrokenReplacedAssetsStmt: %w", cerr)
 		}
 	}
 	if q.listCurrentIdentificationsStmt != nil {
@@ -2599,6 +2624,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing runQueuedJobsNowStmt: %w", cerr)
 		}
 	}
+	if q.setAcquisitionBrokenStepStmt != nil {
+		if cerr := q.setAcquisitionBrokenStepStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setAcquisitionBrokenStepStmt: %w", cerr)
+		}
+	}
 	if q.setAcquisitionCandidateStmt != nil {
 		if cerr := q.setAcquisitionCandidateStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing setAcquisitionCandidateStmt: %w", cerr)
@@ -2607,6 +2637,11 @@ func (q *Queries) Close() error {
 	if q.setAcquisitionCandidatesStmt != nil {
 		if cerr := q.setAcquisitionCandidatesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing setAcquisitionCandidatesStmt: %w", cerr)
+		}
+	}
+	if q.setAcquisitionCompleteAtStmt != nil {
+		if cerr := q.setAcquisitionCompleteAtStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setAcquisitionCompleteAtStmt: %w", cerr)
 		}
 	}
 	if q.setAcquisitionContentStmt != nil {
@@ -2632,6 +2667,11 @@ func (q *Queries) Close() error {
 	if q.setAcquisitionMissingChecksStmt != nil {
 		if cerr := q.setAcquisitionMissingChecksStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing setAcquisitionMissingChecksStmt: %w", cerr)
+		}
+	}
+	if q.setAcquisitionProgressStmt != nil {
+		if cerr := q.setAcquisitionProgressStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setAcquisitionProgressStmt: %w", cerr)
 		}
 	}
 	if q.setAniDBFileLookupFoundStmt != nil {
@@ -3213,6 +3253,7 @@ type Queries struct {
 	listAcquisitionEpisodesStmt            *sql.Stmt
 	listAcquisitionHistoryStmt             *sql.Stmt
 	listAcquisitionsStmt                   *sql.Stmt
+	listAcquisitionsByHashStmt             *sql.Stmt
 	listAcquisitionsByStateStmt            *sql.Stmt
 	listAcquisitionsOfAnimeStmt            *sql.Stmt
 	listActiveAcquisitionsStmt             *sql.Stmt
@@ -3252,6 +3293,7 @@ type Queries struct {
 	listBackendAuditOfAcquisitionStmt      *sql.Stmt
 	listBackendsStmt                       *sql.Stmt
 	listBlocklistStmt                      *sql.Stmt
+	listBrokenReplacedAssetsStmt           *sql.Stmt
 	listCurrentIdentificationsStmt         *sql.Stmt
 	listDatasetImportsStmt                 *sql.Stmt
 	listDueAniDBFileLookupsStmt            *sql.Stmt
@@ -3320,13 +3362,16 @@ type Queries struct {
 	revokeAPIKeyStmt                       *sql.Stmt
 	revokeAnyAPIKeyStmt                    *sql.Stmt
 	runQueuedJobsNowStmt                   *sql.Stmt
+	setAcquisitionBrokenStepStmt           *sql.Stmt
 	setAcquisitionCandidateStmt            *sql.Stmt
 	setAcquisitionCandidatesStmt           *sql.Stmt
+	setAcquisitionCompleteAtStmt           *sql.Stmt
 	setAcquisitionContentStmt              *sql.Stmt
 	setAcquisitionEpisodesInFlightStmt     *sql.Stmt
 	setAcquisitionImportStepStmt           *sql.Stmt
 	setAcquisitionJobStmt                  *sql.Stmt
 	setAcquisitionMissingChecksStmt        *sql.Stmt
+	setAcquisitionProgressStmt             *sql.Stmt
 	setAniDBFileLookupFoundStmt            *sql.Stmt
 	setAniDBFileLookupMissedStmt           *sql.Stmt
 	setAniDBFileLookupRecordStmt           *sql.Stmt
@@ -3589,6 +3634,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listAcquisitionEpisodesStmt:            q.listAcquisitionEpisodesStmt,
 		listAcquisitionHistoryStmt:             q.listAcquisitionHistoryStmt,
 		listAcquisitionsStmt:                   q.listAcquisitionsStmt,
+		listAcquisitionsByHashStmt:             q.listAcquisitionsByHashStmt,
 		listAcquisitionsByStateStmt:            q.listAcquisitionsByStateStmt,
 		listAcquisitionsOfAnimeStmt:            q.listAcquisitionsOfAnimeStmt,
 		listActiveAcquisitionsStmt:             q.listActiveAcquisitionsStmt,
@@ -3628,6 +3674,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listBackendAuditOfAcquisitionStmt:      q.listBackendAuditOfAcquisitionStmt,
 		listBackendsStmt:                       q.listBackendsStmt,
 		listBlocklistStmt:                      q.listBlocklistStmt,
+		listBrokenReplacedAssetsStmt:           q.listBrokenReplacedAssetsStmt,
 		listCurrentIdentificationsStmt:         q.listCurrentIdentificationsStmt,
 		listDatasetImportsStmt:                 q.listDatasetImportsStmt,
 		listDueAniDBFileLookupsStmt:            q.listDueAniDBFileLookupsStmt,
@@ -3696,13 +3743,16 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		revokeAPIKeyStmt:                       q.revokeAPIKeyStmt,
 		revokeAnyAPIKeyStmt:                    q.revokeAnyAPIKeyStmt,
 		runQueuedJobsNowStmt:                   q.runQueuedJobsNowStmt,
+		setAcquisitionBrokenStepStmt:           q.setAcquisitionBrokenStepStmt,
 		setAcquisitionCandidateStmt:            q.setAcquisitionCandidateStmt,
 		setAcquisitionCandidatesStmt:           q.setAcquisitionCandidatesStmt,
+		setAcquisitionCompleteAtStmt:           q.setAcquisitionCompleteAtStmt,
 		setAcquisitionContentStmt:              q.setAcquisitionContentStmt,
 		setAcquisitionEpisodesInFlightStmt:     q.setAcquisitionEpisodesInFlightStmt,
 		setAcquisitionImportStepStmt:           q.setAcquisitionImportStepStmt,
 		setAcquisitionJobStmt:                  q.setAcquisitionJobStmt,
 		setAcquisitionMissingChecksStmt:        q.setAcquisitionMissingChecksStmt,
+		setAcquisitionProgressStmt:             q.setAcquisitionProgressStmt,
 		setAniDBFileLookupFoundStmt:            q.setAniDBFileLookupFoundStmt,
 		setAniDBFileLookupMissedStmt:           q.setAniDBFileLookupMissedStmt,
 		setAniDBFileLookupRecordStmt:           q.setAniDBFileLookupRecordStmt,
