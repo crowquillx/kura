@@ -88,6 +88,8 @@ Three things prevent them.
 - **A unique index** over (anime, episode) for acquisitions that are in flight. A second grab for an episode that is on its way inserts nothing and is counted as `duplicates_prevented`.
 - **One live acquisition per info hash.** A backend holds one entry per hash (Decypharr: globally, whatever the category).
 
+A release whose files went missing is not "in the library" (since 2026-12-03; before, the hash of a `missing` asset kept the release flagged `in_library`, so neither a search nor a hand-off could take it again). When the episodes are searched again, a candidate with that info hash is put first among the choice's candidates: on a debrid backend the provider usually still has it cached, and adding it again is the cheapest heal. If the old acquisition (`permanently_removed`, managed, same backend) still has its entry in Kura's category at the backend, that entry is dropped first with `Forget` (`torrents/delete` with `deleteFiles=true`: the queue entry and Decypharr's own symlink folder, never the content at the provider), audited as `forget`, because Decypharr would otherwise answer the add with "already there" and leave the dangling links in place. Not validated against a live Decypharr: whether a re-add of a dropped hash really asks the provider again is an assumption.
+
 ## Lifecycle
 
 `acquisitions.state`. Every transition is one row in `acquisition_history` with its cause, written in the same transaction as the state change, and one `acquisition.transition` event.

@@ -206,6 +206,58 @@ func adopt(ctx context.Context, b Backend, category string, c Candidate) (JobID,
 	return "", false
 }
 
+// forgetStale drops the backend's old entry of a release Kura is about to
+// add again because its files went missing. Decypharr keeps the queue entry
+// and its symlink folder, whose links now dangle, and answers an add of the
+// same hash with "already there"; the add would then adopt the stale entry
+// and never resolve. Forget removes the queue entry and Decypharr's own
+// symlink folder and leaves the content at the provider alone, so the add
+// asks the provider again. It is done only for the entry of a managed
+// acquisition of Kura's that ended permanently_removed, on the same
+// backend, and only while the backend lists the entry in Kura's category: a
+// backend holds one entry per hash, and an entry in another manager's
+// category is not Kura's to touch. Every call is audited.
+func (e *Engine) forgetStale(ctx context.Context, a db.Acquisition, b Backend, cfg Config, hash string) error {
+	olds, err := e.Store.Q().ListAcquisitionsByHash(ctx, hash)
+	if err != nil {
+		return err
+	}
+	var listed map[JobID]bool
+	for _, o := range olds {
+		if o.ID == a.ID || o.State != StPermanentlyRemoved || o.Ownership != Managed || !o.BackendID.Valid || o.BackendID.Int64 != cfg.ID || o.JobID == "" {
+			continue
+		}
+		if listed == nil {
+			jobs, err := b.List(ctx, cfg.Category)
+			if err != nil {
+				return nil // not known: the add decides, and the resolve deadline ends a stale adoption
+			}
+			listed = map[JobID]bool{}
+			for _, j := range jobs {
+				if j.State != StateGone {
+					listed[j.ID] = true
+				}
+			}
+		}
+		if !listed[JobID(o.JobID)] {
+			continue
+		}
+		reason := fmt.Sprintf("acquisition %d adds the same release again after its files went missing", a.ID)
+		if err := e.audit(ctx, e.Store.Q(), o, cfg.Name, "forget", reason, "requested", ""); err != nil {
+			return err
+		}
+		outcome, errText := "ok", ""
+		if ferr := b.Forget(ctx, JobID(o.JobID)); ferr != nil {
+			outcome, errText = "error", ferr.Error()
+		}
+		if err := e.audit(ctx, e.Store.Q(), o, cfg.Name, "forget", reason, outcome, errText); err != nil {
+			return err
+		}
+		delete(listed, JobID(o.JobID))
+	}
+	return nil
+}
+
 // submitTo sends a candidate to one backend and records the job.
 func (e *Engine) submitTo(ctx context.Context, a db.Acquisition, c Candidate, row db.Backend, uncached bool, cause string) error {
 	b, cfg, err := e.Backend(ctx, row.ID)
@@ -228,6 +280,11 @@ func (e *Engine) submitTo(ctx context.Context, a db.Acquisition, c Candidate, ro
 			p.TorrentFile = data
 		} else {
 			p.NZB = data
+		}
+	}
+	if c.Protocol == release.Torrent && c.InfoHash != "" {
+		if err := e.forgetStale(ctx, a, b, cfg, c.InfoHash); err != nil {
+			return err
 		}
 	}
 	job, found := adopt(ctx, b, cfg.Category, c)

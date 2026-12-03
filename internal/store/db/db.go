@@ -573,6 +573,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listAcquisitionsStmt, err = db.PrepareContext(ctx, listAcquisitions); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAcquisitions: %w", err)
 	}
+	if q.listAcquisitionsByHashStmt, err = db.PrepareContext(ctx, listAcquisitionsByHash); err != nil {
+		return nil, fmt.Errorf("error preparing query ListAcquisitionsByHash: %w", err)
+	}
 	if q.listAcquisitionsByStateStmt, err = db.PrepareContext(ctx, listAcquisitionsByState); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAcquisitionsByState: %w", err)
 	}
@@ -2027,6 +2030,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listAcquisitionsStmt: %w", cerr)
 		}
 	}
+	if q.listAcquisitionsByHashStmt != nil {
+		if cerr := q.listAcquisitionsByHashStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listAcquisitionsByHashStmt: %w", cerr)
+		}
+	}
 	if q.listAcquisitionsByStateStmt != nil {
 		if cerr := q.listAcquisitionsByStateStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listAcquisitionsByStateStmt: %w", cerr)
@@ -3139,6 +3147,7 @@ type Queries struct {
 	listAcquisitionEpisodesStmt            *sql.Stmt
 	listAcquisitionHistoryStmt             *sql.Stmt
 	listAcquisitionsStmt                   *sql.Stmt
+	listAcquisitionsByHashStmt             *sql.Stmt
 	listAcquisitionsByStateStmt            *sql.Stmt
 	listAcquisitionsOfAnimeStmt            *sql.Stmt
 	listActiveAcquisitionsStmt             *sql.Stmt
@@ -3506,6 +3515,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listAcquisitionEpisodesStmt:            q.listAcquisitionEpisodesStmt,
 		listAcquisitionHistoryStmt:             q.listAcquisitionHistoryStmt,
 		listAcquisitionsStmt:                   q.listAcquisitionsStmt,
+		listAcquisitionsByHashStmt:             q.listAcquisitionsByHashStmt,
 		listAcquisitionsByStateStmt:            q.listAcquisitionsByStateStmt,
 		listAcquisitionsOfAnimeStmt:            q.listAcquisitionsOfAnimeStmt,
 		listActiveAcquisitionsStmt:             q.listActiveAcquisitionsStmt,

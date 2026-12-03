@@ -189,6 +189,18 @@ func (d *Decypharr) Expire(id string) {
 	d.dropLibrary(strings.ToLower(id))
 }
 
+// Seed puts an entry on the mount that Kura's category does not hold, as
+// content another client added; MountPaths lists it.
+func (d *Decypharr) Seed(name string, files ...FakeFile) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, f := range files {
+		p := path.Join(d.MountDir, "__all__", name, path.Base(f.Name))
+		_ = d.tree.AddFile(p, f.Size)
+		d.mountPaths[p] = f.Size
+	}
+}
+
 // QueueLen returns the number of queue entries.
 func (d *Decypharr) QueueLen() int {
 	d.mu.Lock()

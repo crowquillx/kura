@@ -98,6 +98,9 @@ SELECT * FROM acquisitions WHERE state = ? ORDER BY id;
 -- name: ListAcquisitionsOfAnime :many
 SELECT * FROM acquisitions WHERE anidb_aid = ? ORDER BY id;
 
+-- name: ListAcquisitionsByHash :many
+SELECT * FROM acquisitions WHERE info_hash = ? ORDER BY id;
+
 -- name: GetLiveAcquisitionByHash :one
 SELECT * FROM acquisitions WHERE info_hash = ? AND state NOT IN ('failed', 'retired', 'permanently_removed');
 

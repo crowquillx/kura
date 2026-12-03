@@ -971,6 +971,61 @@ func (q *Queries) ListAcquisitions(ctx context.Context) ([]Acquisition, error) {
 	return items, nil
 }
 
+const listAcquisitionsByHash = `-- name: ListAcquisitionsByHash :many
+SELECT id, anidb_aid, monitor_id, profile_id, backend_id, ownership, state, resume_state, import_step, protocol, info_hash, job_id, title, candidates, candidate_index, uncached_tried, score, "action", content_path, missing_checks, errors, last_error, created_at, updated_at, progress, progress_at, complete_at FROM acquisitions WHERE info_hash = ? ORDER BY id
+`
+
+func (q *Queries) ListAcquisitionsByHash(ctx context.Context, infoHash string) ([]Acquisition, error) {
+	rows, err := q.query(ctx, q.listAcquisitionsByHashStmt, listAcquisitionsByHash, infoHash)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Acquisition{}
+	for rows.Next() {
+		var i Acquisition
+		if err := rows.Scan(
+			&i.ID,
+			&i.AnidbAid,
+			&i.MonitorID,
+			&i.ProfileID,
+			&i.BackendID,
+			&i.Ownership,
+			&i.State,
+			&i.ResumeState,
+			&i.ImportStep,
+			&i.Protocol,
+			&i.InfoHash,
+			&i.JobID,
+			&i.Title,
+			&i.Candidates,
+			&i.CandidateIndex,
+			&i.UncachedTried,
+			&i.Score,
+			&i.Action,
+			&i.ContentPath,
+			&i.MissingChecks,
+			&i.Errors,
+			&i.LastError,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Progress,
+			&i.ProgressAt,
+			&i.CompleteAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAcquisitionsByState = `-- name: ListAcquisitionsByState :many
 SELECT id, anidb_aid, monitor_id, profile_id, backend_id, ownership, state, resume_state, import_step, protocol, info_hash, job_id, title, candidates, candidate_index, uncached_tried, score, "action", content_path, missing_checks, errors, last_error, created_at, updated_at, progress, progress_at, complete_at FROM acquisitions WHERE state = ? ORDER BY id
 `

@@ -6,15 +6,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/crowquillx/kura/internal/acquire"
+	"github.com/crowquillx/kura/internal/domain"
 	"github.com/crowquillx/kura/internal/fsmeta"
 	"github.com/crowquillx/kura/internal/publish"
 	"github.com/crowquillx/kura/internal/store/db"
+	"github.com/crowquillx/kura/internal/testfakes"
 	"github.com/crowquillx/kura/internal/worker"
 )
 
@@ -231,5 +235,129 @@ func TestResolveDeadline(t *testing.T) {
 			}
 			r.assertMountUntouched()
 		})
+	}
+}
+
+// permanentlyRemoved grabs episode 3, imports it, and lets the provider drop
+// it until Reconcile calls it permanently removed. It returns the
+// acquisition.
+func (r *acqRig) permanentlyRemoved() int64 {
+	r.t.Helper()
+	ctx := r.ctx
+	rep, err := r.engine().RunMonitorSearch(ctx, r.monitor, true)
+	r.must(err)
+	r.must(r.drive())
+	id := rep.Grabbed[0]
+	// Another entry stays, or the probe would call an empty __all__
+	// unhealthy.
+	r.dec.Seed("another entry", testfakes.FakeFile{Name: "file.mkv", Size: 1})
+	r.dec.Expire(h40('a'))
+	for i := 0; i < 2; i++ {
+		_, err := r.engine().Reconcile(ctx)
+		r.must(err)
+	}
+	a, err := r.a.Store.Q().GetAcquisition(ctx, id)
+	r.must(err)
+	if a.State != acquire.StPermanentlyRemoved {
+		r.t.Fatalf("setup: %s", a.State)
+	}
+	return id
+}
+
+// TestSameReleaseAgain: an asset that went missing does not hold its own
+// release as "in the library"; the next search grabs the same info hash
+// first, Kura drops Decypharr's stale entry (audited) so the add asks the
+// provider again, and the file comes back at the same link.
+func TestSameReleaseAgain(t *testing.T) {
+	r := newAcqRig(t)
+	ctx := r.ctx
+	old := r.permanentlyRemoved()
+	linksBefore := r.links() // kept through the grace period
+	if len(linksBefore) != 1 {
+		t.Fatalf("links %v", linksBefore)
+	}
+	// The provider still has it cached; Kura's search sees it again.
+	r.dec.Torrent(h40('a'), relSubs, true, testfakes.FakeFile{Name: relSubs, Size: 700 << 20})
+	m, err := r.a.Store.Q().GetMonitor(ctx, r.monitor)
+	r.must(err)
+	wants, p, lib, err := r.engine().WantedOf(ctx, m)
+	r.must(err)
+	if !lib.MissingHashes[h40('a')] || lib.Hashes[h40('a')] {
+		t.Fatalf("library hashes %v, missing %v", lib.Hashes, lib.MissingHashes)
+	}
+	var refs []domain.EpisodeRef
+	for _, w := range wants {
+		refs = append(refs, w.Ref)
+	}
+	res, err := r.engine().Search(ctx, testfakes.AIDShiro, refs, p, lib)
+	r.must(err)
+	for _, f := range res.Candidates {
+		for _, flag := range f.Flags {
+			if flag == "in_library" && f.Release.InfoHash == h40('a') {
+				t.Fatalf("the missing release is flagged in_library: %v", f.Flags)
+			}
+		}
+	}
+	// A person may hand the same magnet over again.
+	if _, err := r.engine().Handoff(ctx, acquire.HandoffInput{AID: testfakes.AIDShiro, Magnet: "magnet:?xt=urn:btih:" + h40('a') + "&dn=" + url.QueryEscape(relSubs),
+		DryRun: true}); err != nil {
+		t.Fatalf("hand-off of the missing release: %v", err)
+	}
+	// The scheduled search grabs it, the same hash first.
+	r.a.Store.Clock = func() time.Time { return time.Now().Add(time.Hour) }
+	rep, err := r.engine().RunMonitorSearch(ctx, r.monitor, true)
+	r.must(err)
+	if len(rep.Grabbed) == 0 {
+		t.Fatalf("nothing grabbed: %+v", rep)
+	}
+	r.must(r.drive())
+	var again db.Acquisition
+	for _, id := range rep.Grabbed {
+		a, err := r.a.Store.Q().GetAcquisition(ctx, id)
+		r.must(err)
+		if a.InfoHash == h40('a') {
+			again = a
+		}
+	}
+	if again.ID == 0 || again.State != acquire.StAvailable || again.ImportStep != "settled" {
+		t.Fatalf("re-grab of the same release: %+v", again)
+	}
+	if got := r.auditOf(old); !reflect.DeepEqual(got, []string{"forget:requested", "forget:ok"}) {
+		t.Fatalf("audit of the old acquisition %v", got)
+	}
+	if len(r.dec.DebridRemoves) != 0 {
+		t.Fatalf("content was removed at the provider: %v", r.dec.DebridRemoves)
+	}
+	assets, err := r.a.Store.Q().ListAssetsOfAcquisition(ctx, sql.NullInt64{Int64: again.ID, Valid: true})
+	r.must(err)
+	if len(assets) != 1 || assets[0].State != "available" {
+		t.Fatalf("assets %+v", assets)
+	}
+	if got := r.links(); !reflect.DeepEqual(got, linksBefore) {
+		t.Fatalf("links %v, before %v", got, linksBefore)
+	}
+	r.assertMountUntouched()
+}
+
+func TestSameReleaseFirst(t *testing.T) {
+	c := func(h byte) acquire.Candidate { return acquire.Candidate{Title: string(h), InfoHash: h40(h)} }
+	cases := []struct {
+		name    string
+		in      []acquire.Candidate
+		missing map[string]bool
+		want    string
+	}{
+		{"none missing", []acquire.Candidate{c('b'), c('a')}, nil, "ba"},
+		{"missing moves first", []acquire.Candidate{c('b'), c('c'), c('a')}, map[string]bool{h40('a'): true}, "abc"},
+		{"order kept", []acquire.Candidate{c('b'), c('a'), c('c'), c('d')}, map[string]bool{h40('d'): true, h40('a'): true}, "adbc"},
+	}
+	for _, tc := range cases {
+		got := ""
+		for _, x := range acquire.SameReleaseFirst(tc.in, tc.missing) {
+			got += x.Title
+		}
+		if got != tc.want {
+			t.Errorf("%s: %s, want %s", tc.name, got, tc.want)
+		}
 	}
 }
