@@ -18,6 +18,7 @@ import (
 	"github.com/crowquillx/kura/internal/importer"
 	"github.com/crowquillx/kura/internal/indexer"
 	"github.com/crowquillx/kura/internal/library"
+	"github.com/crowquillx/kura/internal/monitor"
 	"github.com/crowquillx/kura/internal/quality"
 	"github.com/crowquillx/kura/internal/release"
 	"github.com/crowquillx/kura/internal/seadex"
@@ -136,6 +137,9 @@ type Settings struct {
 	// OwnedElsewhere is the policy for an anime a reference library holds:
 	// allow, warn or refuse. Empty means refuse.
 	OwnedElsewhere string
+	// AirDelay is how long after it aired an episode is wanted by a
+	// search. An RSS sync takes an aired episode without it.
+	AirDelay time.Duration
 	// StallTimeout is how long a backend job may show no progress at all
 	// before its candidate is given up with cause "stalled" (default 6 h).
 	// Negative: never.
@@ -224,6 +228,10 @@ type Engine struct {
 	// of regular episodes from stored metadata; 0 for what is not known. It
 	// reads what is stored and sends nothing.
 	Facts func(ctx context.Context, aid int) (year, episodes int)
+	// Airing, when set, returns what stored metadata says about when the
+	// episodes of an anime air. It reads what is stored and sends nothing.
+	// Nil leaves the wanted set to the datasets' episode counts.
+	Airing func(ctx context.Context, aid int) monitor.Schedule
 	// Owned, when set, answers whether a reference library holds an anime
 	// or a member of its franchise. Nil means nothing is owned elsewhere.
 	Owned func(ctx context.Context, aid int) (*library.Ownership, error)

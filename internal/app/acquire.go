@@ -296,6 +296,7 @@ func (a *App) AcquireEngine(ctx context.Context) (*acquire.Engine, error) {
 			FailedBlock:    time.Duration(a.SettingInt(ctx, SettingFailedBlock)) * time.Hour,
 			SearchFloor:    time.Duration(a.SettingInt(ctx, SettingSearchFloor)) * time.Minute,
 			MaxQueries:     int(a.SettingInt(ctx, SettingSearchMaxQueries)),
+			AirDelay:       a.AirDelay(ctx),
 		}}
 	if v, ok := a.settingValue(ctx, SettingMinConfidence).(float64); ok {
 		e.Settings.MinConfidence = v
@@ -325,6 +326,7 @@ func (a *App) AcquireEngine(ctx context.Context) (*acquire.Engine, error) {
 	// Download links are sealed where they are stored and opened where
 	// they are submitted.
 	e.Facts = a.AnimeFacts
+	e.Airing = a.AiringSchedule
 	e.SealPayload = func(v string) (string, error) { return a.SealSecret(UseAcquisitionPayload, v) }
 	e.OpenPayload = func(v string) string { return a.OpenSecret(UseAcquisitionPayload, v) }
 	e.SearchTitles = a.SearchTitles

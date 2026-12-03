@@ -18,7 +18,7 @@ How Kura finds a release, decides on it, gets it from a backend, imports it and,
 
 ## From a monitor to a link
 
-1. **Wanted.** The monitor's mode, the episode counts the datasets know and what the library holds give the wanted episodes (`internal/monitor`). An episode with an acquisition under way is wanted and not searched for again.
+1. **Wanted.** The monitor's mode, the episode counts the datasets and the stored metadata know, the air dates the metadata gives and what the library holds give the wanted episodes (`internal/monitor`). A missing episode is wanted once it has aired and `monitor.air_delay_hours` (3) has passed; an anime no metadata dates is wanted by the datasets' count, as before ([Air dates](#air-dates)). An episode with an acquisition under way is wanted and not searched for again.
 2. **Search plan.** For the anime and its wanted episodes: the main and one alternate title; per episode the AniDB-relative number, the series-absolute number and `SxxEyy`; batch forms. Deduplicated, at most `search.max_queries` (8).
 3. **Search.** Every query goes to every enabled indexer. Results are normalised into one release model and deduplicated by info hash.
 4. **Resolve.** Every result is placed on AniDB episode coordinates with the same code that identifies files. The release title is one origin of evidence; the search context (which anime the query was for) is another. A result that resolves to another anime is kept and flagged `off_target`. A title that names no episode is read as a batch under the rules in [Batches without numbers](#batches-without-numbers). A result whose info hash is a SeaDex torrent record is described from that record ([SeaDex records](#seadex-records-as-the-description-of-a-result)).
@@ -75,10 +75,23 @@ A record that gives no coverage changes nothing. A redacted record has no hash a
 | Path | Trigger | Grabs |
 |---|---|---|
 | Scheduled search | Every `search.interval_hours` (6) per monitor, plus a jitter of up to a tenth that is fixed per monitor. Never more often than `search.floor_minutes` (30). `POST /monitors/{id}/search` runs one now. | What the plan chooses |
-| RSS sync | Every `rss.interval_minutes` (15). Reads each indexer's feed, resolves every item with no search context, and judges the items of each monitored anime against that monitor's wanted episodes. | What the plan chooses |
+| RSS sync | Every `rss.interval_minutes` (15). Reads each indexer's feed, resolves every item with no search context, and judges the items of each monitored anime against that monitor's wanted episodes. An item was released, so an episode counts for RSS from the moment it aired, without the delay. | What the plan chooses |
 | Interactive search | `POST /search` | Nothing. `POST /search/grab` takes one candidate because a person said so. |
 
 The profile is enforced for the first two and advisory for a person: a rejected candidate can be grabbed from an interactive search when it has a download payload and resolves to episodes.
+
+## Air dates
+
+Added on 2026-12-03. `App.AiringSchedule` reads, per anime, what is stored and sends nothing:
+
+- the air date of each regular and special episode, merged in the order of `metadata.source_order` (ani.zip, AniList, AniDB by default; AniList's records carry no per-episode dates);
+- ani.zip's exact air time (`airDateUtc`) where it lies between a day before and two days after that date, else the date alone, which counts as aired at the end of its UTC day;
+- AniList's `nextAiringEpisode`, when the anime is tied to exactly one AniList entry: its time for that episode, and every earlier regular episode as aired (AniList's numbering of the entry is taken to be AniDB's);
+- whether the anime has finished: AniList's status when there is a record, else ani.zip's finished mark (its last episode aired 30 days ago) or an AniDB end date in the past.
+
+The rules for an episode without a date are in `internal/monitor/README.md`. The highest episode is the higher of the datasets' count and the metadata's, so a show whose dataset count is unknown or stale wants the episodes the metadata lists once they air. Mode `future` goes by air date: an episode that airs at or after the monitor was created.
+
+None of this is validated live: the ani.zip field was seen in one reply by hand, AniList's field is from its schema, and both are tested on fakes.
 
 ## Duplicate grabs
 
@@ -286,6 +299,7 @@ Since 2026-12-01 each candidate stored with an acquisition carries what became o
 | `acquire.min_confidence` | 0.70 | Lowest coverage confidence grabbed without a person |
 | `acquire.stall_timeout_hours` | 6 | Hours a backend job may show no progress before it is cancelled and the next candidate tried; 0 disables |
 | `acquire.health_interval_minutes` | 60 | Reconciliation interval; 0 disables |
+| `monitor.air_delay_hours` | 3 | Hours after an episode aired before a search wants it; RSS does not wait |
 | `search.interval_hours` | 6 | Scheduled search interval per monitor; 0 disables |
 | `search.floor_minutes` | 30 | Least time between two searches of one monitor |
 | `search.max_queries` | 8 | Queries per search per indexer |

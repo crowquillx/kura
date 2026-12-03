@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"path"
 	"sort"
+	"time"
 
 	"github.com/crowquillx/kura/internal/datasets"
 	"github.com/crowquillx/kura/internal/domain"
@@ -138,24 +139,67 @@ func (e *Engine) listing(ctx context.Context, aid int, p quality.Profile) (seade
 	return e.SeaDex(ctx, aid)
 }
 
-// WantedOf computes the wanted episodes of a monitor from the library.
+// WantedOf computes the wanted episodes of a monitor from the library and,
+// when Airing is set, from the air dates stored metadata gives: a missing
+// episode is wanted once it aired and Settings.AirDelay has passed.
 func (e *Engine) WantedOf(ctx context.Context, m db.Monitor) ([]monitor.Want, quality.Profile, Library, error) {
-	p := e.profileOf(ctx, sql.NullInt64{Int64: m.ProfileID, Valid: true})
-	aid := int(m.AnidbAid)
+	w, err := e.wanted(ctx, m, e.Settings.AirDelay)
+	return w.wants, w.profile, w.lib, err
+}
+
+// WantedForFeed is the wanted set an RSS sync judges a monitor's items
+// against: an item in a feed was released, so an episode counts from the
+// moment it aired, without Settings.AirDelay.
+func (e *Engine) WantedForFeed(ctx context.Context, m db.Monitor) ([]monitor.Want, error) {
+	w, err := e.wanted(ctx, m, 0)
+	return w.wants, err
+}
+
+// wantedState is a monitor's wanted set with what it was computed from.
+type wantedState struct {
+	wants   []monitor.Want
+	profile quality.Profile
+	lib     Library
+	input   monitor.Input
+}
+
+// Input returns the input of a monitor's wanted set without the library:
+// the counts, the schedule and the clock. It reads stored metadata and the
+// datasets only.
+func (e *Engine) Input(ctx context.Context, m db.Monitor) (monitor.Input, error) {
 	data, _, err := e.Data(ctx)
 	if err != nil {
-		return nil, p, Library{}, err
+		return monitor.Input{}, err
 	}
-	listing, _ := e.listing(ctx, aid, p)
-	lib, err := e.library(ctx, aid, p, listing)
-	if err != nil {
-		return nil, p, lib, err
-	}
+	aid := int(m.AnidbAid)
 	rec, _ := data.Index.Anime(aid)
-	in := monitor.Input{AID: aid, Mode: m.Mode, Last: rec.Last, Have: lib.State, InFlight: lib.InFlight}
+	in := monitor.Input{AID: aid, Mode: m.Mode, Last: rec.Last, AirDelay: e.Settings.AirDelay}
 	_ = json.Unmarshal([]byte(m.Episodes), &in.Selected)
 	_ = json.Unmarshal([]byte(m.Baseline), &in.Baseline)
-	return monitor.Wanted(in), p, lib, nil
+	if e.Airing != nil {
+		in.Schedule = e.Airing(ctx, aid)
+		in.Now = e.Store.Clock()
+		if t, err := store.ParseTime(m.CreatedAt); err == nil {
+			in.Created = t
+		}
+	}
+	return in, nil
+}
+
+func (e *Engine) wanted(ctx context.Context, m db.Monitor, delay time.Duration) (wantedState, error) {
+	w := wantedState{profile: e.profileOf(ctx, sql.NullInt64{Int64: m.ProfileID, Valid: true})}
+	in, err := e.Input(ctx, m)
+	if err != nil {
+		return w, err
+	}
+	listing, _ := e.listing(ctx, in.AID, w.profile)
+	if w.lib, err = e.library(ctx, in.AID, w.profile, listing); err != nil {
+		return w, err
+	}
+	in.Have, in.InFlight, in.AirDelay = w.lib.State, w.lib.InFlight, delay
+	w.input = in
+	w.wants = monitor.Wanted(in)
+	return w, nil
 }
 
 // Found is one search result with everything decided about it.
@@ -780,11 +824,14 @@ func (e *Engine) RSSSync(ctx context.Context, rssOf func(c *indexer.Client) bool
 			rep.OwnedElsewhere += len(list)
 			continue
 		}
-		wants, p, lib, err := e.WantedOf(ctx, m)
+		// An item in the feed was released: the episode is taken from the
+		// moment it aired, without the delay a search waits.
+		w, err := e.wanted(ctx, m, 0)
 		if err != nil {
 			return rep, err
 		}
-		grabbable := monitor.Grabbable(wants)
+		p, lib := w.profile, w.lib
+		grabbable := monitor.Grabbable(w.wants)
 		if len(grabbable) == 0 {
 			continue
 		}

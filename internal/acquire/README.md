@@ -51,6 +51,8 @@ failed -> pending (retry)
 
 `Engine.Advance(id)` moves one acquisition as far as it can go now and may be interrupted anywhere. `Engine.Hook` is called at named points between steps; the tests stop there, reopen the application and check that it converges.
 
+`WantedOf` computes a monitor's wanted set from the library, the datasets' counts and, when `Engine.Airing` is set, the air dates stored metadata gives (the application sets it to `App.AiringSchedule`): a missing episode is wanted once it aired plus `Settings.AirDelay`. `WantedForFeed` is the same without the delay; `RSSSync` uses it, since an item in a feed was released. `Input` returns a monitor's input without reading the library.
+
 What "searching" means here: choosing the next candidate release of the acquisition and a backend for it. The search of the indexers happens before the acquisition exists, in `RunMonitorSearch`, `RSSSync` or an interactive search.
 
 Restart: a job that was submitted and not recorded is found again with `List(category)`, by info hash for a torrent and by name for an NZB (`adopt`), before anything is submitted.
