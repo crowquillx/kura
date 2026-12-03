@@ -6859,8 +6859,12 @@ export interface paths {
          *     `generic` webhook signs every message, so it must have a secret of
          *     16 to 256 characters; when none is given one is generated and
          *     returned once, in this answer, as `secret`. A `discord` webhook is
-         *     authenticated by its URL and has no secret. A new webhook receives
-         *     what happens from now on, never the history.
+         *     authenticated by its URL and has no secret. The push services
+         *     (`ntfy`, `gotify`, `pushover`, `telegram`, `apprise`) take the
+         *     fields `GET /webhooks/kinds` lists under `services`; `pushover`
+         *     and `telegram` get the service's public address when no URL is
+         *     given. A new webhook receives what happens from now on, never the
+         *     history.
          */
         post: {
             parameters: {
@@ -6921,6 +6925,8 @@ export interface paths {
                             total: number;
                             payload_version: string;
                             formats: string[];
+                            /** @description Every format with the fields it takes. */
+                            services: components["schemas"]["WebhookService"][];
                             /** @description The coalescing window. */
                             window_seconds: number;
                             max_attempts: number;
@@ -8240,7 +8246,7 @@ export interface components {
             id: number;
             name: string;
             /** @enum {string} */
-            format: "generic" | "discord";
+            format: "generic" | "discord" | "ntfy" | "gotify" | "pushover" | "telegram" | "apprise";
             enabled: boolean;
             /** @description The kinds of message it receives; empty means every kind. */
             kinds: string[];
@@ -8249,6 +8255,10 @@ export interface components {
             /** @description False after a secrets reset, until the URL is entered again. */
             url_set: boolean;
             secret_set: boolean;
+            /** @description Whether a Pushover user key or a Telegram chat is stored. */
+            recipient_set: boolean;
+            /** @description The priority option of ntfy, Gotify or Pushover; null is the service's default. */
+            priority: number | null;
             /** @description Only in the answer to the request that generated the secret. */
             secret?: string;
             /** Format: date-time */
@@ -8258,18 +8268,43 @@ export interface components {
         };
         WebhookInput: {
             name?: string;
-            /** @description http or https, no credentials, no fragment. Required on create. */
+            /** @description http or https, no credentials, no fragment. Required on create, except for pushover and telegram. */
             url?: string;
+            /** @description generic: the signing secret, 16 to 256 characters. ntfy: an access token (optional). gotify: the application token. pushover: the application token. telegram: the bot token. apprise: Apprise URLs for a stateless request (optional). */
             secret?: string;
+            /** @description pushover the user or group key, telegram the chat ID. Stored encrypted. */
+            recipient?: string;
+            /** @description ntfy 1 to 5, gotify 0 to 10, pushover -2 to 1. */
+            priority?: number;
             generate_secret?: boolean;
             /**
              * @default generic
              * @enum {string}
              */
-            format: "generic" | "discord";
+            format: "generic" | "discord" | "ntfy" | "gotify" | "pushover" | "telegram" | "apprise";
             /** @default true */
             enabled: boolean;
             kinds?: string[];
+        };
+        WebhookService: {
+            format: string;
+            title: string;
+            /** @enum {string} */
+            url: "required" | "defaulted";
+            url_label: string;
+            default_url?: string;
+            /** @enum {string} */
+            secret: "required" | "optional" | "generated" | "unused";
+            secret_label?: string;
+            /** @enum {string} */
+            recipient: "required" | "unused";
+            recipient_label?: string;
+            priority?: {
+                min: number;
+                max: number;
+                default: number;
+            };
+            description: string;
         };
         WebhookDelivery: {
             id: number;

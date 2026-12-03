@@ -418,7 +418,7 @@ func (q *Queries) GetLiveAcquisitionByHash(ctx context.Context, infoHash string)
 }
 
 const getMonitor = `-- name: GetMonitor :one
-SELECT id, anidb_aid, mode, profile_id, episodes, baseline, enabled, last_search_at, last_search, created_at, updated_at FROM monitors WHERE id = ?
+SELECT id, anidb_aid, mode, profile_id, episodes, baseline, enabled, last_search_at, last_search, created_at, updated_at, origin, origin_ref FROM monitors WHERE id = ?
 `
 
 func (q *Queries) GetMonitor(ctx context.Context, id int64) (Monitor, error) {
@@ -436,12 +436,14 @@ func (q *Queries) GetMonitor(ctx context.Context, id int64) (Monitor, error) {
 		&i.LastSearch,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Origin,
+		&i.OriginRef,
 	)
 	return i, err
 }
 
 const getMonitorByAID = `-- name: GetMonitorByAID :one
-SELECT id, anidb_aid, mode, profile_id, episodes, baseline, enabled, last_search_at, last_search, created_at, updated_at FROM monitors WHERE anidb_aid = ?
+SELECT id, anidb_aid, mode, profile_id, episodes, baseline, enabled, last_search_at, last_search, created_at, updated_at, origin, origin_ref FROM monitors WHERE anidb_aid = ?
 `
 
 func (q *Queries) GetMonitorByAID(ctx context.Context, anidbAid int64) (Monitor, error) {
@@ -459,6 +461,8 @@ func (q *Queries) GetMonitorByAID(ctx context.Context, anidbAid int64) (Monitor,
 		&i.LastSearch,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Origin,
+		&i.OriginRef,
 	)
 	return i, err
 }
@@ -1646,7 +1650,7 @@ func (q *Queries) ListIndexers(ctx context.Context) ([]Indexer, error) {
 }
 
 const listMonitors = `-- name: ListMonitors :many
-SELECT id, anidb_aid, mode, profile_id, episodes, baseline, enabled, last_search_at, last_search, created_at, updated_at FROM monitors ORDER BY id
+SELECT id, anidb_aid, mode, profile_id, episodes, baseline, enabled, last_search_at, last_search, created_at, updated_at, origin, origin_ref FROM monitors ORDER BY id
 `
 
 func (q *Queries) ListMonitors(ctx context.Context) ([]Monitor, error) {
@@ -1670,6 +1674,54 @@ func (q *Queries) ListMonitors(ctx context.Context) ([]Monitor, error) {
 			&i.LastSearch,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Origin,
+			&i.OriginRef,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMonitorsByOrigin = `-- name: ListMonitorsByOrigin :many
+SELECT id, anidb_aid, mode, profile_id, episodes, baseline, enabled, last_search_at, last_search, created_at, updated_at, origin, origin_ref FROM monitors WHERE origin = ? AND origin_ref = ? ORDER BY id
+`
+
+type ListMonitorsByOriginParams struct {
+	Origin    string
+	OriginRef string
+}
+
+func (q *Queries) ListMonitorsByOrigin(ctx context.Context, arg ListMonitorsByOriginParams) ([]Monitor, error) {
+	rows, err := q.query(ctx, q.listMonitorsByOriginStmt, listMonitorsByOrigin, arg.Origin, arg.OriginRef)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Monitor{}
+	for rows.Next() {
+		var i Monitor
+		if err := rows.Scan(
+			&i.ID,
+			&i.AnidbAid,
+			&i.Mode,
+			&i.ProfileID,
+			&i.Episodes,
+			&i.Baseline,
+			&i.Enabled,
+			&i.LastSearchAt,
+			&i.LastSearch,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Origin,
+			&i.OriginRef,
 		); err != nil {
 			return nil, err
 		}
@@ -2101,6 +2153,21 @@ func (q *Queries) SetIndexerRSS(ctx context.Context, arg SetIndexerRSSParams) er
 		arg.RssLastGrabbed,
 		arg.ID,
 	)
+	return err
+}
+
+const setMonitorOrigin = `-- name: SetMonitorOrigin :exec
+UPDATE monitors SET origin = ?, origin_ref = ? WHERE id = ?
+`
+
+type SetMonitorOriginParams struct {
+	Origin    string
+	OriginRef string
+	ID        int64
+}
+
+func (q *Queries) SetMonitorOrigin(ctx context.Context, arg SetMonitorOriginParams) error {
+	_, err := q.exec(ctx, q.setMonitorOriginStmt, setMonitorOrigin, arg.Origin, arg.OriginRef, arg.ID)
 	return err
 }
 

@@ -1,8 +1,8 @@
 # Notifications
 
-Kura can tell another program when something happens: an outbound webhook is an address Kura sends a short JSON message to. Webhooks are set up under Settings → Notifications or with the `/api/v1/webhooks` routes. The decision record is [ADR 0019](adr/0019-webhooks-from-the-event-log.md); the code is `internal/notify` (messages) and `internal/app/webhooks.go` (storage, scheduling).
+Kura can tell another program when something happens: an outbound webhook is an address Kura sends a short message to. A webhook has a format: `generic` (signed JSON), `discord`, or one of the push services `ntfy`, `gotify`, `pushover`, `telegram` and `apprise` (an Apprise API server, which forwards to whatever Apprise reaches). Webhooks are set up under Settings → Notifications or with the `/api/v1/webhooks` routes. The decision record is [ADR 0019](adr/0019-webhooks-from-the-event-log.md); the code is `internal/notify` (messages) and `internal/app/webhooks.go` (storage, scheduling).
 
-**Not validated live.** Everything here was tested against an `httptest` receiver. No message has been sent to Discord or to any other real service.
+**Not validated live.** Everything here was tested against `httptest` receivers. No message has been sent to Discord, ntfy, Gotify, Pushover, Telegram, an Apprise server or any other real service. The push services' request formats were written from their public documentation as recalled on 2026-12-03 and checked against fakes that were written from the same recollection.
 
 ## What is sent
 
@@ -74,6 +74,24 @@ A `generic` webhook always has a secret of 16 to 256 characters. When none is gi
 ## Discord
 
 A webhook of format `discord` gets one compact embed per message: a title ("Episode available (3)"), the anime's title, at most eight short fields, at most five library paths, and a footer with the payload version and the event ID. Mentions are switched off (`allowed_mentions.parse` is empty). There is no signature and no secret: a Discord webhook is authenticated by its URL, which is why Kura treats the URL as a secret.
+
+## Push services
+
+Every push service gets the same message, as plain text: a title ("Episode available (3)"), the anime's title, at most eight labelled fields ("AniDB ID: 239"), at most five library paths and a footer with the payload version and the event ID. It is built from the same named fields as a generic message and holds nothing more. No service is asked to render Markdown or HTML.
+
+| Format | URL | Secret | Recipient | Priority | Request |
+|---|---|---|---|---|---|
+| `ntfy` | The topic URL, `https://ntfy.example/<topic>` | Access token, optional (sent as `Authorization: Bearer`) | — | 1 to 5, default 3 | JSON publishing: `POST` to the server root with `topic`, `title`, `message`, `priority`, `tags: ["kura"]` |
+| `gotify` | The server URL | Application token, required (`X-Gotify-Key`) | — | 0 to 10, default 5 | `POST <server>/message` with `title`, `message`, `priority`, content type `text/plain` |
+| `pushover` | Optional; `https://api.pushover.net` when empty | Application token, required | User or group key, required | -2 to 1, default 0 | `POST /1/messages.json` with `token`, `user`, `title`, `message`, `priority`. Emergency priority (2) is not offered: it needs acknowledgement settings Kura does not keep |
+| `telegram` | Optional; `https://api.telegram.org` when empty (a self-hosted Bot API server may be named) | Bot token, required | Chat ID (a number, negative for a group, or `@channel`), required | — | `POST /bot<token>/sendMessage` with `chat_id`, `text`, link previews off, no `parse_mode` |
+| `apprise` | The Apprise API notify URL: `/notify/<key>` for a stored configuration, or `/notify` | Apprise URLs for a stateless request, optional (sent as `urls`) | — | — | `POST` with `title`, `body`, `type` (`success`, `warning`, `failure`, `info` by kind), `format: text` |
+
+The URL, the secret and the recipient are all stored encrypted and are write-only. A Telegram request URL contains the bot token; like every other URL it is in no error text, log line or event. A topic name on a public ntfy server is a credential too: anyone who knows it can read the topic.
+
+Changing the format of a webhook forgets its secret and recipient (a Gotify token is no Telegram token); enter the new service's values with the change.
+
+The answers are judged as for a webhook: a `2xx` is delivered, `408`, `429` and `5xx` are tried again (honouring `Retry-After`), any other `4xx` (a refused token, an unknown chat, a bad user key) fails at once. A service that answers `200` with an error inside the body (none of the five is documented to) would be counted as delivered.
 
 ## Coalescing
 

@@ -75,6 +75,12 @@ SELECT * FROM monitors WHERE anidb_aid = ?;
 -- name: ListMonitors :many
 SELECT * FROM monitors ORDER BY id;
 
+-- name: SetMonitorOrigin :exec
+UPDATE monitors SET origin = ?, origin_ref = ? WHERE id = ?;
+
+-- name: ListMonitorsByOrigin :many
+SELECT * FROM monitors WHERE origin = ? AND origin_ref = ? ORDER BY id;
+
 -- name: DeleteMonitor :execrows
 DELETE FROM monitors WHERE id = ?;
 

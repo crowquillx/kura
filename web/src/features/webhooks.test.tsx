@@ -13,7 +13,37 @@ const KINDS = {
   ],
   total: 2,
   payload_version: "v1",
-  formats: ["generic", "discord"],
+  formats: ["generic", "discord", "ntfy", "gotify", "pushover", "telegram", "apprise"],
+  services: [
+    { format: "generic", title: "Generic webhook", url: "required", url_label: "Receiver URL", secret: "generated", recipient: "unused", description: "" },
+    { format: "discord", title: "Discord", url: "required", url_label: "Discord webhook URL", secret: "unused", recipient: "unused", description: "" },
+    { format: "ntfy", title: "ntfy", url: "required", url_label: "Topic URL", secret: "optional", secret_label: "Access token", recipient: "unused", priority: { min: 1, max: 5, default: 3 }, description: "Published as JSON." },
+    {
+      format: "pushover",
+      title: "Pushover",
+      url: "defaulted",
+      url_label: "API URL",
+      default_url: "https://api.pushover.net",
+      secret: "required",
+      secret_label: "Application token",
+      recipient: "required",
+      recipient_label: "User or group key",
+      priority: { min: -2, max: 1, default: 0 },
+      description: "POST /1/messages.json.",
+    },
+    {
+      format: "telegram",
+      title: "Telegram",
+      url: "defaulted",
+      url_label: "Bot API URL",
+      default_url: "https://api.telegram.org",
+      secret: "required",
+      secret_label: "Bot token",
+      recipient: "required",
+      recipient_label: "Chat ID",
+      description: "sendMessage as plain text.",
+    },
+  ],
   window_seconds: 30,
   max_attempts: 8,
   signature_header: "X-Kura-Signature",
@@ -28,6 +58,8 @@ const hook = (extra: Partial<Webhook> = {}): Webhook => ({
   url_host: "hooks.example",
   url_set: true,
   secret_set: true,
+  recipient_set: false,
+  priority: null,
   created_at: "2026-12-01T09:00:00Z",
   updated_at: "2026-12-01T09:00:00Z",
   ...extra,
@@ -112,6 +144,52 @@ describe("WebhookManager", () => {
     expect(writes(calls)).toEqual([{ method: "POST", path: "/webhooks", body: { name: "ci", format: "generic", enabled: true, kinds: [], url: URL_PATH } }]);
     await user.click(screen.getByRole("button", { name: "I have copied it" }));
     expect(screen.queryByText(SECRET)).not.toBeInTheDocument();
+  });
+
+  it("shows only the fields of a push service and sends them write-only", async () => {
+    const calls = server();
+    const user = userEvent.setup();
+    renderWithQuery(<WebhookManager />);
+    await user.click(await screen.findByRole("button", { name: "Add webhook" }));
+    const form = screen.getByRole("form", { name: "Add webhook" });
+    await user.selectOptions(within(form).getByLabelText("Format"), "telegram");
+    expect(within(form).queryByTestId("webhook-secret-fields")).not.toBeInTheDocument();
+    expect(within(form).queryByLabelText("Priority")).not.toBeInTheDocument();
+    expect(within(form).getByTestId("webhook-url-state")).toHaveTextContent("Leave empty for https://api.telegram.org");
+    expect(within(form).getByTestId("webhook-format-sentence")).toHaveTextContent("never a URL or a secret. sendMessage as plain text.");
+    await user.type(within(form).getByLabelText("Name"), "phone");
+    await user.type(within(form).getByLabelText("Bot token"), "000000000:fake-telegram-token-for-kura-tests");
+    await user.type(within(form).getByLabelText("Chat ID"), "-100123");
+    await user.click(within(form).getByRole("button", { name: "Add webhook" }));
+    await waitFor(() => expect(writes(calls)).toHaveLength(1));
+    expect(writes(calls)[0]?.body).toEqual({ name: "phone", format: "telegram", enabled: true, kinds: [], secret: "000000000:fake-telegram-token-for-kura-tests", recipient: "-100123" });
+    expect(screen.queryByTestId("webhook-secret-once")).not.toBeInTheDocument();
+  });
+
+  it("offers the priority range of a service and leaves it at the default when untouched", async () => {
+    const calls = server();
+    const user = userEvent.setup();
+    renderWithQuery(<WebhookManager />);
+    await user.click(await screen.findByRole("button", { name: "Add webhook" }));
+    const form = screen.getByRole("form", { name: "Add webhook" });
+    await user.selectOptions(within(form).getByLabelText("Format"), "pushover");
+    const prio = within(form).getByLabelText("Priority");
+    expect(within(prio).getAllByRole("option").map((o) => o.textContent)).toEqual(["Default (0)", "-2", "-1", "0", "1"]);
+    await user.selectOptions(prio, "-1");
+    await user.type(within(form).getByLabelText("Name"), "push");
+    await user.type(within(form).getByLabelText("Application token"), "fakepushoverapptoken0000000000");
+    await user.type(within(form).getByLabelText("User or group key"), "fakepushoveruserkey00000000000");
+    await user.click(within(form).getByRole("button", { name: "Add webhook" }));
+    await waitFor(() => expect(writes(calls)).toHaveLength(1));
+    expect(writes(calls)[0]?.body).toEqual({
+      name: "push",
+      format: "pushover",
+      enabled: true,
+      kinds: [],
+      secret: "fakepushoverapptoken0000000000",
+      recipient: "fakepushoveruserkey00000000000",
+      priority: -1,
+    });
   });
 
   it("hides the secret for Discord and sends the chosen kinds", async () => {

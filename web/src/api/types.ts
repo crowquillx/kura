@@ -1145,6 +1145,7 @@ export interface AniListSuggestions extends ItemList<AniListSuggestion> {
 export type Webhook = S["Webhook"];
 export type WebhookInput = S["WebhookInput"];
 export type WebhookFormat = Webhook["format"];
+export type WebhookService = S["WebhookService"];
 export type WebhookDelivery = Omit<S["WebhookDelivery"], "data"> & { data: Record<string, unknown> | null };
 export type WebhookDeliveryStatus = WebhookDelivery["status"];
 
@@ -1153,6 +1154,8 @@ export interface WebhookKinds {
   items: { kind: string; title: string; description: string }[];
   payload_version: string;
   formats: string[];
+  /** Every format with the fields it takes. */
+  services?: WebhookService[];
   window_seconds: number;
   max_attempts: number;
   signature_header: string;

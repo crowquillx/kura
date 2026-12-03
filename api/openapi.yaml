@@ -4382,8 +4382,12 @@ paths:
         `generic` webhook signs every message, so it must have a secret of
         16 to 256 characters; when none is given one is generated and
         returned once, in this answer, as `secret`. A `discord` webhook is
-        authenticated by its URL and has no secret. A new webhook receives
-        what happens from now on, never the history.
+        authenticated by its URL and has no secret. The push services
+        (`ntfy`, `gotify`, `pushover`, `telegram`, `apprise`) take the
+        fields `GET /webhooks/kinds` lists under `services`; `pushover`
+        and `telegram` get the service's public address when no URL is
+        given. A new webhook receives what happens from now on, never the
+        history.
       requestBody:
         required: true
         content:
@@ -4412,7 +4416,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [items, total, payload_version, formats, window_seconds, max_attempts, signature_header]
+                required: [items, total, payload_version, formats, services, window_seconds, max_attempts, signature_header]
                 properties:
                   total:
                     type: integer
@@ -4422,6 +4426,11 @@ paths:
                     type: array
                     items:
                       type: string
+                  services:
+                    type: array
+                    description: Every format with the fields it takes.
+                    items:
+                      $ref: "#/components/schemas/WebhookService"
                   window_seconds:
                     type: integer
                     description: The coalescing window.
@@ -6424,7 +6433,7 @@ components:
           minimum: 1
     Webhook:
       type: object
-      required: [id, name, format, enabled, kinds, url_host, url_set, secret_set, created_at, updated_at]
+      required: [id, name, format, enabled, kinds, url_host, url_set, secret_set, recipient_set, priority, created_at, updated_at]
       properties:
         id:
           type: integer
@@ -6432,7 +6441,7 @@ components:
           type: string
         format:
           type: string
-          enum: [generic, discord]
+          enum: [generic, discord, ntfy, gotify, pushover, telegram, apprise]
         enabled:
           type: boolean
         kinds:
@@ -6448,6 +6457,12 @@ components:
           description: False after a secrets reset, until the URL is entered again.
         secret_set:
           type: boolean
+        recipient_set:
+          type: boolean
+          description: Whether a Pushover user key or a Telegram chat is stored.
+        priority:
+          type: [integer, "null"]
+          description: The priority option of ntfy, Gotify or Pushover; null is the service's default.
         secret:
           type: string
           description: Only in the answer to the request that generated the secret.
@@ -6469,17 +6484,28 @@ components:
           type: string
           maxLength: 2000
           writeOnly: true
-          description: "http or https, no credentials, no fragment. Required on create."
+          description: "http or https, no credentials, no fragment. Required on create, except for pushover and telegram."
         secret:
           type: string
-          minLength: 16
-          maxLength: 256
+          maxLength: 2000
           writeOnly: true
+          description: >-
+            generic: the signing secret, 16 to 256 characters. ntfy: an access
+            token (optional). gotify: the application token. pushover: the
+            application token. telegram: the bot token. apprise: Apprise URLs
+            for a stateless request (optional).
+        recipient:
+          type: string
+          writeOnly: true
+          description: pushover the user or group key, telegram the chat ID. Stored encrypted.
+        priority:
+          type: integer
+          description: ntfy 1 to 5, gotify 0 to 10, pushover -2 to 1.
         generate_secret:
           type: boolean
         format:
           type: string
-          enum: [generic, discord]
+          enum: [generic, discord, ntfy, gotify, pushover, telegram, apprise]
           default: generic
         enabled:
           type: boolean
@@ -6488,6 +6514,43 @@ components:
           type: array
           items:
             type: string
+    WebhookService:
+      type: object
+      required: [format, title, url, url_label, secret, recipient, description]
+      properties:
+        format:
+          type: string
+        title:
+          type: string
+        url:
+          type: string
+          enum: [required, defaulted]
+        url_label:
+          type: string
+        default_url:
+          type: string
+        secret:
+          type: string
+          enum: [required, optional, generated, unused]
+        secret_label:
+          type: string
+        recipient:
+          type: string
+          enum: [required, unused]
+        recipient_label:
+          type: string
+        priority:
+          type: object
+          required: [min, max, default]
+          properties:
+            min:
+              type: integer
+            max:
+              type: integer
+            default:
+              type: integer
+        description:
+          type: string
     WebhookDelivery:
       type: object
       required: [id, webhook_id, event_id, last_event_id, kind, count, status, attempts, http_status, last_error, event_at, next_attempt_at, delivered_at, updated_at, data]

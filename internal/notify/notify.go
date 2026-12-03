@@ -478,11 +478,16 @@ func CheckURL(raw string) (host string, err error) {
 	return u.Host, nil
 }
 
-// Target is where a message goes.
+// Target is where a message goes. URL, Secret and Recipient are stored
+// sealed; what each means depends on the format (FormatSpec).
 type Target struct {
 	Format string
 	URL    string
 	Secret string
+	// Recipient is the Pushover user or group key, or the Telegram chat.
+	Recipient string
+	// Priority is the format's priority option; nil is its default.
+	Priority *int
 }
 
 // Sender sends messages. HTTP must be built on netguard.NewHTTPClient, and
@@ -513,6 +518,7 @@ var ErrNoSecret = errors.New("the webhook has no secret to sign with")
 func (s *Sender) Send(ctx context.Context, t Target, m Message, deliveryID int64) Outcome {
 	var body []byte
 	var err error
+	target, headers := t.URL, http.Header{"Content-Type": {"application/json"}}
 	switch t.Format {
 	case FormatDiscord:
 		body, err = Discord(m)
@@ -522,20 +528,25 @@ func (s *Sender) Send(ctx context.Context, t Target, m Message, deliveryID int64
 		}
 		body, err = Body(m)
 	default:
-		err = fmt.Errorf("unknown webhook format %q", t.Format)
+		if bad := CheckTarget(t); len(bad) > 0 {
+			return Outcome{Err: fmt.Errorf("the %s settings are not complete: %s", t.Format, strings.Join(sortedKeys(bad), ", "))}
+		}
+		target, body, headers, err = serviceRequest(t, m)
 	}
 	if err != nil {
 		return Outcome{Err: err}
 	}
-	if _, err := CheckURL(t.URL); err != nil {
+	if _, err := CheckURL(target); err != nil {
 		return Outcome{Err: err}
 	}
 	res, err := s.HTTP.Do(ctx, func(ctx context.Context) (*http.Request, error) {
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.URL, strings.NewReader(string(body)))
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, strings.NewReader(string(body)))
 		if err != nil {
 			return nil, errors.New("the webhook URL is not valid")
 		}
-		req.Header.Set("Content-Type", "application/json")
+		for k, v := range headers {
+			req.Header[k] = v
+		}
 		if t.Format == FormatGeneric {
 			req.Header.Set("X-Kura-Event", m.Kind)
 			req.Header.Set("X-Kura-Delivery", strconv.FormatInt(deliveryID, 10))
@@ -569,6 +580,15 @@ func retryAfterOf(h http.Header) (time.Duration, bool) {
 		return 0, false
 	}
 	return time.Duration(n * float64(time.Second)), true
+}
+
+func sortedKeys(m map[string]string) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // Backoff is the wait before attempt number attempts+1: 30 s doubling to
