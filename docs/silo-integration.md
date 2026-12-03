@@ -136,7 +136,16 @@ Read in Silo's source at commit `cf67b46d5` (the checkout `silo-server.fresh-937
 | A library view sorts series by `sort_title`/`title`, `year` (`media_items.year`), `release_date` (the first air date for a series; no date sorts last), `last_air_date`, date added and others; the default is `created_at` descending | `internal/catalog/browse.go`, `buildOrderByPlan`; `query_definition.go`, `querySortDefs` |
 | A series without a year has year 0, which sorts last when descending and first when ascending | `media_items.year` is `NOT NULL DEFAULT 0`; the sort has no `NULLS` handling |
 
-So Kura puts a franchise's seasons in the order of release by numbering them in that order (ADR 0027), and must give every show a year and a full premiere date for Silo's year and release-date sorts.
+What the NFO reader takes for those values (`internal/metadata/nfo/nfo.go`):
+
+| File | Element | Becomes |
+|---|---|---|
+| `tvshow.nfo` | `<year>`; without it the year of `<premiered>`, then of `<aired>` (`deriveYear`) | The series year, the `year` sort. The folder's `(2002)` seeds it when the item is first created (`metadata/service.go`, `createOrFindSkeleton`) |
+| `tvshow.nfo` | `<premiered>`, else `<aired>`, only as `YYYY-MM-DD` (`firstDate`) | The first air date, the `release_date` sort |
+| `season.nfo` | `<premiered>`, else `<aired>`, only as `YYYY-MM-DD`; no `<year>` | The season's air date, shown and never used for order |
+| episode `.nfo` | `<aired>`, else `<premiered>`, else `<releasedate>` | The episode's air date |
+
+So Kura puts a franchise's seasons in the order of release by numbering them in that order (ADR 0027), and gives every show a year and a full premiere date for Silo's year and release-date sorts. Since 2026-12-03 Kura writes those dates from `library.ReleaseDate` (the best known start date, refined by the first regular episode's air date), and a franchise show stored without a year gets `<year>` from its earliest member. **Read from source only; not validated against a running Silo**: whether the year a folder seeded is replaced by the NFO's when the folder has none was not traced.
 
 ### Library settings on the Silo side
 
@@ -175,7 +184,7 @@ All as regular files through the publisher, tracked in its manifest (`internal/l
 | File | Content |
 |---|---|
 | `tvshow.nfo` | `<title>` (the stored show title), `<originaltitle>`, `<sorttitle>`, `<plot>`, `<year>`, `<premiered>`, `<status>`, `<genre>`, `<studio>`, `<ratings><rating name="anilist" max="10">`, `<tag>` (AniDB's, when AniDB supplied them). In a franchise show an ID only when the show ID mode asks for one (`<uniqueid type="imdb" default="true">` or `<uniqueid type="tmdb" default="true">`); `<uniqueid type="anidb">` in mode `anidb` |
-| `Season NN/season.nfo` | Mode `franchise`: `<title>` (the member's own title), `<seasonnumber>`, `<plot>`, `<premiered>`; "Specials" for season 0 |
+| `Season NN/season.nfo` | Mode `franchise`: `<title>` (the member's own title), `<seasonnumber>`, `<plot>`, `<premiered>` (the member's release date, a full date only); "Specials" for season 0 |
 | `<link base name>.nfo` | `<title>`, `<season>` and `<episode>` as in the link name, `<aired>`, `<plot>`, `<runtime>`, `<uniqueid type="anidb">` with the AniDB episode ID when known |
 | `poster.<ext>`, `fanart.<ext>`, `banner.<ext>` | The first member's cover, backdrop and banner |
 | `Season NN/poster.<ext>` | Each member's own cover; the show's for `Season 00` |

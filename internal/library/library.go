@@ -623,7 +623,7 @@ func planAniDB(in Inputs, ids []int64, animeByID map[int64]*Anime, sels map[int6
 		for _, season := range []int{0, 1} {
 			if out.seasons[season] {
 				des.Files = append(des.Files, publish.Sidecar{RelPath: fmt.Sprintf("%s/Season %02d/season.nfo", folder, season),
-					Content: SeasonNFO(season, a.Meta), Key: fmt.Sprintf("nfo:season:%d:%d", a.AID, season)})
+					Content: SeasonNFO(season, a), Key: fmt.Sprintf("nfo:season:%d:%d", a.AID, season)})
 			}
 		}
 		for _, art := range []struct {

@@ -193,3 +193,45 @@ func TestReleaseOrderKeepsAGoneAnimeLast(t *testing.T) {
 		t.Errorf("seasons: %v (%+v)", got, rep.Reordered)
 	}
 }
+
+// TestNFODatesForSilosSorts: Silo sorts shows by <year> (derived from
+// <premiered> when absent) and by a full <premiered> date, and reads a
+// season's <premiered>. Every NFO takes them from ReleaseDate, so an
+// episode's air date fills in for a start date that is only a year, and a
+// show stored without a year still gets one.
+func TestNFODatesForSilosSorts(t *testing.T) {
+	yearOnly := Anime{ID: 1, AID: 1, Title: "Year Only", Meta: meta("Year Only", "2019")}
+	yearOnly.Meta.Episodes[EpisodeKey{"R", 1}] = EpisodeMeta{AirDate: "2019-04-06"}
+	film := Anime{ID: 2, AID: 2, Title: "Film", Meta: meta("Film", "")}
+	film.Meta.Episodes[EpisodeKey{"R", 1}] = EpisodeMeta{AirDate: "2021-08-13"}
+	bare := Anime{ID: 3, AID: 3, Title: "Bare", Year: 2015}
+
+	has := func(what string, doc []byte, want ...string) {
+		t.Helper()
+		for _, w := range want {
+			if !strings.Contains(string(doc), w) {
+				t.Errorf("%s lacks %s:\n%s", what, w, doc)
+			}
+		}
+	}
+	lacks := func(what string, doc []byte, el string) {
+		t.Helper()
+		if strings.Contains(string(doc), el) {
+			t.Errorf("%s has %s:\n%s", what, el, doc)
+		}
+	}
+	// A franchise show stored without a year.
+	nfo := FranchiseNFO("Year Only", 0, []*Anime{&film, &yearOnly, &bare}, now)
+	has("tvshow.nfo", nfo, "<year>2015</year>", "<premiered>2019-04-06</premiered>")
+	// A stored year is kept.
+	has("tvshow.nfo with a stored year", FranchiseNFO("Year Only", 2018, []*Anime{&yearOnly}, now), "<year>2018</year>")
+	has("season.nfo", MemberSeasonNFO(2, &yearOnly), "<premiered>2019-04-06</premiered>")
+	has("season.nfo of a film", MemberSeasonNFO(3, &film), "<premiered>2021-08-13</premiered>")
+	lacks("season.nfo with only a year", MemberSeasonNFO(1, &bare), "<premiered>")
+	// Mode anidb.
+	has("anidb tvshow.nfo", tvShowNFO(yearOnly, now), "<year>2019</year>", "<premiered>2019-04-06</premiered>")
+	has("anidb tvshow.nfo of a film", tvShowNFO(film, now), "<year>2021</year>", "<premiered>2021-08-13</premiered>")
+	has("anidb season.nfo", SeasonNFO(1, &film), "<premiered>2021-08-13</premiered>")
+	lacks("anidb season 2", SeasonNFO(2, &film), "<premiered>")
+	lacks("specials", SeasonNFO(0, nil), "<premiered>")
+}
