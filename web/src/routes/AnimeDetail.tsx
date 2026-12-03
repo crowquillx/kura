@@ -373,7 +373,7 @@ export function AnimeDetailPage() {
                 provisional
               </Badge>
             ) : null}
-            {a.owned_elsewhere ? <OwnedBadge owned={a.owned_elsewhere} /> : null}
+            {a.owned_elsewhere ? <OwnedBadge owned={a.owned_elsewhere} interactive /> : null}
             {a.review_count > 0 ? (
               <Link to="/review" className="rounded-sm">
                 <Badge tone="warn">{num(a.review_count)} to review</Badge>

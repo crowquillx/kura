@@ -117,7 +117,7 @@ function MonitorCard({ m, items, shownTotal }: { m: WantedMonitorSummary; items:
               )}
               <Badge>{MODE[m.mode]?.name ?? m.mode}</Badge>
               {!m.enabled ? <Badge tone="warn">disabled</Badge> : null}
-              {m.anime_id === null ? <Badge title="No file of this anime is in the library yet">not in the library</Badge> : null}
+              {m.anime_id === null ? <Badge help="No file of this anime is in the library yet, so it has no page of its own.">not in the library</Badge> : null}
             </p>
             <p className="mt-0.5 text-xs text-faint">
               AniDB <span className="tnum">{m.aid}</span> · {m.last_search_at ? `searched ${relative(m.last_search_at)}` : "not searched yet"} · <span className="tnum">{num(m.episodes_in_library)}</span> episodes in the library

@@ -6,9 +6,11 @@ import { qk, rootListingQuery, storageRootsQuery } from "../api/queries";
 import type { ImportPreview, ImportPreviewFile, ImportResult, StorageRoot } from "../api/types";
 import { applyAnime, type Choice, importFiles, initialChoice } from "../features/manualimport";
 import { bytes, cx, KIND_NAMES, KIND_ORDER, num, percent } from "../lib/format";
+import { TIER_WORDS } from "../lib/identification";
 import type { ImportSearch } from "../router";
 import { IconChevronRight, IconFolder, IconRefresh } from "../ui/icons";
 import { Badge, Button, Card, CardHeader, Checkbox, EmptyState, ErrorState, Field, Input, Loading, PageHeader, Select, StateBadge, Textarea } from "../ui/primitives";
+import { ReasonBadge } from "../ui/Reason";
 import { toast } from "../ui/Toast";
 
 const route = getRouteApi("/app/import");
@@ -179,8 +181,9 @@ function Row({ preview, row, index, choice, problem, onChoice }: { preview: Impo
         </span>
         <span className="text-xs text-faint tnum">{bytes(row.size)}</span>
         <StateBadge value={row.status} />
-        <Badge title={row.tier_label}>{row.tier}</Badge>
-        <span className="text-xs text-muted tnum">{percent(row.confidence)}</span>
+        <Badge help={TIER_WORDS[row.tier]?.text ?? row.tier_label}>{row.tier}</Badge>
+        <span className="text-xs text-muted tnum">{percent(row.confidence)} sure</span>
+        {row.reason ? <ReasonBadge code={row.reason} family="identification" tone={row.status === "review" ? "warn" : "neutral"} /> : null}
         {row.asset_id !== null ? <Badge tone={row.manual ? "accent" : "neutral"}>{row.manual ? "decided by a person" : `recorded, ${row.current || "no decision"}`}</Badge> : null}
       </div>
       <p className="text-xs text-muted">{row.summary}</p>
