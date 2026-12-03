@@ -30,12 +30,11 @@ type Progress struct {
 }
 
 type progressSample struct {
-	job      acquire.JobID
-	first    float64
-	firstAt  time.Time
-	last     acquire.Status
-	lastAt   time.Time
-	finished bool
+	job     acquire.JobID
+	first   float64
+	firstAt time.Time
+	last    acquire.Status
+	lastAt  time.Time
 }
 
 // progressBook holds the latest sample per acquisition.
