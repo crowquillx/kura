@@ -13,11 +13,14 @@ import { SOURCE_NAMES } from "../features/quality/logic";
 import { ReidentifyDialog } from "../features/reidentify";
 import { WhyDrawer } from "../features/why";
 import { basename, bytes, cx, KIND_NAMES, KIND_ORDER, num, relative } from "../lib/format";
+import { GLOSSARY } from "../lib/glossary";
+import { STATUS_HELP } from "../lib/identification";
 import { Cover } from "../ui/Cover";
 import { IconChevronLeft, IconExternal, IconHelp, IconLink, IconSearch } from "../ui/icons";
 import { Dialog } from "../ui/Dialog";
 import { Badge, Button, buttonClass, Card, CardHeader, ErrorState, Field, Input, Select, Skeleton, StateBadge } from "../ui/primitives";
 import { Tabs } from "../ui/Tabs";
+import { Term } from "../ui/Term";
 import { toast } from "../ui/Toast";
 import { Completeness } from "./Library";
 
@@ -75,29 +78,40 @@ function AssetLine({ asset, role, onWhy, onReidentify }: { asset: EpisodeAsset; 
       </span>
       <span className="flex min-w-0 flex-wrap items-center gap-1.5 sm:shrink-0">
         {role === "alternate" ? <Badge>alternate</Badge> : null}
-        {asset.release_group ? <Badge title="Release group">{asset.release_group}</Badge> : null}
-        {asset.source ? <Badge title="Source">{SOURCE_NAMES[asset.source] ?? asset.source}</Badge> : null}
+        {asset.release_group ? (
+          <Badge>
+            <span className="sr-only">Release group </span>
+            {asset.release_group}
+          </Badge>
+        ) : null}
+        {asset.source ? (
+          <Badge>
+            <span className="sr-only">Source </span>
+            {SOURCE_NAMES[asset.source] ?? asset.source}
+          </Badge>
+        ) : null}
         {asset.resolution > 0 ? <Badge>{asset.resolution}p</Badge> : null}
         {asset.quality_score !== null && asset.quality_score !== undefined ? (
-          <Badge
-            tone={asset.meets_cutoff ? "ok" : "warn"}
-            title={asset.meets_cutoff ? "Score under the anime's quality profile. The file meets the profile's cutoff." : "Score under the anime's quality profile. The file is below the profile's cutoff."}
-          >
-            <span data-testid="asset-score">
-              score {asset.quality_score}
-              {asset.meets_cutoff ? "" : " · below cutoff"}
-            </span>
-          </Badge>
+          <span data-testid="asset-score" data-score={asset.quality_score} className="inline-flex">
+            <Badge
+              tone={asset.meets_cutoff ? "ok" : "warn"}
+              help={`Quality score ${num(asset.quality_score)} under this anime's profile. ${
+                asset.meets_cutoff ? "It meets the profile's cutoff: Kura looks for nothing better." : "It is below the profile's cutoff: Kura may look for a better release."
+              }`}
+            >
+              {asset.meets_cutoff ? "good enough" : "below cutoff"}
+            </Badge>
+          </span>
         ) : null}
         {asset.release_version > 1 ? <Badge>v{asset.release_version}</Badge> : null}
         {split ? (
-          <Badge tone="info" title="This file holds part of the episode">
+          <Badge tone="info" help="This file holds part of the episode, from and to these points of its length.">
             {asset.percent_start}–{asset.percent_end}%
           </Badge>
         ) : null}
         <span className="w-16 text-right text-xs text-muted tnum">{bytes(asset.size)}</span>
-        <StateBadge value={asset.status} />
-        {asset.state !== "available" ? <StateBadge value={asset.state} /> : null}
+        <StateBadge value={asset.status} help={STATUS_HELP[asset.status]} />
+        {asset.state !== "available" ? <StateBadge value={asset.state} help={STATUS_HELP[asset.state]} /> : null}
         <Button size="sm" variant="ghost" icon={<IconHelp size={14} />} onClick={() => onWhy(asset.asset_id)} aria-label={`Why: ${basename(asset.rel_path)}`}>
           Why
         </Button>
@@ -161,7 +175,7 @@ export function EpisodeRow({
             <div className="min-w-0">
               <p className="text-sm" data-testid="episode-title">
                 {ep.upgrade_wanted ? (
-                  <Badge tone="info" className="mr-2" title="The monitor wants a better file of this episode">
+                  <Badge tone="info" className="mr-2" help="The monitor wants a better file of this episode than the one in the library.">
                     upgrade wanted
                   </Badge>
                 ) : null}
@@ -256,7 +270,7 @@ export function QualityLine({ a }: { a: AnimeDetail }) {
   return (
     <p className="text-sm text-muted" data-testid="quality-line">
       Scored under <span className="font-medium text-fg">{q.profile_name}</span>
-      {q.monitored ? "" : " (nothing monitors this anime, so the default profile)"} · cutoff {cutoff}
+      {q.monitored ? "" : " (nothing monitors this anime, so the default profile)"} · <Term term="cutoff" /> {cutoff}
       {upgrades > 0 ? (
         <>
           {" "}
@@ -354,8 +368,12 @@ export function AnimeDetailPage() {
             )}
             {a.type ? <Badge>{a.type}</Badge> : null}
             {a.year ? <Badge>{a.year}</Badge> : null}
-            {a.provisional ? <Badge tone="warn">provisional</Badge> : null}
-            {a.owned_elsewhere ? <OwnedBadge owned={a.owned_elsewhere} /> : null}
+            {a.provisional ? (
+              <Badge tone="warn" help={GLOSSARY.provisional}>
+                provisional
+              </Badge>
+            ) : null}
+            {a.owned_elsewhere ? <OwnedBadge owned={a.owned_elsewhere} interactive /> : null}
             {a.review_count > 0 ? (
               <Link to="/review" className="rounded-sm">
                 <Badge tone="warn">{num(a.review_count)} to review</Badge>
@@ -421,14 +439,14 @@ export function AnimeDetailPage() {
               <ul className="flex flex-wrap gap-1.5" aria-label="Where each field came from" data-testid="metadata-sources">
                 {sources.map(([source, fields]) => (
                   <li key={source}>
-                    <Badge title={fields.join(", ")}>
+                    <Badge help={`From ${sourceName(source)}: ${fields.join(", ")}.`}>
                       <span className="text-faint">{sourceName(source)}</span> {fields.length} {fields.length === 1 ? "field" : "fields"}
                     </Badge>
                   </li>
                 ))}
               </ul>
             ) : (
-              <p className="text-muted">{a.provisional ? "A provisional anime has no AniDB ID, so no source can be asked about it." : "No metadata is stored yet. The title comes from the datasets; a refresh asks the sources."}</p>
+              <p className="text-muted">{a.provisional ? "A provisional anime has no AniDB ID, so no source can be asked about it." : "No metadata is stored yet. The title comes from the mapping data; a refresh asks the sources."}</p>
             )}
             {a.metadata ? <p className="text-xs text-faint">AniDB's own record was fetched {relative(a.metadata.fetched_at)}.</p> : null}
             <p className="text-xs text-faint">{a.poster_url ? "The poster is in Kura's image cache." : "No poster is cached; the cover shown is generated."}</p>
@@ -436,7 +454,14 @@ export function AnimeDetailPage() {
         </Card>
         {a.aid !== null ? (
           <Card data-testid="related-card">
-            <CardHeader title="Franchise and related anime" description="Relations decide which anime share a show in a franchise presentation." />
+            <CardHeader
+              title="Franchise and related anime"
+              description={
+                <>
+                  Relations decide which anime share a show in a franchise <Term term="presentation" />.
+                </>
+              }
+            />
             <RelatedPanel animeId={a.id} aid={a.aid} />
           </Card>
         ) : null}
@@ -453,7 +478,7 @@ export function AnimeDetailPage() {
             />
             <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-line pt-4 text-sm text-muted">
               <HandoffButton aid={a.aid} title={name} size="sm" />
-              <span>A magnet, .torrent or .nzb you found yourself, sent to the download backend as this anime.</span>
+              <span>A magnet, .torrent or .nzb you found yourself, sent to your download client as this anime.</span>
             </div>
           </div>
         </Card>
@@ -481,12 +506,16 @@ export function AnimeDetailPage() {
             </div>
 
             <div className="mb-4 flex flex-col gap-2">
-              {!anyPublished ? <p className="text-xs text-faint">No published link yet: nothing of this anime has been published to a presentation.</p> : null}
+              {!anyPublished ? (
+                <p className="text-xs text-faint">
+                  No library link yet: nothing of this anime has been published to a <Term term="presentation" />.
+                </p>
+              ) : null}
             </div>
 
             {a.episodes.length === 0 ? (
               <Card>
-                <p className="p-4 text-sm text-muted">The datasets list no episodes for this anime and no file is identified as one.</p>
+                <p className="p-4 text-sm text-muted">The mapping data lists no episodes for this anime, and no file is identified as one.</p>
               </Card>
             ) : (
               <div className="flex flex-col gap-4">

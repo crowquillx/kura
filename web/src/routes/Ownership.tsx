@@ -2,6 +2,7 @@ import { getRouteApi, Link } from "@tanstack/react-router";
 import { ConflictList, OwnedPolicyControl } from "../features/ownership";
 import { IconChevronLeft } from "../ui/icons";
 import { Card, CardHeader, PageHeader } from "../ui/primitives";
+import { Term } from "../ui/Term";
 
 const route = getRouteApi("/app/ownership");
 const PAGE = 50;
@@ -16,8 +17,12 @@ export function OwnershipPage() {
         <IconChevronLeft /> Dashboard
       </Link>
       <PageHeader
-        title="Ownership conflicts"
-        description="Anime in Kura's library that a reference library already holds, itself or through another part of its franchise. Kura changes nothing in either place: this list is for a person to decide where each one should live."
+        title={<Term term="ownership_conflict">Ownership conflicts</Term>}
+        description={
+          <>
+            Anime in Kura's library that a <Term term="reference_library" /> already holds, itself or through another part of its franchise. Kura changes nothing in either place: this list is for a person to decide where each one should live.
+          </>
+        }
       />
       <div className="flex flex-col gap-4">
         <Card>

@@ -11,6 +11,7 @@ import { basename, bytes, dateTime, episodeText, humanize, num, relative } from 
 import { Dialog } from "../ui/Dialog";
 import { IconChevronLeft, IconHelp } from "../ui/icons";
 import { Badge, Button, Card, CardHeader, Checkbox, DefList, ErrorState, Field, Input, Loading, StateBadge } from "../ui/primitives";
+import { Term } from "../ui/Term";
 import { toast } from "../ui/Toast";
 
 const route = getRouteApi("/app/acquisitions/$id");
@@ -19,7 +20,7 @@ type Action = "cancel" | "retry" | "blocklist" | "remove";
 
 const ACTION: Record<Action, { done: string; failed: string }> = {
   cancel: { done: "Acquisition cancelled", failed: "The acquisition was not cancelled" },
-  retry: { done: "Acquisition queued again", failed: "The acquisition was not retried" },
+  retry: { done: "Acquisition queued again: Kura tries its releases again", failed: "The acquisition was not retried" },
   blocklist: { done: "Release blocklisted", failed: "The release was not blocklisted" },
   remove: { done: "Acquisition removed", failed: "The acquisition was not removed" },
 };
@@ -168,7 +169,7 @@ export function AcquisitionDetailPage() {
             <span className="text-faint tnum">Acquisition {a.id}</span>
             <AcquisitionStateBadge state={a.state} />
             {a.in_flight ? <Badge tone="accent">in flight</Badge> : null}
-            <Badge title={a.ownership === "managed" ? "Kura submitted it" : "Kura found it and only reads it"}>{a.ownership}</Badge>
+            <Badge help={a.ownership === "managed" ? "Kura submitted it, and may remove it at the backend when nothing uses it any more." : "Kura found it and only reads it; it never removes it."}>{a.ownership}</Badge>
           </p>
           <h1 className="font-mono text-base font-semibold wrap-anywhere">{a.title || `Acquisition ${a.id}`}</h1>
           <p className="mt-1 text-sm text-muted">{STATE_HELP[a.state] ?? ""}</p>
@@ -202,7 +203,7 @@ export function AcquisitionDetailPage() {
                       </span>
                     ),
                   ],
-                  ["Episodes", a.episodes.length > 0 ? <span key="e" className="tnum">{episodeText(a.episodes)} <span className="text-faint">in AniDB numbering</span></span> : <span key="e" className="text-faint">none claimed</span>],
+                  ["Episodes", a.episodes.length > 0 ? <span key="e" className="tnum">{episodeText(a.episodes)} <span className="text-faint">in <Term term="anidb_numbering" /></span></span> : <span key="e" className="text-faint">none claimed</span>],
                   ["Wanted as", a.action ? humanize(a.action) : "–"],
                   ["Backend", backend ? backend.name : a.backend_id === null ? <span key="b" className="text-faint">none yet</span> : `backend ${a.backend_id}`],
                   ["Profile", profile ? profile.name : a.profile_id === null ? "–" : `profile ${a.profile_id}`],

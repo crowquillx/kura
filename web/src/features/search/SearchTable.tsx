@@ -1,42 +1,50 @@
 import { Link } from "@tanstack/react-router";
 import { Fragment, useMemo, useState } from "react";
-import type { CandidateFlag, OwnedElsewhere, OwnedPolicy, SearchCandidate } from "../../api/types";
+import type { CandidateFlag, OwnedElsewhere, OwnedPolicy, Rejection, SearchCandidate } from "../../api/types";
 import { age, bytes, cx, dateTime, episodeText, num, percent } from "../../lib/format";
+import { FLAG_REASONS, reasonInfo } from "../../lib/reasons";
 import { Dialog } from "../../ui/Dialog";
 import { IconChevronDown, IconChevronUp, IconDownload } from "../../ui/icons";
 import { Badge, Button, Checkbox, StateBadge, type Tone } from "../../ui/primitives";
+import { ReasonLine } from "../../ui/Reason";
 import { ownedPath, ownedSentence, policyText } from "../ownership";
 import { attrText, DecisionView } from "../quality/decision";
+import { SOURCE_NAMES } from "../quality/logic";
 
-const FLAG: Partial<Record<CandidateFlag, { text: string; tone: Tone; title: string }>> = {
-  seadex_best: { text: "SeaDex best", tone: "ok", title: "SeaDex's best pick for this anime" },
-  seadex_alt: { text: "SeaDex alt", tone: "info", title: "A SeaDex alternative pick" },
-  blocklisted: { text: "blocklisted", tone: "danger", title: "This release is on the blocklist" },
-  in_library: { text: "in library", tone: "neutral", title: "The library has this release, or it is on its way" },
-  low_confidence: { text: "low confidence", tone: "warn", title: "Which episodes it holds is a guess below the confidence Kura grabs at by itself" },
-  likely_other_work: {
-    text: "other work?",
-    tone: "warn",
-    title: "Probably another work of the same name, or a web batch nothing vouches for. Kura does not grab it by itself",
-  },
-  no_payload: { text: "no download", tone: "warn", title: "The indexer gave no magnet, hash or download address" },
-  owned_elsewhere: { text: "owned elsewhere", tone: "info", title: "A reference library already holds this anime, itself or through its franchise" },
-  chosen: { text: "plan's choice", tone: "accent", title: "The release an automatic search would take" },
+/** The tone of each flag shown as a badge; the words come from lib/reasons. */
+const FLAG_TONE: Partial<Record<CandidateFlag, Tone>> = {
+  seadex_best: "ok",
+  seadex_alt: "info",
+  blocklisted: "danger",
+  in_library: "neutral",
+  in_flight: "accent",
+  low_confidence: "warn",
+  likely_other_work: "warn",
+  no_payload: "warn",
+  owned_elsewhere: "info",
+  chosen: "accent",
 };
 
-/** The flags shown as badges beside the title. `off_target` and `coverage_assumed` are shown with the coverage. */
+/**
+ * The flags shown as badges beside the title, each with its meaning on
+ * focus or tap. `off_target` and `coverage_assumed` are shown with the
+ * coverage. `in_flight` comes with `in_library`; only "in flight" is shown.
+ */
 export function FlagBadges({ flags }: { flags: readonly CandidateFlag[] }) {
+  const inFlight = flags.includes("in_flight");
   return (
     <>
       {flags.map((f) => {
-        const d = FLAG[f];
-        return d ? (
+        const tone = FLAG_TONE[f];
+        const d = FLAG_REASONS[f];
+        if (!tone || !d || (f === "in_library" && inFlight)) return null;
+        return (
           <span key={f} data-flag={f} className="inline-flex">
-            <Badge tone={d.tone} title={d.title}>
-              {d.text}
+            <Badge tone={tone} help={d.text}>
+              {d.label}
             </Badge>
           </span>
-        ) : null;
+        );
       })}
     </>
   );
@@ -49,7 +57,8 @@ export function isOffTarget(c: SearchCandidate): boolean {
 /** Why a release cannot be grabbed at all, or null. The server refuses these whatever a person says. */
 export function grabBlocker(c: SearchCandidate): string | null {
   const flags = c.flags ?? [];
-  if (flags.includes("in_library")) return "The library has this release, or it is on its way.";
+  if (flags.includes("in_flight")) return "An acquisition of this release is under way.";
+  if (flags.includes("in_library")) return "The library already holds this release.";
   if (flags.includes("no_payload")) return "The indexer gave nothing to download it with.";
   if ((c.coverage ?? []).length === 0) return "It resolves to no episode.";
   return null;
@@ -87,9 +96,18 @@ export function publishedAt(c: SearchCandidate): string | null {
   return Number.isNaN(t) || t < 86_400_000 ? null : c.published_at;
 }
 
+/** "1080p", or null when the release does not say. */
+export function resolutionText(c: SearchCandidate): string | null {
+  const v = attrText(c.attrs.resolution);
+  if (v === null) return null;
+  return /^\d+$/.test(v) ? `${v}p` : v;
+}
+
 const SORTS = {
   title: (c: SearchCandidate) => c.title.toLowerCase(),
   group: (c: SearchCandidate) => (attrText(c.attrs.group) ?? "").toLowerCase(),
+  resolution: (c: SearchCandidate) => Number(attrText(c.attrs.resolution)) || 0,
+  source: (c: SearchCandidate) => (attrText(c.attrs.source) ?? "").toLowerCase(),
   size: (c: SearchCandidate) => c.size,
   seeders: (c: SearchCandidate) => c.seeders ?? -1,
   age: (c: SearchCandidate) => {
@@ -103,7 +121,7 @@ export type SortKey = keyof typeof SORTS;
 type Sort = { key: SortKey; dir: "asc" | "desc" } | null;
 
 /** Numbers start with the largest first; text starts with A. */
-const FIRST_DIR: Record<SortKey, "asc" | "desc"> = { title: "asc", group: "asc", size: "desc", seeders: "desc", age: "asc", indexer: "asc", score: "desc" };
+const FIRST_DIR: Record<SortKey, "asc" | "desc"> = { title: "asc", group: "asc", resolution: "desc", source: "asc", size: "desc", seeders: "desc", age: "asc", indexer: "asc", score: "desc" };
 
 export function sortCandidates(list: readonly SearchCandidate[], sort: Sort): SearchCandidate[] {
   if (!sort) return [...list];
@@ -138,6 +156,28 @@ function SortHeader({ k, label, sort, onSort, className }: { k: SortKey; label: 
   );
 }
 
+/**
+ * Why the profile turned a release down, inline: the plain label of each
+ * rejection and what was seen. The label's sentence is a focus or tap away.
+ */
+export function RejectionList({ rejections }: { rejections: readonly Rejection[] }) {
+  return (
+    <ul className="mt-1.5 flex flex-col gap-0.5 text-xs" data-testid="candidate-rejections" aria-label="Rejected by the profile">
+      {rejections.map((r, i) => {
+        const info = reasonInfo(r.code, "rejection");
+        return (
+          <li key={`${r.code}:${i}`} data-code={r.code} className="flex flex-wrap items-baseline gap-x-1.5">
+            <Badge tone="danger" help={<>{info.text}<span className="mt-1 block font-mono text-2xs text-faint">{r.code}</span></>}>
+              {info.label}
+            </Badge>
+            {r.detail ? <span className="min-w-0 text-muted wrap-anywhere">{r.detail}</span> : null}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 export interface SearchTableProps {
   candidates: SearchCandidate[];
   /** Called once a person asked for the release, after the confirmation where one is needed. */
@@ -158,7 +198,9 @@ export function SearchTable({ candidates, onGrab, grabbing, grabbed = {}, ownedP
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [confirming, setConfirming] = useState<SearchCandidate | null>(null);
   const [override, setOverride] = useState(false);
-  const rows = useMemo(() => sortCandidates(candidates, sort), [candidates, sort]);
+  const [hideRejected, setHideRejected] = useState(false);
+  const rejectedCount = candidates.filter((c) => !c.decision.accepted).length;
+  const rows = useMemo(() => sortCandidates(hideRejected ? candidates.filter((c) => c.decision.accepted) : candidates, sort), [candidates, sort, hideRejected]);
 
   function onSort(key: SortKey) {
     setSort((s) => (s?.key !== key ? { key, dir: FIRST_DIR[key] } : s.dir === FIRST_DIR[key] ? { key, dir: s.dir === "asc" ? "desc" : "asc" } : null));
@@ -181,11 +223,23 @@ export function SearchTable({ candidates, onGrab, grabbing, grabbed = {}, ownedP
 
   return (
     <>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line px-4 py-2.5">
+        <Checkbox
+          label={`Hide rejected${rejectedCount > 0 ? ` (${num(rejectedCount)})` : ""}`}
+          checked={hideRejected}
+          onChange={(e) => setHideRejected(e.target.checked)}
+          disabled={rejectedCount === 0}
+          data-testid="hide-rejected"
+        />
+        {hideRejected && rows.length === 0 ? <span className="text-sm text-muted">Every release was rejected by the profile.</span> : null}
+      </div>
       <table className="rtable" data-testid="search-table">
         <thead>
           <tr>
             <SortHeader k="title" label="Release" sort={sort} onSort={onSort} />
             <SortHeader k="group" label="Group" sort={sort} onSort={onSort} />
+            <SortHeader k="resolution" label="Resolution" sort={sort} onSort={onSort} />
+            <SortHeader k="source" label="Source" sort={sort} onSort={onSort} />
             <SortHeader k="size" label="Size" sort={sort} onSort={onSort} className="num" />
             <th className="num" aria-sort={ariaSort(sort, "seeders", "age")}>
               <SortButton k="seeders" label="Seeders" sort={sort} onSort={onSort} /> / <SortButton k="age" label="Age" sort={sort} onSort={onSort} />
@@ -210,25 +264,26 @@ export function SearchTable({ candidates, onGrab, grabbing, grabbed = {}, ownedP
             const when = publishedAt(c);
             const acquisition = grabbed[c.key];
             const group = attrText(c.attrs.group);
+            const resolution = resolutionText(c);
+            const sourceCode = attrText(c.attrs.source);
+            const source = sourceCode === null ? null : (SOURCE_NAMES[sourceCode] ?? sourceCode);
             return (
               <Fragment key={c.key}>
                 <tr data-testid="candidate-row" data-key={c.key} data-off-target={off || undefined} data-accepted={c.decision.accepted}>
                   <td data-label="Release">
                     <div className="min-w-0">
                     <span className="block font-mono text-xs wrap-anywhere">{c.display_title || c.title}</span>{c.display_title ? <span className="block font-mono text-[11px] text-muted wrap-anywhere">indexer title: {c.title}</span> : null}
-                    {flags.length > 0 || rejections.length > 0 ? (
+                    {flags.length > 0 ? (
                       <span className="mt-1 flex flex-wrap gap-1" data-testid="candidate-flags">
                         <FlagBadges flags={flags} />
-                        {rejections.map((r, i) => (
-                          <Badge key={`${r.code}:${i}`} tone="danger" title={r.detail}>
-                            <code>{r.code}</code>
-                          </Badge>
-                        ))}
                       </span>
                     ) : null}
+                    {rejections.length > 0 ? <RejectionList rejections={rejections} /> : null}
                     </div>
                   </td>
                   <td data-label="Group">{group ?? <span className="text-faint">–</span>}</td>
+                  <td data-label="Resolution" className="tnum">{resolution ?? <span className="text-faint">–</span>}</td>
+                  <td data-label="Source">{source ?? <span className="text-faint">–</span>}</td>
                   <td data-label="Size" className="num">
                     <div>
                       {c.size > 0 ? bytes(c.size) : "–"}
@@ -248,16 +303,21 @@ export function SearchTable({ candidates, onGrab, grabbing, grabbed = {}, ownedP
                     <span className="flex flex-wrap items-center gap-1.5" data-testid="candidate-coverage">
                       <span className={cx("tnum", off && "text-danger line-through decoration-danger/60")}>{coverage.length > 0 ? episodeText(coverage) : <span className="text-faint">no episode</span>}</span>
                       {off ? (
-                        <Badge tone="danger" title={c.resolution.summary || "It resolves to another anime than the one searched"}>
+                        <Badge tone="danger" help={c.resolution.summary || "It resolves to another anime than the one searched."}>
                           off target · AniDB {c.resolution.aid}
                         </Badge>
                       ) : null}
                       {c.resolution.coverage_assumed ? (
-                        <Badge tone="warn" title="The title names no episode: every regular episode is assumed">
+                        <Badge tone="warn" help={c.resolution.reason ? reasonInfo(c.resolution.reason, "resolution").text || FLAG_REASONS.coverage_assumed?.text : FLAG_REASONS.coverage_assumed?.text}>
                           assumed
                         </Badge>
                       ) : null}
-                      {c.confidence > 0 && c.confidence < 1 ? <span className="text-xs text-faint tnum">{percent(c.confidence)}</span> : null}
+                      {c.confidence > 0 && c.confidence < 1 ? <span className="text-xs text-faint tnum">{percent(c.confidence)} sure</span> : null}
+                      {c.resolution.reason && !c.resolution.coverage_assumed ? (
+                        <span className="w-full text-xs text-muted" data-testid="resolution-reason">
+                          {reasonInfo(c.resolution.reason, "resolution").label}
+                        </span>
+                      ) : null}
                     </span>
                   </td>
                   <td data-label="Verdict">
@@ -280,8 +340,12 @@ export function SearchTable({ candidates, onGrab, grabbing, grabbed = {}, ownedP
                         <Link to="/acquisitions/$id" params={{ id: String(acquisition) }} className="text-sm text-accent underline underline-offset-2">
                           Grabbed · open
                         </Link>
+                      ) : blocker !== null ? (
+                        <span className="max-w-36 text-right text-xs text-faint" data-testid="grab-blocked">
+                          {blocker}
+                        </span>
                       ) : (
-                        <Button size="sm" variant={c.verdict.action === "skip" ? "secondary" : "primary"} icon={<IconDownload size={14} />} disabled={blocker !== null} title={blocker ?? undefined} busy={grabbing === c.key} onClick={() => ask(c)} aria-label={`Grab ${c.title}`}>
+                        <Button size="sm" variant={c.verdict.action === "skip" ? "secondary" : "primary"} icon={<IconDownload size={14} />} busy={grabbing === c.key} onClick={() => ask(c)} aria-label={`Grab ${c.title}`}>
                           Grab
                         </Button>
                       )}
@@ -290,7 +354,7 @@ export function SearchTable({ candidates, onGrab, grabbing, grabbed = {}, ownedP
                 </tr>
                 {isOpen ? (
                   <tr data-testid="candidate-detail">
-                    <td colSpan={9} data-label="">
+                    <td colSpan={11} data-label="">
                       <div className="flex flex-col gap-3 py-1">
                         <p className="text-sm">
                           <span className="text-faint">Verdict: </span>
@@ -356,11 +420,8 @@ export function SearchTable({ candidates, onGrab, grabbing, grabbed = {}, ownedP
                 <p className="mb-1.5 text-sm font-medium">The profile rejected it:</p>
                 <ul className="flex flex-col gap-1.5">
                   {(confirming.decision.rejections ?? []).map((r, i) => (
-                    <li key={`${r.code}:${i}`} className="flex flex-wrap items-center gap-2 text-sm">
-                      <Badge tone="danger">
-                        <code>{r.code}</code>
-                      </Badge>
-                      <span className="min-w-0 wrap-anywhere">{r.detail}</span>
+                    <li key={`${r.code}:${i}`} className="text-sm">
+                      <ReasonLine code={r.code} family="rejection" detail={r.detail} />
                     </li>
                   ))}
                 </ul>

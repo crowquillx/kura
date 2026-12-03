@@ -9,6 +9,7 @@ import {
 import { describeError } from "../api/client";
 import { cx, override } from "../lib/format";
 import { IconAlert } from "./icons";
+import { Tooltip } from "./Tooltip";
 
 /* ---------- Button ---------- */
 
@@ -190,16 +191,33 @@ const TONE: Record<Tone, string> = {
   info: "bg-info-soft text-info border-info/25",
 };
 
-export function Badge({ tone = "neutral", children, className, title }: { tone?: Tone; children: ReactNode; className?: string; title?: string }) {
+export interface BadgeProps {
+  tone?: Tone;
+  children: ReactNode;
+  className?: string;
+  /** A hover-only hint. Prefer `help` for anything a person needs to know. */
+  title?: string;
+  /** What the badge means: shown on hover, keyboard focus and tap, and read by screen readers. */
+  help?: ReactNode;
+}
+
+export function Badge({ tone = "neutral", children, className, title, help }: BadgeProps) {
+  const cls = cx(
+    "inline-flex h-5 shrink-0 items-center gap-1 whitespace-nowrap rounded-sm border px-1.5 text-2xs font-medium tnum",
+    TONE[tone],
+    className,
+  );
+  if (help) {
+    return (
+      <Tooltip toggle text={help}>
+        <button type="button" className={cx(cls, "cursor-help underline decoration-current/40 decoration-dotted underline-offset-2")}>
+          {children}
+        </button>
+      </Tooltip>
+    );
+  }
   return (
-    <span
-      title={title}
-      className={cx(
-        "inline-flex h-5 shrink-0 items-center gap-1 whitespace-nowrap rounded-sm border px-1.5 text-2xs font-medium tnum",
-        TONE[tone],
-        className,
-      )}
-    >
+    <span title={title} className={cls}>
       {children}
     </span>
   );
@@ -257,9 +275,9 @@ const STATE_TONE: Record<string, Tone> = {
   neutral: "neutral",
 };
 
-export function StateBadge({ value, className }: { value: string; className?: string }) {
+export function StateBadge({ value, className, help }: { value: string; className?: string; help?: ReactNode }) {
   return (
-    <Badge tone={STATE_TONE[value] ?? "neutral"} className={className}>
+    <Badge tone={STATE_TONE[value] ?? "neutral"} className={className} help={help}>
       {value.replace(/_/g, " ")}
     </Badge>
   );

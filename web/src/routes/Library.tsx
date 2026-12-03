@@ -57,16 +57,26 @@ export function Completeness({ a, compact }: { a: Anime; compact?: boolean }) {
   );
 }
 
-/** Whether an anime is monitored, as a badge; nothing when it has no monitor. */
-function MonitorBadge({ a, className }: { a: AnimeListItem; className?: string }) {
+/**
+ * Whether an anime is monitored, as a badge; nothing when it has no
+ * monitor. Inside a link (a grid card) the meaning is spoken with the
+ * badge and kept as a hover hint, because a link cannot hold a button.
+ */
+function MonitorBadge({ a, className, inLink = false }: { a: AnimeListItem; className?: string; inLink?: boolean }) {
   if (!a.monitor) return null;
-  return a.monitor.enabled ? (
-    <Badge tone="accent" className={className} title={`Monitored: ${MODE[a.monitor.mode]?.name ?? a.monitor.mode}`}>
-      monitored
-    </Badge>
-  ) : (
-    <Badge className={className} title="The monitor is switched off">
-      not monitored
+  const meaning = a.monitor.enabled ? `Kura looks for this anime's episodes by itself: ${MODE[a.monitor.mode]?.name ?? a.monitor.mode}.` : "The monitor is switched off: Kura looks for nothing by itself.";
+  const text = a.monitor.enabled ? "monitored" : "not monitored";
+  if (inLink) {
+    return (
+      <Badge tone={a.monitor.enabled ? "accent" : "neutral"} className={className} title={meaning}>
+        {text}
+        <span className="sr-only">. {meaning}</span>
+      </Badge>
+    );
+  }
+  return (
+    <Badge tone={a.monitor.enabled ? "accent" : "neutral"} className={className} help={meaning}>
+      {text}
     </Badge>
   );
 }
@@ -352,11 +362,11 @@ export function LibraryView({ search, onSearch }: { search: LibrarySearch; onSea
                   ) : null}
                   {a.provisional ? (
                     <Badge className="absolute left-1.5 top-1.5" title="Not matched to an AniDB entry yet">
-                      provisional
+                      provisional<span className="sr-only">: not matched to an AniDB entry yet</span>
                     </Badge>
                   ) : null}
                   {a.owned_elsewhere ? <OwnedBadge owned={a.owned_elsewhere} className="absolute bottom-1.5 left-1.5 shadow-pop" /> : null}
-                  <MonitorBadge a={a} className="absolute bottom-1.5 right-1.5 shadow-pop" />
+                  <MonitorBadge a={a} inLink className="absolute bottom-1.5 right-1.5 shadow-pop" />
                 </div>
                 <div className="min-w-0">
                   <p className="line-clamp-2 text-sm font-medium leading-snug group-hover:text-accent" title={displayTitle(a)}>
@@ -408,8 +418,12 @@ export function LibraryView({ search, onSearch }: { search: LibrarySearch; onSea
                     <Link to="/anime/$id" params={{ id: String(a.id) }} className="font-medium hover:text-accent">
                       {displayTitle(a)}
                     </Link>
-                    {a.provisional ? <Badge className="ml-2">provisional</Badge> : null}
-                    {a.owned_elsewhere ? <OwnedBadge owned={a.owned_elsewhere} className="ml-2 align-middle" /> : null}
+                    {a.provisional ? (
+                      <Badge className="ml-2" help="Not matched to an AniDB entry yet. Bind it to one from its page.">
+                        provisional
+                      </Badge>
+                    ) : null}
+                    {a.owned_elsewhere ? <OwnedBadge owned={a.owned_elsewhere} interactive className="ml-2 align-middle" /> : null}
                   </td>
                   <td data-label="Type" className="text-muted">
                     {[a.type, a.year].filter(Boolean).join(" · ") || "–"}

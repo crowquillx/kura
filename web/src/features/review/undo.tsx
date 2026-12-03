@@ -115,7 +115,7 @@ export function DecidedPanel() {
                       <div className="min-w-0">
                         <span className="flex flex-wrap items-center gap-1.5">
                           <StateBadge value={it.status} />
-                          {it.manual ? <Badge tone="accent">by a person</Badge> : <Badge title="Applied by a remembered rule or a bulk confirm, not decided one by one">not by a person</Badge>}
+                          {it.manual ? <Badge tone="accent">by a person</Badge> : <Badge help="Applied by a remembered rule or a bulk confirm, not decided one by one. Only a decision by a person can be undone here.">not by a person</Badge>}
                         </span>
                         <span className="mt-1 block text-xs text-muted wrap-anywhere">{it.summary}</span>
                       </div>
@@ -128,9 +128,13 @@ export function DecidedPanel() {
                         <Button size="sm" variant="ghost" icon={<IconHelp size={14} />} onClick={() => setWhy(it.asset_id)} aria-label={`Why: ${file}`}>
                           Why
                         </Button>
-                        <Button size="sm" disabled={!it.manual} title={it.manual ? undefined : "Only a decision by a person can be undone"} busy={reopen.isPending && reopen.variables?.id === it.id} onClick={() => reopen.mutate({ id: it.id, file })} aria-label={`Undo the decision on ${file}`}>
-                          Undo
-                        </Button>
+                        {it.manual ? (
+                          <Button size="sm" busy={reopen.isPending && reopen.variables?.id === it.id} onClick={() => reopen.mutate({ id: it.id, file })} aria-label={`Undo the decision on ${file}`}>
+                            Undo
+                          </Button>
+                        ) : (
+                          <span className="self-center text-xs text-faint">no undo</span>
+                        )}
                       </div>
                     </td>
                   </tr>

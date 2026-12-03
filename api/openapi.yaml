@@ -9492,6 +9492,10 @@ components:
         profile_id:
           type: integer
           description: Default is the monitor's profile, or the first profile.
+        only:
+          type: string
+          enum: ["", batch, episodes]
+          description: Limits the query plan. `batch` asks only the titles and their batch forms (whole-season packs), `episodes` only the per-episode queries. Empty or absent asks both.
     Candidate:
       type: object
       required: [key, title, protocol, indexer, indexer_id, info_hash, info_url, size, files, seeders, leechers, published_at, attrs, coverage, confidence, resolution, queries, flags, decision, verdict, chosen, owned_elsewhere]
@@ -9568,7 +9572,8 @@ components:
           type: array
           items:
             type: string
-            enum: [seadex_best, seadex_alt, off_target, blocklisted, in_library, coverage_assumed, low_confidence, likely_other_work, no_payload, owned_elsewhere, chosen]
+            enum: [seadex_best, seadex_alt, off_target, blocklisted, in_library, in_flight, coverage_assumed, low_confidence, likely_other_work, no_payload, owned_elsewhere, chosen]
+          description: "`in_library`: the library holds this release, or an acquisition of it is live; it cannot be grabbed. `in_flight` comes with `in_library` when that acquisition has not reached the library yet."
         decision:
           $ref: "#/components/schemas/Decision"
         verdict:

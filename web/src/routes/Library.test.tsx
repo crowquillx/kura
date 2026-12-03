@@ -48,6 +48,9 @@ describe("Library", () => {
     const list = calls.find((c) => c.path === "/anime");
     expect(Object.fromEntries(list?.query ?? [])).toMatchObject({ monitored: "true", profile_id: "2", type: "TV", airing: "airing" });
     expect(within(cards[0] as HTMLElement).getByText("monitored")).toBeInTheDocument();
+    // A card is one link: what its badges mean is spoken with it.
+    expect(within(cards[0] as HTMLElement).getAllByRole("link")[0]).toHaveAccessibleName(/monitored\. Kura looks for this anime's episodes by itself/);
+    expect(within(cards[2] as HTMLElement).getAllByRole("link")[0]).toHaveAccessibleName(/provisional: not matched to an AniDB entry yet/);
     expect(cards[0]).toHaveTextContent(/next/);
     expect(within(cards[1] as HTMLElement).queryByText("monitored")).toBeNull();
     expect(within(screen.getByRole("combobox", { name: "Type" })).getAllByRole("option").map((o) => o.textContent)).toEqual(["Any type", "Movie", "TV"]);

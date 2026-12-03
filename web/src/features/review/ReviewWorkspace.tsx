@@ -3,12 +3,16 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../api/client";
 import { assetQuery, candidatesQuery, identificationQuery, qk, reviewQueueQuery } from "../../api/queries";
 import type { Candidate, ConfirmBody, ConfirmResult, Dashboard, Evidence, IdentificationListItem } from "../../api/types";
-import { basename, bytes, cx, episodeText, humanize, num } from "../../lib/format";
+import { basename, bytes, cx, episodeText, num } from "../../lib/format";
+import { originName, viaText } from "../../lib/identification";
+import { reasonLabel, reasonText } from "../../lib/reasons";
+import { ReasonBadge } from "../../ui/Reason";
+import { Tooltip } from "../../ui/Tooltip";
 import { IconChevronLeft, IconFolder, IconHelp, IconX } from "../../ui/icons";
 import { Badge, Button, Card, Checkbox, EmptyState, ErrorState, Loading, Skeleton, StateBadge } from "../../ui/primitives";
 import { toast } from "../../ui/Toast";
 import { TokenLegend, TokenText } from "../../ui/TokenText";
-import { EvidenceTable, evidenceName, ParsedFacts, REASON_TEXT, sameRefs, splitProvenance, UnreferencedBadge } from "../why";
+import { EvidenceTable, evidenceName, ParsedFacts, reasonSentence, sameRefs, splitProvenance, UnreferencedBadge } from "../why";
 import { BulkConfirmDialog, ManualAssignDialog, ShortcutsDialog } from "./dialogs";
 import { dashboardWithoutReview, flatten, groupByFolder, keyAction, keyIsTaken, neighbour, type QueueData, queueItems, queueWithoutItem, step } from "./logic";
 import { type Reopen, useReopen } from "./undo";
@@ -141,7 +145,7 @@ function CandidateCard({
         {rows === undefined ? (
           <Skeleton className="h-10" />
         ) : rows.length === 0 ? (
-          <p className="text-xs text-faint">{candidate.via.map((v) => v.replace(/[_:]/g, " ")).join(" · ")}</p>
+          <p className="text-xs text-faint">{candidate.via.map((v) => viaText(v.replace(/:/g, " "))).join(" · ")}</p>
         ) : (
           <ul className="flex flex-col gap-2">
             {rows.map(({ e, via, confidence }) => {
@@ -150,9 +154,9 @@ function CandidateCard({
                 <li key={e.id} className="text-xs">
                   <p className="flex flex-wrap items-center gap-1.5">
                     <span className="font-medium text-fg">{evidenceName(e.kind)}</span>
-                    {origin ? <Badge>{origin}</Badge> : null}
+                    {origin ? <Badge>{originName(origin)}</Badge> : null}
                     {confidence ? <StateBadge value={confidence} /> : null}
-                    <span className="text-faint">via {via.replace(/\+/g, " + ").replace(/_/g, " ")}</span>
+                    <span className="text-faint">by {viaText(via)}</span>
                   </p>
                   <p className="mt-0.5 font-mono text-muted wrap-anywhere">{basename(path)}</p>
                 </li>
@@ -201,7 +205,7 @@ function Detail({
         <Button size="sm" variant="ghost" icon={<IconChevronLeft />} onClick={onBack} className="lg:hidden">
           Queue
         </Button>
-        <Badge tone="warn">{item.reason.replace(/_/g, " ")}</Badge>
+        <ReasonBadge code={item.reason} family="identification" />
         <span className="text-xs text-faint tnum">
           {position} of {total} · {bytes(item.asset.size)} · {item.asset.storage_root}
         </span>
@@ -213,7 +217,11 @@ function Detail({
           </span>
         ) : null}
       </div>
-      {REASON_TEXT[item.reason] ? <p className="-mt-2 text-xs text-muted">{REASON_TEXT[item.reason]}</p> : null}
+      {reasonSentence(item.reason) ? (
+        <p className="-mt-2 text-sm text-muted" data-testid="review-reason-text">
+          {reasonSentence(item.reason)}
+        </p>
+      ) : null}
 
       <Card className="flex flex-col gap-4 p-4">
         <div>
@@ -453,9 +461,9 @@ export function ReviewWorkspace({ reason, selectedId, onSelect, onReason, folder
       <div className="mb-4 flex flex-wrap gap-1.5" role="group" aria-label="Filter by reason">
         <FilterChip pressed={reason === undefined} onClick={() => onReason(undefined)} label="All" count={reason === undefined ? total : totalAll} />
         {reasons.map((r) => (
-          <FilterChip key={r.reason} pressed={reason === r.reason} onClick={() => onReason(r.reason)} label={humanize(r.reason)} count={r.count} />
+          <FilterChip key={r.reason} pressed={reason === r.reason} onClick={() => onReason(r.reason)} label={reasonLabel(r.reason, "identification")} help={reasonText(r.reason, "identification")} count={r.count} />
         ))}
-        {reason !== undefined && !reasons.some((r) => r.reason === reason) ? <FilterChip pressed onClick={() => onReason(undefined)} label={humanize(reason)} count={0} /> : null}
+        {reason !== undefined && !reasons.some((r) => r.reason === reason) ? <FilterChip pressed onClick={() => onReason(undefined)} label={reasonLabel(reason, "identification")} help={reasonText(reason, "identification")} count={0} /> : null}
       </div>
       {folder ? (
         <p className="mb-4 flex flex-wrap items-center gap-2 rounded-md border border-accent/30 bg-accent-soft px-3 py-2 text-sm" data-testid="review-folder-filter">
@@ -518,7 +526,7 @@ export function ReviewWorkspace({ reason, selectedId, onSelect, onReason, folder
                           >
                             <span className="font-mono text-xs wrap-anywhere">{basename(it.asset.rel_path)}</span>
                             <span className="flex flex-wrap items-center gap-1.5 text-2xs text-faint">
-                              <span>{it.reason.replace(/_/g, " ")}</span>
+                              <span data-code={it.reason}>{reasonLabel(it.reason, "identification")}</span>
                               <span aria-hidden="true">·</span>
                               <span className="tnum">
                                 {it.candidates.length === 0 ? "no candidate" : `${it.candidates.length} candidate${it.candidates.length === 1 ? "" : "s"}`}
@@ -581,8 +589,8 @@ export function ReviewWorkspace({ reason, selectedId, onSelect, onReason, folder
   );
 }
 
-function FilterChip({ pressed, onClick, label, count }: { pressed: boolean; onClick: () => void; label: string; count: number }) {
-  return (
+function FilterChip({ pressed, onClick, label, count, help }: { pressed: boolean; onClick: () => void; label: string; count: number; help?: string }) {
+  const chip = (
     <button
       type="button"
       aria-pressed={pressed}
@@ -596,4 +604,5 @@ function FilterChip({ pressed, onClick, label, count }: { pressed: boolean; onCl
       <span className="text-xs tnum opacity-80">{num(count)}</span>
     </button>
   );
+  return help ? <Tooltip text={help}>{chip}</Tooltip> : chip;
 }

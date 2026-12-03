@@ -23,6 +23,15 @@ This file is the hand-over between sessions. It is updated in the same commit as
 
 Eight routes; no migration. **Nothing was checked in a browser.** Details under "Calendar, queue, history and bulk actions, added on 2026-12-03".
 
+**Summary of interface polish B of 2026-12-03.** The interface showed raw codes and kept their meaning in hover-only `title` attributes. Added:
+- a plain label and sentence for every reason, rejection, flag and stuck code (`web/src/lib/reasons.ts`);
+- the Why drawer in words;
+- a glossary with an accessible `Term`, and a `Tooltip` that works on focus and tap;
+- an interactive search with rejections explained inline, "Hide rejected", resolution and source columns, a scope choice (`POST /search` `only`), indexer progress and "Already have"/"In flight"/"SeaDex best" marks;
+- a confirmation before removing a release from the blocklist.
+
+Playwright passed on the synthetic seed. Details under "Interface polish B, added on 2026-12-03".
+
 **Summary of the home-network security change of 2026-12-03 (latest).** The owner got "cross-origin" refusals opening `http://kura` on a phone and did not want a long password. Kura is meant for a home network only, so the defaults now favour use over hardening ([ADR 0025](adr/0025-home-network-security-defaults.md)): no Host check unless `--allowed-host` is given; CSRF refuses only `Sec-Fetch-Site: cross-site` or an `Origin` that names a public host other than this server (scheme and port ignored, local names and addresses always pass, no header passes); any non-empty password; sessions of 90 days idle and 365 days absolute; no setup token from loopback, private, link-local or carrier-grade NAT addresses. Tests: `internal/api` `TestRelaxedCSRF` (15 cases), `TestPasswordRules`, `TestSetupToken`, `TestSessionExpiryAndLogout`, `TestEndToEnd`; `cmd/kura` `TestServe` still covers the strict allow-list through `--allowed-host`. **Not tried from a real phone or browser**: the cause of the owner's refusal was inferred from the code (the Host allow-list's `421`, or the whole-origin comparison behind a proxy), not observed.
 
 **Summary of the adding anime and hand-off session of 2026-12-02.** Two owner requests: a way to add new shows to the library, and a way to pass a torrent or NZB a person found to Decypharr, linked to the anime it is for. It also fixes missing posters (below). Added: a catalogue search over every title the datasets and stored metadata hold, by AniDB or AniList address or ID, and optionally AniList's own search (`GET /catalog/search`); an "Add anime" page that starts a monitor and a search from a result; and a hand-off (`POST /acquisitions/handoff`) that takes a magnet, a `.torrent`, an NZB link or an `.nzb`, reads it, judges it, and makes it an acquisition whose import identifies the files as the anime named. No migration. **Not run against a live AniList or Decypharr**: the AniList search was tested against the fake only, and the uploads against the Decypharr fake. Details under "Adding anime and hand-off, added on 2026-12-02".
@@ -599,6 +608,32 @@ The library had no way to add a show except an AniDB ID typed into the Wanted pa
   - The import preview applies the release-folder consensus only among the files of the previewed folder.
   - The manual import publishes every presentation even when `publish.auto` is off, unless "Publish afterwards" is unticked.
   - Quality for an unmonitored anime is scored against the default profile without SeaDex.
+
+### Interface polish B, added on 2026-12-03
+
+| Problem | Change |
+|---|---|
+| About 3 of the reason codes had a sentence; the rest showed as humanised codes | `web/src/lib/reasons.ts`: a label and a sentence for every identification, search-resolution, rejection, flag, indexer-failure, stuck and blocklist code; used by Review, the Why drawer, search, the queue and the blocklist |
+| Tier, confidence and provenance were raw in the Why drawer | "Inferred from names and mappings — 87 % sure" first; raw status, tier and confidence as secondary detail; evidence kind, origin and reading method in words (`lib/identification.ts`) |
+| Terms were never defined | `lib/glossary.ts` (15 terms) and `ui/Term` |
+| Meaning sat in `title=` | `Tooltip` reachable by hover, focus and tap, with `aria-describedby` and Escape, rendered in a portal; `Badge help`; converted in Review, why, search, acquisitions, queue, AnimeDetail, Library, Wanted, Import, Ownership |
+| Search showed rejection codes and could not hide them; it had no resolution or source, one spinner and one scope | Rejections in words on each row, "Hide rejected", Resolution and Source columns, a progress card naming the indexers asked, a scope select (`POST /search` `only`: `batch` or `episodes`), "Already have", "In flight" (`in_flight` flag), "SeaDex best" |
+| Blocklist Remove ran on one click | A confirmation dialog |
+| The anime page showed raw scores and bare states | "good enough" or "below cutoff" with the score in the explanation; states and badges explained |
+
+- **Tests.**
+  - `internal/acquire`: `TestInFlightFlag`.
+  - `internal/api`: `TestAcquisitionThroughTheAPI` (batch-only search, unknown scope refused).
+  - web: 272 vitest tests after the merge, including `ui/Tooltip.test.tsx`, `lib/reasons.test.ts`, `features/why.test.tsx`, `routes/Search.test.tsx`.
+- **Checked in a browser.** Playwright passed 4 of 4 journeys on the synthetic seed and 3 of 3 screenshot specs; the search, review and anime-page screenshots were looked at. Not checked: the real seed, a screen reader, a touch device, a tooltip opened by hand.
+- **Weaknesses left.**
+  - The search scope is not kept in the URL.
+  - There is no progress per indexer from the API.
+  - Server verdict and summary strings still contain codes.
+  - Date and truncation `title=`s, and the settings screens, are unchanged.
+  - Library-card badges cannot be tapped, because a card is one link.
+  - Transition causes are only humanised codes.
+  - Bulk Cancel in the queue has no confirmation.
 
 ### Back-end gaps closed on 2026-11-30
 

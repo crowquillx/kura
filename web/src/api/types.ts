@@ -1724,6 +1724,7 @@ export type CandidateFlag =
   | "off_target"
   | "blocklisted"
   | "in_library"
+  | "in_flight"
   | "coverage_assumed"
   | "low_confidence"
   | "likely_other_work"

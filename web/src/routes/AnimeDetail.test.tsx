@@ -60,8 +60,11 @@ describe("episode quality", () => {
     const row = await screen.findByTestId("episode-row");
     expect(within(row).getByText("SubsPlease")).toBeInTheDocument();
     expect(within(row).getByText("WEB-DL")).toBeInTheDocument();
-    expect(within(row).getByTestId("asset-score")).toHaveTextContent("score 412 · below cutoff");
-    expect(within(row).getByText("upgrade wanted")).toBeInTheDocument();
+    const score = within(row).getByTestId("asset-score");
+    expect(score).toHaveTextContent(/^below cutoff$/);
+    expect(within(score).getByRole("button")).toHaveAccessibleDescription(/Quality score 412 .*below the profile's cutoff/);
+    expect(within(row).getByRole("button", { name: "upgrade wanted" })).toHaveAccessibleDescription(/better file/);
+    expect(within(row).getByRole("button", { name: "auto" })).toHaveAccessibleDescription("Identified automatically from names and mappings.");
   });
 
   it("leaves out what no profile judged", async () => {

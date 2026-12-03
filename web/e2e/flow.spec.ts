@@ -271,12 +271,12 @@ const FRIEREN = "[SubsPlease] Sousou no Frieren - 03 (1080p) [8C5B2A1F].mkv";
       await expect(confirm.getByRole("alert")).toContainText("Off target");
       await confirm.getByRole("button", { name: "Cancel" }).click();
       const rejected = rows.filter({ hasText: "[DeadFish]" });
-      await expect(rejected.getByText("group_rejected")).toBeVisible();
+      await expect(rejected.getByTestId("candidate-rejections").getByRole("button", { name: "Group rejected" })).toBeVisible();
       await rejected.getByRole("button", { name: /show the breakdown/ }).click();
       await expect(page.getByTestId("candidate-detail").getByTestId("score-breakdown")).toBeVisible();
 
       // Grab the plan's choice and follow it to its history.
-      const chosen = rows.filter({ hasText: "plan's choice" });
+      const chosen = rows.filter({ hasText: "Plan's choice" });
       await expect(chosen).toHaveCount(1);
       await chosen.getByRole("button", { name: /^Grab / }).click();
       await chosen.getByRole("link", { name: "Grabbed · open" }).click();

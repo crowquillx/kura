@@ -5,6 +5,7 @@ import { api, ApiError } from "../api/client";
 import { backendsQuery, blocklistQuery, qk, rssQuery } from "../api/queries";
 import type { AcquisitionDetail, AcquisitionState, BlocklistEntry, Enqueued, Transition, TriedCandidate } from "../api/types";
 import { bytes, clock, cx, dateTime, episodeText, humanize, num, relative } from "../lib/format";
+import { reasonInfo } from "../lib/reasons";
 import { Dialog } from "../ui/Dialog";
 import { Pagination } from "../ui/Pagination";
 import { Badge, Button, Card, CardHeader, EmptyState, ErrorState, Field, Input, Loading, Select, StateBadge } from "../ui/primitives";
@@ -26,11 +27,11 @@ export const STATE_HELP: Record<AcquisitionState, string> = {
   retired: "Replaced and no longer referred to, or removed by a person. The history says which.",
 };
 
-/** The lifecycle state as a badge. Every state has its own tone and a sentence on hover. */
+/** The lifecycle state as a badge. Every state has its own tone and a sentence on hover, focus or tap. */
 export function AcquisitionStateBadge({ state }: { state: string }) {
   return (
-    <span title={STATE_HELP[state as AcquisitionState]} data-state={state} data-testid="acquisition-state" className="inline-flex">
-      <StateBadge value={state} />
+    <span data-state={state} data-testid="acquisition-state" className="inline-flex">
+      <StateBadge value={state} help={STATE_HELP[state as AcquisitionState]} />
     </span>
   );
 }
@@ -246,13 +247,18 @@ export function Blocklist() {
   const client = useQueryClient();
   const [offset, setOffset] = useState(0);
   const q = useQuery(blocklistQuery(BLOCK_PAGE, offset));
+  const [asking, setAsking] = useState<BlocklistEntry | null>(null);
   const remove = useMutation({
     mutationFn: (b: BlocklistEntry) => api.delete("/blocklist/{id}", { params: { id: b.id } }),
     onSuccess: (_r, b) => {
+      setAsking(null);
       toast.ok("Removed from the blocklist", b.title);
       void client.invalidateQueries({ queryKey: qk.blocklist });
     },
-    onError: (e) => toast.error("The entry was not removed", e),
+    onError: (e) => {
+      setAsking(null);
+      toast.error("The entry was not removed", e);
+    },
   });
   if (q.isPending) return <Loading />;
   if (q.isError) return <ErrorState error={q.error} retry={() => void q.refetch()} />;
@@ -292,7 +298,11 @@ export function Blocklist() {
                 </td>
                 <td data-label="Reason">
                   <div className="min-w-0">
-                  <Badge tone={b.reason === "manual" ? "accent" : "warn"}>{b.reason.replace(/_/g, " ")}</Badge>
+                  <span data-code={b.reason} className="inline-flex">
+                    <Badge tone={b.reason === "manual" ? "accent" : "warn"} help={reasonInfo(b.reason, "blocklist").text || undefined}>
+                      {reasonInfo(b.reason, "blocklist").label}
+                    </Badge>
+                  </span>
                   {b.detail ? <span className="mt-0.5 block text-xs text-muted wrap-anywhere">{b.detail}</span> : null}
                   </div>
                 </td>
@@ -302,12 +312,16 @@ export function Blocklist() {
                 <td data-label="Expires">
                   <div className="min-w-0">
                   {b.expires_at ? <span title={dateTime(b.expires_at)}>{dateTime(b.expires_at)}</span> : "never"}
-                  {!b.active ? <Badge className="ml-2">expired</Badge> : null}
+                  {!b.active ? (
+                    <Badge className="ml-2" help="The block has run out: searches may take this release again.">
+                      expired
+                    </Badge>
+                  ) : null}
                   </div>
                 </td>
                 <td data-label="">
                   <div className="flex justify-end">
-                    <Button size="sm" busy={remove.isPending && remove.variables?.id === b.id} onClick={() => remove.mutate(b)} aria-label={`Remove ${b.title || b.key} from the blocklist`}>
+                    <Button size="sm" busy={remove.isPending && remove.variables?.id === b.id} onClick={() => setAsking(b)} aria-label={`Remove ${b.title || b.key} from the blocklist`}>
                       Remove
                     </Button>
                   </div>
@@ -318,6 +332,33 @@ export function Blocklist() {
         </table>
       </Card>
       <Pagination total={q.data.total} limit={BLOCK_PAGE} offset={offset} onChange={setOffset} label="Blocklist pages" />
+      <Dialog
+        open={asking !== null}
+        onClose={() => setAsking(null)}
+        size="sm"
+        title="Remove from the blocklist?"
+        description="Searches, RSS and automatic upgrades may take this release again. Nothing is downloaded now."
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setAsking(null)}>
+              Keep it blocked
+            </Button>
+            <Button variant="danger" busy={remove.isPending} onClick={() => asking && remove.mutate(asking)} data-autofocus="">
+              Remove from the blocklist
+            </Button>
+          </>
+        }
+      >
+        {asking ? (
+          <div className="flex flex-col gap-2 text-sm" data-testid="unblock-confirmation">
+            <p className="font-mono text-xs wrap-anywhere">{asking.title || asking.key}</p>
+            <p className="text-muted">
+              Blocked because: <strong className="text-fg">{reasonInfo(asking.reason, "blocklist").label}</strong>
+              {asking.detail ? <> · {asking.detail}</> : null}
+            </p>
+          </div>
+        ) : null}
+      </Dialog>
     </div>
   );
 }

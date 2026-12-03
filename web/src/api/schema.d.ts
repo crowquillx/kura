@@ -10687,6 +10687,11 @@ export interface components {
             episodes?: components["schemas"]["EpisodeRef"][];
             /** @description Default is the monitor's profile, or the first profile. */
             profile_id?: number;
+            /**
+             * @description Limits the query plan. `batch` asks only the titles and their batch forms (whole-season packs), `episodes` only the per-episode queries. Empty or absent asks both.
+             * @enum {string}
+             */
+            only?: "" | "batch" | "episodes";
         };
         Candidate: {
             indexer_id: string;
@@ -10725,7 +10730,8 @@ export interface components {
                 summary?: string;
             };
             queries: string[];
-            flags: ("seadex_best" | "seadex_alt" | "off_target" | "blocklisted" | "in_library" | "coverage_assumed" | "low_confidence" | "likely_other_work" | "no_payload" | "owned_elsewhere" | "chosen")[];
+            /** @description `in_library`: the library holds this release, or an acquisition of it is live; it cannot be grabbed. `in_flight` comes with `in_library` when that acquisition has not reached the library yet. */
+            flags: ("seadex_best" | "seadex_alt" | "off_target" | "blocklisted" | "in_library" | "in_flight" | "coverage_assumed" | "low_confidence" | "likely_other_work" | "no_payload" | "owned_elsewhere" | "chosen")[];
             decision: components["schemas"]["Decision"];
             verdict: {
                 /** @enum {string} */

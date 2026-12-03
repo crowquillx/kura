@@ -7,6 +7,7 @@ import { basename, cx, epLabel, KIND_NAMES, KIND_ORDER, num } from "../../lib/fo
 import { Dialog } from "../../ui/Dialog";
 import { IconSearch, IconX } from "../../ui/icons";
 import { Badge, Button, Checkbox, ErrorState, Field, Input, Loading, Select, StateBadge, Textarea } from "../../ui/primitives";
+import { Term } from "../../ui/Term";
 import { toast } from "../../ui/Toast";
 import { refsText } from "../why";
 import { manualEpisodes, type PickedEpisode } from "./logic";
@@ -121,8 +122,8 @@ function ProvisionalForm({ onSubmit, formId, setError }: { onSubmit: (body: Conf
       }}
     >
       <p className="text-sm text-muted">
-        Kura creates an anime with no AniDB identity, or reuses a provisional one with the same title. Bind it to an AniDB
-        entry later from its page, once the datasets know it.
+        Kura creates a <Term term="provisional">provisional anime</Term>, with no AniDB identity, or reuses one with the same title. Bind it to an
+        AniDB entry later from its page, once the datasets know it.
       </p>
       <div className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)]">
         <Field label="Title">{(a) => <Input {...a} value={title} onChange={(e) => setTitle(e.target.value)} maxLength={300} required data-autofocus="" />}</Field>

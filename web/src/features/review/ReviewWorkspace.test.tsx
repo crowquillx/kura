@@ -145,6 +145,21 @@ describe("keyAction", () => {
   });
 });
 
+describe("review reasons in words", () => {
+  it("labels the filter chips, the list and the detail with the reason's plain words and sentence", async () => {
+    server();
+    setup();
+    const list = await screen.findByTestId("review-list");
+    const chip = within(screen.getByRole("group", { name: "Filter by reason" })).getByRole("button", { name: /Names disagree/ });
+    expect(chip).toHaveAccessibleDescription(/point at different real episodes/);
+    expect(within(list).getAllByText("Names disagree").length).toBeGreaterThan(0);
+    expect(screen.queryByText("positional conflict")).toBeNull();
+    const detail = screen.getByTestId("review-detail");
+    expect(within(detail).getByRole("button", { name: "Names disagree" })).toHaveAccessibleDescription(/Kura never picks between two real episodes/);
+    expect(within(detail).getByTestId("review-reason-text")).toHaveTextContent("Two names of this file");
+  });
+});
+
 describe("review keyboard flow", () => {
   it("groups by release folder and walks the queue with j and k", async () => {
     server();

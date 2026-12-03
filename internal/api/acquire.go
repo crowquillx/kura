@@ -1023,6 +1023,9 @@ type searchInput struct {
 	AID       int64               `json:"aid"`
 	Episodes  []domain.EpisodeRef `json:"episodes"`
 	ProfileID int64               `json:"profile_id"`
+	// Only limits the queries: "batch" asks only the batch forms of the
+	// titles, "episodes" only the per-episode ones; empty asks both.
+	Only string `json:"only"`
 }
 
 func foundDTO(f acquire.Found) M {
@@ -1063,6 +1066,9 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) error {
 	}
 	if in.AID <= 0 {
 		return errField("aid", "the AniDB anime ID is required")
+	}
+	if in.Only != "" && in.Only != indexer.OnlyBatch && in.Only != indexer.OnlyEpisodes {
+		return errField("only", "one of batch, episodes, or empty for both")
 	}
 	data, _, err := s.app.Data(ctx)
 	if err != nil {
@@ -1115,7 +1121,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) error {
 	if len(wanted) == 0 {
 		wanted = monitor.Grabbable(wants)
 	}
-	res, err := e.Search(ctx, int(in.AID), wanted, p, lib)
+	res, err := e.SearchOnly(ctx, int(in.AID), wanted, p, lib, in.Only)
 	if err != nil {
 		return err
 	}

@@ -14,6 +14,7 @@ import (
 	"github.com/crowquillx/kura/internal/release"
 	"github.com/crowquillx/kura/internal/seadex"
 	"github.com/crowquillx/kura/internal/store"
+	"github.com/crowquillx/kura/internal/store/db"
 	"github.com/crowquillx/kura/internal/testfakes"
 )
 
@@ -341,6 +342,39 @@ func TestOtherWorksAreNotGrabbed(t *testing.T) {
 		}
 		if got := res.Candidates[res.Plan.Chosen[0].Index].Release.Title; !strings.Contains(got, "BluRay.REMUX") {
 			t.Errorf("year=%v: chose %q", withYear, got)
+		}
+	}
+}
+
+// TestInFlightFlag: a release that a live acquisition is fetching is
+// in_library and in_flight; one whose acquisition reached the library is
+// in_library only.
+func TestInFlightFlag(t *testing.T) {
+	r := newLiveRig(t, nil, nil)
+	var hashes []string
+	for _, res := range r.results {
+		if h := res.Release.InfoHash; h != "" && len(hashes) < 3 {
+			hashes = append(hashes, h)
+		}
+	}
+	if len(hashes) < 3 {
+		t.Fatalf("%d results with a hash", len(hashes))
+	}
+	ctx := context.Background()
+	for i, state := range []string{StSubmitted, StAvailable} {
+		if _, err := r.e.Store.Q().InsertAcquisition(ctx, db.InsertAcquisitionParams{AnidbAid: testfakes.AIDBebop, Ownership: "managed", State: state,
+			Protocol: "torrent", InfoHash: hashes[i], Title: "x", Candidates: "[]", Action: "grab", CreatedAt: "2026-12-03T00:00:00Z", UpdatedAt: "2026-12-03T00:00:00Z"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res := r.judge(quality.Default())
+	flags := map[string][]string{}
+	for _, f := range res.Candidates {
+		flags[f.Release.InfoHash] = f.Flags
+	}
+	for i, want := range []struct{ inLibrary, inFlight bool }{{true, true}, {true, false}, {false, false}} {
+		if got := flags[hashes[i]]; hasFlag(got, "in_library") != want.inLibrary || hasFlag(got, "in_flight") != want.inFlight {
+			t.Errorf("release %d: flags %v, want in_library %v in_flight %v", i, got, want.inLibrary, want.inFlight)
 		}
 	}
 }

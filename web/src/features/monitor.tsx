@@ -258,7 +258,7 @@ export function MonitorControl({ aid, title, onSearch }: MonitorControlProps) {
         <span className="min-w-0 flex-1 basis-60 text-sm text-muted">
           {monitor ? <>Kura looks for the wanted episodes on a schedule and in each RSS sync.</> : <>A monitor makes Kura look for this anime's episodes by itself.</>}
         </span>
-        <Button icon={<IconSearch size={14} />} onClick={() => onSearch()} disabled={list.length === 0} title={list.length === 0 ? "A search needs a quality profile" : undefined}>
+        <Button icon={<IconSearch size={14} />} onClick={() => onSearch()} disabled={list.length === 0}>
           Interactive search
         </Button>
       </div>

@@ -6,6 +6,8 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 
 ### Added
 
+- **Plain-language reasons.** Every identification, review, search-rejection, blocklist and queue reason is shown in words with a sentence. The "Why" drawer says how a file was identified and how sure Kura is. Terms such as presentation, tier, cutoff and AniDB numbering have definitions where they appear. Explanations open on focus and tap, not only on hover.
+- **Interactive search, improved.** Rejections explained on each row, "Hide rejected", resolution and source columns, progress while indexers answer, a choice of this episode, every wanted episode, batches only or single episodes only, and "Already have", "In flight" and "SeaDex best" marks. `POST /api/v1/search` accepts `only` (`batch` or `episodes`), and results carry `in_flight`.
 - **Download queue.** Activity opens on a queue with progress, size, time in state, the release being tried and a reason when something is stuck, and bulk retry, cancel, blocklist and remove.
 - **Calendar.** A Calendar page (agenda, week, month) of the library's and the monitored anime's episodes, and an iCal feed for a calendar application through a calendar-only API key (scope `read:calendar`).
 - **One Wanted list.** Wanted shows every monitor's episodes on one paged list and can search them all at once.
@@ -55,6 +57,7 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 
 ### Changed
 
+- Removing a release from the blocklist asks for confirmation. The anime page shows whether each file is good enough or below the cutoff instead of a raw score.
 - Confirming an identification (in Review or with "Re-identify") now queues a publish when automatic publishing is on.
 - **Remote storage is more forgiving.** When files vanish from a debrid mount, Kura first tries the same release again. An acquisition marked permanently removed comes back when its files return (`acquire.removed_recheck_hours`). A pass in which most of a root's files vanish at once is treated as a mount problem (`acquire.missing_brake_percent`). An entry Decypharr keeps reporting broken is checked, added again, then replaced (`acquire.broken_grace_hours`), and a confirmed loss starts a search at once. Decypharr links are resolved through `import.path_map`, and a job that never resolves is given up after `acquire.resolve_timeout_hours`. Stall detection catches progress stuck at any percentage. Each storage root has its own filesystem client, so one hung mount no longer stalls the others. Health checks use job lists and folder listings instead of one stat per file. Not tried against a live Decypharr.
 - The mass-removal gate now holds back only removals, so new links still appear during an outage, and a link can move off an unhealthy mount. A storage root that overlaps a presentation root is refused.

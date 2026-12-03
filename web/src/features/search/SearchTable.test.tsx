@@ -35,21 +35,24 @@ describe("SearchTable", () => {
     const flagged: SearchCandidate = { ...PLAIN, key: "k-flags", flags: ["seadex_best", "blocklisted", "in_library", "no_payload"] };
     const alt: SearchCandidate = { ...PLAIN, key: "k-alt", flags: ["seadex_alt"] };
     render(<SearchTable candidates={[CHOSEN, flagged, alt, OFF_TARGET]} onGrab={() => undefined} />);
-    expect(within(rowOf(CHOSEN)).getByText("plan's choice")).toBeInTheDocument();
+    expect(within(rowOf(CHOSEN)).getByText("Plan's choice")).toBeInTheDocument();
     const row = within(rowOf(flagged));
     expect(row.getByText("SeaDex best")).toBeInTheDocument();
-    expect(row.getByText("blocklisted")).toBeInTheDocument();
-    expect(row.getByText("in library")).toBeInTheDocument();
-    expect(row.getByText("no download")).toBeInTheDocument();
+    expect(row.getByText("Blocklisted")).toBeInTheDocument();
+    expect(row.getByRole("button", { name: "Already have" })).toHaveAccessibleDescription(/already holds this release/);
+    expect(row.getByText("No download")).toBeInTheDocument();
     expect(rowOf(flagged).querySelectorAll("[data-flag]")).toHaveLength(4);
-    expect(within(rowOf(alt)).getByText("SeaDex alt")).toBeInTheDocument();
-    expect(within(rowOf(OFF_TARGET)).getByText("low confidence")).toBeInTheDocument();
+    expect(within(rowOf(alt)).getByText("SeaDex alternative")).toBeInTheDocument();
+    expect(within(rowOf(OFF_TARGET)).getByText("Low confidence")).toBeInTheDocument();
   });
 
-  it("shows rejection codes on the row and marks the release as rejected", () => {
+  it("says on the row why the profile rejected a release, in words, and marks it as rejected", () => {
     render(<SearchTable candidates={SEARCH.candidates} onGrab={() => undefined} />);
     const row = within(rowOf(REJECTED));
-    expect(row.getByText("group_rejected")).toBeInTheDocument();
+    const list = row.getByTestId("candidate-rejections");
+    expect(within(list).getByRole("button", { name: "Group rejected" })).toHaveAccessibleDescription(/rejected list.*group_rejected/);
+    expect(list).toHaveTextContent(REJECTED.decision.rejections?.[0]?.detail ?? "missing detail");
+    expect(screen.getByText("group_rejected")).not.toBeVisible();
     expect(row.getByText("rejected")).toBeInTheDocument();
     expect(rowOf(REJECTED)).toHaveAttribute("data-accepted", "false");
     expect(within(rowOf(PLAIN)).queryByText("rejected")).not.toBeInTheDocument();
@@ -62,8 +65,8 @@ describe("SearchTable", () => {
     const off = rowOf(OFF_TARGET);
     expect(off).toHaveAttribute("data-off-target", "true");
     expect(within(off).getByText("off target · AniDB 4880")).toBeInTheDocument();
-    expect(within(off).getByText("60%")).toBeInTheDocument();
-    expect(within(off).getByText("off_target")).toBeInTheDocument();
+    expect(within(off).getByText("60% sure")).toBeInTheDocument();
+    expect(within(off).getByText("Another anime")).toBeInTheDocument();
   });
 
   it("marks coverage that was assumed", () => {
@@ -90,8 +93,8 @@ describe("SearchTable", () => {
     const dialog = screen.getByRole("dialog", { name: "Grab a release for another anime?" });
     expect(onGrab).not.toHaveBeenCalled();
     expect(within(dialog).getByRole("alert")).toHaveTextContent("resolves to AniDB 4880, not to the anime you searched");
-    expect(within(dialog).getByText("off_target")).toBeInTheDocument();
-    expect(within(dialog).getByText("not_grabbable")).toBeInTheDocument();
+    expect(within(dialog).getByText("Another anime")).toBeInTheDocument();
+    expect(within(dialog).getByText("Not taken automatically")).toBeInTheDocument();
 
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -109,7 +112,7 @@ describe("SearchTable", () => {
     render(<SearchTable candidates={SEARCH.candidates} onGrab={onGrab} />);
     await user.click(screen.getByRole("button", { name: `Grab ${REJECTED.title}` }));
     const dialog = screen.getByRole("dialog", { name: "Grab a rejected release?" });
-    expect(within(dialog).getByText("group_rejected")).toBeInTheDocument();
+    expect(within(dialog).getByText("Group rejected")).toBeInTheDocument();
     expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
     await user.keyboard("{Escape}");
     expect(onGrab).not.toHaveBeenCalled();
@@ -121,8 +124,8 @@ describe("SearchTable", () => {
 
     it("shows the flag and reads it from either field", () => {
       render(<SearchTable candidates={[OWNED, PLAIN]} onGrab={() => undefined} ownedPolicy="refuse" owned={where} />);
-      expect(within(rowOf(OWNED)).getByText("owned elsewhere")).toBeInTheDocument();
-      expect(within(rowOf(PLAIN)).queryByText("owned elsewhere")).not.toBeInTheDocument();
+      expect(within(rowOf(OWNED)).getByText("Owned elsewhere")).toBeInTheDocument();
+      expect(within(rowOf(PLAIN)).queryByText("Owned elsewhere")).not.toBeInTheDocument();
       expect(isOwnedElsewhere(OWNED)).toBe(true);
       expect(isOwnedElsewhere({ ...PLAIN, flags: ["owned_elsewhere"] })).toBe(true);
       expect(isOwnedElsewhere({ ...PLAIN, owned_elsewhere: true })).toBe(true);
@@ -189,7 +192,7 @@ describe("SearchTable", () => {
       render(<SearchTable candidates={[both]} onGrab={onGrab} ownedPolicy="refuse" owned={where} />);
       await user.click(screen.getByRole("button", { name: `Grab ${both.title}` }));
       const dialog = screen.getByRole("dialog", { name: "Grab a rejected release?" });
-      expect(within(dialog).getByText("group_rejected")).toBeInTheDocument();
+      expect(within(dialog).getByText("Group rejected")).toBeInTheDocument();
       expect(within(dialog).getByRole("button", { name: "Grab anyway" })).toBeDisabled();
       await user.click(within(dialog).getByRole("checkbox", { name: /Grab it anyway/ }));
       await user.click(within(dialog).getByRole("button", { name: "Grab anyway" }));
@@ -201,13 +204,39 @@ describe("SearchTable", () => {
     const have: SearchCandidate = { ...PLAIN, key: "k-have", flags: ["in_library"] };
     const bare: SearchCandidate = { ...PLAIN, key: "k-bare", flags: ["no_payload"] };
     const nothing: SearchCandidate = { ...PLAIN, key: "k-none", coverage: [] };
-    render(<SearchTable candidates={[have, bare, nothing]} onGrab={() => undefined} />);
-    for (const b of screen.getAllByRole("button", { name: /^Grab / })) expect(b).toBeDisabled();
+    const flying: SearchCandidate = { ...PLAIN, key: "k-flying", flags: ["in_library", "in_flight"] };
+    render(<SearchTable candidates={[have, bare, nothing, flying]} onGrab={() => undefined} />);
+    expect(screen.queryAllByRole("button", { name: /^Grab / })).toHaveLength(0);
+    expect(within(rowOf(have)).getByTestId("grab-blocked")).toHaveTextContent("The library already holds this release.");
+    expect(within(rowOf(flying)).getByTestId("grab-blocked")).toHaveTextContent("An acquisition of this release is under way.");
+    expect(within(rowOf(flying)).getByText("In flight")).toBeInTheDocument();
+    expect(within(rowOf(flying)).queryByText("Already have")).toBeNull();
     expect(grabBlocker(have)).toMatch(/library/);
     expect(grabBlocker(bare)).toMatch(/nothing to download/);
     expect(grabBlocker(nothing)).toMatch(/no episode/);
     expect(grabBlocker(PLAIN)).toBeNull();
     expect(within(rowOf(nothing)).getByText("no episode")).toBeInTheDocument();
+  });
+
+  it("hides rejected releases on request, and says how many", async () => {
+    const user = userEvent.setup();
+    render(<SearchTable candidates={SEARCH.candidates} onGrab={() => undefined} />);
+    const rejected = SEARCH.candidates.filter((c) => !c.decision.accepted).length;
+    const box = screen.getByRole("checkbox", { name: `Hide rejected (${rejected})` });
+    await user.click(box);
+    expect(screen.getAllByTestId("candidate-row")).toHaveLength(SEARCH.candidates.length - rejected);
+    expect(screen.queryByText(REJECTED.title)).toBeNull();
+    await user.click(box);
+    expect(screen.getAllByTestId("candidate-row")).toHaveLength(SEARCH.candidates.length);
+  });
+
+  it("shows the resolution and the source in their own columns", () => {
+    const attrs = { ...PLAIN.attrs, resolution: { value: 1080, provenance: "parsed" as const }, source: { value: "bd", provenance: "parsed" as const } };
+    const typed: SearchCandidate = { ...PLAIN, key: "k-typed", attrs };
+    render(<SearchTable candidates={[typed]} onGrab={() => undefined} />);
+    const row = rowOf(typed);
+    expect(row.querySelector("td[data-label='Resolution']")).toHaveTextContent("1080p");
+    expect(row.querySelector("td[data-label='Source']")).toHaveTextContent("Blu-ray");
   });
 
   it("sorts by a column, reverses on a second click and returns to the server's order on a third", async () => {
@@ -239,7 +268,7 @@ describe("SearchTable", () => {
     const detail = within(screen.getByTestId("candidate-detail"));
     expect(detail.getByTestId("score-breakdown").querySelectorAll("tr[data-rule]")).toHaveLength(REJECTED.decision.contributions?.length ?? -1);
     expect(detail.getByTestId("score-total")).toHaveTextContent("5,051,300");
-    expect(within(detail.getByTestId("rejections")).getByText("group_rejected")).toBeInTheDocument();
+    expect(within(detail.getByTestId("rejections")).getByText("Group rejected")).toBeInTheDocument();
     expect(detail.getByText(/rejected: group_rejected/)).toBeInTheDocument();
     expect(within(rowOf(REJECTED)).getByRole("button", { name: /hide the breakdown/ })).toHaveAttribute("aria-expanded", "true");
     await user.click(within(rowOf(REJECTED)).getByRole("button", { name: /hide the breakdown/ }));

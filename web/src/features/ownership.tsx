@@ -33,12 +33,26 @@ export function ownedSentence(o: OwnedElsewhere): string {
     : `The reference library “${o.root}” already holds another part of this franchise (AniDB ${o.via_aid}).`;
 }
 
-export function OwnedBadge({ owned, className }: { owned: OwnedElsewhere; className?: string }) {
+/**
+ * Owned elsewhere, as a badge. With `interactive` the sentence is on
+ * focus and tap; otherwise (inside a link, or where a row's only buttons
+ * are its actions) it is spoken with the badge and kept as a hover hint.
+ */
+export function OwnedBadge({ owned, className, interactive = false }: { owned: OwnedElsewhere; className?: string; interactive?: boolean }) {
+  const meaning = `${ownedSentence(owned)} ${ownedPath(owned)}`;
+  const text = owned.relation === "same" ? "owned elsewhere" : "franchise owned elsewhere";
   return (
     <span data-testid="owned-elsewhere-badge" data-relation={owned.relation} className={cx("inline-flex", className)}>
-      <Badge tone="info" title={`${ownedSentence(owned)} ${ownedPath(owned)}`}>
-        {owned.relation === "same" ? "owned elsewhere" : "franchise owned elsewhere"}
-      </Badge>
+      {!interactive ? (
+        <Badge tone="info" title={meaning}>
+          {text}
+          <span className="sr-only">. {meaning}</span>
+        </Badge>
+      ) : (
+        <Badge tone="info" help={meaning}>
+          {text}
+        </Badge>
+      )}
     </span>
   );
 }

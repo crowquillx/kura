@@ -1,9 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { assetQuery } from "../api/queries";
 import type { Candidate, Evidence, EpisodeRef, Identification, ParsedName } from "../api/types";
-import { bytes, dateTime, epLabel, episodeText, humanize } from "../lib/format";
+import { bytes, dateTime, epLabel, episodeText } from "../lib/format";
+import { confidenceText, evidenceKindName, identificationSentence, originName, TIER_WORDS, viaText } from "../lib/identification";
+import { reasonInfo } from "../lib/reasons";
 import { Dialog } from "../ui/Dialog";
 import { Badge, Button, DefList, ErrorState, Loading, StateBadge } from "../ui/primitives";
+import { ReasonBadge, ReasonLine } from "../ui/Reason";
+import { Term } from "../ui/Term";
 import { TokenLegend, TokenText } from "../ui/TokenText";
 
 export function refText(r: EpisodeRef): string {
@@ -31,21 +35,14 @@ export function splitProvenance(p: string): [origin: string, path: string] {
   return [p.slice(0, i), p.slice(i + 1)];
 }
 
-/** Review and identification reasons that need a sentence, not only a name. */
-export const REASON_TEXT: Record<string, string> = {
-  folder_consensus: "Identified by its own name: the other files of its release folder were identified under the same reading of their numbers, and its one library link disagrees. That link is listed under link findings.",
-  anidb_disagrees: "The names say one thing and AniDB's file record another. The candidates are the two readings.",
-  reopened: "A person took back a decision on this file. The names would settle it by themselves, so it is held for a person instead of being applied again at once.",
-};
+/** The sentence of an identification or review reason, or "" (lib/reasons). */
+export function reasonSentence(code: string): string {
+  return code ? reasonInfo(code, "identification").text : "";
+}
 
-/** What the kinds of evidence are, where the name alone does not say. */
-export const EVIDENCE_NAMES: Record<string, string> = {
-  folder_consensus: "Release-folder consensus",
-  anidb_file: "AniDB file record",
-};
-
+/** What a kind of evidence is, in words (lib/identification). */
 export function evidenceName(kind: string): string {
-  return EVIDENCE_NAMES[kind] ?? humanize(kind);
+  return evidenceKindName(kind);
 }
 
 const n = (v: unknown): number => (typeof v === "number" ? v : Number(v) || 0);
@@ -69,12 +66,12 @@ function AniDBFileDetail({ d }: { d: Record<string, unknown> }) {
   return (
     <div className="mt-1 flex flex-col gap-1" data-testid="anidb-file-evidence">
       <p className="flex flex-wrap items-center gap-1.5">
-        <Badge tone="info" title="The ED2K hash came from an external index that downloaded the same torrent; Kura did not compute it">
+        <Badge tone="info" help="The ED2K hash came from an external index that downloaded the same torrent; Kura did not compute it.">
           {typeof d.label === "string" ? d.label : "hash from index"}
         </Badge>
-        <Badge title="Kura did not read the file">content not verified by Kura</Badge>
+        <Badge help="Kura never reads a file's content: every fact here comes from names, sizes and records.">content not verified by Kura</Badge>
         {d.deprecated === true ? (
-          <Badge tone="warn" title="AniDB marks this file record as deprecated: a newer record replaced it">
+          <Badge tone="warn" help="AniDB marks this file record as deprecated: a newer record replaced it.">
             deprecated record
           </Badge>
         ) : null}
@@ -124,7 +121,11 @@ export function EvidenceTable({ evidence }: { evidence: Evidence[] }) {
                 <StateBadge value={e.verdict} />
               </td>
               <td data-label="Provenance" className="max-w-[26rem]">
-                {origin ? <Badge className="mr-1.5">{origin}</Badge> : null}
+                {origin ? (
+                  <span className="mr-1.5 inline-flex" data-origin={origin}>
+                    <Badge help={`Recorded as “${origin}”.`}>{originName(origin)}</Badge>
+                  </span>
+                ) : null}
                 <span className="font-mono text-xs text-muted wrap-anywhere">{path}</span>
                 {e.detail === null ? null : e.kind === "anidb_file" ? (
                   <AniDBFileDetail d={e.detail} />
@@ -145,8 +146,8 @@ export function EvidenceTable({ evidence }: { evidence: Evidence[] }) {
                       <li key={i} className="text-xs">
                         <span className="tnum">{refsText(r.refs)}</span>
                         <span className="block text-faint">
-                          via {r.via.replace(/\+/g, " + ").replace(/_/g, " ")}
-                          {r.mapping_confidence ? ` · mapping ${r.mapping_confidence}` : ""}
+                          by {viaText(r.via)}
+                          {r.mapping_confidence ? ` · mapping data ${r.mapping_confidence.replace(/_/g, " ")}` : ""}
                         </span>
                       </li>
                     ))}
@@ -171,7 +172,7 @@ export function CandidateList({ candidates }: { candidates: Candidate[] }) {
       {candidates.map((c, i) => (
         <li key={i} className="flex flex-wrap items-baseline gap-x-2">
           <span className="font-medium tnum">{c.label}</span>
-          <span className="text-xs text-faint">{c.via.map((v) => v.replace(/_/g, " ")).join(" · ")}</span>
+          <span className="text-xs text-faint">by {c.via.map(viaText).join(" · ")}</span>
         </li>
       ))}
     </ul>
@@ -207,36 +208,44 @@ export function ParsedFacts({ parsed }: { parsed: ParsedName }) {
 export function UnreferencedBadge() {
   return (
     <span data-testid="unreferenced" className="inline-flex">
-      <Badge tone="warn" title="No library link points at this file any more, and Kura did not acquire it. A referenced copy of the same episode is preferred when one exists.">
+      <Badge tone="warn" help="No library link points at this file any more, and Kura did not acquire it. A referenced copy of the same episode is preferred when one exists.">
         unreferenced
       </Badge>
     </span>
   );
 }
 
+/**
+ * An identification in words first ("Inferred from names and mappings — 87 %
+ * sure", the reason as a sentence), then the raw status, tier and confidence
+ * as secondary detail.
+ */
 export function IdentificationHeader({ ident }: { ident: Identification }) {
+  const tierHelp = TIER_WORDS[ident.tier]?.text ?? ident.tier_label;
   return (
     <div className="flex flex-col gap-2">
-      <p className="flex flex-wrap items-center gap-2">
-        <StateBadge value={ident.status} />
-        <Badge tone={ident.tier === "verified" ? "ok" : "neutral"} title={ident.tier_label}>
-          {ident.tier}
-        </Badge>
-        <span className="text-sm text-muted tnum">confidence {ident.confidence.toFixed(2)}</span>
-        {ident.manual ? <Badge tone="accent">decided by a person</Badge> : null}
-        {ident.reason ? <Badge tone={ident.status === "review" ? "warn" : "neutral"}>{ident.reason.replace(/_/g, " ")}</Badge> : null}
+      <p className="text-sm font-medium" data-testid="identification-sentence">
+        {identificationSentence(ident)}
+        {ident.tier === "verified" ? <span className="font-normal text-muted"> · Kura did not read the file: the hash came from an external index.</span> : null}
       </p>
-      {ident.tier_label ? (
-        <p className="text-sm font-medium" data-testid="tier-label">
-          {ident.tier_label}
-          {ident.tier === "verified" ? <span className="font-normal text-muted"> · Kura did not read the file: the hash came from an external index.</span> : null}
+      {ident.reason ? (
+        <p className="text-sm text-muted" data-testid="reason-text">
+          <ReasonLine code={ident.reason} family="identification" />
         </p>
       ) : null}
-      {REASON_TEXT[ident.reason] ? (
-        <p className="text-xs text-muted" data-testid="reason-text">
-          {REASON_TEXT[ident.reason]}
-        </p>
-      ) : null}
+      <p className="flex flex-wrap items-center gap-2 text-xs text-faint" data-testid="identification-raw">
+        <StateBadge value={ident.status} />
+        <span className="inline-flex items-center gap-1">
+          <Term term="tier" />
+          <Badge tone={ident.tier === "verified" ? "ok" : "neutral"} help={tierHelp || undefined}>
+            {ident.tier}
+          </Badge>
+        </span>
+        <span className="tnum">
+          <Term term="confidence" /> {ident.confidence.toFixed(2)} <span className="sr-only">({confidenceText(ident.confidence)})</span>
+        </span>
+        {ident.reason ? <ReasonBadge code={ident.reason} family="identification" tone={ident.status === "review" ? "warn" : "neutral"} /> : null}
+      </p>
       <p className="text-sm wrap-anywhere" data-testid="identification-summary">
         {ident.summary}
       </p>
@@ -325,12 +334,16 @@ export function WhyDrawer({ assetId, onClose, onReidentify }: { assetId: number 
 
           {(a.source_findings ?? []).length > 0 ? (
             <section aria-label="Link findings" className="flex flex-col gap-2">
-              <h3 className="text-sm font-semibold">Link findings</h3>
+              <h3 className="text-sm font-semibold">
+                <Term term="link_findings">Link findings</Term>
+              </h3>
               <ul className="flex flex-col gap-2">
                 {(a.source_findings ?? []).map((f) => (
                   <li key={f.id} className="rounded-md border border-line p-2 text-sm">
                     <p className="flex flex-wrap items-center gap-2">
-                      <Badge tone={f.resolved ? "neutral" : "warn"}>{f.kind.replace(/_/g, " ")}</Badge>
+                      <Badge tone={f.resolved ? "neutral" : "warn"} help={f.kind === "wrong_link" ? "This library link names other episodes than the file it points at is." : undefined}>
+                        {f.kind === "wrong_link" ? "wrong link" : String(f.kind).replace(/_/g, " ")}
+                      </Badge>
                       {f.resolved ? <Badge>resolved</Badge> : null}
                       <span className="tnum">
                         link says {f.claims_label || "nothing readable"}; the file is {f.is_label}

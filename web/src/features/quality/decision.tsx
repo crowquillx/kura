@@ -1,5 +1,7 @@
 import type { ArrDecision, Attr, Contribution, Decision, Provenance, Rejection, ReleaseAttrs } from "../../api/types";
 import { cx, humanize, num } from "../../lib/format";
+import { GLOSSARY } from "../../lib/glossary";
+import { reasonInfo } from "../../lib/reasons";
 import { Badge, type Tone } from "../../ui/primitives";
 
 const PROVENANCE_TONE: Record<string, Tone> = { confirmed: "ok", declared: "info", parsed: "accent", inferred: "warn" };
@@ -15,7 +17,7 @@ const PROVENANCE_HELP: Record<string, string> = {
 export function ProvenanceBadge({ value }: { value: Provenance | undefined }) {
   const name = value || "unknown";
   return (
-    <Badge tone={PROVENANCE_TONE[name] ?? "neutral"} title={PROVENANCE_HELP[name]} className={name === "unknown" ? "border-dashed" : undefined}>
+    <Badge tone={PROVENANCE_TONE[name] ?? "neutral"} help={PROVENANCE_HELP[name]} className={name === "unknown" ? "border-dashed" : undefined}>
       {name}
     </Badge>
   );
@@ -101,9 +103,9 @@ export function RejectionList({ rejections }: { rejections: Rejection[] }) {
   return (
     <ul className="flex flex-col gap-1.5" aria-label="Rejections" data-testid="rejections">
       {rejections.map((r, i) => (
-        <li key={`${r.code}:${i}`} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-          <Badge tone="danger">
-            <code>{r.code}</code>
+        <li key={`${r.code}:${i}`} data-code={r.code} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+          <Badge tone="danger" help={<>{reasonInfo(r.code, "rejection").text}<span className="mt-1 block font-mono text-2xs text-faint">{r.code}</span></>}>
+            {reasonInfo(r.code, "rejection").label}
           </Badge>
           <span className="min-w-0 wrap-anywhere">{r.detail}</span>
           {r.attr ? (
@@ -218,7 +220,9 @@ export function DecisionView({ decision }: { decision: Decision }) {
     <div className="flex flex-col gap-3" data-testid="decision">
       <p className="flex flex-wrap items-center gap-2 text-sm">
         <Badge tone={decision.accepted ? "ok" : "danger"}>{decision.accepted ? "accepted" : "rejected"}</Badge>
-        <Badge tone={decision.meets_cutoff ? "ok" : "neutral"}>{decision.meets_cutoff ? "meets the cutoff" : "below the cutoff"}</Badge>
+        <Badge tone={decision.meets_cutoff ? "ok" : "neutral"} help={GLOSSARY.cutoff}>
+          {decision.meets_cutoff ? "meets the cutoff" : "below the cutoff"}
+        </Badge>
         {!decision.accepted ? <span className="text-xs text-muted">The score is computed for a rejected release too.</span> : null}
       </p>
       {rejections.length > 0 ? <RejectionList rejections={rejections} /> : null}
