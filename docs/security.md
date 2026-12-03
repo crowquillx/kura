@@ -28,7 +28,7 @@ Everything Kura did not write is untrusted: file and folder names on a mount, sy
 | Target allow-list | `internal/publish` | A link target must be clean, absolute and under an allowed prefix. |
 | Path traversal | `fsmeta.PathMap`; `internal/publish` | Relative paths and any `..` component are rejected. Reserved name prefixes are rejected. |
 | Owned-only mutation | `internal/publish` | Only entries in Kura's manifest are changed. Foreign entries are reported and left alone. Identity is re-checked before each removal. |
-| Mass-removal gate | `internal/publish` | A plan that removes more than a fifth of the owned links is refused unless forced. |
+| Mass-removal gate | `internal/publish` | When a plan removes more than a fifth of the owned links, its removals are refused unless forced; the rest of the plan is applied and the refusal is reported (`publish.removals_refused`). A conversion refuses the whole plan. |
 | Fail-closed mount health | `fsmeta.MountProbe` | The zero value is not healthy. Anything other than `healthy` withholds destructive work. |
 | Bounded blocking | `fsmeta.OSFS` | Per-call timeout and a cap on calls stuck on a hung mount. |
 | Hardened parsers | `internal/parse`, `internal/mapping` | Fuzz-tested. Malformed dataset rows become warnings, not panics. Numbers above 1,000,000 are treated as malformed. |

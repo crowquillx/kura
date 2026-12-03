@@ -263,6 +263,9 @@ type PublishJobResult struct {
 	Notified     []string          `json:"media_server_dirs"`
 	Warnings     []string          `json:"warnings,omitempty"`
 	Mounts       map[string]string `json:"mounts"`
+	// RemovalsRefused counts the link removals the mass-removal gate held
+	// back while the rest of the plan was applied.
+	RemovalsRefused int `json:"removals_refused,omitempty"`
 }
 
 func (a *App) runPublish(ctx context.Context, j worker.Job) (any, error) {
@@ -279,7 +282,10 @@ func (a *App) runPublish(ctx context.Context, j worker.Job) (any, error) {
 	// server.
 	res := PublishJobResult{Presentation: pres.Name, Ops: out.OpCounts, Result: out.Result.Counts, Held: len(out.Plan.Held), Conflicts: len(out.Plan.Conflicts),
 		Drifted: len(out.Plan.Drifted), Foreign: len(out.Plan.Foreign), Recovered: out.Recovered, ChangedDirs: ChangedRel(out.Result),
-		Warnings: out.Result.Warnings, Mounts: out.Mounts}
+		Warnings: out.Result.Warnings, Mounts: out.Mounts, RemovalsRefused: out.Result.RemovalsRefused}
+	if out.Result.RemovalsRefused > 0 {
+		res.Warnings = append(res.Warnings, out.Result.Gate+"; the removals were held back and everything else applied; publish with force to remove them")
+	}
 	if len(out.Result.ChangedDirs) > 0 {
 		res.Notified = a.NotifyChanged(ctx, pres.ID, a.scanDirs(ctx, pres.RootPath, out.Result))
 	}

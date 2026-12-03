@@ -67,6 +67,7 @@ var eventKindText = map[string]string{
 	"publish.applied":                   "A publish changed the symlink library.",
 	"publish.rebuilt":                   "The library was rebuilt from the database.",
 	"publish.recovered":                 "An interrupted publish was recovered at start-up.",
+	"publish.removals_refused":          "The mass-removal gate held back a publish's link removals; the rest of the plan was applied.",
 	"arr_source.changed":                "An Arr instance was registered, changed or removed.",
 	"quality_profile.arr_sync_failed":   "A quality profile could not be synced from its Arr instance; the last good copy stays in use.",
 	"quality_profile.arr_synced":        "A sync from an Arr instance changed a quality profile's formats, scores or qualities.",

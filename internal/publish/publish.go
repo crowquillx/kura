@@ -201,8 +201,11 @@ type Config struct {
 	// which cannot inspect a target even by mistake.
 	FS fsmeta.FS
 	// TargetHealthy reports the health of the mount a target lives on. When
-	// it is set, any link operation that involves a target on a mount that is
-	// not healthy is withheld: Plan lists it in Plan.Held and Apply skips it.
+	// it is set, a link operation whose target is on a mount that is not
+	// healthy is withheld: Plan lists it in Plan.Held and Apply skips it. A
+	// retarget is judged by its new target alone, so a link can be moved
+	// off a mount that is down; a removal waits for the mount of the target
+	// it removes.
 	// The publisher never judges whether a target exists; this callback is
 	// its only knowledge of targets. Results are cached per allowed prefix
 	// for the length of one Plan or Apply.

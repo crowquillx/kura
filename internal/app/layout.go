@@ -692,6 +692,8 @@ func (a *App) ConvertPresentation(ctx context.Context, pres db.Presentation, mod
 	}
 	old := pres.Mode
 	pres.Mode = mode
+	// A conversion is all or nothing: half a conversion is worse than none.
+	opts.WholePlanGate = true
 	if opts.DryRun || old == mode {
 		out, err := a.Publish(ctx, pres, opts)
 		out.FromMode = old

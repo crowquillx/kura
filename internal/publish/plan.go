@@ -283,7 +283,8 @@ func (p *Publisher) Plan(ctx context.Context, desired Desired, owned Owned) (Pla
 			case st == stDrifted:
 				drift(rel, o.Key, why)
 			default:
-				add(&cand{phase: phaseRetarget, targets: []string{cur, d.Target},
+				// Held for the new target only: see applier.exec.
+				add(&cand{phase: phaseRetarget, targets: []string{d.Target},
 					op: Op{Kind: OpRetargetLink, RelPath: rel, Key: d.Key, Target: d.Target, OldTarget: cur}})
 			}
 			continue

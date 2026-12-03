@@ -74,8 +74,8 @@ For Decypharr the natural sentinels are `version.txt` at the mount root and a no
 An unmounted FUSE path looks exactly like a mass deletion: every target is gone at once. So:
 
 - A missing target is never interpreted while its mount is not `healthy`.
-- A publish operation that involves a target on an unhealthy mount is held, and held again at apply time if the mount drops in between.
-- The publisher refuses any plan that removes more than a fifth of the owned links unless forced.
+- A publish operation whose target is on an unhealthy mount is held, and held again at apply time if the mount drops in between. A retarget is judged by its **new** target only (since 2026-12-03): it replaces a Kura-owned link on local disk and touches nothing under the old target's mount, so a link can move off a mount that is down to a file on a healthy one. A removal still waits for the mount of the target it removes: the media server would drop the item at once, on the strength of a database state Kura cannot check while the mount is down, and an outage often comes with other wrong observations. A move and a create wait for the mount of the target they leave in place, because the media server probes that target next.
+- When a plan removes more than a fifth of the owned links, the publisher refuses the removals unless forced. Since 2026-12-03 only the removals: creates, retargets, moves and sidecars are still applied, so one wrong observation no longer freezes every replacement too. The job result counts the refused removals (`removals_refused`) and a `publish.removals_refused` event says so. A presentation conversion keeps the old all-or-nothing gate.
 - Scan requests are not sent to the media server for paths whose mount is unhealthy.
 
 ### Hung mounts

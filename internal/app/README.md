@@ -30,7 +30,7 @@ out, _ := rt.Publish(ctx, pres, app.PublishOptions{DryRun: true})
 
 `publish.auto` is false by default: publishing is explicit until the user turns it on. Every presentation draws on the same identifications, so "the affected presentations" is all of them.
 
-A job that cannot succeed by waiting (no dataset imported, a mass-removal gate, a credential the media server refuses) fails at once instead of being retried.
+A job that cannot succeed by waiting (no dataset imported, a mass-removal gate that refuses a whole conversion, a credential the media server refuses) fails at once instead of being retried. A publish over the mass-removal gate applies everything but the removals, reports `removals_refused` in its result and writes a `publish.removals_refused` event.
 
 ## Media-server notifications
 

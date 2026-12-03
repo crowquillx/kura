@@ -30,6 +30,9 @@ type PublishOptions struct {
 	// ExpectedRemovals is passed to publish.Options: links a person asked
 	// to take away do not count against the removal gate.
 	ExpectedRemovals int
+	// WholePlanGate is passed to publish.Options: the removal gate refuses
+	// the whole plan instead of the removals alone. A conversion sets it.
+	WholePlanGate bool
 	// StepHook is passed to publish.Apply, for fault injection.
 	StepHook func(publish.Step) error
 	// Layout, with DryRun, plans against this layout instead of the stored
@@ -242,10 +245,21 @@ func (a *App) Publish(ctx context.Context, pres db.Presentation, opts PublishOpt
 	for _, op := range plan.Ops {
 		out.OpCounts[string(op.Kind)]++
 	}
-	res, err := pub.Apply(ctx, plan, journal, publish.Options{DryRun: opts.DryRun, Force: opts.Force, ExpectedRemovals: opts.ExpectedRemovals, StepHook: opts.StepHook})
+	res, err := pub.Apply(ctx, plan, journal, publish.Options{DryRun: opts.DryRun, Force: opts.Force, ExpectedRemovals: opts.ExpectedRemovals,
+		WholePlanGate: opts.WholePlanGate, StepHook: opts.StepHook})
 	out.Result = res
 	if err != nil {
 		return out, err
+	}
+	if !opts.DryRun && res.RemovalsRefused > 0 {
+		// The rest of the plan was applied; the removals wait for a person
+		// (a forced publish) or for the plan to shrink below the gate.
+		a.Log.Warn("publish: the mass-removal gate refused the removals; the rest of the plan was applied",
+			"presentation", pres.Name, "refused", res.RemovalsRefused, "gate", res.Gate)
+		if err := a.Store.Emit(ctx, a.Store.Q(), "publish.removals_refused", map[string]any{"presentation": pres.Name,
+			"refused": res.RemovalsRefused, "owned_links": plan.OwnedLinks, "reason": res.Gate}); err != nil {
+			return out, err
+		}
 	}
 	if !opts.DryRun && res.Counts.Changed > 0 {
 		if err := a.Store.Emit(ctx, a.Store.Q(), "publish.applied", map[string]any{"presentation": pres.Name, "ops": out.OpCounts,

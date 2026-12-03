@@ -66,6 +66,10 @@ type Result struct {
 	DryRun      bool
 	// Warnings are non-fatal problems, such as a failed directory fsync.
 	Warnings []string
+	// RemovalsRefused counts the remove_link ops the mass-removal gate
+	// refused while the rest of the plan was applied; Gate says why.
+	RemovalsRefused int
+	Gate            string
 }
 
 // StepKind names one journal call or one filesystem mutation.
@@ -95,9 +99,19 @@ type Step struct {
 type Options struct {
 	// DryRun returns every op as skipped and changes nothing.
 	DryRun bool
-	// MaxRemoveFraction aborts the apply, before any change, when the plan
-	// removes more than this share of the owned links. 0 means 0.2.
+	// MaxRemoveFraction is the mass-removal gate: when the plan removes
+	// more than this share of the owned links, the removals are refused.
+	// 0 means 0.2. By default only the removals are refused (each is
+	// skipped with the detail "remove-fraction gate", and so is any op on a
+	// path such a removal would have freed); everything else is applied,
+	// so one bad observation cannot freeze every create and retarget. The
+	// refused removals are counted in Result.RemovalsRefused.
 	MaxRemoveFraction float64
+	// WholePlanGate makes the gate refuse the whole plan, before any
+	// change, with ErrTooManyRemovals. For explicit layout actions (a
+	// conversion, a renumbering), where a person previewed the plan and
+	// half of it would be worse than none.
+	WholePlanGate bool
 	// Force disables the MaxRemoveFraction gate.
 	Force bool
 	// ExpectedRemovals is the number of links a person asked to take away
@@ -400,10 +414,46 @@ func (p *Publisher) Apply(ctx context.Context, plan Plan, j Journal, opts Option
 	if opts.ExpectedRemovals > 0 && plan.OwnedLinks > 0 {
 		frac = float64(max(0, plan.Removals()-opts.ExpectedRemovals)) / float64(plan.OwnedLinks)
 	}
+	// refused holds the paths of removals the gate refused, when it trips
+	// and is scoped to removals.
+	var refused map[string]bool
 	if !opts.Force && plan.Removals() > 0 && frac > limit {
-		skipAll("remove-fraction gate")
-		return res, fmt.Errorf("%w: %d of %d (%.1f%%, limit %.1f%%)", ErrTooManyRemovals,
+		gate := fmt.Errorf("%w: %d of %d (%.1f%%, limit %.1f%%)", ErrTooManyRemovals,
 			plan.Removals(), plan.OwnedLinks, frac*100, limit*100)
+		if opts.WholePlanGate {
+			skipAll("remove-fraction gate")
+			return res, gate
+		}
+		refused = map[string]bool{}
+		for _, op := range plan.Ops {
+			if op.Kind == OpRemoveLink {
+				refused[op.RelPath] = true
+			}
+		}
+		res.RemovalsRefused, res.Gate = len(refused), gate.Error()
+	}
+	// held reports whether an op must wait because of a refused removal:
+	// the removal itself, or an op on a path the removal would have freed
+	// (the path itself or one beneath it).
+	held := func(op Op) bool {
+		if refused == nil {
+			return false
+		}
+		if op.Kind == OpRemoveLink && refused[op.RelPath] {
+			return true
+		}
+		if op.Kind == OpRemoveLink || op.Kind == OpRemoveFile || op.Kind == OpRmdirEmpty {
+			return false
+		}
+		if refused[op.RelPath] {
+			return true
+		}
+		for _, a := range ancestors(op.RelPath) {
+			if refused[a] {
+				return true
+			}
+		}
+		return false
 	}
 	if opts.DryRun {
 		skipAll("dry run")
@@ -440,6 +490,14 @@ func (p *Publisher) Apply(ctx context.Context, plan Plan, j Journal, opts Option
 			}
 			fatal = err
 			break
+		}
+		if held(op) {
+			detail := "remove-fraction gate"
+			if op.Kind != OpRemoveLink {
+				detail = "waits for a removal the remove-fraction gate refused"
+			}
+			res.Ops = append(res.Ops, OpResult{Op: op, Outcome: OutcomeSkipped, Detail: detail})
+			continue
 		}
 		r, err := a.exec(op)
 		if err != nil {
@@ -598,7 +656,16 @@ func (a *applier) exec(op Op) (OpResult, error) {
 	p, ctx := a.p, a.ctx
 	switch op.Kind {
 	case OpCreateLink, OpRetargetLink, OpMoveLink, OpRemoveLink:
-		for _, target := range []string{op.Target, op.OldTarget} {
+		// A retarget is held only for its new target. It replaces a link in
+		// Kura's own tree and touches nothing under the old target's mount,
+		// so a link can move off a mount that is down. A removal, a move
+		// and a create wait for the mount of the target they leave in place
+		// or create: a media server would look at that target next.
+		targets := []string{op.Target, op.OldTarget}
+		if op.Kind == OpRetargetLink {
+			targets = targets[:1]
+		}
+		for _, target := range targets {
 			if target == "" {
 				continue
 			}
