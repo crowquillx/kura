@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { IDENTIFICATION_REASONS, knownReasonCodes, OUTCOME_REASONS, reasonInfo, reasonLabel, RESOLUTION_REASONS, REJECTION_REASONS, STUCK_REASONS } from "./reasons";
+import { ASSIGNMENT_REASONS, IDENTIFICATION_REASONS, knownReasonCodes, OUTCOME_REASONS, reasonInfo, reasonLabel, RESOLUTION_REASONS, REJECTION_REASONS, STUCK_REASONS } from "./reasons";
 import { confidenceText, identificationSentence, viaText } from "./identification";
 
 // Copied from the Go side. A code added there and not here fails this test
@@ -12,6 +12,8 @@ const REJECTION = ["quality_not_allowed", "format_timeout", "format_rejected", "
 const STUCK = ["not_cached", "backend_auth", "mount_unavailable", "file_missing", "failed", "slow_search", "no_progress", "waiting_for_files"];
 // internal/acquire/outcome.go OutcomeObfuscated, nzb.go CauseObfuscatedPack and CauseLastResort (2026-12-03).
 const OUTCOME = ["obfuscated_pack", "obfuscated_last_resort"];
+// internal/api/assignment.go, the suggestion's reason (2026-12-03).
+const ASSIGNMENT = ["no_open_files", "no_open_episodes", "counts_differ"];
 
 describe("reasons", () => {
   it.each([
@@ -20,6 +22,7 @@ describe("reasons", () => {
     ["rejection", REJECTION, REJECTION_REASONS],
     ["stuck", STUCK, STUCK_REASONS],
     ["outcome", OUTCOME, OUTCOME_REASONS],
+    ["assignment", ASSIGNMENT, ASSIGNMENT_REASONS],
   ] as const)("every %s code has a label and a sentence", (_, codes, table) => {
     for (const code of codes) {
       const info = table[code];

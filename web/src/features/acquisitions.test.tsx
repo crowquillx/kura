@@ -5,7 +5,7 @@ import type { AcquisitionDetail, Transition, TriedCandidate } from "../api/types
 import { ACQUISITION_STATES } from "../api/types";
 import { ACQUISITION } from "../test/fixtures";
 import { renderRouted, stubApi } from "../test/server";
-import { AcquisitionStateBadge, Blocklist, candidateStatus, CandidatesTried, LastResortBadge, LastResortNote, NZBSummary, STATE_HELP, Timeline } from "./acquisitions";
+import { AcquisitionStateBadge, Blocklist, candidateStatus, CandidatesTried, LastResortBadge, LastResortNote, NZBFileList, NZBSummary, STATE_HELP, Timeline } from "./acquisitions";
 
 const base = ACQUISITION.candidates[0] as TriedCandidate;
 const cand = (index: number, title: string): TriedCandidate => ({ ...base, index, title, current: false });
@@ -217,5 +217,22 @@ describe("NZB marks", () => {
     expect(screen.getByTestId("nzb-files")).toHaveTextContent("2 files named · scrambled video names");
     rerender(<NZBSummary acquisition={{ nzb_files: files.slice(0, 1), nzb_obfuscated: false }} />);
     expect(screen.getByTestId("nzb-files")).toHaveTextContent(/^1 file named$/);
+  });
+});
+
+describe("NZBFileList", () => {
+  it("lists the NZB's files in its order with their position and size", () => {
+    render(
+      <NZBFileList
+        files={[
+          { name: "b8f7d6e5c4b3a2f1e0d9c8b7.mkv", size: 2048, index: 0 },
+          { name: "pack.par2", size: 10, index: 3 },
+        ]}
+      />,
+    );
+    const rows = within(screen.getByRole("list", { name: "NZB files" })).getAllByRole("listitem");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent("#1b8f7d6e5c4b3a2f1e0d9c8b7.mkv2.0 KiB");
+    expect(rows[1]).toHaveTextContent("#2pack.par2");
   });
 });

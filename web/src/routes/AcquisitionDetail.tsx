@@ -4,7 +4,8 @@ import { useState } from "react";
 import { api, ApiError } from "../api/client";
 import { acquisitionQuery, backendsQuery, profilesQuery, qk } from "../api/queries";
 import type { AcquisitionDetail, AcquisitionRemoved } from "../api/types";
-import { AcquisitionStateBadge, CandidatesTried, LastResortBadge, LastResortNote, NZBSummary, STATE_HELP, Timeline } from "../features/acquisitions";
+import { AcquisitionStateBadge, CandidatesTried, LastResortBadge, LastResortNote, NZBFileList, NZBSummary, STATE_HELP, Timeline } from "../features/acquisitions";
+import { AssignFilesDialog } from "../features/assignfiles";
 import { useAnimeByAid } from "../features/library";
 import { WhyDrawer } from "../features/why";
 import { basename, bytes, dateTime, episodeText, humanize, num, relative } from "../lib/format";
@@ -135,6 +136,7 @@ export function AcquisitionDetailPage() {
   const profiles = useQuery(profilesQuery);
   const anime = useAnimeByAid(q.data?.aid);
   const [why, setWhy] = useState<number | null>(null);
+  const [assigning, setAssigning] = useState(false);
 
   const back = (
     <Link to="/activity" search={{}} className="mb-4 inline-flex items-center gap-1 rounded-sm text-sm text-muted hover:text-fg">
@@ -223,7 +225,17 @@ export function AcquisitionDetailPage() {
             </div>
           </Card>
           <Card>
-            <CardHeader title="Files" description="What the acquisition brought into the library. Each file is identified like any other." />
+            <CardHeader
+              title="Files"
+              description="What the acquisition brought into the library. Each file is identified like any other."
+              actions={
+                a.assets.filter((f) => f.state !== "retired").length >= 2 ? (
+                  <Button size="sm" onClick={() => setAssigning(true)}>
+                    Assign files
+                  </Button>
+                ) : null
+              }
+            />
             {a.assets.length === 0 ? (
               <p className="p-4 text-sm text-muted">{a.state === "available" ? "No file was imported." : "Nothing is imported yet."}</p>
             ) : (
@@ -244,6 +256,15 @@ export function AcquisitionDetailPage() {
               </ul>
             )}
           </Card>
+          {(a.nzb_files ?? []).length > 0 ? (
+            <Card>
+              <CardHeader
+                title="NZB files"
+                description="The files the NZB names, in the NZB's order: usually the order they were posted in. Assign files suggests episodes in this order."
+              />
+              <NZBFileList files={a.nzb_files ?? []} />
+            </Card>
+          ) : null}
         </div>
         <div className="flex min-w-0 flex-col gap-4">
           <Card>
@@ -260,6 +281,7 @@ export function AcquisitionDetailPage() {
         </div>
       </div>
       <WhyDrawer assetId={why} onClose={() => setWhy(null)} />
+      {assigning ? <AssignFilesDialog acquisitionId={a.id} onClose={() => setAssigning(false)} /> : null}
     </div>
   );
 }

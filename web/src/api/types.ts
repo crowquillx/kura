@@ -419,6 +419,10 @@ export interface AssetBrief {
   state: string;
   storage_root: string;
   storage_root_id: number;
+  /** In review list items: the acquisition the file came from. */
+  acquisition_id?: number | null;
+  /** In review list items: how many files of that acquisition are in review. */
+  acquisition_review_files?: number;
 }
 
 export interface SourceLinkBrief {
@@ -1947,6 +1951,14 @@ export interface AcquisitionAsset {
 
 /** One file of an acquisition's NZB, where the NZB lists it (`index` counts every `<file>` element from 0). */
 export type NZBFile = S["NZBFile"];
+
+/** GET /acquisitions/{id}/assignment: the files, the episodes, and a suggested pairing the server never applies. */
+export type AcquisitionAssignment = S["AcquisitionAssignment"];
+export type AssignmentFile = S["AssignmentFile"];
+export type AssignmentEpisode = S["AssignmentEpisode"];
+export type AssignmentInput = S["AssignmentInput"];
+export type AssignmentResult = S["AssignmentResult"];
+export type AssignmentResultItem = AssignmentResult["items"][number];
 
 export interface AcquisitionDetail extends Acquisition {
   history: Transition[];
