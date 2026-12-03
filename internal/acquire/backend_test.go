@@ -372,3 +372,55 @@ func TestResolveFolderMapsTargets(t *testing.T) {
 		t.Fatalf("content was opened: %v", v)
 	}
 }
+
+// TestEntryHealth: the per-entry health route is read into the states
+// Decypharr names, anything else is unknown, an entry it does not know is
+// unsupported, and the check route is the only write.
+func TestEntryHealth(t *testing.T) {
+	r := newFake(t)
+	ctx := context.Background()
+	b := backend(t, r, KindDecypharrTorrent, token)
+	name := "[G] Kura no Shiro - 03 [1080p].mkv"
+	r.fake.Torrent(hash('a'), name, true, testfakes.FakeFile{Name: name, Size: 700})
+	if _, err := b.Submit(ctx, Payload{Protocol: ProtoTorrent, InfoHash: hash('a'), Magnet: magnet(hash('a'))}, "kura"); err != nil {
+		t.Fatal(err)
+	}
+	hc := b.(HealthChecker)
+	cases := []struct {
+		broken   bool
+		override string
+		want     string
+	}{
+		{false, "", HealthHealthy},
+		{true, "", HealthBroken},
+		{true, "repairing", HealthRepairing},
+		{true, "stale", HealthStale},
+		{true, "unsupported", HealthUnsupported},
+		{true, "unknown", HealthUnknown},
+		{true, "something new", HealthUnknown},
+	}
+	for _, tc := range cases {
+		r.fake.ClearBroken(hash('a'))
+		if tc.broken {
+			r.fake.SetBroken(hash('a'), name)
+		}
+		r.fake.SetEntryStatus(hash('a'), tc.override)
+		got, err := hc.EntryHealth(ctx, name)
+		if err != nil || got != tc.want {
+			t.Errorf("broken %v, override %q: %q %v, want %q", tc.broken, tc.override, got, err, tc.want)
+		}
+	}
+	if _, err := hc.EntryHealth(ctx, "an entry it does not know"); !errors.Is(err, ErrUnsupported) {
+		t.Errorf("unknown entry: %v", err)
+	}
+	r.fake.CheckHeals = true
+	if err := hc.CheckEntry(ctx, name); err != nil {
+		t.Fatal(err)
+	}
+	if checks, reads := r.fake.Checks(); checks != 1 || reads != len(cases)+1 {
+		t.Errorf("checks %d, reads %d", checks, reads)
+	}
+	if _, writes := r.fake.Health(); writes != 0 || r.fake.ConfigCalls != 0 {
+		t.Errorf("repair writes %d, config calls %d", writes, r.fake.ConfigCalls)
+	}
+}

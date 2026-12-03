@@ -95,7 +95,28 @@ func (e *Engine) library(ctx context.Context, aid int, p quality.Profile, listin
 		rootOf[r.ID] = r
 	}
 	listed := listing.Listed()
+	// The files of an acquisition its backend still reports broken after a
+	// recheck and a re-add do not hold their episodes: the episodes are
+	// wanted, and a replacement takes the acquisition's place (Replaces),
+	// so its link stays until the replacement is imported. The release is
+	// not grabbed again: it was added again in place already.
+	replace, err := q.ListBrokenReplacedAssets(ctx)
+	if err != nil {
+		return lib, err
+	}
+	brokenAsset := map[int64]bool{}
+	for _, b := range replace {
+		brokenAsset[b.AssetID] = true
+	}
+	brokenOf := map[domain.EpisodeRef]int64{}
 	for _, r := range rows {
+		if brokenAsset[r.AssetID] && r.AcquisitionID.Valid {
+			if r.InfoHash != "" {
+				lib.Hashes[r.InfoHash] = true
+			}
+			brokenOf[domain.EpisodeRef{AID: aid, Kind: domain.EpKind(r.Kind), Number: int(r.Number)}] = r.AcquisitionID.Int64
+			continue
+		}
 		if r.State == importer.StateMissing {
 			// A missing asset does not count as having the episode, and
 			// does not hold its release against being grabbed again.
@@ -129,6 +150,11 @@ func (e *Engine) library(ctx context.Context, aid int, p quality.Profile, listin
 			return lib, err
 		}
 		lib.State[ref] = monitor.Have{Identified: true, Published: links > 0, MeetsCutoff: ex.MeetsCutoff, Manual: ex.Manual}
+	}
+	for ref, id := range brokenOf {
+		if _, had := lib.Have[ref]; !had {
+			lib.AcquisitionOf[ref] = id
+		}
 	}
 	// A release with any file missing is not in the library as a whole:
 	// grabbing it again restores the missing files.

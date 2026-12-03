@@ -7,6 +7,7 @@ import (
 	"path"
 
 	"github.com/crowquillx/kura/internal/importer"
+	"github.com/crowquillx/kura/internal/store"
 	"github.com/crowquillx/kura/internal/store/db"
 )
 
@@ -37,9 +38,17 @@ type ReconcileReport struct {
 	// Listings counts the backend job lists read (one per backend that
 	// submits jobs); DirReads the folders listed; Stats the files stat'ed
 	// one by one, for acquisitions without a listing.
-	Listings int `json:"listings"`
-	DirReads int `json:"dir_reads"`
-	Stats    int `json:"stats"`
+	// BrokenChecks counts the checks Kura asked a backend for on an entry
+	// it kept reporting broken past acquire.broken_grace_hours;
+	// BrokenReadded the releases added again in place; BrokenReplace the
+	// acquisitions whose episodes are wanted again because the entry stayed
+	// broken.
+	BrokenChecks  int `json:"broken_checks"`
+	BrokenReadded int `json:"broken_readded"`
+	BrokenReplace int `json:"broken_replace"`
+	Listings      int `json:"listings"`
+	DirReads      int `json:"dir_reads"`
+	Stats         int `json:"stats"`
 }
 
 // brakeMinimum is the least number of acquisitions of one root that must
@@ -75,7 +84,10 @@ type seen struct {
 // available acquisition stays available, and one the backend had reported
 // broken stays where it is. The report never makes an acquisition
 // permanently_removed and never marks an asset missing; only two missing
-// observations on a healthy mount do that.
+// observations on a healthy mount do that. A report that stays past
+// Settings.BrokenGrace leads to a recheck at the backend, a re-add of the
+// same release, and at last a replacement (stepBroken); the link stays on
+// the broken file until the replacement is imported.
 //
 // Before anything moves, every imported acquisition is observed. When more
 // than Settings.MissingBrake of a storage root's acquisitions (and at least
@@ -320,6 +332,18 @@ func (e *Engine) Reconcile(ctx context.Context) (ReconcileReport, error) {
 					rep.BackendBroken++
 					rep.TempUnavailable++
 					continue
+				case isBroken && reported:
+					// Still reported broken: it stays where it is, and after
+					// the grace period Kura asks again and then acts.
+					hist, err := q.ListAcquisitionHistory(ctx, a.ID)
+					if err != nil {
+						return rep, err
+					}
+					since, _ := store.ParseTime(hist[len(hist)-1].Ts)
+					if err := e.stepBroken(ctx, a, broken.entryName(a.BackendID.Int64, a.InfoHash), since, &rep); err != nil {
+						return rep, err
+					}
+					continue
 				case isBroken:
 					continue // still reported broken: it stays where it is
 				case reported && broken.unknown[a.BackendID.Int64]:
@@ -332,6 +356,13 @@ func (e *Engine) Reconcile(ctx context.Context) (ReconcileReport, error) {
 						return rep, err
 					}
 					rep.Recovered++
+				}
+				if a.BrokenStep != BrokenNone && !isBroken && !broken.unknown[a.BackendID.Int64] {
+					// The backend no longer reports it broken: whatever Kura
+					// did about it is over.
+					if err := q.SetAcquisitionBrokenStep(ctx, db.SetAcquisitionBrokenStepParams{BrokenStep: BrokenNone, BrokenStepAt: "", ID: a.ID}); err != nil {
+						return rep, err
+					}
 				}
 				for _, as := range present {
 					if as.State != importer.StateAvailable {

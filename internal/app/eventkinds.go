@@ -13,6 +13,7 @@ type EventKind struct {
 // so the Events filter and the webhook settings can offer the whole list.
 var eventKindText = map[string]string{
 	"acquisition.candidate_skipped":     "A candidate release was passed over while an acquisition was searching.",
+	"acquisition.broken_step":           "Kura moved on what it does about an acquisition its backend keeps reporting broken: a recheck asked for, the same release added again, or a replacement wanted.",
 	"acquisition.imported":              "The files of an acquisition were imported into the library.",
 	"acquisition.owned_elsewhere":       "A grab was refused or allowed with a warning because a reference library holds the franchise.",
 	"acquisition.reconcile_braked":      "Too many acquisitions of one storage root missed files in one health check on a healthy mount; none of them moved toward removal in that pass.",

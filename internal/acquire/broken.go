@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"path"
 	"sort"
 	"strings"
@@ -44,6 +45,29 @@ type BrokenFile struct {
 type BrokenReporter interface {
 	// Broken lists the entries the backend currently reports as broken.
 	Broken(ctx context.Context) ([]BrokenEntry, error)
+}
+
+// Entry health states, as Decypharr's repair API names them. Only
+// HealthBroken ever leads Kura to act; unknown, stale, unsupported and
+// repairing say nothing about the files.
+const (
+	HealthHealthy     = "healthy"
+	HealthBroken      = "broken"
+	HealthRepairing   = "repairing"
+	HealthUnknown     = "unknown"
+	HealthStale       = "stale"
+	HealthUnsupported = "unsupported"
+)
+
+// HealthChecker is implemented by a backend that answers for one entry and
+// can be asked to check one again. CheckEntry is the only write Kura sends
+// to a repair API: it asks for a check, never a repair, a fix or a clear.
+type HealthChecker interface {
+	// EntryHealth returns the entry's current state; a state Kura does not
+	// know is returned as HealthUnknown.
+	EntryHealth(ctx context.Context, name string) (string, error)
+	// CheckEntry asks the backend to check the entry again now.
+	CheckEntry(ctx context.Context, name string) error
 }
 
 // decypharrHealth is one EntryHealth of Decypharr's repair API
@@ -133,6 +157,73 @@ func (b *qbit) Broken(ctx context.Context) ([]BrokenEntry, error) {
 		}
 	}
 	return out, nil
+}
+
+// EntryHealth calls GET /api/repair/health/{name}. The reply is read as one
+// EntryHealth, bare or wrapped in an object, or as a list holding it.
+func (b *qbit) EntryHealth(ctx context.Context, name string) (string, error) {
+	if !b.decypharr {
+		return "", ErrUnsupported
+	}
+	res, err := b.call(ctx, b.http, http.MethodGet, "/api/repair/health/"+url.PathEscape(name), nil)
+	if err != nil {
+		return "", err
+	}
+	if err := healthStatus(res.Status); err != nil {
+		return "", err
+	}
+	var one decypharrHealth
+	if err := json.Unmarshal(res.Body, &one); err != nil || one.Status == "" {
+		list, lerr := decodeDecypharrHealth(res.Body)
+		if lerr != nil {
+			var wrapped map[string]decypharrHealth
+			if json.Unmarshal(res.Body, &wrapped) != nil {
+				return "", lerr
+			}
+			for _, v := range wrapped {
+				if v.Status != "" {
+					one = v
+				}
+			}
+		}
+		for _, h := range list {
+			if h.EntryName == name || len(list) == 1 {
+				one = h
+			}
+		}
+	}
+	switch one.Status {
+	case HealthHealthy, HealthBroken, HealthRepairing, HealthStale, HealthUnsupported:
+		return one.Status, nil
+	}
+	return HealthUnknown, nil
+}
+
+// CheckEntry calls POST /api/repair/health/{name}/check.
+func (b *qbit) CheckEntry(ctx context.Context, name string) error {
+	if !b.decypharr {
+		return ErrUnsupported
+	}
+	res, err := b.call(ctx, b.http, http.MethodPost, "/api/repair/health/"+url.PathEscape(name)+"/check", nil)
+	if err != nil {
+		return err
+	}
+	if res.Status == http.StatusAccepted || res.Status == http.StatusNoContent {
+		return nil
+	}
+	return healthStatus(res.Status)
+}
+
+func healthStatus(status int) error {
+	switch {
+	case status == http.StatusUnauthorized || status == http.StatusForbidden:
+		return ErrAuth
+	case status == http.StatusNotFound:
+		return ErrUnsupported // a version without the route, or an entry it does not know
+	case status != http.StatusOK:
+		return fmt.Errorf("the backend's repair API answered status %d", status)
+	}
+	return nil
 }
 
 // brokenIndex is what one reconciliation pass learned from the backends'

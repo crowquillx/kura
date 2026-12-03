@@ -151,6 +151,10 @@ type Settings struct {
 	// miss files in one reconciliation pass before the pass treats it as a
 	// mount or backend problem (default 0.5). Negative: no brake.
 	MissingBrake float64
+	// BrokenGrace is how long a backend may report an acquisition broken
+	// before Kura asks it to check again and then acts (default 24 h).
+	// Negative: Kura only marks it unavailable, as before.
+	BrokenGrace time.Duration
 }
 
 func (s *Settings) defaults() {
@@ -189,6 +193,9 @@ func (s *Settings) defaults() {
 	}
 	if s.MissingBrake == 0 {
 		s.MissingBrake = 0.5
+	}
+	if s.BrokenGrace == 0 {
+		s.BrokenGrace = 24 * time.Hour
 	}
 }
 

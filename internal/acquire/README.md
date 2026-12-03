@@ -94,7 +94,7 @@ Tests: `internal/app` `TestOwnedElsewhereRefuse`, `TestOwnedElsewhereWarnAndAllo
 
 ## Repair awareness (added 2026-12-01)
 
-**Not validated against a running Decypharr.** `BrokenReporter` is an optional interface of a backend: `Broken(ctx)` lists the entries the backend itself found broken. The Decypharr torrent adapter implements it with one `GET /api/repair/health?status=broken` (bearer token) and declares the capability `repair_health`; plain qBittorrent and the SABnzbd-style adapters do not. It is read-only: Kura never calls a repair, check, fix or clear route. The fields read are the `EntryHealth` fields of `docs/research/acquisition-and-storage.md`, "Repair" (`entry_name`, `status`, `broken_files[]` with `file_name`, `info_hash`, `reason`, `size`); the research does not state the envelope of the reply, so a bare list and an object wrapping one under `entries`, `items`, `data`, `health` or `results` are both accepted, and an entry-level `info_hash` is read when present. A `404` means a version without the route and is not an error.
+**Not validated against a running Decypharr.** `BrokenReporter` is an optional interface of a backend: `Broken(ctx)` lists the entries the backend itself found broken. The Decypharr torrent adapter implements it with one `GET /api/repair/health?status=broken` (bearer token) and declares the capability `repair_health`; plain qBittorrent and the SABnzbd-style adapters do not. Reading the report is read-only. Since 2026-12-03 the adapter also implements `HealthChecker`: `EntryHealth` (`GET /api/repair/health/{name}`) and `CheckEntry` (`POST /api/repair/health/{name}/check`), the only write Kura sends to a repair API; it never calls a repair, fix or clear route. The per-entry routes and the states (`healthy`, `broken`, `repairing`, `unknown`, `stale`, `unsupported`) are taken from the task that added them, which cites Decypharr v2.7.2's `docs/src/content/docs/guides/repair.mdx`; they are not in `docs/research/` and were not read against a running Decypharr. A state Kura does not know is read as `unknown`. The fields read are the `EntryHealth` fields of `docs/research/acquisition-and-storage.md`, "Repair" (`entry_name`, `status`, `broken_files[]` with `file_name`, `info_hash`, `reason`, `size`); the research does not state the envelope of the reply, so a bare list and an object wrapping one under `entries`, `items`, `data`, `health` or `results` are both accepted, and an entry-level `info_hash` is read when present. A `404` means a version without the route and is not an error.
 
 `Reconcile` (the `acquisition_health` job) asks each such backend once per pass and maps broken info hashes to the acquisitions, and through them the assets, that carry that hash. A report that names files marks only the assets with those file names; one that names none marks the entry.
 
@@ -105,6 +105,18 @@ Tests: `internal/app` `TestOwnedElsewhereRefuse`, `TestOwnedElsewhereWarnAndAllo
 | `temporarily_unavailable` (reported) | cleared | present | `available`, cause `backend_cleared_and_targets_present` |
 | `temporarily_unavailable` (reported) | could not be read | present | unchanged |
 | any | any | missing | the two-observation rule, as before |
+
+What follows a report that does not go away (`brokenstep.go`, since 2026-12-03; `acquisitions.broken_step`, `broken_step_at`). Only the state `broken` ever acts; `unknown`, `repairing`, `stale` and `unsupported` conclude nothing, and Kura asks for a check again a grace period later. The link and the assets are not touched at any step.
+
+| Step | When | What Kura does | Next |
+|---|---|---|---|
+| `''` | `Settings.BrokenGrace` (`acquire.broken_grace_hours`, 24) after the report made it unavailable | `CheckEntry` | `checked` |
+| `checked` | the next pass | `EntryHealth`. `broken`: the same release is added again in place: the stale queue entry is forgotten (audited `forget`) and the stored payload submitted again; on a debrid backend that asks the provider for a fresh copy. `healthy`: back to `''`. Anything else: wait, and check again after the grace period | `readded`; `replace` when the re-add cannot be made (not managed, not a torrent, not cached any more) |
+| `readded` | a grace period after the re-add, still reported broken | `CheckEntry` | `rechecked` |
+| `rechecked` | the next pass | `EntryHealth`. `broken` | `replace` |
+| `replace` | | `library()` leaves the acquisition's episodes out of `Have` but keeps them in `AcquisitionOf`, so the scheduled search wants them and the grab names the broken acquisition in `Replaces` (it becomes `replacement_pending`); its hash stays in `Hashes`, so the same release is not grabbed again. The publisher prefers any other available asset over a `replace` one, so the link moves when the replacement is imported, and `settle` retires the broken acquisition. | |
+
+The step is cleared when the backend stops reporting the entry broken. Each step emits `acquisition.broken_step`. Tests: `internal/app` `TestBrokenReacquire` (re-add heals, still broken through to the replacement taking the link, `unknown` and `repairing` wait), `internal/acquire` `TestEntryHealth`, `internal/library` `TestReferenceAndReplacement`.
 | any | any | mount not healthy | `mount_unavailable`, as before |
 
 The report never marks an asset `missing` and never leads to `permanently_removed`; the asset rows keep their state, so the published link stays while the backend repairs the entry. Nothing is searched again on the strength of a report. `internal/app` `TestBackendReportsBroken`.

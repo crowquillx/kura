@@ -123,6 +123,18 @@ UPDATE acquisitions SET progress = ?, progress_at = ? WHERE id = ?;
 -- name: SetAcquisitionCompleteAt :exec
 UPDATE acquisitions SET complete_at = ? WHERE id = ? AND complete_at = '';
 
+-- name: SetAcquisitionBrokenStep :exec
+UPDATE acquisitions SET broken_step = ?, broken_step_at = ? WHERE id = ?;
+
+-- name: ListBrokenReplacedAssets :many
+-- The assets of acquisitions their backend still reports broken after a
+-- recheck and a re-add: a replacement is wanted, and takes the link over.
+SELECT m.id AS asset_id, m.acquisition_id
+FROM media_assets m
+JOIN acquisitions a ON a.id = m.acquisition_id
+WHERE a.broken_step = 'replace' AND a.state IN ('temporarily_unavailable', 'replacement_pending') AND m.state <> 'retired'
+ORDER BY m.id;
+
 -- name: SetAcquisitionContent :exec
 UPDATE acquisitions SET content_path = ?, updated_at = ? WHERE id = ?;
 

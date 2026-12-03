@@ -693,6 +693,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listBlocklistStmt, err = db.PrepareContext(ctx, listBlocklist); err != nil {
 		return nil, fmt.Errorf("error preparing query ListBlocklist: %w", err)
 	}
+	if q.listBrokenReplacedAssetsStmt, err = db.PrepareContext(ctx, listBrokenReplacedAssets); err != nil {
+		return nil, fmt.Errorf("error preparing query ListBrokenReplacedAssets: %w", err)
+	}
 	if q.listCurrentIdentificationsStmt, err = db.PrepareContext(ctx, listCurrentIdentifications); err != nil {
 		return nil, fmt.Errorf("error preparing query ListCurrentIdentifications: %w", err)
 	}
@@ -884,6 +887,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.runQueuedJobsNowStmt, err = db.PrepareContext(ctx, runQueuedJobsNow); err != nil {
 		return nil, fmt.Errorf("error preparing query RunQueuedJobsNow: %w", err)
+	}
+	if q.setAcquisitionBrokenStepStmt, err = db.PrepareContext(ctx, setAcquisitionBrokenStep); err != nil {
+		return nil, fmt.Errorf("error preparing query SetAcquisitionBrokenStep: %w", err)
 	}
 	if q.setAcquisitionCandidateStmt, err = db.PrepareContext(ctx, setAcquisitionCandidate); err != nil {
 		return nil, fmt.Errorf("error preparing query SetAcquisitionCandidate: %w", err)
@@ -2230,6 +2236,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listBlocklistStmt: %w", cerr)
 		}
 	}
+	if q.listBrokenReplacedAssetsStmt != nil {
+		if cerr := q.listBrokenReplacedAssetsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listBrokenReplacedAssetsStmt: %w", cerr)
+		}
+	}
 	if q.listCurrentIdentificationsStmt != nil {
 		if cerr := q.listCurrentIdentificationsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listCurrentIdentificationsStmt: %w", cerr)
@@ -2548,6 +2559,11 @@ func (q *Queries) Close() error {
 	if q.runQueuedJobsNowStmt != nil {
 		if cerr := q.runQueuedJobsNowStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing runQueuedJobsNowStmt: %w", cerr)
+		}
+	}
+	if q.setAcquisitionBrokenStepStmt != nil {
+		if cerr := q.setAcquisitionBrokenStepStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setAcquisitionBrokenStepStmt: %w", cerr)
 		}
 	}
 	if q.setAcquisitionCandidateStmt != nil {
@@ -3187,6 +3203,7 @@ type Queries struct {
 	listBackendAuditOfAcquisitionStmt      *sql.Stmt
 	listBackendsStmt                       *sql.Stmt
 	listBlocklistStmt                      *sql.Stmt
+	listBrokenReplacedAssetsStmt           *sql.Stmt
 	listCurrentIdentificationsStmt         *sql.Stmt
 	listDatasetImportsStmt                 *sql.Stmt
 	listDueAniDBFileLookupsStmt            *sql.Stmt
@@ -3251,6 +3268,7 @@ type Queries struct {
 	revokeAPIKeyStmt                       *sql.Stmt
 	revokeAnyAPIKeyStmt                    *sql.Stmt
 	runQueuedJobsNowStmt                   *sql.Stmt
+	setAcquisitionBrokenStepStmt           *sql.Stmt
 	setAcquisitionCandidateStmt            *sql.Stmt
 	setAcquisitionCandidatesStmt           *sql.Stmt
 	setAcquisitionCompleteAtStmt           *sql.Stmt
@@ -3555,6 +3573,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listBackendAuditOfAcquisitionStmt:      q.listBackendAuditOfAcquisitionStmt,
 		listBackendsStmt:                       q.listBackendsStmt,
 		listBlocklistStmt:                      q.listBlocklistStmt,
+		listBrokenReplacedAssetsStmt:           q.listBrokenReplacedAssetsStmt,
 		listCurrentIdentificationsStmt:         q.listCurrentIdentificationsStmt,
 		listDatasetImportsStmt:                 q.listDatasetImportsStmt,
 		listDueAniDBFileLookupsStmt:            q.listDueAniDBFileLookupsStmt,
@@ -3619,6 +3638,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		revokeAPIKeyStmt:                       q.revokeAPIKeyStmt,
 		revokeAnyAPIKeyStmt:                    q.revokeAnyAPIKeyStmt,
 		runQueuedJobsNowStmt:                   q.runQueuedJobsNowStmt,
+		setAcquisitionBrokenStepStmt:           q.setAcquisitionBrokenStepStmt,
 		setAcquisitionCandidateStmt:            q.setAcquisitionCandidateStmt,
 		setAcquisitionCandidatesStmt:           q.setAcquisitionCandidatesStmt,
 		setAcquisitionCompleteAtStmt:           q.setAcquisitionCompleteAtStmt,

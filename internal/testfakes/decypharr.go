@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path"
 	"regexp"
 	"sort"
@@ -105,6 +106,17 @@ type Decypharr struct {
 	HealthWrapped bool
 	HealthCalls   int
 	HealthWrites  int
+	// EntryStatus overrides the state GET /api/repair/health/{name} gives
+	// an entry, by info hash (repairing, unknown, stale, ...). CheckHeals
+	// makes POST /api/repair/health/{name}/check clear the entry's broken
+	// files; ReaddHeals makes an add of a broken hash clear them, as a
+	// provider handing out a fresh copy would. HealthChecks counts the
+	// check requests, EntryReads the per-entry reads.
+	EntryStatus  map[string]string
+	CheckHeals   bool
+	ReaddHeals   bool
+	HealthChecks int
+	EntryReads   int
 
 	// FileKeys maps the SHA-256 (hex) of an uploaded .torrent or .nzb to
 	// the content it stands for: an info hash given to Torrent, or a key
@@ -126,7 +138,8 @@ type Decypharr struct {
 func NewDecypharr(token string, tree Tree, downloadDir, mountDir string) *Decypharr {
 	d := &Decypharr{Token: token, DownloadDir: downloadDir, MountDir: mountDir, tree: tree, content: map[string]*fakeContent{},
 		queue: map[string]*fakeEntry{}, library: map[string]bool{}, Adds: map[string]int{}, mountPaths: map[string]int64{}, Broken: map[string][]string{},
-		FileKeys: map[string]string{}, Uploads: map[string]int{}}
+		EntryStatus: map[string]string{},
+		FileKeys:    map[string]string{}, Uploads: map[string]int{}}
 	d.Server = httptest.NewServer(http.HandlerFunc(d.serve))
 	_ = tree.AddDir(path.Join(mountDir, "__all__"))
 	_ = tree.AddFile(path.Join(mountDir, "version.txt"), 6)
@@ -340,12 +353,17 @@ func (d *Decypharr) serve(w http.ResponseWriter, r *http.Request) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	switch {
+	case strings.HasPrefix(p, "/api/repair/health/") && strings.HasSuffix(p, "/check") && r.Method == http.MethodPost:
+		d.checkEntry(w, strings.TrimSuffix(strings.TrimPrefix(p, "/api/repair/health/"), "/check"))
 	case strings.HasPrefix(p, "/api/repair/") && r.Method != http.MethodGet:
-		// Kura only reads the health report; anything else is a bug.
+		// Kura reads the health report and asks for a check; anything
+		// else (a repair, a fix, a clear) is a bug.
 		d.HealthWrites++
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	case p == "/api/repair/health":
 		d.repairHealth(w, r)
+	case strings.HasPrefix(p, "/api/repair/health/"):
+		d.entryHealth(w, strings.TrimPrefix(p, "/api/repair/health/"))
 	case p == "/api/v2/torrents/add" && r.Method == http.MethodPost:
 		d.qbitAdd(w, r)
 	case p == "/api/v2/torrents/info":
@@ -414,6 +432,9 @@ func (d *Decypharr) qbitAdd(w http.ResponseWriter, r *http.Request) {
 		hash = strings.ToLower(m[1])
 	}
 	d.Adds[hash]++
+	if _, broken := d.Broken[hash]; broken && d.ReaddHeals && d.queue[hash] == nil {
+		delete(d.Broken, hash)
+	}
 	if d.queue[hash] != nil {
 		w.WriteHeader(200) // same hash already in the queue: nothing done
 		return
@@ -659,6 +680,84 @@ func (d *Decypharr) repairHealth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	jsonOut(w, 200, list)
+}
+
+// entryOf returns the info hash of the entry with the given name, as the
+// health routes name entries (the folder name, or the hash).
+func (d *Decypharr) entryOf(raw string) (string, bool) {
+	name, err := url.PathUnescape(raw)
+	if err != nil {
+		return "", false
+	}
+	for h, e := range d.queue {
+		if e.name == name || h == name {
+			return h, true
+		}
+	}
+	if _, ok := d.Broken[name]; ok {
+		return name, true
+	}
+	return "", false
+}
+
+// entryHealth answers GET /api/repair/health/{name} with one EntryHealth.
+// The per-entry routes and the states (healthy, broken, repairing,
+// unknown, stale, unsupported) are as Decypharr v2.7.2's repair guide
+// (docs/src/content/docs/guides/repair.mdx in its repository) describes
+// them, per the task that added them; the body is the fake's guess. Not
+// validated against a running Decypharr.
+func (d *Decypharr) entryHealth(w http.ResponseWriter, raw string) {
+	d.EntryReads++
+	h, ok := d.entryOf(raw)
+	if !ok {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	status := "healthy"
+	if _, broken := d.Broken[h]; broken {
+		status = "broken"
+	}
+	if s, ok := d.EntryStatus[h]; ok {
+		status = s
+	}
+	name := h
+	if e := d.queue[h]; e != nil {
+		name = e.name
+	}
+	jsonOut(w, 200, map[string]any{"entry_name": name, "status": status, "info_hash": h, "last_checked_at": "2026-12-01T00:00:00Z"})
+}
+
+// checkEntry answers POST /api/repair/health/{name}/check.
+func (d *Decypharr) checkEntry(w http.ResponseWriter, raw string) {
+	d.HealthChecks++
+	h, ok := d.entryOf(raw)
+	if !ok {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	if d.CheckHeals {
+		delete(d.Broken, h)
+	}
+	w.WriteHeader(http.StatusAccepted)
+}
+
+// SetEntryStatus makes GET /api/repair/health/{name} answer status for
+// the entry of an info hash ("" removes the override).
+func (d *Decypharr) SetEntryStatus(infoHash, status string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if status == "" {
+		delete(d.EntryStatus, infoHash)
+		return
+	}
+	d.EntryStatus[infoHash] = status
+}
+
+// Checks returns how many checks were asked for and per-entry reads made.
+func (d *Decypharr) Checks() (checks, reads int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.HealthChecks, d.EntryReads
 }
 
 // SetBroken makes the repair health route report an entry as broken, with
