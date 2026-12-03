@@ -9093,8 +9093,15 @@ export interface components {
         Identification: {
             created_at?: string;
             decided_at?: string | null;
-            /** @description In list items and details. `release_folder` is the value the `release_folder` filter takes. */
+            /**
+             * @description In list items and details. `release_folder` is the value the `release_folder` filter takes.
+             *     In list items, `acquisition_id` names the acquisition the file came from, and
+             *     `acquisition_review_files` counts that acquisition's files in review (0 without one);
+             *     with two or more they can be assigned together (`/acquisitions/{id}/assignment`).
+             */
             asset?: {
+                acquisition_id?: number | null;
+                acquisition_review_files?: number;
                 id?: number;
                 storage_root_id?: number;
                 storage_root?: string;
