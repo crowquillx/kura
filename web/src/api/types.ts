@@ -90,6 +90,31 @@ export type Anime = Req<S["Anime"]> & {
   metadata_sources: Record<string, string> | null;
 };
 
+export type AiringStatus = "airing" | "finished" | "upcoming" | "unknown";
+
+/** GET /anime adds the monitor, whether the anime airs, and when its next episode does. */
+export interface AnimeListItem extends Anime {
+  monitor: { id: number; enabled: boolean; mode: MonitorMode; profile_id: number } | null;
+  airing: AiringStatus;
+  /** The earliest stored episode air date from today on. */
+  next_air_date: string | null;
+}
+
+export interface AnimeListPage extends Page<AnimeListItem> {
+  /** Every type the library holds, whatever the filter. */
+  types: string[];
+}
+
+/** The body of POST /monitors/bulk. */
+export type BulkMonitorAction = "monitor" | "unmonitor" | "set_profile" | "set_mode" | "search";
+
+export interface BulkMonitorResult {
+  action: BulkMonitorAction;
+  results: { aid: number; ok: boolean; code: string; message: string; monitor_id: number | null }[];
+  succeeded: number;
+  failed: number;
+}
+
 /** The name to show for an anime: the preferred-language title when there is one. */
 export function displayTitle(a: Pick<Anime, "title" | "preferred_title">): string {
   return a.preferred_title || a.title;

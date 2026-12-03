@@ -22,10 +22,17 @@ func (h *harness) defaultProfile() float64 {
 // as a metadata refresh would.
 func (h *harness) seedAirDates(aid int, dates map[domain.EpisodeRef]string) {
 	h.t.Helper()
+	h.seedAniDB(aid, "", "", dates)
+}
+
+// seedAniDB stores AniDB metadata of an anime with its start and end dates
+// and the given episode air dates.
+func (h *harness) seedAniDB(aid int, start, end string, dates map[domain.EpisodeRef]string) {
+	h.t.Helper()
 	now := h.rt.Store.Now()
 	eid := int64(aid) * 100
 	h.must(h.rt.Store.Tx(context.Background(), func(q *db.Queries) error {
-		if err := q.UpsertAniDBAnime(context.Background(), db.UpsertAniDBAnimeParams{Aid: int64(aid), Type: "TV Series", Ratings: "{}", Tags: "[]", Source: "anidb-http",
+		if err := q.UpsertAniDBAnime(context.Background(), db.UpsertAniDBAnimeParams{Aid: int64(aid), Type: "TV Series", StartDate: start, EndDate: end, Ratings: "{}", Tags: "[]", Source: "anidb-http",
 			FetchedAt: now, ChangedAt: now}); err != nil {
 			return err
 		}

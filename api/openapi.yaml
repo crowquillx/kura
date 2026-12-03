@@ -382,6 +382,29 @@ paths:
           description: Keep anime with (or without) missing regular episodes, where the count is known.
           schema:
             type: boolean
+        - name: monitored
+          in: query
+          description: Keep anime with (or without) an enabled monitor.
+          schema:
+            type: boolean
+        - name: profile_id
+          in: query
+          description: Keep anime whose monitor uses this quality profile.
+          schema:
+            type: integer
+            minimum: 1
+        - name: type
+          in: query
+          description: Keep anime of this type (as the datasets name it, such as TV or Movie), ignoring case.
+          schema:
+            type: string
+            maxLength: 100
+        - name: airing
+          in: query
+          description: Keep anime by airing status, from a metadata source's own status or else the stored start and end dates.
+          schema:
+            type: string
+            enum: [airing, finished, upcoming, unknown]
         - name: sort
           in: query
           schema:
@@ -400,10 +423,40 @@ paths:
                   - $ref: "#/components/schemas/Page"
                   - type: object
                     properties:
+                      types:
+                        type: array
+                        description: Every anime type the library holds, whatever the filter.
+                        items:
+                          type: string
                       items:
                         type: array
                         items:
-                          $ref: "#/components/schemas/Anime"
+                          allOf:
+                            - $ref: "#/components/schemas/Anime"
+                            - type: object
+                              required: [monitor, airing, next_air_date]
+                              properties:
+                                monitor:
+                                  description: The anime's monitor, or null.
+                                  oneOf:
+                                    - type: object
+                                      required: [id, enabled, mode, profile_id]
+                                      properties:
+                                        id:
+                                          type: integer
+                                        enabled:
+                                          type: boolean
+                                        mode:
+                                          type: string
+                                        profile_id:
+                                          type: integer
+                                    - type: "null"
+                                airing:
+                                  type: string
+                                  enum: [airing, finished, upcoming, unknown]
+                                next_air_date:
+                                  type: [string, "null"]
+                                  description: The earliest stored episode air date from the server's local date on.
         "422":
           $ref: "#/components/responses/Error"
   /anime/{id}:
@@ -3969,6 +4022,69 @@ paths:
                 $ref: "#/components/schemas/Monitor"
         "409":
           $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /monitors/bulk:
+    post:
+      tags: [acquisition]
+      summary: "One monitor action on many anime, with a result for each."
+      description: |
+        `monitor` creates a monitor (`profile_id` required, `mode` default `all`) or enables a disabled one; `unmonitor` disables a monitor and keeps its settings; `set_profile` and `set_mode` change one; `search` queues a search now. Each anime is handled on its own, in the order given; a refusal (`not_monitored`, `monitor_disabled`, `validation_failed`, `no_datasets`, `already_monitored`) is a result, not an error. `code` is `created`, `enabled`, `disabled`, `updated`, `queued` or `unchanged` on success.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [aids, action]
+              properties:
+                aids:
+                  type: array
+                  minItems: 1
+                  maxItems: 500
+                  uniqueItems: true
+                  items:
+                    type: integer
+                    minimum: 1
+                action:
+                  type: string
+                  enum: [monitor, unmonitor, set_profile, set_mode, search]
+                profile_id:
+                  type: integer
+                mode:
+                  type: string
+      responses:
+        "200":
+          description: "A result per anime."
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [action, results, succeeded, failed]
+                properties:
+                  action:
+                    type: string
+                  succeeded:
+                    type: integer
+                  failed:
+                    type: integer
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      required: [aid, ok, code, message, monitor_id]
+                      properties:
+                        aid:
+                          type: integer
+                        ok:
+                          type: boolean
+                        code:
+                          type: string
+                        message:
+                          type: string
+                        monitor_id:
+                          type: [integer, "null"]
         "422":
           $ref: "#/components/responses/Error"
   /monitors/{id}:

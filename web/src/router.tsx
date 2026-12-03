@@ -98,6 +98,11 @@ export interface LibrarySearch {
   sort?: LibrarySort;
   review?: true;
   incomplete?: true;
+  /** "yes": an enabled monitor; "no": none, or a disabled one. */
+  monitored?: "yes" | "no";
+  profile?: number;
+  type?: string;
+  airing?: "airing" | "finished" | "upcoming" | "unknown";
   page?: number;
 }
 
@@ -112,6 +117,14 @@ const libraryRoute = createRoute({
     if (sort && sort !== "title") out.sort = sort;
     if (flag(s.review)) out.review = true;
     if (flag(s.incomplete)) out.incomplete = true;
+    const monitored = oneOf(s.monitored, ["yes", "no"] as const);
+    if (monitored) out.monitored = monitored;
+    const profile = posInt(s.profile);
+    if (profile) out.profile = profile;
+    const type = str(s.type);
+    if (type) out.type = type;
+    const airing = oneOf(s.airing, ["airing", "finished", "upcoming", "unknown"] as const);
+    if (airing) out.airing = airing;
     const page = posInt(s.page);
     if (page && page > 1) out.page = page;
     return out;

@@ -738,6 +738,7 @@ func (s *Server) table() []Route {
 
 		auth(get, "/monitors", s.handleListMonitors),
 		auth(post, "/monitors", s.handleCreateMonitor),
+		auth(post, "/monitors/bulk", s.handleBulkMonitors),
 		auth(get, "/monitors/{id}", s.handleGetMonitor),
 		auth(patch, "/monitors/{id}", s.handleUpdateMonitor),
 		auth(del, "/monitors/{id}", s.handleDeleteMonitor),

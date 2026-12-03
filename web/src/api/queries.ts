@@ -79,6 +79,10 @@ export interface AnimeListParams {
   has_review?: boolean;
   incomplete?: boolean;
   sort?: string;
+  monitored?: boolean | undefined;
+  profile_id?: number | undefined;
+  type?: string | undefined;
+  airing?: T.AiringStatus | undefined;
   limit: number;
   offset: number;
 }
@@ -86,7 +90,7 @@ export interface AnimeListParams {
 export const animeListQuery = (p: AnimeListParams) =>
   queryOptions({
     queryKey: [...qk.anime, "list", p] as const,
-    queryFn: ({ signal }) => api.get<T.Page<T.Anime>>("/anime", { query: { ...p }, signal }),
+    queryFn: ({ signal }) => api.get<T.AnimeListPage>("/anime", { query: { ...p }, signal }),
     placeholderData: keepPreviousData,
   });
 

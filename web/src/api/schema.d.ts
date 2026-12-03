@@ -564,6 +564,14 @@ export interface paths {
                     has_review?: boolean;
                     /** @description Keep anime with (or without) missing regular episodes, where the count is known. */
                     incomplete?: boolean;
+                    /** @description Keep anime with (or without) an enabled monitor. */
+                    monitored?: boolean;
+                    /** @description Keep anime whose monitor uses this quality profile. */
+                    profile_id?: number;
+                    /** @description Keep anime of this type (as the datasets name it, such as TV or Movie), ignoring case. */
+                    type?: string;
+                    /** @description Keep anime by airing status, from a metadata source's own status or else the stored start and end dates. */
+                    airing?: "airing" | "finished" | "upcoming" | "unknown";
                     sort?: "title" | "-title" | "aid" | "-aid" | "year" | "-year" | "missing" | "-missing" | "review" | "-review" | "added" | "-added";
                     limit?: components["parameters"]["limit"];
                     offset?: components["parameters"]["offset"];
@@ -581,7 +589,21 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["Page"] & {
-                            items?: components["schemas"]["Anime"][];
+                            /** @description Every anime type the library holds, whatever the filter. */
+                            types?: string[];
+                            items?: (components["schemas"]["Anime"] & {
+                                /** @description The anime's monitor, or null. */
+                                monitor: {
+                                    id: number;
+                                    enabled: boolean;
+                                    mode: string;
+                                    profile_id: number;
+                                } | null;
+                                /** @enum {string} */
+                                airing: "airing" | "finished" | "upcoming" | "unknown";
+                                /** @description The earliest stored episode air date from the server's local date on. */
+                                next_air_date: string | null;
+                            })[];
                         };
                     };
                 };
@@ -6075,6 +6097,67 @@ export interface paths {
                     };
                 };
                 409: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/monitors/bulk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * One monitor action on many anime, with a result for each.
+         * @description `monitor` creates a monitor (`profile_id` required, `mode` default `all`) or enables a disabled one; `unmonitor` disables a monitor and keeps its settings; `set_profile` and `set_mode` change one; `search` queues a search now. Each anime is handled on its own, in the order given; a refusal (`not_monitored`, `monitor_disabled`, `validation_failed`, `no_datasets`, `already_monitored`) is a result, not an error. `code` is `created`, `enabled`, `disabled`, `updated`, `queued` or `unchanged` on success.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        aids: number[];
+                        /** @enum {string} */
+                        action: "monitor" | "unmonitor" | "set_profile" | "set_mode" | "search";
+                        profile_id?: number;
+                        mode?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description A result per anime. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            action: string;
+                            succeeded: number;
+                            failed: number;
+                            results: {
+                                aid: number;
+                                ok: boolean;
+                                code: string;
+                                message: string;
+                                monitor_id: number | null;
+                            }[];
+                        };
+                    };
+                };
                 422: components["responses"]["Error"];
             };
         };

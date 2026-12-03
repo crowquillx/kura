@@ -848,25 +848,34 @@ func (s *Server) handleListMonitors(w http.ResponseWriter, r *http.Request) erro
 }
 
 func (s *Server) handleCreateMonitor(w http.ResponseWriter, r *http.Request) error {
-	ctx := r.Context()
 	var in monitorInput
 	if err := decode(r, &in); err != nil {
 		return err
 	}
+	m, err := s.createMonitor(r.Context(), in)
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusCreated, s.monitorDTO(r.Context(), m))
+}
+
+// createMonitor makes the monitor of an anime the datasets know, and
+// queues its metadata. POST /monitors and POST /monitors/bulk share it.
+func (s *Server) createMonitor(ctx context.Context, in monitorInput) (db.Monitor, error) {
 	if in.AID == nil || *in.AID <= 0 {
-		return errField("aid", "the AniDB anime ID is required")
+		return db.Monitor{}, errField("aid", "the AniDB anime ID is required")
 	}
 	data, _, err := s.app.Data(ctx)
 	if err != nil {
-		return errConflict("no_datasets", "no mapping dataset is loaded; a monitor needs the anime's titles and episode counts")
+		return db.Monitor{}, errConflict("no_datasets", "no mapping dataset is loaded; a monitor needs the anime's titles and episode counts")
 	}
 	rec, known := data.Index.Anime(int(*in.AID))
 	if !known {
-		return errField("aid", "the datasets do not know this AniDB anime")
+		return db.Monitor{}, errField("aid", "the datasets do not know this AniDB anime")
 	}
 	m := db.Monitor{AnidbAid: *in.AID, Mode: monitor.ModeAll, Enabled: 1, Episodes: "[]"}
 	if err := s.applyMonitor(ctx, in, &m); err != nil {
-		return err
+		return m, err
 	}
 	baseline, _ := json.Marshal(rec.Last)
 	if rec.Last == nil {
@@ -876,16 +885,16 @@ func (s *Server) handleCreateMonitor(w http.ResponseWriter, r *http.Request) err
 	id, err := s.app.Store.Q().InsertMonitor(ctx, db.InsertMonitorParams{AnidbAid: m.AnidbAid, Mode: m.Mode, ProfileID: m.ProfileID, Episodes: m.Episodes,
 		Baseline: string(baseline), Enabled: m.Enabled, CreatedAt: now, UpdatedAt: now})
 	if isUniqueErr(err) {
-		return errConflict("already_monitored", "this anime has a monitor already")
+		return m, errConflict("already_monitored", "this anime has a monitor already")
 	}
 	if err != nil {
-		return err
+		return m, err
 	}
 	if m, err = s.app.Store.Q().GetMonitor(ctx, id); err != nil {
-		return err
+		return m, err
 	}
 	if err := s.app.Store.Emit(ctx, s.app.Store.Q(), "monitor.changed", M{"monitor_id": id, "aid": m.AnidbAid, "change": "created", "mode": m.Mode}); err != nil {
-		return err
+		return m, err
 	}
 	// An anime added from the catalogue has no metadata yet: its titles
 	// help the search, and its poster shows while it waits for files.
@@ -894,7 +903,7 @@ func (s *Server) handleCreateMonitor(w http.ResponseWriter, r *http.Request) err
 			s.app.Log.Warn("metadata refresh not queued for a new monitor", "aid", m.AnidbAid, "error", err)
 		}
 	}
-	return writeJSON(w, http.StatusCreated, s.monitorDTO(ctx, m))
+	return m, nil
 }
 
 func (s *Server) handleGetMonitor(w http.ResponseWriter, r *http.Request) error {

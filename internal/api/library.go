@@ -168,6 +168,10 @@ func (s *Server) handleListAnime(w http.ResponseWriter, r *http.Request) error {
 	if len(q) > 200 {
 		return errField("q", "at most 200 characters")
 	}
+	lf, err := readLibraryFilter(r)
+	if err != nil {
+		return err
+	}
 	sortKey := r.URL.Query().Get("sort")
 	if sortKey == "" {
 		sortKey = "title"
@@ -190,6 +194,10 @@ func (s *Server) handleListAnime(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	extras, err := s.loadLibraryExtras(ctx)
+	if err != nil {
+		return err
+	}
 	matched := map[int64]bool{}
 	if q != "" {
 		rows, err := s.app.Store.ReadDB().QueryContext(ctx, `SELECT id FROM anime WHERE main_title LIKE ?1 ESCAPE '\'
@@ -209,6 +217,18 @@ func (s *Server) handleListAnime(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 	}
+	// Every type the library holds, for a filter to offer.
+	typeSet := map[string]bool{}
+	for _, a := range all {
+		if a.row.Type != "" {
+			typeSet[a.row.Type] = true
+		}
+	}
+	types := make([]string, 0, len(typeSet))
+	for t := range typeSet {
+		types = append(types, t)
+	}
+	sort.Strings(types)
 	kept := all[:0]
 	for _, a := range all {
 		if q != "" && !matched[a.row.ID] {
@@ -218,6 +238,9 @@ func (s *Server) handleListAnime(w http.ResponseWriter, r *http.Request) error {
 			continue
 		}
 		if filterIncomplete && (a.missing > 0) != incomplete {
+			continue
+		}
+		if lf.active() && !lf.keeps(extras, a) {
 			continue
 		}
 		kept = append(kept, a)
@@ -241,9 +264,12 @@ func (s *Server) handleListAnime(w http.ResponseWriter, r *http.Request) error {
 		item := a.dto()
 		addAnimeMeta(item, a.row.AnidbAid.Int64, a.row.AnidbAid.Valid, meta, franchises)
 		item["owned_elsewhere"] = ownedDTO(owned.Of(int(a.row.AnidbAid.Int64)))
+		extras.add(item, a)
 		items = append(items, item)
 	}
-	return writeJSON(w, http.StatusOK, p.envelope(items, len(kept)))
+	out := p.envelope(items, len(kept))
+	out["types"] = types
+	return writeJSON(w, http.StatusOK, out)
 }
 
 func likeEscape(s string) string {
