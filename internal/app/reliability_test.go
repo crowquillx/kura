@@ -376,6 +376,11 @@ func TestPermanentlyRemovedComesBack(t *testing.T) {
 	start := time.Now()
 	r.a.Store.Clock = func() time.Time { return start }
 	id := r.permanentlyRemoved()
+	// The loss queued a search of the monitor at once: a replacement at the
+	// same path should land within the media server's grace.
+	if n := r.queuedJobs(KindMonitorSearch); n != 1 {
+		t.Fatalf("%d monitor searches queued after the files were lost", n)
+	}
 	if got := r.a.SettingInt(ctx, SettingRemovedRecheck); got != 24 {
 		t.Fatalf("default recheck %d", got)
 	}

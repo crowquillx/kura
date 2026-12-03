@@ -113,11 +113,19 @@ func (e *Engine) stepBroken(ctx context.Context, a db.Acquisition, entry string,
 		case HealthBroken:
 			if a.BrokenStep == BrokenRechecked {
 				rep.BrokenReplace++
-				return set(BrokenReplace, "still broken after the same release was added again")
+				if err := set(BrokenReplace, "still broken after the same release was added again"); err != nil {
+					return err
+				}
+				e.searchSoon(ctx, a, rep)
+				return nil
 			}
 			if why := e.readdSame(ctx, a, b, cfg); why != "" {
 				rep.BrokenReplace++
-				return set(BrokenReplace, "still broken; "+why)
+				if err := set(BrokenReplace, "still broken; "+why); err != nil {
+					return err
+				}
+				e.searchSoon(ctx, a, rep)
+				return nil
 			}
 			rep.BrokenReadded++
 			return set(BrokenReadded, "still broken after a check: the same release was added again")
@@ -131,6 +139,20 @@ func (e *Engine) stepBroken(ctx context.Context, a db.Acquisition, entry string,
 		}
 	}
 	return nil
+}
+
+// searchSoon queues a search of the acquisition's monitor now, when its
+// files were confirmed lost, instead of leaving it to the scheduled search
+// (search.interval_hours). The search keeps search.floor_minutes. The
+// sooner a replacement is imported, the likelier it lands at the same
+// link path while the media server still keeps the item and its watch
+// state (Silo: scanner.file_removal_grace, 24 h by default).
+func (e *Engine) searchSoon(ctx context.Context, a db.Acquisition, rep *ReconcileReport) {
+	if e.SearchSoon == nil || !a.MonitorID.Valid {
+		return
+	}
+	e.SearchSoon(ctx, a.MonitorID.Int64)
+	rep.SearchesQueued++
 }
 
 // readdSame adds the release of a broken acquisition to its backend again,

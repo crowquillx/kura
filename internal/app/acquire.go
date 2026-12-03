@@ -504,6 +504,11 @@ func (a *App) AcquireEngine(ctx context.Context) (*acquire.Engine, error) {
 		}
 		return a.ProbeRoot(ctx, r).Health.OK()
 	}
+	e.SearchSoon = func(ctx context.Context, monitorID int64) {
+		if _, _, err := a.EnqueueMonitorSearch(ctx, monitorID, false); err != nil {
+			a.Log.Error("queue the monitor search", "monitor_id", monitorID, "error", err)
+		}
+	}
 	e.Wake = func(ctx context.Context, id int64) {
 		if _, _, err := a.EnqueueAdvance(ctx, id); err != nil {
 			a.Log.Error("queue the acquisition job", "acquisition_id", id, "error", err)

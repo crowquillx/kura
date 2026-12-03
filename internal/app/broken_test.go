@@ -244,8 +244,14 @@ func TestBrokenReacquire(t *testing.T) {
 				t.Errorf("repair writes %d, config calls %d", writes, r.dec.ConfigCalls)
 			}
 			if tc.name != "still broken: replace" {
+				if n := r.queuedJobs(KindMonitorSearch); n != 0 {
+					t.Errorf("%d monitor searches queued while nothing was wanted", n)
+				}
 				r.assertMountUntouched()
 				return
+			}
+			if n := r.queuedJobs(KindMonitorSearch); n != 1 {
+				t.Fatalf("%d monitor searches queued when a replacement became wanted", n)
 			}
 			// The episode is wanted again; the same release is not grabbed
 			// again, the next one is, and it takes the link over.

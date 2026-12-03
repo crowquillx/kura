@@ -92,9 +92,33 @@ Planned, except where noted.
 |---|---|
 | Missing-file confirmation | A target is treated as lost only after two consecutive failed observations with a `healthy` probe. **Exists** for acquisitions (`internal/acquire`, `Reconcile`, every `acquire.health_interval_minutes`). An observation is one `ReadDir` per acquisition folder, with one job list per backend recorded as evidence; one Stat per file only for a manual backend or a backend whose list could not be read (since 2026-12-03). |
 | Mass-miss brake | When more than `acquire.missing_brake_percent` (50) of a root's acquisitions, and at least three, miss files in one pass on a healthy probe, the root is probed again; still healthy, the pass moves none of them toward removal and emits `acquisition.reconcile_braked`. A backend restart or a partial listing is not a deletion. **Exists** since 2026-12-03; not validated against a running backend. |
-| Availability grace period | How long an asset may stay "temporarily unavailable" before Kura considers a replacement. Configurable per backend. |
+| Availability grace period | How long an asset may stay "temporarily unavailable" before Kura considers a replacement. Configurable per backend. For an entry the backend reports broken, `acquire.broken_grace_hours` (24, global, not per backend) **exists** since 2026-12-03. |
 | Mount grace period | How long a mount may stay unhealthy before Kura raises it as a problem. A mount outage never starts a replacement by itself. |
-| Media-server grace | Silo keeps a missing file's item, metadata and progress for `scanner.file_removal_grace` (default 24 h). Kura's guidance is to raise it well above that. See [silo-integration.md](silo-integration.md). |
+| Media-server grace | Silo keeps a missing file's item, metadata and progress for `scanner.file_removal_grace` (default 24 h). Kura's guidance is to raise it to at least `library.missing_grace_hours` (72 h). See "Kura's grace and the media server's" below and [silo-integration.md](silo-integration.md). |
+
+### Kura's grace and the media server's (decided 2026-12-03)
+
+Two clocks run when a file goes away, and they are not the same.
+
+- **Silo** hides an item whose file is missing at once and keeps the item, its metadata and its watch state for `scanner.file_removal_grace`, 24 h by default ([silo-integration.md](silo-integration.md), from `docs/research/silo.md`, section 3). A file back at the same path within that time keeps everything; after it, the item comes back as a new one. Silo learns of a missing file from its own scans and realtime monitoring, not only from Kura's scan requests, so this clock also runs during a mount outage.
+- **Kura** keeps a link to a `mount_unavailable` asset for as long as the outage lasts, and a link to a `missing` asset for `library.missing_grace_hours` (72 h), unless an available asset covers the episode, in which case the link is retargeted at once. A link path is assigned once and a replacement retargets the same path.
+
+What follows from that:
+
+| Case | Kura | Silo with the default 24 h | Outcome |
+|---|---|---|---|
+| Mount outage, any length | `mount_unavailable`; link kept; nothing searched | hidden at once; dropped after 24 h if Silo scans meanwhile | Watch state lost after 24 h unless Silo's grace is longer than the outage |
+| File lost on a healthy mount, a cached replacement exists | missing after two passes (`acquire.health_interval_minutes`, so up to about 2 h); a search of the monitor is queued at once (since 2026-12-03; before, it waited up to `search.interval_hours`, 6 h); the import retargets the same path | hidden from the first missing observation until the retarget | Usually within the 24 h: the item and its watch state stay |
+| File lost, no replacement | link kept 72 h, then removed; the file coming back re-creates it at the same path | dropped after 24 h | Watch state lost after 24 h |
+| Backend reports the entry broken, file still on the mount | link kept; recheck after `acquire.broken_grace_hours` (24 h), re-add, then a replacement (about 48 h and more) | the file stats, so Silo keeps the item; whether playback works is another matter | Nothing dropped; the replacement is slower by design, because only `broken` acts |
+
+The decision:
+
+- Kura's own grace stays at 72 h. Lowering it to Silo's 24 h would save nothing: Silo hides the item at once and drops it on its own clock whatever Kura's link does, and a link Kura removes is re-created at the same path when the file returns.
+- What Kura changes is the speed of a replacement: a confirmed loss (`permanently_removed`, or a broken entry that reaches the `replace` step) queues a search of its monitor at once, keeping `search.floor_minutes`. Together with a retarget that may leave an unhealthy mount (only the new target is probed), a same-release re-grab and the recovery of `permanently_removed`, most replacements land at the same path within Silo's default grace.
+- The operator setting that matters is Silo's: set `scanner.file_removal_grace` to at least `library.missing_grace_hours` (72 h), and to longer than the longest mount outage you want to ride out without losing watch state; `docs/research/silo.md`, "Protect the item", suggests 30 days. Silo deletes the rows older than the grace after a scan (`scanner.empty_trash_after_scan`, on by default) and needs a restart for the setting (same file, "Missing rows"). Kura cannot read Silo's setting and does not check it.
+
+None of this is validated against a running Silo; the Silo behaviour is as `docs/research/silo.md` describes it.
 
 The schema already separates the cases: `media_assets.state` is `available`, `missing`, `mount_unavailable` or `retired`, and `missing_since` is set exactly when the state is `missing`.
 

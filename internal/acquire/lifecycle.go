@@ -246,6 +246,9 @@ type Engine struct {
 	// Wake is called after an acquisition was created or moved, so its
 	// advance job can be queued.
 	Wake func(ctx context.Context, acquisitionID int64)
+	// SearchSoon, when set, queues a search of a monitor now (it keeps the
+	// search floor): files were confirmed lost and a replacement is wanted.
+	SearchSoon func(ctx context.Context, monitorID int64)
 	// SealPayload and OpenPayload, when set, encrypt and decrypt the magnet
 	// and the download URL of a candidate where it is stored with its
 	// acquisition: either can carry an indexer key or a passkey.

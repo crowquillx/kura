@@ -46,9 +46,12 @@ type ReconcileReport struct {
 	BrokenChecks  int `json:"broken_checks"`
 	BrokenReadded int `json:"broken_readded"`
 	BrokenReplace int `json:"broken_replace"`
-	Listings      int `json:"listings"`
-	DirReads      int `json:"dir_reads"`
-	Stats         int `json:"stats"`
+	// SearchesQueued counts the monitor searches queued at once because
+	// files were confirmed lost, instead of waiting for the schedule.
+	SearchesQueued int `json:"searches_queued"`
+	Listings       int `json:"listings"`
+	DirReads       int `json:"dir_reads"`
+	Stats          int `json:"stats"`
 }
 
 // brakeMinimum is the least number of acquisitions of one root that must
@@ -413,6 +416,9 @@ func (e *Engine) Reconcile(ctx context.Context) (ReconcileReport, error) {
 					return rep, err
 				}
 				rep.PermanentlyRemoved++
+				if err == nil {
+					e.searchSoon(ctx, a, &rep)
+				}
 			}
 		}
 	}
