@@ -143,6 +143,9 @@ func TestParseNZB(t *testing.T) {
 	want := NZBMeta{Name: "[Kulot] Kura no Shiro - 04 [BD 1080p]", Size: 1_001_000, FileCount: 2, Files: []File{
 		{Name: "[Kulot] Kura no Shiro - 04 [BD 1080p].mkv", Size: 1_000_000},
 		{Name: "[Kulot] Kura no Shiro - 04 [BD 1080p].par2", Size: 1000},
+	}, Posted: []NZBFile{
+		{Name: "[Kulot] Kura no Shiro - 04 [BD 1080p].mkv", Size: 1_000_000, Index: 0},
+		{Name: "[Kulot] Kura no Shiro - 04 [BD 1080p].par2", Size: 1000, Index: 1},
 	}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v\nwant %+v", got, want)
@@ -172,7 +175,7 @@ func FuzzParseNZB(f *testing.F) {
 	f.Add([]byte(`<nzb><file subject="&quot;a.mkv&quot;"><segments><segment bytes="-4"/></segments></file></nzb>`))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		m, err := ParseNZB(b)
-		if err == nil && (m.Size < 0 || m.FileCount == 0) {
+		if err == nil && (m.Size < 0 || m.FileCount == 0 || len(m.Posted) != len(m.Files)) {
 			t.Fatalf("accepted with %+v", m)
 		}
 	})

@@ -122,4 +122,33 @@ describe("General", () => {
     // Metadata keys have their own page.
     expect(screen.queryByText("metadata.images")).toBeNull();
   });
+
+  it("offers the obfuscated usenet pack policy as a choice under Searching", async () => {
+    const { General } = await import("./Settings");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(async () =>
+        new Response(
+          JSON.stringify({
+            settings: {
+              "search.obfuscated_packs": {
+                value: "avoid",
+                default: "avoid",
+                type: "enum",
+                options: ["avoid", "allow", "reject"],
+                description: "What is done with a usenet release whose NZB lists two or more video files with scrambled names.",
+              },
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      ),
+    );
+    wrap(<General />);
+    const searching = await screen.findByRole("region", { name: "Searching" });
+    const field = within(searching).getByLabelText("Usenet packs with scrambled file names");
+    expect(field).toHaveValue("avoid");
+    expect(within(field).getAllByRole("option").map((o) => o.textContent)).toEqual(["avoid", "allow", "reject"]);
+    expect(within(searching).getByText("search.obfuscated_packs")).toHaveAttribute("data-setting-key");
+  });
 });

@@ -186,6 +186,12 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, keyInQuery 
 		req.Header.Set("Accept", "application/json, application/xml, text/xml")
 		return req, nil
 	})
+	return c.answer(ctx, res, err)
+}
+
+// answer maps the outcome of one exchange to the body or an *Error that
+// holds no URL.
+func (c *Client) answer(ctx context.Context, res netguard.Response, err error) ([]byte, error) {
 	var se *netguard.StatusError
 	switch {
 	case errors.Is(err, netguard.ErrBlockedAddress):
@@ -209,6 +215,28 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, keyInQuery 
 		return nil, c.fail("bad_response", "HTTP %d", res.Status)
 	}
 	return res.Body, nil
+}
+
+// Download fetches the file behind a download link the indexer listed (an
+// .nzb), through the same rate limit, outbound rule, body cap (16 MiB) and
+// request counter as a search: it is the one request the grab makes of the
+// indexer, which the download client would otherwise make itself. The link
+// is sent as the indexer gave it, API key included, and no header is added:
+// it may point at another host. No error holds the link.
+func (c *Client) Download(ctx context.Context, link string) ([]byte, error) {
+	u, err := url.Parse(link)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
+		return nil, c.fail("bad_response", "the download link is not an http or https address")
+	}
+	res, err := c.http.Do(ctx, func(ctx context.Context) (*http.Request, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, link, nil)
+		if err != nil {
+			return nil, errors.New("the download link is not valid")
+		}
+		req.Header.Set("Accept", "application/x-nzb, application/xml, text/xml, */*")
+		return req, nil
+	})
+	return c.answer(ctx, res, err)
 }
 
 // Caps is what an indexer says it can do.

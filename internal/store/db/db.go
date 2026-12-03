@@ -930,8 +930,14 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.setAcquisitionJobStmt, err = db.PrepareContext(ctx, setAcquisitionJob); err != nil {
 		return nil, fmt.Errorf("error preparing query SetAcquisitionJob: %w", err)
 	}
+	if q.setAcquisitionLastResortStmt, err = db.PrepareContext(ctx, setAcquisitionLastResort); err != nil {
+		return nil, fmt.Errorf("error preparing query SetAcquisitionLastResort: %w", err)
+	}
 	if q.setAcquisitionMissingChecksStmt, err = db.PrepareContext(ctx, setAcquisitionMissingChecks); err != nil {
 		return nil, fmt.Errorf("error preparing query SetAcquisitionMissingChecks: %w", err)
+	}
+	if q.setAcquisitionNZBStmt, err = db.PrepareContext(ctx, setAcquisitionNZB); err != nil {
+		return nil, fmt.Errorf("error preparing query SetAcquisitionNZB: %w", err)
 	}
 	if q.setAcquisitionProgressStmt, err = db.PrepareContext(ctx, setAcquisitionProgress); err != nil {
 		return nil, fmt.Errorf("error preparing query SetAcquisitionProgress: %w", err)
@@ -2664,9 +2670,19 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing setAcquisitionJobStmt: %w", cerr)
 		}
 	}
+	if q.setAcquisitionLastResortStmt != nil {
+		if cerr := q.setAcquisitionLastResortStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setAcquisitionLastResortStmt: %w", cerr)
+		}
+	}
 	if q.setAcquisitionMissingChecksStmt != nil {
 		if cerr := q.setAcquisitionMissingChecksStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing setAcquisitionMissingChecksStmt: %w", cerr)
+		}
+	}
+	if q.setAcquisitionNZBStmt != nil {
+		if cerr := q.setAcquisitionNZBStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setAcquisitionNZBStmt: %w", cerr)
 		}
 	}
 	if q.setAcquisitionProgressStmt != nil {
@@ -3370,7 +3386,9 @@ type Queries struct {
 	setAcquisitionEpisodesInFlightStmt     *sql.Stmt
 	setAcquisitionImportStepStmt           *sql.Stmt
 	setAcquisitionJobStmt                  *sql.Stmt
+	setAcquisitionLastResortStmt           *sql.Stmt
 	setAcquisitionMissingChecksStmt        *sql.Stmt
+	setAcquisitionNZBStmt                  *sql.Stmt
 	setAcquisitionProgressStmt             *sql.Stmt
 	setAniDBFileLookupFoundStmt            *sql.Stmt
 	setAniDBFileLookupMissedStmt           *sql.Stmt
@@ -3751,7 +3769,9 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		setAcquisitionEpisodesInFlightStmt:     q.setAcquisitionEpisodesInFlightStmt,
 		setAcquisitionImportStepStmt:           q.setAcquisitionImportStepStmt,
 		setAcquisitionJobStmt:                  q.setAcquisitionJobStmt,
+		setAcquisitionLastResortStmt:           q.setAcquisitionLastResortStmt,
 		setAcquisitionMissingChecksStmt:        q.setAcquisitionMissingChecksStmt,
+		setAcquisitionNZBStmt:                  q.setAcquisitionNZBStmt,
 		setAcquisitionProgressStmt:             q.setAcquisitionProgressStmt,
 		setAniDBFileLookupFoundStmt:            q.setAniDBFileLookupFoundStmt,
 		setAniDBFileLookupMissedStmt:           q.setAniDBFileLookupMissedStmt,

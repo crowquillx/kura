@@ -25,7 +25,7 @@ How Kura finds a release, decides on it, gets it from a backend, imports it and,
 5. **Decide.** Each result is evaluated against the profile and compared with the library: typed rejections, a score with every point attributed, then `grab`, `upgrade` or `skip`.
 6. **Plan.** A release is a coverage set. The optimiser picks the releases that cover the wanted episodes at the lowest cost and says why ([quality.md](quality.md#which-releases-to-take)).
 7. **Grab.** Each chosen release becomes an acquisition in state `pending`, with the other accepted releases that cover the same episodes as fallbacks. Its episodes are claimed.
-8. **Submit.** The acquisition's job sends the release to the first enabled backend that takes its protocol, under that backend's one category.
+8. **Submit.** The acquisition's job sends the release to the first enabled backend that takes its protocol, under that backend's one category. A usenet release an indexer listed goes as its NZB, which Kura fetches and reads first ([Usenet grabs and obfuscated packs](#usenet-grabs-and-obfuscated-packs)).
 9. **Available.** When the backend reports the job complete and its folder is there, Kura reads the folder: `ReadDir`, `Readlink` on each symlink, `Stat` for the size. Where the backend has a manifest, each size is compared with it; a difference is a hard failure.
 10. **Import.** Each media file becomes an asset with the info hash, the exact size, the acquisition and the score. It is identified from the release name, the file name, the search context and manifest evidence ([identification.md](identification.md#acquired-files)).
 11. **Publish.** With `publish.auto` on, the tree is published. The planner prefers the higher quality score, so a better file takes over the same link path.
@@ -150,11 +150,46 @@ With Decypharr the add is the cache check. A 404 with code `torrent_not_cached` 
 
 The `uncached` flag on a backend instance replaces a second download client per category. The reasoning is [ADR 0013](adr/0013-not-cached-and-the-uncached-backend.md).
 
+### Usenet grabs and obfuscated packs
+
+Since 2026-12-03 ([ADR 0028](adr/0028-obfuscated-usenet-releases.md)). Before, a usenet candidate went to the backend as its link (`mode=addurl`) and the backend fetched the NZB itself, so Kura never saw what the release held.
+
+**The fetch.** For a usenet candidate that an indexer listed (its `indexer_id` names an enabled indexer row; not a handed-over `.nzb`, not a link a person handed over), Kura fetches the NZB from the download link through that indexer's client, after a backend is chosen and before the submit:
+
+- The same rate limit, outbound address rule and request counter as a search. The fetch counts once against `search.indexer_hourly_cap`: it is the request the backend would otherwise have made of the indexer, now made by Kura. It is not held back by the cap, which only the wanted sweep obeys.
+- The body is capped at 16 MiB (`MaxHandFile`) and read with the hand-over parser (`ParseNZB`). Redirects are not followed.
+- The link carries the indexer's key. It is sent as the indexer gave it and appears in no error, event, log line or stored column; it stays sealed in the stored candidate as before.
+- The NZB is uploaded (`mode=addfile`) instead of the link. The `submitted` transition records `nzb_uploaded`.
+- **Fallback.** When the fetch fails for any reason (no answer, an HTTP error, a redirect, a body over the cap, an answer that is not an NZB), Kura writes an `acquisition.nzb_fetch_failed` event (indexer, failure code, a sentence built by Kura; no link) and hands the backend the link as before. A grab is never lost to Kura's own fetch; the backend's fetch decides, as it did. Only a cancelled job stops the step.
+
+**The file list.** The files the NZB names are stored with the acquisition in the NZB's order, `acquisitions.nzb_files` ([data-model.md](data-model.md#added-on-2026-12-03-migration-0023)), and returned as `nzb_files` by `GET /acquisitions/{id}`. It describes the candidate that was submitted; it is `[]` for a torrent and for a usenet release submitted by its link.
+
+**An obfuscated pack** is an NZB that names at least two video files (by container extension: `.mkv`, `.mp4`, `.avi`, `.m4v`, `.webm`, … as `importer.IsVideo`) of which at least two have scrambled names: the parser flags the name `Obfuscated` (one run of 16 or more letters and digits with no separator, hexadecimal or mixed). par2, nfo, sfv and the like are not video files. Not a pack of this kind:
+
+- one scrambled video file: the release's name says what it is;
+- one scrambled file among named ones: one file goes to review, and the named ones narrow it down;
+- an NZB of RAR, 7z or zip volumes only: the backend shows the members of an archive under their own names;
+- an NZB whose subjects quote no file names: nothing can be read from it.
+
+Once its files arrive, nothing tells the episodes of an obfuscated pack apart, so every file would go to review. `search.obfuscated_packs` decides:
+
+| Value | What happens |
+|---|---|
+| `avoid` (default) | The candidate is passed over with outcome `obfuscated_pack` (cause `obfuscated_pack`) and the next candidate is tried. When no candidate is left, or every later one failed, the acquisition goes back to the best candidate it passed over this way, once (`acquisitions.last_resort` = 1; history cause `obfuscated_last_resort`, or the event `acquisition.last_resort` while it is still choosing), and submits it with cause `obfuscated_last_resort`; the outcome reason says it was a last resort. If that fails too, the acquisition fails. |
+| `allow` | Submitted like any other release. `nzb_obfuscated` is set. |
+| `reject` | Passed over with outcome `obfuscated_pack` and never submitted. When nothing else is left the acquisition fails with cause `obfuscated_pack`. |
+
+In the web interface the setting is under Settings → General → Searching. An acquisition's page shows a candidate passed over as "scrambled names", an acquisition taken as a last resort with a "last resort" badge and a sentence, and how many files its NZB names.
+
+A release a person grabs from an interactive search (action `manual`) is always submitted: the person's choice counts as `allow`. The pack is not blocklisted: a different policy, or a retry, may take it. A retry clears `last_resort`.
+
+Not validated: neither the fetch nor the upload has been run against a live indexer, a live Prowlarr or a live Decypharr. Prowlarr proxies an indexer's NZB through its own download link unless the indexer is set to redirect; Kura does not follow a redirect, so such an indexer's releases go by link and are never checked for obfuscation.
+
 ### Restart
 
 Everything the engine knows is in the database. A step reads the state, does one thing and writes one transition; a compare-and-swap on the state makes a repeated step harmless.
 
-- A job that was submitted and not recorded is found again by listing the backend's category, by info hash for a torrent and by name for an NZB. An NZB is therefore not submitted twice, although no SABnzbd-like backend deduplicates.
+- A job that was submitted and not recorded is found again by listing the backend's category, by info hash for a torrent and by name for an NZB. An NZB is therefore not submitted twice, although no SABnzbd-like backend deduplicates. The NZB is fetched again before that check, so such a restart costs one more request of the indexer.
 - The import steps are `imported`, `published`, `notified`, `settled`. Each can be repeated.
 - A removal that was requested and has no outcome is sent again.
 
@@ -327,7 +362,7 @@ Limits: the franchise of an anime Kura holds no metadata for is known only where
 
 ## Candidate outcomes
 
-Since 2026-12-01 each candidate stored with an acquisition carries what became of it once the acquisition reached it: `outcome: {state, reason, at}` with state `not_cached`, `rejected`, `submitted` or `skipped`; null while it was not reached. `GET /api/v1/acquisitions/{id}` returns it, so the interface no longer matches history rows to candidates by title. The stored download links of candidates are encrypted (see [security.md](security.md#secrets)).
+Since 2026-12-01 each candidate stored with an acquisition carries what became of it once the acquisition reached it: `outcome: {state, reason, at}` with state `not_cached`, `rejected`, `submitted`, `skipped` or (since 2026-12-03) `obfuscated_pack`; null while it was not reached. A `not_cached` or `skipped` outcome stays when the acquisition moves on; `obfuscated_pack` is written whenever the candidate's NZB is read again, and a candidate submitted as a last resort becomes `submitted`. `GET /api/v1/acquisitions/{id}` returns it, so the interface no longer matches history rows to candidates by title. The stored download links of candidates are encrypted (see [security.md](security.md#secrets)).
 
 ## Settings
 
@@ -355,6 +390,7 @@ Since 2026-12-01 each candidate stored with an acquisition carries what became o
 | `search.max_queries` | 8 | Queries per search per indexer |
 | `search.pack_min_missing` | 3 | Missing regular episodes of a finished anime from which packs are searched first; 0: never |
 | `search.pack_retry_hours` | 168 | How long a pack search that found nothing is not repeated |
+| `search.obfuscated_packs` | `avoid` | What to do with a usenet release whose NZB is an obfuscated pack: `avoid` (next candidate; this one only as a last resort), `allow`, `reject`. A person's grab is always `allow` |
 | `rss.interval_minutes` | 15 | RSS sync interval; 0 disables |
 | `arr.sync_interval_hours` | 24 | How often quality profiles linked to a Sonarr instance are synced; 0 disables |
 | `index.animetosho.enabled` | false | External index lookups |
@@ -367,6 +403,7 @@ SeaDex has its own object: `GET` and `PUT /api/v1/settings/seadex` (`enabled`, `
 - **One live search, nothing else.** On 2026-12-01 an interactive search for AniDB anime 23 ran against a real Prowlarr with debrid scraper feeds; what it showed is in [development-status.md](development-status.md). No release was grabbed. Submission, import and everything after it are still validated on fakes only.
 - A torrent release without an info hash cannot be grabbed. Private trackers often give none.
 - NZBs are not hashed; usenet release identity (research question A10) is the indexer GUID, or title, size and indexer.
+- Obfuscated-pack detection reads names only. An NZB whose subjects quote no names, or whose scrambled names do not look like the parser's `Obfuscated` pattern (shorter than 16 characters, words with separators), passes as not obfuscated. A pack passed over is fetched again if the acquisition goes back to it.
 - No paging of indexer results, no `t=movie`, no custom category discovery.
 - The search uses dataset titles only: the main title and one alternate. A release under a title the datasets lack is not found by title, and resolves to nothing if it is.
 - A batch whose title names no episode is assumed to hold every regular episode of the one candidate anime. Since 2026-12-01 it is grabbed without a person when its size and one more sign support it ([Batches without numbers](#batches-without-numbers)); nothing checks the assumption before the import.

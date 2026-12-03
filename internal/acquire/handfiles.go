@@ -280,10 +280,24 @@ func (d *bdec) str() ([]byte, error) {
 // NZBMeta is what an .nzb says about itself.
 type NZBMeta struct {
 	// Name is the name in the file's head, "" when it states none.
-	Name      string
-	Size      int64
+	Name string
+	Size int64
+	// Files are the named files, sorted by name.
 	Files     []File
 	FileCount int
+	// Posted are the same files in the order the NZB lists them, which is
+	// usually the order they were posted in.
+	Posted []NZBFile
+}
+
+// NZBFile is one named file of an NZB, where the NZB lists it. It is the
+// element of acquisitions.nzb_files.
+type NZBFile struct {
+	Name string `json:"name"`
+	Size int64  `json:"size"`
+	// Index is the position of the file among all the NZB's <file>
+	// elements, from 0, counting the files whose subject quotes no name.
+	Index int `json:"index"`
 }
 
 // subjectName is the file name a usenet subject quotes.
@@ -323,7 +337,7 @@ func ParseNZB(data []byte) (NZBMeta, error) {
 			m.Name = cleanName(meta.Value)
 		}
 	}
-	for _, f := range doc.Files {
+	for i, f := range doc.Files {
 		var size int64
 		for _, s := range f.Segments {
 			if s.Bytes > 0 {
@@ -338,6 +352,7 @@ func ParseNZB(data []byte) (NZBMeta, error) {
 		}
 		if name != "" && len(m.Files) < maxListedFiles {
 			m.Files = append(m.Files, File{Name: name, Size: size})
+			m.Posted = append(m.Posted, NZBFile{Name: name, Size: size, Index: i})
 		}
 	}
 	sort.Slice(m.Files, func(i, j int) bool { return m.Files[i].Name < m.Files[j].Name })

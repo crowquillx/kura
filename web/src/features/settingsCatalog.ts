@@ -27,6 +27,7 @@ export const SETTING_TITLES: Record<string, string> = {
   "search.max_queries": "Most queries per search and indexer",
   "search.pack_min_missing": "Look for season packs from this many missing episodes",
   "search.pack_retry_hours": "Retry a pack search that found nothing after (hours)",
+  "search.obfuscated_packs": "Usenet packs with scrambled file names",
   "search.interval_hours": "Search every monitored anime on a timer (hours)",
   "rss.interval_minutes": "RSS sync interval (minutes)",
   "index.animetosho.enabled": "Ask the AnimeTosho-successor index for file lists",

@@ -68,6 +68,12 @@ Two constraints in the schema enforce design rules directly:
 - `identifications.content_verified` has `CHECK (content_verified = 0)`. Kura never reads content, so nothing in this schema version can claim it did.
 - `identifications` has `CHECK (status <> 'auto' OR tier <> 'weak')`. A weak claim is never applied automatically.
 
+### Added on 2026-12-03 (migration `0023`)
+
+- `acquisitions.nzb_files`: the files the NZB of a usenet acquisition names, as a JSON array of `{"name", "size", "index"}` in the order of the NZB's `<file>` elements (usually the posting order). `index` is the element's position among all of them, from 0, counting files whose subject quotes no name, which are left out. `'[]'` when Kura did not read the NZB: a torrent, a usenet release submitted by its link, an acquisition from before 0023. It describes the candidate that was submitted. The NZB's link is never stored here. [acquisition.md](acquisition.md#usenet-grabs-and-obfuscated-packs).
+- `acquisitions.nzb_obfuscated`: 1 when that NZB is an obfuscated pack (two or more video files with scrambled names).
+- `acquisitions.last_resort`: 1 when every other candidate failed and the acquisition went back to an obfuscated pack it had passed over (`search.obfuscated_packs` = `avoid`). A retry clears it.
+
 ### Added on 2026-12-01 (migration `0019`)
 
 | Entity | Table | Notes |

@@ -11045,15 +11045,40 @@ export interface components {
                 /** @description What became of the candidate, stored with the acquisition; null while the acquisition has not reached it. */
                 outcome: null | {
                     /** @enum {string} */
-                    state: "not_cached" | "rejected" | "submitted" | "skipped";
+                    state: "not_cached" | "rejected" | "submitted" | "skipped" | "obfuscated_pack";
                     reason: string;
                     at: string;
                 };
             }[];
             /** @description Only on the detail route. */
             assets?: Record<string, never>[];
+            /**
+             * @description Only on the detail route. The files the NZB of a usenet
+             *     acquisition names, in the order of the NZB's `<file>` elements
+             *     (usually the posting order). `index` is the element's position
+             *     among all of them, from 0, counting files whose subject quotes no
+             *     name (which are left out). Empty when Kura did not read the NZB: a
+             *     torrent, a usenet release submitted by its link, an acquisition
+             *     from before 2026-12-03. It describes the candidate submitted last.
+             */
+            nzb_files?: components["schemas"]["NZBFile"][];
+            /** @description Only on the detail route. The NZB is an obfuscated pack: two or more of its video files have scrambled names. */
+            nzb_obfuscated?: boolean;
+            /**
+             * @description Only on the detail route. Every other candidate failed, and the
+             *     acquisition went back to an obfuscated pack it had passed over
+             *     (`search.obfuscated_packs` = `avoid`). Its files are expected in
+             *     review. A retry clears it.
+             */
+            last_resort?: boolean;
             created_at: string;
             updated_at: string;
+        };
+        NZBFile: {
+            name: string;
+            /** Format: int64 */
+            size: number;
+            index: number;
         };
         AcquisitionPage: {
             items: components["schemas"]["Acquisition"][];

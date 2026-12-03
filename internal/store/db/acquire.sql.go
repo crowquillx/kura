@@ -199,7 +199,7 @@ func (q *Queries) DeleteQualityProfile(ctx context.Context, id int64) (int64, er
 }
 
 const getAcquisition = `-- name: GetAcquisition :one
-SELECT id, anidb_aid, monitor_id, profile_id, backend_id, ownership, state, resume_state, import_step, protocol, info_hash, job_id, title, candidates, candidate_index, uncached_tried, score, "action", content_path, missing_checks, errors, last_error, created_at, updated_at, progress, progress_at, complete_at, broken_step, broken_step_at FROM acquisitions WHERE id = ?
+SELECT id, anidb_aid, monitor_id, profile_id, backend_id, ownership, state, resume_state, import_step, protocol, info_hash, job_id, title, candidates, candidate_index, uncached_tried, score, "action", content_path, missing_checks, errors, last_error, created_at, updated_at, progress, progress_at, complete_at, broken_step, broken_step_at, nzb_files, nzb_obfuscated, last_resort FROM acquisitions WHERE id = ?
 `
 
 func (q *Queries) GetAcquisition(ctx context.Context, id int64) (Acquisition, error) {
@@ -235,6 +235,9 @@ func (q *Queries) GetAcquisition(ctx context.Context, id int64) (Acquisition, er
 		&i.CompleteAt,
 		&i.BrokenStep,
 		&i.BrokenStepAt,
+		&i.NzbFiles,
+		&i.NzbObfuscated,
+		&i.LastResort,
 	)
 	return i, err
 }
@@ -387,7 +390,7 @@ func (q *Queries) GetIndexer(ctx context.Context, id int64) (Indexer, error) {
 }
 
 const getLiveAcquisitionByHash = `-- name: GetLiveAcquisitionByHash :one
-SELECT id, anidb_aid, monitor_id, profile_id, backend_id, ownership, state, resume_state, import_step, protocol, info_hash, job_id, title, candidates, candidate_index, uncached_tried, score, "action", content_path, missing_checks, errors, last_error, created_at, updated_at, progress, progress_at, complete_at, broken_step, broken_step_at FROM acquisitions WHERE info_hash = ? AND state NOT IN ('failed', 'retired', 'permanently_removed')
+SELECT id, anidb_aid, monitor_id, profile_id, backend_id, ownership, state, resume_state, import_step, protocol, info_hash, job_id, title, candidates, candidate_index, uncached_tried, score, "action", content_path, missing_checks, errors, last_error, created_at, updated_at, progress, progress_at, complete_at, broken_step, broken_step_at, nzb_files, nzb_obfuscated, last_resort FROM acquisitions WHERE info_hash = ? AND state NOT IN ('failed', 'retired', 'permanently_removed')
 `
 
 func (q *Queries) GetLiveAcquisitionByHash(ctx context.Context, infoHash string) (Acquisition, error) {
@@ -423,6 +426,9 @@ func (q *Queries) GetLiveAcquisitionByHash(ctx context.Context, infoHash string)
 		&i.CompleteAt,
 		&i.BrokenStep,
 		&i.BrokenStepAt,
+		&i.NzbFiles,
+		&i.NzbObfuscated,
+		&i.LastResort,
 	)
 	return i, err
 }
@@ -925,7 +931,7 @@ func (q *Queries) ListAcquisitionHistory(ctx context.Context, acquisitionID int6
 }
 
 const listAcquisitions = `-- name: ListAcquisitions :many
-SELECT id, anidb_aid, monitor_id, profile_id, backend_id, ownership, state, resume_state, import_step, protocol, info_hash, job_id, title, candidates, candidate_index, uncached_tried, score, "action", content_path, missing_checks, errors, last_error, created_at, updated_at, progress, progress_at, complete_at, broken_step, broken_step_at FROM acquisitions ORDER BY id DESC
+SELECT id, anidb_aid, monitor_id, profile_id, backend_id, ownership, state, resume_state, import_step, protocol, info_hash, job_id, title, candidates, candidate_index, uncached_tried, score, "action", content_path, missing_checks, errors, last_error, created_at, updated_at, progress, progress_at, complete_at, broken_step, broken_step_at, nzb_files, nzb_obfuscated, last_resort FROM acquisitions ORDER BY id DESC
 `
 
 func (q *Queries) ListAcquisitions(ctx context.Context) ([]Acquisition, error) {
@@ -967,6 +973,9 @@ func (q *Queries) ListAcquisitions(ctx context.Context) ([]Acquisition, error) {
 			&i.CompleteAt,
 			&i.BrokenStep,
 			&i.BrokenStepAt,
+			&i.NzbFiles,
+			&i.NzbObfuscated,
+			&i.LastResort,
 		); err != nil {
 			return nil, err
 		}
@@ -982,7 +991,7 @@ func (q *Queries) ListAcquisitions(ctx context.Context) ([]Acquisition, error) {
 }
 
 const listAcquisitionsByHash = `-- name: ListAcquisitionsByHash :many
-SELECT id, anidb_aid, monitor_id, profile_id, backend_id, ownership, state, resume_state, import_step, protocol, info_hash, job_id, title, candidates, candidate_index, uncached_tried, score, "action", content_path, missing_checks, errors, last_error, created_at, updated_at, progress, progress_at, complete_at, broken_step, broken_step_at FROM acquisitions WHERE info_hash = ? ORDER BY id
+SELECT id, anidb_aid, monitor_id, profile_id, backend_id, ownership, state, resume_state, import_step, protocol, info_hash, job_id, title, candidates, candidate_index, uncached_tried, score, "action", content_path, missing_checks, errors, last_error, created_at, updated_at, progress, progress_at, complete_at, broken_step, broken_step_at, nzb_files, nzb_obfuscated, last_resort FROM acquisitions WHERE info_hash = ? ORDER BY id
 `
 
 func (q *Queries) ListAcquisitionsByHash(ctx context.Context, infoHash string) ([]Acquisition, error) {
@@ -1024,6 +1033,9 @@ func (q *Queries) ListAcquisitionsByHash(ctx context.Context, infoHash string) (
 			&i.CompleteAt,
 			&i.BrokenStep,
 			&i.BrokenStepAt,
+			&i.NzbFiles,
+			&i.NzbObfuscated,
+			&i.LastResort,
 		); err != nil {
 			return nil, err
 		}
@@ -1039,7 +1051,7 @@ func (q *Queries) ListAcquisitionsByHash(ctx context.Context, infoHash string) (
 }
 
 const listAcquisitionsByState = `-- name: ListAcquisitionsByState :many
-SELECT id, anidb_aid, monitor_id, profile_id, backend_id, ownership, state, resume_state, import_step, protocol, info_hash, job_id, title, candidates, candidate_index, uncached_tried, score, "action", content_path, missing_checks, errors, last_error, created_at, updated_at, progress, progress_at, complete_at, broken_step, broken_step_at FROM acquisitions WHERE state = ? ORDER BY id
+SELECT id, anidb_aid, monitor_id, profile_id, backend_id, ownership, state, resume_state, import_step, protocol, info_hash, job_id, title, candidates, candidate_index, uncached_tried, score, "action", content_path, missing_checks, errors, last_error, created_at, updated_at, progress, progress_at, complete_at, broken_step, broken_step_at, nzb_files, nzb_obfuscated, last_resort FROM acquisitions WHERE state = ? ORDER BY id
 `
 
 func (q *Queries) ListAcquisitionsByState(ctx context.Context, state string) ([]Acquisition, error) {
@@ -1081,6 +1093,9 @@ func (q *Queries) ListAcquisitionsByState(ctx context.Context, state string) ([]
 			&i.CompleteAt,
 			&i.BrokenStep,
 			&i.BrokenStepAt,
+			&i.NzbFiles,
+			&i.NzbObfuscated,
+			&i.LastResort,
 		); err != nil {
 			return nil, err
 		}
@@ -1096,7 +1111,7 @@ func (q *Queries) ListAcquisitionsByState(ctx context.Context, state string) ([]
 }
 
 const listAcquisitionsOfAnime = `-- name: ListAcquisitionsOfAnime :many
-SELECT id, anidb_aid, monitor_id, profile_id, backend_id, ownership, state, resume_state, import_step, protocol, info_hash, job_id, title, candidates, candidate_index, uncached_tried, score, "action", content_path, missing_checks, errors, last_error, created_at, updated_at, progress, progress_at, complete_at, broken_step, broken_step_at FROM acquisitions WHERE anidb_aid = ? ORDER BY id
+SELECT id, anidb_aid, monitor_id, profile_id, backend_id, ownership, state, resume_state, import_step, protocol, info_hash, job_id, title, candidates, candidate_index, uncached_tried, score, "action", content_path, missing_checks, errors, last_error, created_at, updated_at, progress, progress_at, complete_at, broken_step, broken_step_at, nzb_files, nzb_obfuscated, last_resort FROM acquisitions WHERE anidb_aid = ? ORDER BY id
 `
 
 func (q *Queries) ListAcquisitionsOfAnime(ctx context.Context, anidbAid int64) ([]Acquisition, error) {
@@ -1138,6 +1153,9 @@ func (q *Queries) ListAcquisitionsOfAnime(ctx context.Context, anidbAid int64) (
 			&i.CompleteAt,
 			&i.BrokenStep,
 			&i.BrokenStepAt,
+			&i.NzbFiles,
+			&i.NzbObfuscated,
+			&i.LastResort,
 		); err != nil {
 			return nil, err
 		}
@@ -1153,7 +1171,7 @@ func (q *Queries) ListAcquisitionsOfAnime(ctx context.Context, anidbAid int64) (
 }
 
 const listActiveAcquisitions = `-- name: ListActiveAcquisitions :many
-SELECT id, anidb_aid, monitor_id, profile_id, backend_id, ownership, state, resume_state, import_step, protocol, info_hash, job_id, title, candidates, candidate_index, uncached_tried, score, "action", content_path, missing_checks, errors, last_error, created_at, updated_at, progress, progress_at, complete_at, broken_step, broken_step_at FROM acquisitions
+SELECT id, anidb_aid, monitor_id, profile_id, backend_id, ownership, state, resume_state, import_step, protocol, info_hash, job_id, title, candidates, candidate_index, uncached_tried, score, "action", content_path, missing_checks, errors, last_error, created_at, updated_at, progress, progress_at, complete_at, broken_step, broken_step_at, nzb_files, nzb_obfuscated, last_resort FROM acquisitions
 WHERE state IN ('pending', 'searching', 'submitted', 'processing', 'not_cached')
    OR (state = 'available' AND import_step <> 'settled')
 ORDER BY id
@@ -1198,6 +1216,9 @@ func (q *Queries) ListActiveAcquisitions(ctx context.Context) ([]Acquisition, er
 			&i.CompleteAt,
 			&i.BrokenStep,
 			&i.BrokenStepAt,
+			&i.NzbFiles,
+			&i.NzbObfuscated,
+			&i.LastResort,
 		); err != nil {
 			return nil, err
 		}
@@ -1990,7 +2011,7 @@ func (q *Queries) NoteAcquisitionError(ctx context.Context, arg NoteAcquisitionE
 
 const resetAcquisition = `-- name: ResetAcquisition :exec
 UPDATE acquisitions SET candidate_index = 0, uncached_tried = 0, job_id = '', import_step = '', missing_checks = 0, errors = 0, last_error = '',
-    progress = -1, progress_at = '', complete_at = '', updated_at = ? WHERE id = ?
+    progress = -1, progress_at = '', complete_at = '', last_resort = 0, updated_at = ? WHERE id = ?
 `
 
 type ResetAcquisitionParams struct {
@@ -2147,6 +2168,20 @@ func (q *Queries) SetAcquisitionJob(ctx context.Context, arg SetAcquisitionJobPa
 	return err
 }
 
+const setAcquisitionLastResort = `-- name: SetAcquisitionLastResort :exec
+UPDATE acquisitions SET last_resort = ? WHERE id = ?
+`
+
+type SetAcquisitionLastResortParams struct {
+	LastResort int64
+	ID         int64
+}
+
+func (q *Queries) SetAcquisitionLastResort(ctx context.Context, arg SetAcquisitionLastResortParams) error {
+	_, err := q.exec(ctx, q.setAcquisitionLastResortStmt, setAcquisitionLastResort, arg.LastResort, arg.ID)
+	return err
+}
+
 const setAcquisitionMissingChecks = `-- name: SetAcquisitionMissingChecks :exec
 UPDATE acquisitions SET missing_checks = ?, updated_at = ? WHERE id = ?
 `
@@ -2159,6 +2194,23 @@ type SetAcquisitionMissingChecksParams struct {
 
 func (q *Queries) SetAcquisitionMissingChecks(ctx context.Context, arg SetAcquisitionMissingChecksParams) error {
 	_, err := q.exec(ctx, q.setAcquisitionMissingChecksStmt, setAcquisitionMissingChecks, arg.MissingChecks, arg.UpdatedAt, arg.ID)
+	return err
+}
+
+const setAcquisitionNZB = `-- name: SetAcquisitionNZB :exec
+UPDATE acquisitions SET nzb_files = ?, nzb_obfuscated = ? WHERE id = ?
+`
+
+type SetAcquisitionNZBParams struct {
+	NzbFiles      string
+	NzbObfuscated int64
+	ID            int64
+}
+
+// The file list of the NZB the current candidate is submitted with ('[]'
+// when it goes by its link), and whether it is an obfuscated pack.
+func (q *Queries) SetAcquisitionNZB(ctx context.Context, arg SetAcquisitionNZBParams) error {
+	_, err := q.exec(ctx, q.setAcquisitionNZBStmt, setAcquisitionNZB, arg.NzbFiles, arg.NzbObfuscated, arg.ID)
 	return err
 }
 

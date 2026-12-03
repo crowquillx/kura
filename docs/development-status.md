@@ -1,10 +1,12 @@
 # Development status
 
-Last updated: 2026-12-03 (obfuscated usenet releases; review fixes: security defaults, remote storage, air dates, season order, Sonarr API and import, notifications, interface).
+Last updated: 2026-12-03 (obfuscated usenet releases: identification and grab-time NZB check; review fixes: security defaults, remote storage, air dates, season order, Sonarr API and import, notifications, interface).
 
 This file is the hand-over between sessions. It is updated in the same commit as any behaviour change. If you are starting cold, read [AGENTS.md](../AGENTS.md), then this file, then go to "Next steps for a cold start" at the bottom.
 
 **Summary of the obfuscated usenet session of 2026-12-03.** Every usenet file with a scrambled name went to review, even a single episode, because neither its name nor its folder gives an episode to the identifier. Now an acquisition of one video file grabbed for one episode gives that episode to the file when no name of it gives one (`grab_coverage`, `inferred`, 0.70), and an obfuscated file whose exact byte length is that of exactly one catalogue file of the anime (SeaDex regardless of info hash; the external index for the acquisition's own hash), one-to-one across the acquisition, is read under that file's name (`manifest_match` by size, `inferred`, 0.80). Library imports are unchanged. No migration. **Not run against a live Decypharr or indexer.** Details under "Obfuscated usenet releases, added on 2026-12-03".
+
+**Summary of the obfuscated usenet packs change of 2026-12-03.** A usenet pack whose files inside the NZB have scrambled names sent every file to review, and Kura could not see it coming: it handed Decypharr the NZB link. Now Kura fetches the NZB of an indexer's usenet candidate through that indexer's client (rate limit, outbound rule, counted once against the hourly cap), uploads it (`mode=addfile`), stores its file list in the NZB's order (`acquisitions.nzb_files`, migration `0023`), and by default passes over an obfuscated pack for the next candidate, taking it only as a last resort (`search.obfuscated_packs`: `avoid`, `allow`, `reject`; [ADR 0028](adr/0028-obfuscated-usenet-releases.md)). A failed fetch falls back to the link. **Not run against a live indexer, Prowlarr or Decypharr.** Details under "Obfuscated usenet packs, added on 2026-12-03".
 
 **Summary of the air-date session of 2026-12-03.** The wanted set followed the dataset episode count only, so unaired episodes were searched again and again, and an anime whose count was unknown or stale wanted nothing. Now an episode is wanted once it has aired plus `monitor.air_delay_hours` (3), from stored ani.zip, AniList and AniDB dates in `metadata.source_order`. Airing anime refresh daily and shortly after each episode. A `wanted_sweep` job searches a few monitors at a time under a per-indexer hourly cap; `POST /wanted/search` starts one for everything. Finished anime are searched for packs first. `search.interval_hours` now defaults to 0, because the sweep replaces the uncapped timer. No migration. **Nothing of it ran against a live service.** Details under "Air dates and the wanted sweep, added on 2026-12-03".
 
@@ -606,6 +608,33 @@ The library had no way to add a show except an AniDB ID typed into the Wanted pa
   - The re-add step can repeat a check every grace period while Decypharr reports `repairing` or `unknown`.
   - Kura does not read Silo's `scanner.file_removal_grace`.
 
+### Obfuscated usenet packs, added on 2026-12-03
+
+What, and the rules: [acquisition.md](acquisition.md#usenet-grabs-and-obfuscated-packs). The decision is [ADR 0028](adr/0028-obfuscated-usenet-releases.md).
+
+| Change | Tests |
+|---|---|
+| `indexer.Client.Download`: the file behind a download link, through the indexer's polite client (rate limit, outbound rule, 16 MiB cap, request counter); no redirect; errors are `*indexer.Error` with no link | `internal/indexer` `TestDownload` |
+| `ParseNZB` keeps the files in the NZB's order (`NZBMeta.Posted`, `NZBFile{name, size, index}`) | `internal/acquire` `TestParseNZB`, `TestParseNZBKeepsPostOrder`, `FuzzParseNZB` |
+| Obfuscated pack: at least two video files by extension, at least two of them flagged `Obfuscated` by the parser; RAR, 7z and zip sets, par2 and nfo are not | `TestObfuscatedPack` (12 cases) |
+| The candidate's indexer row comes from `indexer_id` (`7`, `7:12`); a hand-over has none and goes by link | `TestIndexerRow` |
+| The SABnzbd adapter uploads fetched bytes with `addfile` | `TestDecypharrUsenetUpload` |
+| A usenet grab fetches the NZB, uploads it, counts one request against `search.indexer_hourly_cap`, stores `nzb_files` in order, records `nzb_uploaded` on the `submitted` transition | `internal/app` `TestUsenetGrabUploadsTheNZB` |
+| A failed fetch (here a 404) writes `acquisition.nzb_fetch_failed` and hands the backend the link | `TestUsenetFetchFailureFallsBack` |
+| `search.obfuscated_packs` `avoid`, `allow`, `reject`; the last resort with nothing else and after the other candidate's job failed; a person's grab counts as `allow`; one scrambled file is not a pack | `TestObfuscatedPacks` (8 cases) |
+| A retry clears `last_resort` | `TestRetryClearsLastResort` |
+| No indexer key or download link in any event, log line, `nzb_files` or `last_error` | `assertNoLink` in each of the `internal/app` tests above |
+
+- New outcome state `obfuscated_pack`, causes `obfuscated_pack` and `obfuscated_last_resort`, events `acquisition.nzb_fetch_failed` and `acquisition.last_resort`, columns `acquisitions.nzb_files`, `nzb_obfuscated`, `last_resort` (migration `0023`).
+- **Interface.** Settings → General → Searching offers `search.obfuscated_packs` ("Usenet packs with scrambled file names"). `web/src/lib/reasons.ts` has a family `outcome` with `obfuscated_pack` and `obfuscated_last_resort`. On an acquisition's page a candidate passed over shows "scrambled names" with the sentence on focus; a last resort has a "last resort" badge and a sentence under the title; the Facts list how many files the NZB names and whether their video names are scrambled. The file list itself is not shown yet: the bulk-assign review dialog is to use it. Tests: `reasons.test.ts` (the `outcome` inventory), `acquisitions.test.tsx` ("marks a usenet pack passed over…", "NZB marks"), `Settings.test.tsx` ("offers the obfuscated usenet pack policy…"). Not checked in a browser.
+- **Not validated live.** No NZB was fetched from a live indexer or Prowlarr, and no NZB was uploaded to a live Decypharr. Whether Decypharr names an uploaded job as it names one it fetched (Kura adopts a job after a restart by that name) is not known.
+- **Weaknesses left.**
+  - A Prowlarr indexer set to redirect its downloads, or any link that answers with a redirect, falls back to the link: such releases are never checked.
+  - Detection reads names only: an NZB whose subjects quote no file name, or whose scrambled names are shorter than 16 characters or have separators, passes as not obfuscated.
+  - A pass-over costs the indexer request, and a last resort fetches the same NZB again; a restart between the fetch and the record fetches again too.
+  - The last resort goes back to the best passed-over pack only, once.
+  - The uncached backend path fetches the NZB but does not apply the policy (the candidate passed it on the way there).
+
 ### Calendar, queue, history and bulk actions, added on 2026-12-03
 
 | Problem | Change |
@@ -815,6 +844,7 @@ The list under "Acquisition engine added on 2026-11-30" is the list. The ones mo
 - A search that finds only releases the cache does not hold ends in a `failed` acquisition and a blocklist entry per release for 6 hours; the next scheduled search plans without them.
 - The health pass stats every file of every imported acquisition once an hour on the mount.
 - `acquisition_sweep` writes one job row a minute while an acquisition is active; retention removes them after `retention.jobs_days`.
+- Usenet grabs fetch their NZB first (since 2026-12-03); an indexer that redirects its downloads is never checked for obfuscated packs. See "Obfuscated usenet packs, added on 2026-12-03".
 
 ### `internal/mediaserver`
 

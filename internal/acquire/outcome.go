@@ -14,6 +14,9 @@ const (
 	OutcomeRejected  = "rejected"   // a backend refused it, or failed on it
 	OutcomeSubmitted = "submitted"  // a backend took it
 	OutcomeSkipped   = "skipped"    // never sent: blocklisted, no payload, already acquired elsewhere
+	// OutcomeObfuscated: never sent, or sent only as a last resort, because
+	// its NZB is an obfuscated pack (search.obfuscated_packs).
+	OutcomeObfuscated = "obfuscated_pack"
 )
 
 // Outcome is what became of one candidate of an acquisition. It is stored
@@ -45,6 +48,8 @@ func outcomeOf(cause string, detail map[string]any) (state, reason string) {
 		return OutcomeNotCached, "the debrid cache does not hold it"
 	case "refused_by_backend":
 		return OutcomeRejected, text("error")
+	case CauseObfuscatedPack:
+		return OutcomeObfuscated, text("reason")
 	}
 	// A failure after the backend took it (a download that errored, a job
 	// that vanished): the backend rejected it in the end.
@@ -59,7 +64,9 @@ func outcomeOf(cause string, detail map[string]any) (state, reason string) {
 // list. It edits the stored JSON in place, so that everything else about
 // the candidate, its sealed download link included, stays byte for byte as
 // it was. A not_cached or skipped outcome is not overwritten: what follows
-// it happens to the next candidate.
+// it happens to the next candidate. An obfuscated_pack outcome is always
+// written: it is what was just read from the candidate's NZB, and the last
+// resort looks for it.
 func (e *Engine) setOutcome(ctx context.Context, q *db.Queries, a *db.Acquisition, idx int, state, reason string) error {
 	var list []map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(a.Candidates), &list); err != nil || idx < 0 || idx >= len(list) {
@@ -70,7 +77,7 @@ func (e *Engine) setOutcome(ctx context.Context, q *db.Queries, a *db.Acquisitio
 		// A candidate that missed the cache or was skipped keeps that
 		// outcome when the acquisition moves on; it changes only when the
 		// candidate itself is submitted after all (the uncached fallback).
-		if json.Unmarshal(raw, &cur) == nil && cur.State != "" && cur.State != OutcomeSubmitted && state != OutcomeSubmitted {
+		if json.Unmarshal(raw, &cur) == nil && cur.State != "" && cur.State != OutcomeSubmitted && state != OutcomeSubmitted && state != OutcomeObfuscated {
 			return nil
 		}
 	}

@@ -17,6 +17,7 @@ Searches indexers, normalises what they return, plans the queries for an anime a
 - One `Client` per indexer holds the rate limiter (default 30 requests a minute), the response cache (default 10 minutes, 256 entries) and the cached caps. Reuse it.
 - Retries, `Retry-After`, the body cap (16 MiB), timeouts and the address rule come from `internal/netguard`.
 - An `Error` has a code (`auth`, `rate_limited`, `unavailable`, `bad_response`, `blocked_address`, `indexer_error`) and never holds the request URL.
+- `Download(link)` fetches the file behind a download link the indexer listed (the acquisition engine uses it for an NZB): the same rate limiter, request counter, body cap and address rule as a search, no cache, no added header (the link may point at another host and carries its key as given). A redirect is not followed and comes back as `bad_response`. Not run against a live indexer or Prowlarr.
 
 ## Search planning
 

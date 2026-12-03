@@ -150,7 +150,12 @@ func (e *Engine) failOrNext(ctx context.Context, a db.Acquisition, cands []Candi
 		if err := e.setOutcome(ctx, q, &a, int(a.CandidateIndex), state, reason); err != nil {
 			return err
 		}
-		if next >= len(cands) {
+		// The candidate taken as a last resort was the last one to try:
+		// the others had failed before it.
+		if next >= len(cands) || a.LastResort != 0 {
+			if back := e.lastResort(a); back >= 0 && back < len(cands) {
+				return e.goBack(ctx, q, a, cands, back, cause, detail)
+			}
 			if err := e.transition(ctx, q, &a, StFailed, cause, detail); err != nil {
 				return err
 			}
@@ -167,6 +172,26 @@ func (e *Engine) failOrNext(ctx context.Context, a db.Acquisition, cands []Candi
 		}
 		return e.transition(ctx, q, &a, StSearching, cause, detail)
 	})
+}
+
+// goBack returns an acquisition that ran out of candidates to the best
+// obfuscated pack it passed over (search.obfuscated_packs = avoid): a pack
+// whose files go to review is better than nothing. It is marked
+// last_resort, so it happens once and the submission says why.
+func (e *Engine) goBack(ctx context.Context, q *db.Queries, a db.Acquisition, cands []Candidate, back int, cause string, detail map[string]any) error {
+	c := cands[back]
+	if err := q.SetAcquisitionCandidate(ctx, db.SetAcquisitionCandidateParams{CandidateIndex: int64(back), InfoHash: "", Title: c.Shown(),
+		Score: int64(c.Score), BackendID: sql.NullInt64{}, JobID: "", UpdatedAt: e.Store.Now(), ID: a.ID}); err != nil {
+		return err
+	}
+	if err := q.SetAcquisitionLastResort(ctx, db.SetAcquisitionLastResortParams{LastResort: 1, ID: a.ID}); err != nil {
+		return err
+	}
+	info := map[string]any{"candidate": c.Title, "after": cause}
+	if a.State == StSearching {
+		return e.Store.Emit(ctx, q, "acquisition.last_resort", map[string]any{"acquisition_id": a.ID, "candidate": c.Title, "after": cause, "detail": detail})
+	}
+	return e.transition(ctx, q, &a, StSearching, CauseLastResort, info)
 }
 
 // afterFailure settles what a failed acquisition leaves behind: anything it
@@ -260,7 +285,9 @@ func (e *Engine) forgetStale(ctx context.Context, a db.Acquisition, b Backend, c
 }
 
 // submitTo sends a candidate to one backend and records the job.
-func (e *Engine) submitTo(ctx context.Context, a db.Acquisition, c Candidate, row db.Backend, uncached bool, cause string) error {
+// nzb, when set, is the NZB Kura fetched for the candidate: it is uploaded
+// instead of the link, and its file list is stored with the acquisition.
+func (e *Engine) submitTo(ctx context.Context, a db.Acquisition, c Candidate, row db.Backend, uncached bool, cause string, nzb *fetchedNZB) error {
 	b, cfg, err := e.Backend(ctx, row.ID)
 	if err != nil {
 		return err
@@ -268,6 +295,13 @@ func (e *Engine) submitTo(ctx context.Context, a db.Acquisition, c Candidate, ro
 	p, err := c.payload()
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidRelease, err)
+	}
+	if nzb != nil {
+		p.NZB, p.URL = nzb.data, ""
+	}
+	nzbFiles, nzbObfuscated, err := nzbFilesJSON(nzb)
+	if err != nil {
+		return err
 	}
 	if c.Upload != "" {
 		if e.Uploads == nil {
@@ -304,9 +338,15 @@ func (e *Engine) submitTo(ctx context.Context, a db.Acquisition, c Candidate, ro
 			UncachedTried: store.Bool(uncached), UpdatedAt: e.Store.Now(), ID: a.ID}); err != nil {
 			return err
 		}
+		if err := q.SetAcquisitionNZB(ctx, db.SetAcquisitionNZBParams{NzbFiles: nzbFiles, NzbObfuscated: nzbObfuscated, ID: a.ID}); err != nil {
+			return err
+		}
 		reason := "backend " + row.Name
 		if uncached {
 			reason += ", as a download: the cache did not hold it"
+		}
+		if cause == CauseLastResort {
+			reason += ", as a last resort: its video files have scrambled names, and every other candidate failed"
 		}
 		// The candidate that was submitted is the one the index names now
 		// (the uncached fallback may have gone back to the best one).
@@ -317,7 +357,13 @@ func (e *Engine) submitTo(ctx context.Context, a db.Acquisition, c Candidate, ro
 		if err := e.setOutcome(ctx, q, &cur, int(cur.CandidateIndex), OutcomeSubmitted, reason); err != nil {
 			return err
 		}
-		return e.transition(ctx, q, &a, StSubmitted, cause, map[string]any{"backend": row.Name, "adopted": found, "uncached": uncached, "candidate": c.Title})
+		detail := map[string]any{"backend": row.Name, "adopted": found, "uncached": uncached, "candidate": c.Title}
+		if c.Protocol == release.Usenet {
+			// How the backend got the release: the NZB Kura fetched, or the
+			// link (a fetch that failed, a link a person handed over).
+			detail["nzb_uploaded"] = len(p.NZB) > 0
+		}
+		return e.transition(ctx, q, &a, StSubmitted, cause, detail)
 	})
 }
 
@@ -377,7 +423,29 @@ func (e *Engine) stepSubmit(ctx context.Context, a db.Acquisition) error {
 		return err
 	}
 	row := rows[0]
-	err = e.submitTo(ctx, a, c, row, false, "accepted")
+	nzb, err := e.nzbFor(ctx, a, c)
+	if err != nil {
+		return err
+	}
+	cause := "accepted"
+	if nzb != nil && nzb.obfuscated {
+		policy := e.obfuscatedPolicy(a)
+		switch {
+		case policy == ObfuscatedAllow:
+		case policy == ObfuscatedAvoid && a.LastResort != 0:
+			cause = CauseLastResort
+		default:
+			videos, _ := ObfuscatedVideos(nzb.meta.Posted)
+			reason := fmt.Sprintf("%d of its %d video files have scrambled names, so they could not be told apart", nzb.scrambled, videos)
+			if policy == ObfuscatedReject {
+				reason += " (search.obfuscated_packs is reject)"
+			}
+			err := e.failOrNext(ctx, a, cands, CauseObfuscatedPack, map[string]any{"candidate": c.Title, "reason": reason, "policy": policy})
+			e.afterFailure(ctx, a.ID)
+			return err
+		}
+	}
+	err = e.submitTo(ctx, a, c, row, false, cause, nzb)
 	switch {
 	case err == nil:
 		return e.hook("submitted")
@@ -453,7 +521,11 @@ func (e *Engine) stepNotCached(ctx context.Context, a db.Acquisition) error {
 			return err
 		}
 	}
-	err := e.submitTo(ctx, a, c, uncached[0], true, "uncached_backend")
+	nzb, err := e.nzbFor(ctx, a, c)
+	if err != nil {
+		return err
+	}
+	err = e.submitTo(ctx, a, c, uncached[0], true, "uncached_backend", nzb)
 	switch {
 	case err == nil:
 		return nil

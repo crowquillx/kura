@@ -48,6 +48,51 @@ type Prowlarr struct {
 	// and a Retry-After of one second.
 	Fail       int
 	FailStatus int
+	// nzbs are the files the download links of usenet items answer with,
+	// by NyaaID; a link of an item without one answers 404.
+	nzbs map[int][]byte
+}
+
+// ServeNZB makes the download link of an item answer with an .nzb.
+func (p *Prowlarr) ServeNZB(it Item, nzb []byte) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.nzbs == nil {
+		p.nzbs = map[int][]byte{}
+	}
+	p.nzbs[it.NyaaID] = nzb
+}
+
+// Downloads returns how many download links were requested.
+func (p *Prowlarr) Downloads() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	n := 0
+	for _, r := range p.Requests {
+		if strings.Contains(r, "/download?") {
+			n++
+		}
+	}
+	return n
+}
+
+// NZBDoc writes a synthetic .nzb that names files in the order given, each
+// with one segment of its size; a file without a name gets a subject that
+// quotes none. Nothing in it is real usenet data.
+func NZBDoc(name string, files ...FakeFile) []byte {
+	var sb strings.Builder
+	sb.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n" + `<nzb xmlns="http://www.newzbin.com/DTD/2003/nzb">`)
+	fmt.Fprintf(&sb, `<head><meta type="name">%s</meta></head>`, esc(name))
+	for i, f := range files {
+		subject := fmt.Sprintf("[%d/%d] - yEnc (1/1)", i+1, len(files))
+		if f.Name != "" {
+			subject = fmt.Sprintf("[%d/%d] - &quot;%s&quot; yEnc (1/1)", i+1, len(files), esc(f.Name))
+		}
+		fmt.Fprintf(&sb, `<file poster="poster@example.invalid" date="1700000000" subject="%s"><groups><group>alt.binaries.example</group></groups>`, subject)
+		fmt.Fprintf(&sb, `<segments><segment bytes="%d" number="1">seg%d@example.invalid</segment></segments></file>`, f.Size, i)
+	}
+	sb.WriteString(`</nzb>`)
+	return []byte(sb.String())
 }
 
 // NewProwlarr starts the fake.
@@ -129,6 +174,11 @@ func (p *Prowlarr) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	status := p.FailStatus
 	items := append([]Item(nil), p.items...)
+	var nzb []byte
+	if strings.HasSuffix(r.URL.Path, "/download") {
+		file, _ := strconv.Atoi(q.Get("file"))
+		nzb = p.nzbs[file]
+	}
 	p.mu.Unlock()
 	if key != p.APIKey {
 		w.WriteHeader(http.StatusUnauthorized)
@@ -143,6 +193,9 @@ func (p *Prowlarr) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case strings.HasSuffix(r.URL.Path, "/download") && nzb != nil:
+		w.Header().Set("Content-Type", "application/x-nzb")
+		_, _ = w.Write(nzb)
 	case r.URL.Path == "/api/v1/indexer":
 		seen := map[int]bool{}
 		list := []map[string]any{}

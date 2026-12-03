@@ -38,6 +38,9 @@ type Acquisition struct {
 	CompleteAt     string
 	BrokenStep     string
 	BrokenStepAt   string
+	NzbFiles       string
+	NzbObfuscated  int64
+	LastResort     int64
 }
 
 type AcquisitionEpisode struct {
