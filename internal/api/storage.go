@@ -191,6 +191,7 @@ func (s *Server) handleCreateRoot(w http.ResponseWriter, r *http.Request) error 
 	if err != nil {
 		return err
 	}
+	s.app.RootsChanged(ctx)
 	created, err := st.Q().GetStorageRoot(ctx, root.ID)
 	if err != nil {
 		return err
@@ -240,6 +241,7 @@ func (s *Server) handleUpdateRoot(w http.ResponseWriter, r *http.Request) error 
 	if err != nil {
 		return err
 	}
+	s.app.RootsChanged(ctx)
 	return writeJSON(w, http.StatusOK, rootDTO(root))
 }
 
@@ -267,6 +269,7 @@ func (s *Server) handleDeleteRoot(w http.ResponseWriter, r *http.Request) error 
 	if err != nil {
 		return err
 	}
+	s.app.RootsChanged(ctx)
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }

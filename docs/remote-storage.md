@@ -80,7 +80,7 @@ An unmounted FUSE path looks exactly like a mass deletion: every target is gone 
 
 ### Hung mounts
 
-A system call on a hung FUSE mount cannot be interrupted from Go. `OSFS` runs each call in a goroutine and gives up after a timeout (default 10 s), returning `ErrTimeout`. The goroutine stays blocked until the kernel answers. `MaxInFlight` (default 16) caps such calls per `OSFS`. Use one `OSFS` per mount root so that one dead mount cannot starve another.
+A system call on a hung FUSE mount cannot be interrupted from Go. `OSFS` runs each call in a goroutine and gives up after a timeout (default 10 s), returning `ErrTimeout`. The goroutine stays blocked until the kernel answers. `MaxInFlight` (default 16) caps such calls per `OSFS`. Since 2026-12-03 the application gives every storage root its own `OSFS` (`fsmeta.Router`, keyed by the root's path as Kura sees it; registered at start-up and whenever a root is created, changed or deleted), so one dead mount cannot starve another root's probes, listings or imports. Paths under no storage root (a backend's download folder, for one) share a separate fallback instance, and presentation roots use their own. Before, one instance served every root.
 
 `Stat` follows symlinks, so a `Stat` on a link into a hung mount blocks until the timeout. Use `Lstat` and `Readlink` to inspect a link without touching its target.
 

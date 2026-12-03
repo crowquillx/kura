@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crowquillx/kura/internal/fsmeta"
 	"github.com/crowquillx/kura/internal/publish"
 	"github.com/crowquillx/kura/internal/store/db"
 	"github.com/crowquillx/kura/internal/worker"
@@ -84,5 +86,45 @@ func TestPublishRefusesOverlap(t *testing.T) {
 				t.Fatalf("publish = %v", err)
 			}
 		})
+	}
+}
+
+// TestEachRootHasItsOwnFS: the real filesystem is routed per storage root,
+// so a hung mount fills only its own in-flight slots.
+func TestEachRootHasItsOwnFS(t *testing.T) {
+	ctx := context.Background()
+	a, err := Open(ctx, Options{DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	one, two := t.TempDir(), t.TempDir()
+	if err := a.UpsertRoot(ctx, "one", "library", one, "", "", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.UpsertRoot(ctx, "two", "mount", two, "/media/two", "", false); err != nil {
+		t.Fatal(err)
+	}
+	fsys, err := a.FS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := a.RootsFS()
+	if fsys != fsmeta.FS(r) {
+		t.Fatal("FS is not the router")
+	}
+	f1, f2, other := r.For(one+"/x.mkv"), r.For(two+"/y.mkv"), r.For("/srv/elsewhere")
+	if f1 == f2 || f1 == other || f2 == other || fsmeta.FS(a.LocalFS()) == f1 || a.LocalFS() == other {
+		t.Fatalf("roots share a filesystem: %p %p %p local %p", f1, f2, other, a.LocalFS())
+	}
+	// A restart registers the stored roots again.
+	a.Close()
+	a, err = Open(ctx, Options{DataDir: a.DataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { a.Close() })
+	if got := a.RootsFS().Prefixes(); len(got) != 2 {
+		t.Fatalf("after a restart: %q", got)
 	}
 }
