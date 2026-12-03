@@ -1,13 +1,19 @@
-# Nightly image: `ghcr.io/crowquillx/kura:nightly` from `main`, once a week
-# and on request. It runs the whole of CI first and publishes nothing when
-# that fails. There is no GitHub release and no binary for a nightly.
+# Nightly image: `ghcr.io/crowquillx/kura:nightly` from `main`, on every
+# push to main (a change to documents alone starts nothing), once a week and
+# on request. It runs the whole of CI first and publishes nothing when that
+# fails; it is also main's CI, since ci.yml does not run on a push. There is
+# no GitHub release and no binary for a nightly.
 #
 # A schedule runs the copy of this file on the default branch.
 #
-# A run on request builds linux/amd64 only unless asked for both: it is
-# how a deployment is updated, and the arm64 half doubles the compile. It
-# replaces the tag, so an arm64 host has no nightly until the next
-# two-platform run (the Monday schedule builds both).
+# A run after a push, or on request, builds linux/amd64 only (a request can
+# ask for both): it is how a deployment is updated, and the arm64 half
+# doubles the compile. It replaces the tag, so an arm64 host has no nightly
+# until the next two-platform run (the Monday schedule builds both).
+#
+# Runs queue in one group and are never cancelled, so the tag never goes
+# back to an older commit; while one runs, only the newest waiting run is
+# kept.
 #
 # The Go module and build caches and the pnpm store are BuildKit cache
 # mounts, which the type=gha cache does not keep. buildkit-cache-dance
@@ -16,6 +22,14 @@
 name: Nightly
 
 on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "LICENSE"
+      - "deploy/**"
+      - ".github/dependabot.yml"
   schedule:
     - cron: "23 4 * * 1" # Mondays, 04:23 UTC
   workflow_dispatch:
@@ -37,6 +51,8 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/crowquillx/kura
+  # The schedule builds both; a push builds amd64; a request what it asks.
+  PLATFORMS: ${{ inputs.platforms || (github.event_name == 'schedule' && 'linux/amd64,linux/arm64') || 'linux/amd64' }}
 
 jobs:
   ci:
@@ -50,7 +66,8 @@ jobs:
       full: true
 
   image:
-    name: Image (${{ inputs.platforms || 'linux/amd64,linux/arm64' }})
+    # Keep in step with PLATFORMS above; a job name cannot read env.
+    name: Image (${{ inputs.platforms || (github.event_name == 'schedule' && 'linux/amd64,linux/arm64') || 'linux/amd64' }})
     needs: ci
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -113,7 +130,7 @@ jobs:
           SOURCE_DATE_EPOCH: ${{ steps.v.outputs.epoch }}
         with:
           context: .
-          platforms: ${{ inputs.platforms || 'linux/amd64,linux/arm64' }}
+          platforms: ${{ env.PLATFORMS }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

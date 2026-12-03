@@ -1,5 +1,9 @@
 # Continuous integration. scripts/check.sh runs the same steps locally.
 #
+# A push to main does not start this file directly: nightly.yml runs on
+# every push to main, calls this workflow with full: true and publishes the
+# nightly image when it passes, so CI runs once per push, not twice.
+#
 # Cost control, in order:
 #   - a change to documents alone starts nothing (paths-ignore);
 #   - the "changes" job decides which halves run: the Go jobs skip on a
@@ -11,14 +15,6 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "LICENSE"
-      - "deploy/**"
-      - ".github/dependabot.yml"
   pull_request:
     paths-ignore:
       - "**.md"

@@ -24,7 +24,7 @@ Rules for the standard suite: no network, no paid credentials, no dependence on 
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs on every push to `main` and on every pull request. **It has not run yet** (2026-12-01): the file passes `actionlint` and every step below was run by hand on one machine, through `scripts/check.sh`.
+`.github/workflows/ci.yml` runs on every pull request. A push to `main` runs it through `nightly.yml`, which calls it with every job on and then publishes the `nightly` image, so `main`'s CI result is the Nightly run's `CI` job; a change to documents alone starts neither. It ran first on GitHub on 2026-12-03; before that every step below was run by hand on one machine, through `scripts/check.sh`.
 
 | Job | What it runs | Local equivalent |
 |---|---|---|
@@ -53,7 +53,7 @@ Things to know:
 - **The e2e job runs the `synthetic` project only.** The `real` project needs private files that are never in CI.
 - **The smoke test** is the only test of the container image: non-default UID, bind-mounted `/data`, read-only root, health, `/`, the CSP header, an answer for any `Host` by default, a clean stop. It does not exercise a library or a mount.
 - **Nothing in CI contacts AniDB, AniList, ani.zip or an image host**, for the reasons below. The image smoke test starts the server with its scheduler, which asks the dataset sources (`raw.githubusercontent.com`, `github.com`) once.
-- `release.yml` and `nightly.yml` call the same workflow with every job on, and publish nothing unless it passes.
+- `release.yml` and `nightly.yml` call the same workflow with every job on, and publish nothing unless it passes. `nightly.yml` runs on every push to `main`.
 
 Known on 2026-12-01, found by the first local run and not fixed here because the files belong to other work:
 

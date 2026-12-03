@@ -60,6 +60,7 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 
 ### Changed
 
+- The `nightly` image is rebuilt from every push to `main` (linux/amd64; the Monday run still builds arm64 too), after the full CI passes. A push to `main` no longer runs CI a second time on its own.
 - **Navigation like an *arr.** Dashboard, Library, Calendar, Wanted, Activity, Review and Settings at the top, the rest under "More"; on a phone, four pages and a More sheet. Settings are grouped in a sidebar, every setting has a plain name, and SeaDex has its own page. The dashboard asks for an indexer, a download backend and a monitor while one is missing, and shows what needs attention, the queue, wanted counts and what airs this week. Setup puts the download steps first and offers a library-only setup. Cancelling a job asks first.
 - Removing a release from the blocklist asks for confirmation. The anime page shows whether each file is good enough or below the cutoff instead of a raw score.
 - Confirming an identification (in Review or with "Re-identify") now queues a publish when automatic publishing is on.
