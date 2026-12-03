@@ -110,3 +110,15 @@ export function viaText(via: string): string {
     })
     .join(" + ");
 }
+
+/** What an identification status and an asset state mean, for the badges beside a file. */
+export const STATUS_HELP: Record<string, string> = {
+  auto: "Identified automatically from names and mappings.",
+  review: "Waits for a person in Review.",
+  confirmed: "Confirmed by a person.",
+  rejected: "A person said this file is none of the candidates.",
+  ignored: "A person said Kura should leave this file alone.",
+  missing: "The file was not found at its place on reachable storage.",
+  mount_unavailable: "The storage this file lives on is not reachable right now. This says nothing about the file itself.",
+  retired: "No longer used: replaced by another file or removed.",
+};
