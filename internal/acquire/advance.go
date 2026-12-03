@@ -472,11 +472,15 @@ func (e *Engine) stepPoll(ctx context.Context, a db.Acquisition) (waiting bool, 
 	}
 	switch st.State {
 	case StateQueued, StateDownloading, StateProcessing:
-		if late, age := e.stalled(ctx, a, st); late {
-			// Nothing arrived in all that time. The job is cancelled at the
+		late, age, err := e.stalled(ctx, a, st)
+		if err != nil {
+			return false, err
+		}
+		if late {
+			// Nothing changed in all that time. The job is cancelled at the
 			// backend, so it does not hold the release there, and the next
 			// candidate is tried.
-			reason := fmt.Sprintf("no progress in %s", age.Round(time.Minute))
+			reason := fmt.Sprintf("progress stuck at %.0f%% for %s", st.Progress*100, age.Round(time.Minute))
 			if _, err := e.cancelAtBackend(ctx, a, CauseStalled+": "+reason); err != nil {
 				return false, err
 			}
@@ -497,14 +501,36 @@ func (e *Engine) stepPoll(ctx context.Context, a db.Acquisition) (waiting bool, 
 	if err := e.hook("complete_seen"); err != nil {
 		return false, err
 	}
+	completeAt := a.CompleteAt
+	if completeAt == "" {
+		completeAt = e.Store.Now()
+		if err := e.Store.Q().SetAcquisitionCompleteAt(ctx, db.SetAcquisitionCompleteAtParams{CompleteAt: completeAt, ID: a.ID}); err != nil {
+			return false, err
+		}
+	}
+	// unresolved waits for the folder, until the resolve deadline: then
+	// the candidate is given up with a cause a person can read. The job
+	// stays at the backend; nothing destructive is asked for.
+	unresolved := func(why string) (bool, error) {
+		at, perr := store.ParseTime(completeAt)
+		if e.Settings.ResolveTimeout <= 0 || perr != nil {
+			return true, nil
+		}
+		age := e.Store.Clock().Sub(at)
+		if age < e.Settings.ResolveTimeout {
+			return true, nil
+		}
+		return false, giveUp(CauseUnresolvable, fmt.Sprintf("the backend reported the job complete %s ago, and %s", age.Round(time.Minute), why), e.Settings.FailedBlock)
+	}
 	dir, ok := e.locate(ctx, cfg, st)
 	if !ok {
-		return true, nil // Decypharr names the folder before it exists
+		// Decypharr names the folder before it exists.
+		return unresolved(fmt.Sprintf("no folder %q appeared under the download folder %s", path.Base(st.ContentHint), cfg.DownloadDir))
 	}
 	targets, err := ResolveFolder(ctx, e.FS, dir, e.mapTarget(ctx))
 	switch {
 	case errors.Is(err, ErrNotReady):
-		return true, nil
+		return unresolved(fmt.Sprintf("its files did not resolve on the mount (%v); check import.path_map and the mount", err))
 	case err != nil:
 		return false, err
 	case len(targets) == 0:

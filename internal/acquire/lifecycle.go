@@ -136,10 +136,14 @@ type Settings struct {
 	// OwnedElsewhere is the policy for an anime a reference library holds:
 	// allow, warn or refuse. Empty means refuse.
 	OwnedElsewhere string
-	// StallTimeout is how long a backend job may show no progress at all
+	// StallTimeout is how long a backend job's progress may stay the same
 	// before its candidate is given up with cause "stalled" (default 6 h).
 	// Negative: never.
 	StallTimeout time.Duration
+	// ResolveTimeout is how long a job the backend reports complete may
+	// stay unresolvable on the mount before its candidate is given up with
+	// cause "unresolvable" (default 6 h). Negative: never.
+	ResolveTimeout time.Duration
 }
 
 func (s *Settings) defaults() {
@@ -169,6 +173,9 @@ func (s *Settings) defaults() {
 	}
 	if s.StallTimeout == 0 {
 		s.StallTimeout = 6 * time.Hour
+	}
+	if s.ResolveTimeout == 0 {
+		s.ResolveTimeout = 6 * time.Hour
 	}
 }
 

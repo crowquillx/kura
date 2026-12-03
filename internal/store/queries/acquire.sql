@@ -109,7 +109,16 @@ WHERE id = sqlc.arg(id) AND state = sqlc.arg(from_state);
 UPDATE acquisitions SET candidate_index = ?, uncached_tried = ?, info_hash = ?, title = ?, score = ?, backend_id = ?, job_id = ?, updated_at = ? WHERE id = ?;
 
 -- name: SetAcquisitionJob :exec
-UPDATE acquisitions SET backend_id = ?, job_id = ?, uncached_tried = ?, updated_at = ? WHERE id = ?;
+-- A new job (or none): the progress, the stall clock and the completion
+-- time start again.
+UPDATE acquisitions SET backend_id = ?, job_id = ?, uncached_tried = ?, progress = -1, progress_at = sqlc.arg(updated_at), complete_at = '',
+    updated_at = sqlc.arg(updated_at) WHERE id = sqlc.arg(id);
+
+-- name: SetAcquisitionProgress :exec
+UPDATE acquisitions SET progress = ?, progress_at = ? WHERE id = ?;
+
+-- name: SetAcquisitionCompleteAt :exec
+UPDATE acquisitions SET complete_at = ? WHERE id = ? AND complete_at = '';
 
 -- name: SetAcquisitionContent :exec
 UPDATE acquisitions SET content_path = ?, updated_at = ? WHERE id = ?;
@@ -121,7 +130,8 @@ UPDATE acquisitions SET import_step = ?, updated_at = ? WHERE id = ?;
 UPDATE acquisitions SET missing_checks = ?, updated_at = ? WHERE id = ?;
 
 -- name: ResetAcquisition :exec
-UPDATE acquisitions SET candidate_index = 0, uncached_tried = 0, job_id = '', import_step = '', missing_checks = 0, errors = 0, last_error = '', updated_at = ? WHERE id = ?;
+UPDATE acquisitions SET candidate_index = 0, uncached_tried = 0, job_id = '', import_step = '', missing_checks = 0, errors = 0, last_error = '',
+    progress = -1, progress_at = '', complete_at = '', updated_at = ? WHERE id = ?;
 
 -- name: NoteAcquisitionError :one
 UPDATE acquisitions SET errors = errors + 1, last_error = ?, updated_at = ? WHERE id = ?

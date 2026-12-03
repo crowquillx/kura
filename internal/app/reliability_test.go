@@ -9,7 +9,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/crowquillx/kura/internal/acquire"
 	"github.com/crowquillx/kura/internal/fsmeta"
 	"github.com/crowquillx/kura/internal/publish"
 	"github.com/crowquillx/kura/internal/store/db"
@@ -166,6 +168,66 @@ func TestAcquisitionAcrossNamespaces(t *testing.T) {
 			}
 			if links := r.links(); len(links) != 1 {
 				t.Fatalf("links %v", links)
+			}
+			r.assertMountUntouched()
+		})
+	}
+}
+
+// TestResolveDeadline: a job the backend reports complete whose files never
+// resolve is given up after acquire.resolve_timeout_hours with the cause
+// unresolvable and a detail that says what was missing; nothing is asked of
+// the backend.
+func TestResolveDeadline(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(r *acqRig)
+		why   string
+	}{
+		{"folder never appears", func(r *acqRig) { r.dec.HoldLinks = true }, "no folder"},
+		{"links point at nothing", func(r *acqRig) { r.dec.LinkMountDir = "/decypharr/mnt" }, "import.path_map"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := newAcqRig(t)
+			ctx := r.ctx
+			q := r.a.Store.Q()
+			if got := r.a.SettingInt(ctx, SettingResolveTimeout); got != 6 {
+				t.Fatalf("default resolve timeout %d", got)
+			}
+			c.setup(r)
+			start := time.Now()
+			r.a.Store.Clock = func() time.Time { return start }
+			rep, err := r.engine().RunMonitorSearch(ctx, r.monitor, true)
+			r.must(err)
+			r.must(r.drive())
+			id := rep.Grabbed[0]
+			a, _ := q.GetAcquisition(ctx, id)
+			if a.State != acquire.StSubmitted && a.State != acquire.StProcessing || a.CompleteAt == "" {
+				t.Fatalf("state %s, complete at %q", a.State, a.CompleteAt)
+			}
+			r.a.Store.Clock = func() time.Time { return start.Add(5 * time.Hour) }
+			r.must(r.drive())
+			if a, _ = q.GetAcquisition(ctx, id); a.InfoHash != h40('a') {
+				t.Fatalf("gave up before the deadline: %s %s", a.State, a.InfoHash)
+			}
+			r.a.Store.Clock = func() time.Time { return start.Add(6*time.Hour + time.Minute) }
+			r.must(r.drive())
+			hist, _ := q.ListAcquisitionHistory(ctx, id)
+			found := false
+			for _, h := range hist {
+				if h.Cause == acquire.CauseUnresolvable {
+					found = true
+					if !strings.Contains(h.Detail, c.why) {
+						t.Errorf("detail %s", h.Detail)
+					}
+				}
+			}
+			if !found {
+				t.Fatalf("history %q", r.history(id))
+			}
+			if got := r.auditOf(id); len(got) != 0 {
+				t.Fatalf("the backend was asked to change something: %v", got)
 			}
 			r.assertMountUntouched()
 		})

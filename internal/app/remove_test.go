@@ -218,9 +218,10 @@ func TestRemoveInFlightAndFailed(t *testing.T) {
 	r.assertMountUntouched()
 }
 
-// TestStalledAcquisition: a job that shows no progress for the stall timeout
-// is cancelled at its backend, its release is blocklisted for a while, and
-// the acquisition goes on with its next candidate.
+// TestStalledAcquisition: a job whose progress does not change for the stall
+// timeout, at 0 % or at 40 %, is cancelled at its backend, its release is
+// blocklisted for a while, and the acquisition goes on with its next
+// candidate. A change of progress starts the clock again.
 func TestStalledAcquisition(t *testing.T) {
 	r := newAcqRig(t)
 	ctx := r.ctx
@@ -266,23 +267,35 @@ func TestStalledAcquisition(t *testing.T) {
 	if a, _ = q.GetAcquisition(ctx, id); a.State != acquire.StProcessing {
 		t.Fatalf("with the timeout off: %s", a.State)
 	}
-	// Progress, however slow, is not a stall.
+	// The progress moves (to 40 %): the clock starts again, although the
+	// job was submitted a hundred hours ago.
 	second.ZeroProgress = false
 	raw, _ = json.Marshal(6)
 	if invalid, err := r.a.SetSettings(ctx, map[string]json.RawMessage{SettingStallTimeout: raw}); err != nil || len(invalid) != 0 {
 		t.Fatal(invalid, err)
 	}
 	r.must(r.drive())
-	if a, _ = q.GetAcquisition(ctx, id); a.State != acquire.StProcessing {
-		t.Fatalf("with progress: %s", a.State)
+	if a, _ = q.GetAcquisition(ctx, id); a.State != acquire.StProcessing || a.Progress != 0.4 {
+		t.Fatalf("with progress: %s at %v", a.State, a.Progress)
 	}
-	second.ZeroProgress = true
-	r.a.Store.Clock = func() time.Time { return start.Add(6*time.Hour + time.Minute) }
+	r.a.Store.Clock = func() time.Time { return start.Add(105 * time.Hour) }
+	r.must(r.drive())
+	if a, _ = q.GetAcquisition(ctx, id); a.State != acquire.StProcessing {
+		t.Fatalf("five hours at 40 %%: %s", a.State)
+	}
+	// Stuck at 40 % for the timeout: a stall like one at 0 %.
+	r.a.Store.Clock = func() time.Time { return start.Add(106*time.Hour + time.Minute) }
 	r.must(r.drive())
 	a, _ = q.GetAcquisition(ctx, id)
 	h := strings.Join(r.history(id), " ")
 	if a.State != acquire.StAvailable || a.InfoHash != h40('a') || !strings.Contains(h, "processing>searching:stalled") {
 		t.Fatalf("after the timeout: %s %s, history %q", a.State, a.InfoHash, h)
+	}
+	hist, _ := q.ListAcquisitionHistory(ctx, id)
+	for _, row := range hist {
+		if row.Cause == acquire.CauseStalled && !strings.Contains(row.Detail, "stuck at 40%") {
+			t.Errorf("stall detail %s", row.Detail)
+		}
 	}
 	if second.QueueLen() != 0 {
 		t.Fatalf("the stalled job is still at its backend: %d", second.QueueLen())

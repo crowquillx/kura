@@ -888,6 +888,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.setAcquisitionCandidatesStmt, err = db.PrepareContext(ctx, setAcquisitionCandidates); err != nil {
 		return nil, fmt.Errorf("error preparing query SetAcquisitionCandidates: %w", err)
 	}
+	if q.setAcquisitionCompleteAtStmt, err = db.PrepareContext(ctx, setAcquisitionCompleteAt); err != nil {
+		return nil, fmt.Errorf("error preparing query SetAcquisitionCompleteAt: %w", err)
+	}
 	if q.setAcquisitionContentStmt, err = db.PrepareContext(ctx, setAcquisitionContent); err != nil {
 		return nil, fmt.Errorf("error preparing query SetAcquisitionContent: %w", err)
 	}
@@ -902,6 +905,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.setAcquisitionMissingChecksStmt, err = db.PrepareContext(ctx, setAcquisitionMissingChecks); err != nil {
 		return nil, fmt.Errorf("error preparing query SetAcquisitionMissingChecks: %w", err)
+	}
+	if q.setAcquisitionProgressStmt, err = db.PrepareContext(ctx, setAcquisitionProgress); err != nil {
+		return nil, fmt.Errorf("error preparing query SetAcquisitionProgress: %w", err)
 	}
 	if q.setAniDBFileLookupFoundStmt, err = db.PrepareContext(ctx, setAniDBFileLookupFound); err != nil {
 		return nil, fmt.Errorf("error preparing query SetAniDBFileLookupFound: %w", err)
@@ -2546,6 +2552,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing setAcquisitionCandidatesStmt: %w", cerr)
 		}
 	}
+	if q.setAcquisitionCompleteAtStmt != nil {
+		if cerr := q.setAcquisitionCompleteAtStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setAcquisitionCompleteAtStmt: %w", cerr)
+		}
+	}
 	if q.setAcquisitionContentStmt != nil {
 		if cerr := q.setAcquisitionContentStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing setAcquisitionContentStmt: %w", cerr)
@@ -2569,6 +2580,11 @@ func (q *Queries) Close() error {
 	if q.setAcquisitionMissingChecksStmt != nil {
 		if cerr := q.setAcquisitionMissingChecksStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing setAcquisitionMissingChecksStmt: %w", cerr)
+		}
+	}
+	if q.setAcquisitionProgressStmt != nil {
+		if cerr := q.setAcquisitionProgressStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setAcquisitionProgressStmt: %w", cerr)
 		}
 	}
 	if q.setAniDBFileLookupFoundStmt != nil {
@@ -3228,11 +3244,13 @@ type Queries struct {
 	runQueuedJobsNowStmt                   *sql.Stmt
 	setAcquisitionCandidateStmt            *sql.Stmt
 	setAcquisitionCandidatesStmt           *sql.Stmt
+	setAcquisitionCompleteAtStmt           *sql.Stmt
 	setAcquisitionContentStmt              *sql.Stmt
 	setAcquisitionEpisodesInFlightStmt     *sql.Stmt
 	setAcquisitionImportStepStmt           *sql.Stmt
 	setAcquisitionJobStmt                  *sql.Stmt
 	setAcquisitionMissingChecksStmt        *sql.Stmt
+	setAcquisitionProgressStmt             *sql.Stmt
 	setAniDBFileLookupFoundStmt            *sql.Stmt
 	setAniDBFileLookupMissedStmt           *sql.Stmt
 	setAniDBFileLookupRecordStmt           *sql.Stmt
@@ -3593,11 +3611,13 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		runQueuedJobsNowStmt:                   q.runQueuedJobsNowStmt,
 		setAcquisitionCandidateStmt:            q.setAcquisitionCandidateStmt,
 		setAcquisitionCandidatesStmt:           q.setAcquisitionCandidatesStmt,
+		setAcquisitionCompleteAtStmt:           q.setAcquisitionCompleteAtStmt,
 		setAcquisitionContentStmt:              q.setAcquisitionContentStmt,
 		setAcquisitionEpisodesInFlightStmt:     q.setAcquisitionEpisodesInFlightStmt,
 		setAcquisitionImportStepStmt:           q.setAcquisitionImportStepStmt,
 		setAcquisitionJobStmt:                  q.setAcquisitionJobStmt,
 		setAcquisitionMissingChecksStmt:        q.setAcquisitionMissingChecksStmt,
+		setAcquisitionProgressStmt:             q.setAcquisitionProgressStmt,
 		setAniDBFileLookupFoundStmt:            q.setAniDBFileLookupFoundStmt,
 		setAniDBFileLookupMissedStmt:           q.setAniDBFileLookupMissedStmt,
 		setAniDBFileLookupRecordStmt:           q.setAniDBFileLookupRecordStmt,

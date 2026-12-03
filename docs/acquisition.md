@@ -112,7 +112,9 @@ Three things prevent them.
 
 An acquisition whose job keeps ending in an error fails after 30 such runs with cause `too_many_errors`. Nothing is tried forever.
 
-**Stall timeout.** A job that its backend reports as queued, downloading or processing with a progress of 0 for `acquire.stall_timeout_hours` (default 6; 0 disables), counted from the moment the backend accepted the candidate, is given up with cause `stalled`: the job is cancelled at the backend (audited), the release is blocklisted for `acquire.failed_block_hours`, and the acquisition goes on with its next candidate, or fails when there is none. Any progress above 0 stops the clock for good: a slow download is not a stall. A job the backend reports complete whose folder never appears is not covered.
+**Stall timeout.** A job that its backend reports as queued, downloading or processing whose progress has not changed for `acquire.stall_timeout_hours` (default 6; 0 disables) is given up with cause `stalled`: the job is cancelled at the backend (audited), the release is blocklisted for `acquire.failed_block_hours`, and the acquisition goes on with its next candidate, or fails when there is none. The clock starts when the backend accepted the candidate and starts again whenever the reported progress changes, so a slow download is not a stall and one stuck at 40 % is (since 2026-12-03; before, only a progress of 0 counted). The last progress and when it was first seen are stored with the acquisition and survive a restart.
+
+**Resolve deadline.** A job the backend reports complete whose folder never appears under the download folder, or whose links point at nothing on the mount (a wrong `import.path_map`, a mount that does not show the entry), is given up after `acquire.resolve_timeout_hours` (default 6; 0 disables), counted from the first time the backend reported it complete, with cause `unresolvable` and a detail that says which of the two it was. The release is blocklisted for `acquire.failed_block_hours` and the next candidate is tried. The job is left at the backend: nothing destructive is asked for. Added on 2026-12-03; before, such a job waited for ever.
 
 ### Not cached
 
@@ -284,7 +286,8 @@ Since 2026-12-01 each candidate stored with an acquisition carries what became o
 | `acquire.not_cached_block_hours` | 6 | Blocklist time after a cache miss |
 | `acquire.failed_block_hours` | 72 | Blocklist time after a backend failure |
 | `acquire.min_confidence` | 0.70 | Lowest coverage confidence grabbed without a person |
-| `acquire.stall_timeout_hours` | 6 | Hours a backend job may show no progress before it is cancelled and the next candidate tried; 0 disables |
+| `acquire.stall_timeout_hours` | 6 | Hours a backend job's progress may stay the same before it is cancelled and the next candidate tried; 0 disables |
+| `acquire.resolve_timeout_hours` | 6 | Hours a job the backend reports complete may stay without its files on the mount before the next candidate is tried; 0 disables |
 | `acquire.health_interval_minutes` | 60 | Reconciliation interval; 0 disables |
 | `search.interval_hours` | 6 | Scheduled search interval per monitor; 0 disables |
 | `search.floor_minutes` | 30 | Least time between two searches of one monitor |

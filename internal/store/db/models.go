@@ -33,6 +33,9 @@ type Acquisition struct {
 	LastError      string
 	CreatedAt      string
 	UpdatedAt      string
+	Progress       float64
+	ProgressAt     string
+	CompleteAt     string
 }
 
 type AcquisitionEpisode struct {

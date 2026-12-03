@@ -32,6 +32,7 @@ const (
 	SettingFailedBlock       = "acquire.failed_block_hours"
 	SettingMinConfidence     = "acquire.min_confidence"
 	SettingStallTimeout      = "acquire.stall_timeout_hours"
+	SettingResolveTimeout    = "acquire.resolve_timeout_hours"
 	SettingHealthInterval    = "acquire.health_interval_minutes"
 	SettingSearchInterval    = "search.interval_hours"
 	SettingSearchFloor       = "search.floor_minutes"
@@ -52,7 +53,9 @@ func init() {
 		SettingDef{Key: SettingMinConfidence, Type: "number", Default: 0.70, Min: 0.01, Max: 1,
 			Description: "Lowest confidence of a release's episode coverage that is grabbed without a person."},
 		SettingDef{Key: SettingStallTimeout, Type: "int", Default: 6, Min: 0, Max: 8760,
-			Description: "Hours a job may sit at its backend with no progress at all before it is cancelled there and the next candidate is tried (cause stalled). 0 disables the timeout."},
+			Description: "Hours a job's progress at its backend may stay the same, at 0 % or at 40 %, before it is cancelled there and the next candidate is tried (cause stalled). 0 disables the timeout."},
+		SettingDef{Key: SettingResolveTimeout, Type: "int", Default: 6, Min: 0, Max: 8760,
+			Description: "Hours a job the backend reports complete may stay without its files on the mount before the next candidate is tried (cause unresolvable). The job is left at the backend. 0 disables the deadline."},
 		SettingDef{Key: SettingHealthInterval, Type: "int", Default: 60, Min: 0, Max: 10080,
 			Description: "Minutes between checks that the files of acquisitions are still on their mount. 0 disables the check."},
 		SettingDef{Key: SettingSearchInterval, Type: "int", Default: 6, Min: 0, Max: 8760,
@@ -318,6 +321,11 @@ func (a *App) AcquireEngine(ctx context.Context) (*acquire.Engine, error) {
 		e.Settings.StallTimeout = time.Duration(h) * time.Hour
 	} else {
 		e.Settings.StallTimeout = -1
+	}
+	if h := a.SettingInt(ctx, SettingResolveTimeout); h > 0 {
+		e.Settings.ResolveTimeout = time.Duration(h) * time.Hour
+	} else {
+		e.Settings.ResolveTimeout = -1
 	}
 	if tune != nil {
 		tune(&e.Settings)
