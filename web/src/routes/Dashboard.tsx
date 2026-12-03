@@ -5,7 +5,7 @@ import { useEventStream } from "../api/events";
 import { calendarQuery, dashboardQuery, healthQuery, wantedAllQuery } from "../api/queries";
 import type { CalendarStatus, Dashboard, Health } from "../api/types";
 import { addDays, todayISO, weekdayShort } from "../lib/dates";
-import { readPref, writePref } from "../lib/prefs";
+import { LIBRARY_ONLY_PREF, readPref, writePref } from "../lib/prefs";
 import type { WelcomeStep } from "../router";
 import { SecretsLockedNote } from "../features/backups";
 import { EventList, mergeEvents } from "../features/EventList";
@@ -143,7 +143,7 @@ export function OwnershipCard({ count }: { count: number }) {
 
 /* ---------- Setup ---------- */
 
-export const LIBRARY_ONLY_PREF = "kura.dashboard.library-only";
+export { LIBRARY_ONLY_PREF };
 
 type SetupGap = { step: WelcomeStep; text: string };
 

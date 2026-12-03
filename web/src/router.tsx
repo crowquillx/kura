@@ -250,7 +250,8 @@ const settingsRoute = createRoute({
   component: lazyRouteComponent(() => import("./routes/Settings"), "SettingsPage"),
 });
 
-export const WELCOME_STEPS = ["datasets", "storage", "presentation", "media-server", "scan", "indexer", "backend", "monitor"] as const;
+/** Essentials first: what everything needs, then what automatic downloads need, then the optional media server. */
+export const WELCOME_STEPS = ["datasets", "storage", "indexer", "backend", "presentation", "scan", "monitor", "media-server"] as const;
 export type WelcomeStep = (typeof WELCOME_STEPS)[number];
 
 const welcomeRoute = createRoute({

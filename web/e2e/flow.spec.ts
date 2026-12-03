@@ -303,11 +303,11 @@ const FRIEREN = "[SubsPlease] Sousou no Frieren - 03 (1080p) [8C5B2A1F].mkv";
       expect(count(await page.getByTestId("stat-acq-failed").textContent())).toBeGreaterThanOrEqual(1);
       await expect(page.getByTestId("stat-acq-in-flight")).toHaveText("0");
 
-      // The wizard has the three optional steps, and reads them as done.
+      // The wizard has the three steps for automatic downloads early, and reads them as done.
       await page.goto("/welcome?step=indexer");
-      await expect(page.getByTestId("welcome-indexer")).toContainText("optional");
-      await expect(page.getByRole("list", { name: "Setup steps" }).getByRole("button", { name: /Step 6\s*, done/ })).toBeVisible();
-      await expect(page.getByRole("list", { name: "Setup steps" }).getByRole("button", { name: /Step 8\s*, done/ })).toBeVisible();
+      await expect(page.getByTestId("welcome-indexer")).toContainText("for automatic downloads");
+      await expect(page.getByRole("list", { name: "Setup steps" }).getByRole("button", { name: /Step 3\s*, done/ })).toBeVisible();
+      await expect(page.getByRole("list", { name: "Setup steps" }).getByRole("button", { name: /Step 7\s*, done/ })).toBeVisible();
 
       expect(violations, "no Content-Security-Policy violation and no page error").toEqual([]);
     });
