@@ -394,6 +394,21 @@ export const wantedQuery = (monitorId: number) =>
     retry: false,
   });
 
+export interface WantedAllParams {
+  kind?: T.WantedKind | undefined;
+  page?: number | undefined;
+  page_size?: number | undefined;
+}
+
+/** GET /wanted: one request for what every monitor wants. */
+export const wantedAllQuery = (p: WantedAllParams = {}) =>
+  queryOptions({
+    queryKey: [...qk.monitors, "wanted-all", p.kind ?? "all", p.page ?? 1, p.page_size ?? 100] as const,
+    queryFn: ({ signal }) => api.get<T.WantedAll>("/wanted", { query: { kind: p.kind, page: p.page, page_size: p.page_size }, signal }),
+    retry: false,
+    placeholderData: keepPreviousData,
+  });
+
 export interface AcquisitionListParams {
   state?: T.AcquisitionState | undefined;
   aid?: number | undefined;

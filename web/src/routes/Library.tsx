@@ -1,7 +1,7 @@
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { animeByAidQuery, animeListQuery, monitorsQuery } from "../api/queries";
+import { animeListQuery, wantedAllQuery } from "../api/queries";
 import { type Anime, displayTitle } from "../api/types";
 import { cx, num } from "../lib/format";
 import { readPref, writePref } from "../lib/prefs";
@@ -267,13 +267,10 @@ export function LibraryPage() {
  * page, waiting for a search or RSS to find their episodes. A poster shows
  * once their metadata was fetched, which starting a monitor queues.
  */
-function Waiting() {
-  const monitors = useQuery(monitorsQuery);
-  const list = monitors.data?.items ?? [];
-  // A 404 is the answer "not in the library"; the cards wait for every answer.
-  const lookups = useQueries({ queries: list.map((m) => animeByAidQuery(m.aid)) });
-  if (lookups.some((l) => l.isPending)) return null;
-  const waiting = list.filter((_, i) => !lookups[i]?.data);
+export function Waiting() {
+  // GET /wanted answers with a summary of every monitor; one item is enough.
+  const q = useQuery(wantedAllQuery({ page_size: 1 }));
+  const waiting = (q.data?.monitors ?? []).filter((m) => m.anime_id === null);
   if (waiting.length === 0) return null;
   return (
     <section className="mb-6" aria-labelledby="waiting-heading" data-testid="library-waiting">
@@ -289,11 +286,11 @@ function Waiting() {
         {waiting.slice(0, 24).map((m) => {
           const title = m.title || `AniDB ${m.aid}`;
           return (
-            <li key={m.id} data-testid="waiting-card" data-aid={m.aid}>
+            <li key={m.monitor_id} data-testid="waiting-card" data-aid={m.aid}>
               <Link to="/search/$aid" params={{ aid: String(m.aid) }} className="group flex flex-col gap-1.5 rounded-lg" title={`Search for ${title}`}>
                 <div className="relative opacity-80 transition-opacity group-hover:opacity-100">
-                  <Cover aid={m.aid} id={m.id} title={title} src={`/api/v1/catalog/${m.aid}/poster`} />
-                  <Badge className="absolute left-1 top-1 shadow-pop">{m.enabled ? "wanted" : "disabled"}</Badge>
+                  <Cover aid={m.aid} id={m.monitor_id} title={title} src={m.poster_url} />
+                  <Badge className="absolute left-1 top-1 shadow-pop">{m.enabled ? (m.missing > 0 ? `${num(m.missing)} missing` : "wanted") : "disabled"}</Badge>
                 </div>
                 <p className="line-clamp-2 text-xs font-medium leading-snug group-hover:text-accent">{title}</p>
               </Link>

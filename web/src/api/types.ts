@@ -1519,6 +1519,8 @@ export interface WantedItem extends EpisodeRef {
   label: string;
   reason: "missing" | "upgrade";
   in_flight: boolean;
+  /** Only on GET /wanted. */
+  air_date?: string | null;
 }
 
 export interface Wanted {
@@ -1532,6 +1534,51 @@ export interface Wanted {
   in_flight: number;
   episodes_in_library: number;
 }
+
+/** GET /wanted: what every monitor wants, as one paged list. */
+export type WantedKind = "all" | "missing" | "upgrades" | "in_flight";
+
+export interface WantedAllItem extends WantedItem {
+  monitor_id: number;
+  anime_id: number | null;
+  title: string;
+  poster_url: string | null;
+  /** The stored air date (YYYY-MM-DD), or null. */
+  air_date: string | null;
+}
+
+export interface WantedMonitorSummary {
+  monitor_id: number;
+  aid: number;
+  /** Null while the library holds no file of the anime. */
+  anime_id: number | null;
+  title: string;
+  poster_url: string | null;
+  mode: MonitorMode;
+  profile_id: number;
+  enabled: boolean;
+  last_search_at: string | null;
+  episodes_in_library: number;
+  total: number;
+  missing: number;
+  upgrades: number;
+  in_flight: number;
+  /** How many of the monitor's episodes are on the filtered list. */
+  shown: number;
+}
+
+export interface WantedAll {
+  items: WantedAllItem[];
+  total: number;
+  page: number;
+  page_size: number;
+  kind: WantedKind;
+  counts: Record<WantedKind, number>;
+  monitors: WantedMonitorSummary[];
+}
+
+/** The body of POST /wanted/search. */
+export type WantedSearchKind = "missing" | "upgrades" | "all";
 
 export interface SearchQuery {
   text: string;

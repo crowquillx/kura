@@ -6189,6 +6189,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/wanted": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What every monitor wants, as one paged list.
+         * @description One flat list across all monitors, in monitor order and then episode order, with each anime's title, poster and stored air date, and a summary per monitor (counted before the `kind` filter, with `shown` the number on the filtered list). `anime_id` is null for an anime the library does not hold yet.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    kind?: "all" | "missing" | "upgrades" | "in_flight";
+                    page?: number;
+                    page_size?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Wanted episodes across monitors. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["WantedAll"];
+                    };
+                };
+                409: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/search": {
         parameters: {
             query?: never;
@@ -8924,6 +8969,51 @@ export interface components {
             upgrades?: number;
             in_flight?: number;
             episodes_in_library?: number;
+        };
+        WantedAll: {
+            items: {
+                monitor_id: number;
+                aid: number;
+                anime_id: number | null;
+                title: string;
+                poster_url: string | null;
+                kind: components["schemas"]["EpisodeKind"];
+                number: number;
+                label: string;
+                /** @enum {string} */
+                reason: "missing" | "upgrade";
+                in_flight: boolean;
+                /** @description The stored air date (YYYY-MM-DD), or null when none is stored. */
+                air_date: string | null;
+            }[];
+            total: number;
+            page: number;
+            page_size: number;
+            /** @enum {string} */
+            kind: "all" | "missing" | "upgrades" | "in_flight";
+            counts: {
+                all: number;
+                missing: number;
+                upgrades: number;
+                in_flight: number;
+            };
+            monitors: {
+                monitor_id: number;
+                aid: number;
+                anime_id: number | null;
+                title: string;
+                poster_url: string | null;
+                mode: string;
+                profile_id: number;
+                enabled: boolean;
+                last_search_at: string | null;
+                episodes_in_library: number;
+                total: number;
+                missing: number;
+                upgrades: number;
+                in_flight: number;
+                shown: number;
+            }[];
         };
         SearchInput: {
             aid: number;

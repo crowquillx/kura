@@ -4010,6 +4010,43 @@ paths:
           $ref: "#/components/responses/Enqueued"
         "404":
           $ref: "#/components/responses/Error"
+  /wanted:
+    get:
+      tags: [acquisition]
+      summary: "What every monitor wants, as one paged list."
+      description: |
+        One flat list across all monitors, in monitor order and then episode order, with each anime's title, poster and stored air date, and a summary per monitor (counted before the `kind` filter, with `shown` the number on the filtered list). `anime_id` is null for an anime the library does not hold yet.
+      parameters:
+        - name: kind
+          in: query
+          schema:
+            type: string
+            enum: [all, missing, upgrades, in_flight]
+            default: all
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: page_size
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 100
+      responses:
+        "200":
+          description: "Wanted episodes across monitors."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WantedAll"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
   /search:
     post:
       tags: [acquisition]
@@ -7726,6 +7763,97 @@ components:
           type: integer
         episodes_in_library:
           type: integer
+    WantedAll:
+      type: object
+      required: [items, total, page, page_size, kind, counts, monitors]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [monitor_id, aid, anime_id, title, poster_url, kind, number, label, reason, in_flight, air_date]
+            properties:
+              monitor_id:
+                type: integer
+              aid:
+                type: integer
+              anime_id:
+                type: [integer, "null"]
+              title:
+                type: string
+              poster_url:
+                type: [string, "null"]
+              kind:
+                $ref: "#/components/schemas/EpisodeKind"
+              number:
+                type: integer
+              label:
+                type: string
+              reason:
+                type: string
+                enum: [missing, upgrade]
+              in_flight:
+                type: boolean
+              air_date:
+                type: [string, "null"]
+                description: The stored air date (YYYY-MM-DD), or null when none is stored.
+        total:
+          type: integer
+        page:
+          type: integer
+        page_size:
+          type: integer
+        kind:
+          type: string
+          enum: [all, missing, upgrades, in_flight]
+        counts:
+          type: object
+          required: [all, missing, upgrades, in_flight]
+          properties:
+            all:
+              type: integer
+            missing:
+              type: integer
+            upgrades:
+              type: integer
+            in_flight:
+              type: integer
+        monitors:
+          type: array
+          items:
+            type: object
+            required: [monitor_id, aid, anime_id, title, poster_url, mode, profile_id, enabled, last_search_at, episodes_in_library, total, missing, upgrades, in_flight, shown]
+            properties:
+              monitor_id:
+                type: integer
+              aid:
+                type: integer
+              anime_id:
+                type: [integer, "null"]
+              title:
+                type: string
+              poster_url:
+                type: [string, "null"]
+              mode:
+                type: string
+              profile_id:
+                type: integer
+              enabled:
+                type: boolean
+              last_search_at:
+                type: [string, "null"]
+              episodes_in_library:
+                type: integer
+              total:
+                type: integer
+              missing:
+                type: integer
+              upgrades:
+                type: integer
+              in_flight:
+                type: integer
+              shown:
+                type: integer
     SearchInput:
       type: object
       additionalProperties: false

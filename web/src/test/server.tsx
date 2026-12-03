@@ -9,6 +9,8 @@ export interface Call {
   method: string;
   /** The path under the API prefix, without the query. */
   path: string;
+  /** The query parameters; not enumerable, so `toEqual` on a call ignores it. */
+  readonly query: URLSearchParams;
   body: unknown;
 }
 
@@ -29,8 +31,10 @@ export function stubApi(handler: (call: Call) => Answer | undefined): Call[] {
   vi.stubGlobal(
     "fetch",
     vi.fn<typeof fetch>(async (input, init) => {
-      const path = new URL(String(input), "http://kura.test").pathname.replace("/api/v1", "");
-      const call: Call = { method: init?.method ?? "GET", path, body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined };
+      const url = new URL(String(input), "http://kura.test");
+      const path = url.pathname.replace("/api/v1", "");
+      const call = { method: init?.method ?? "GET", path, body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined } as Call;
+      Object.defineProperty(call, "query", { value: url.searchParams, enumerable: false });
       calls.push(call);
       const a = handler(call) ?? refusal(404, "not_found", path);
       return new Response(a.body === undefined ? null : JSON.stringify(a.body), { status: a.status, headers: { "Content-Type": "application/json" } });
