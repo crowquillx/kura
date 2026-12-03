@@ -1,15 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, ApiError } from "../api/client";
-import { monitorsQuery, profilesQuery, qk } from "../api/queries";
+import { indexersQuery, monitorsQuery, profilesQuery, qk } from "../api/queries";
 import type { EpisodeRef, SearchCandidate, SearchResult } from "../api/types";
 import { useAnimeByAid } from "../features/library";
 import { OwnedNote } from "../features/ownership";
 import { type GrabOptions, SearchTable } from "../features/search/SearchTable";
 import { epLabel, episodeText, num } from "../lib/format";
+import { reasonInfo } from "../lib/reasons";
 import { IconChevronLeft, IconRefresh } from "../ui/icons";
-import { Badge, Button, Card, CardHeader, EmptyState, ErrorState, Loading, PageHeader, Select } from "../ui/primitives";
+import { Badge, Button, Card, CardHeader, EmptyState, ErrorState, PageHeader, Select, Spinner } from "../ui/primitives";
+import { Term } from "../ui/Term";
 import { HandoffButton } from "../features/handoff";
 import { toast } from "../ui/Toast";
 
@@ -32,9 +34,11 @@ export function SearchReport({ result }: { result: SearchResult }) {
             {failures.map((f, i) => (
               <li key={i} className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <span className="font-medium">{f.indexer}</span>
-                <Badge tone="warn">
-                  <code>{f.code}</code>
-                </Badge>
+                <span data-code={f.code} className="inline-flex">
+                  <Badge tone="warn" help={reasonInfo(f.code, "indexer").text || undefined}>
+                    {reasonInfo(f.code, "indexer").label}
+                  </Badge>
+                </span>
                 <span className="min-w-0 text-muted wrap-anywhere">
                   {f.detail}
                   {f.query ? <> · query “{f.query}”</> : null}
@@ -98,6 +102,65 @@ export function SearchReport({ result }: { result: SearchResult }) {
   );
 }
 
+/** What a search asks the indexers for. */
+export type SearchScope = "episode" | "wanted" | "batch" | "episodes";
+
+export const SCOPE_TEXT: Record<SearchScope, string> = {
+  episode: "This episode only",
+  wanted: "Every wanted episode",
+  batch: "Batches only (whole seasons)",
+  episodes: "Single episodes only",
+};
+
+/** The body of POST /search for a scope. */
+export function searchBody(aid: number, scope: SearchScope, episode: EpisodeRef | undefined, profile: number | undefined): Record<string, unknown> {
+  return {
+    aid,
+    ...(scope === "episode" && episode ? { episodes: [episode] } : {}),
+    ...(scope === "batch" ? { only: "batch" } : scope === "episodes" ? { only: "episodes" } : {}),
+    ...(profile ? { profile_id: profile } : {}),
+  };
+}
+
+/**
+ * While the indexers answer: which are being asked and for how long. The
+ * server answers once every indexer has, so there is no answer per
+ * indexer before the end.
+ */
+export function SearchProgress({ scope }: { scope: SearchScope }) {
+  const indexers = useQuery(indexersQuery);
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const t = window.setInterval(() => setSeconds((s) => s + 1), 1000);
+    return () => window.clearInterval(t);
+  }, []);
+  const enabled = (indexers.data?.items ?? []).filter((i) => i.enabled);
+  return (
+    <Card>
+      <div role="status" aria-live="polite" className="flex flex-col gap-3 p-4" data-testid="search-progress">
+        <p className="flex items-center gap-2 text-sm font-medium">
+          <Spinner /> Asking {enabled.length > 0 ? `${num(enabled.length)} ${enabled.length === 1 ? "indexer" : "indexers"}` : "the indexers"}: {SCOPE_TEXT[scope].toLowerCase()}
+          <span className="font-normal text-muted tnum">· {seconds}s</span>
+        </p>
+        {enabled.length > 0 ? (
+          <ul className="flex flex-wrap gap-1.5" aria-label="Indexers asked">
+            {enabled.map((i) => (
+              <li key={i.id}>
+                <Badge tone="accent">
+                  <Spinner /> {i.name}
+                </Badge>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        <p className="text-xs text-muted">
+          Results appear when every indexer has answered or given up. Each query waits for its indexer's rate limit, so a search of many episodes can take a minute.
+        </p>
+      </div>
+    </Card>
+  );
+}
+
 export function SearchPage() {
   const { aid: raw } = route.useParams();
   const search = route.useSearch();
@@ -111,10 +174,12 @@ export function SearchPage() {
   const [grabbed, setGrabbed] = useState<Record<string, number>>({});
 
   const episode: EpisodeRef | undefined = search.kind && search.number ? { aid, kind: search.kind, number: search.number } : undefined;
+  const [chosenScope, setScope] = useState<SearchScope>(episode ? "episode" : "wanted");
+  // "This episode" needs an episode in the address; without one it is every wanted episode.
+  const scope: SearchScope = chosenScope === "episode" && !episode ? "wanted" : chosenScope;
   const q = useQuery({
-    queryKey: ["interactive-search", aid, search.kind ?? null, search.number ?? null, search.profile ?? null] as const,
-    queryFn: ({ signal }) =>
-      api.post<SearchResult>("/search", { body: { aid, ...(episode ? { episodes: [episode] } : {}), ...(search.profile ? { profile_id: search.profile } : {}) }, signal }),
+    queryKey: ["interactive-search", aid, search.kind ?? null, search.number ?? null, search.profile ?? null, scope] as const,
+    queryFn: ({ signal }) => api.post<SearchResult>("/search", { body: searchBody(aid, scope, episode, search.profile), signal }),
     enabled: valid,
     // A search asks every indexer: it runs when asked for, never behind the person's back.
     staleTime: Infinity,
@@ -165,12 +230,26 @@ export function SearchPage() {
         title={<>Search: {title}</>}
         description={
           <>
-            {episode ? <>Episode {epLabel(episode.kind, episode.number)} only. </> : <>Every wanted episode. </>}
+            {scope === "episode" && episode ? (
+              <>Episode {epLabel(episode.kind, episode.number)} only. </>
+            ) : scope === "batch" ? (
+              <>Batch and season-pack queries only. </>
+            ) : scope === "episodes" ? (
+              <>Single-episode queries only. </>
+            ) : (
+              <>Every wanted episode. </>
+            )}
             Nothing is grabbed until you say so, and the profile is advisory here: a rejected release can still be grabbed.
           </>
         }
         actions={
           <>
+            <Select aria-label="What to search for" className="w-auto" value={scope} onChange={(e) => setScope(e.target.value as SearchScope)} data-testid="search-scope">
+              {episode ? <option value="episode">{SCOPE_TEXT.episode} ({epLabel(episode.kind, episode.number)})</option> : null}
+              <option value="wanted">{SCOPE_TEXT.wanted}</option>
+              <option value="batch">{SCOPE_TEXT.batch}</option>
+              <option value="episodes">{SCOPE_TEXT.episodes}</option>
+            </Select>
             <Select
               aria-label="Quality profile"
               className="w-auto"
@@ -198,10 +277,13 @@ export function SearchPage() {
           </Link>
         </p>
       ) : null}
+      {q.isFetching && !q.isPending ? (
+        <div className="mb-4">
+          <SearchProgress scope={scope} />
+        </div>
+      ) : null}
       {q.isPending ? (
-        <Card>
-          <Loading label="Asking the indexers" />
-        </Card>
+        <SearchProgress scope={scope} />
       ) : q.isError ? (
         noProfile ? (
           <Card>
@@ -226,15 +308,21 @@ export function SearchPage() {
               {num(result.candidates.length)} {result.candidates.length === 1 ? "release" : "releases"}
             </span>
             <span className="text-muted">
-              for {(result.wanted ?? []).length > 0 ? <>episodes <span className="tnum">{episodeText(result.wanted ?? [])}</span></> : "no wanted episode"} in AniDB numbering
+              for {(result.wanted ?? []).length > 0 ? <>episodes <span className="tnum">{episodeText(result.wanted ?? [])}</span></> : "no wanted episode"} in <Term term="anidb_numbering" />
             </span>
-            {result.seadex.used ? <Badge tone={result.seadex.listed ? "ok" : "neutral"}>{result.seadex.listed ? "SeaDex lists this anime" : "SeaDex does not list this anime"}</Badge> : <Badge title="SeaDex is off, or the profile ignores it">SeaDex not asked</Badge>}
+            {result.seadex.used ? (
+              <Badge tone={result.seadex.listed ? "ok" : "neutral"} help={`${result.seadex.listed ? "Releases SeaDex picks are marked “SeaDex best” or “SeaDex alternative”." : "No release here can be a SeaDex pick."} SeaDex is a community list of the best release of each anime.`}>
+                {result.seadex.listed ? "SeaDex lists this anime" : "SeaDex does not list this anime"}
+              </Badge>
+            ) : (
+              <Badge help="SeaDex is switched off, or the profile ignores it. SeaDex is a community list of the best release of each anime.">SeaDex not asked</Badge>
+            )}
             <span className="text-xs text-faint">Grabbing stays possible for {Math.round(result.expires_in_seconds / 60)} minutes after the search.</span>
           </p>
           {result.owned_elsewhere ? <OwnedNote owned={result.owned_elsewhere} policy={result.owned_elsewhere_policy} /> : null}
           <SearchReport result={result} />
           <Card>
-            <CardHeader title="Releases" description="Coverage is in AniDB episode numbers. Click a score for its breakdown; click a column to sort." />
+            <CardHeader title="Releases" description="Coverage is in AniDB episode numbers. Rejected releases say why under their name; tap a badge for what it means, a score for its breakdown, a column to sort." />
             {result.candidates.length === 0 ? (
               <EmptyState title="No release was found">{(result.failures ?? []).length > 0 ? "Some indexers failed; see above." : "The indexers answered with nothing for these queries. The query plan shows what was asked."}</EmptyState>
             ) : (
