@@ -204,9 +204,35 @@ func TestSmoke(t *testing.T) {
 	if out := k.run(0, "presentation", "place", "--presentation", "anidb", "--aid", "239", "--season", "2"); !strings.Contains(out, "Season 02  aid 239") {
 		t.Errorf("presentation place:\n%s", out)
 	}
-	if out := k.run(0, "presentation", "renumber", "--presentation", "anidb", "--show", "1"); !strings.Contains(out, "Season 01  aid 239") {
+	if out := k.run(0, "presentation", "shows", "--presentation", "anidb"); !strings.Contains(out, "[manual season order]") {
+		t.Errorf("a placement by number did not make the order manual:\n%s", out)
+	}
+	if out := k.run(0, "presentation", "renumber", "--presentation", "anidb", "--show", "1"); !strings.Contains(out, "Season 01  aid 239") || strings.Contains(out, "manual season order") {
 		t.Errorf("presentation renumber:\n%s", out)
 	}
+	// The season order, of one show and of the presentation (ADR 0027).
+	animeRow := regexp.MustCompile(`aid 239\s+anime (\d+)`).FindStringSubmatch(k.run(0, "presentation", "shows", "--presentation", "anidb"))
+	if animeRow == nil {
+		t.Fatal("no anime row ID in presentation shows")
+	}
+	if out := k.run(0, "presentation", "season-order", "--presentation", "anidb", "--show", "1", "--order", animeRow[1], "--dry-run"); !strings.Contains(out, "dry run: nothing was stored") || !strings.Contains(out, "[manual season order]") {
+		t.Errorf("season-order --dry-run:\n%s", out)
+	}
+	if out := k.run(0, "presentation", "season-order", "--presentation", "anidb", "--show", "1", "--order", animeRow[1]); !strings.Contains(out, "[manual season order]") {
+		t.Errorf("season-order --order:\n%s", out)
+	}
+	if out := k.run(0, "presentation", "season-order", "--presentation", "anidb", "--show", "1", "--mode", "release"); strings.Contains(out, "manual season order") {
+		t.Errorf("season-order --mode release:\n%s", out)
+	}
+	k.run(1, "presentation", "season-order", "--presentation", "anidb", "--show", "1", "--order", "x")
+	k.run(1, "presentation", "season-order", "--presentation", "anidb", "--mode", "sometimes")
+	if out := k.run(0, "presentation", "season-order", "--presentation", "anidb", "--mode", "frozen"); !strings.Contains(out, "season order frozen") {
+		t.Errorf("season-order --mode frozen:\n%s", out)
+	}
+	if out := k.run(0, "presentation", "list"); !strings.Contains(out, "frozen") {
+		t.Errorf("presentation list:\n%s", out)
+	}
+	k.run(0, "presentation", "season-order", "--presentation", "anidb", "--mode", "release")
 	if out := k.run(0, "publish", "--presentation", "anidb"); !strings.Contains(out, "move_link=4") || strings.Contains(out, "remove_link") {
 		t.Errorf("publish after the rename:\n%s", out)
 	}

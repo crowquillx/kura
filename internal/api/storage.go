@@ -396,7 +396,7 @@ func (s *Server) handleDeletePresentation(w http.ResponseWriter, r *http.Request
 }
 
 func presentationDTO(p db.Presentation) M {
-	return M{"id": p.ID, "name": p.Name, "root_path": p.RootPath, "mode": p.Mode, "show_id_mode": p.ShowIDMode, "naming_options": rawJSON(p.NamingOptions), "created_at": p.CreatedAt}
+	return M{"id": p.ID, "name": p.Name, "root_path": p.RootPath, "mode": p.Mode, "show_id_mode": p.ShowIDMode, "season_order": p.SeasonOrder, "naming_options": rawJSON(p.NamingOptions), "created_at": p.CreatedAt}
 }
 
 func (s *Server) presentationByID(r *http.Request) (db.Presentation, error) {
@@ -517,12 +517,16 @@ func (s *Server) handleUpdatePresentation(w http.ResponseWriter, r *http.Request
 		return err
 	}
 	var in struct {
-		Name       *string `json:"name"`
-		RootPath   *string `json:"root_path"`
-		ShowIDMode *string `json:"show_id_mode"`
+		Name        *string `json:"name"`
+		RootPath    *string `json:"root_path"`
+		ShowIDMode  *string `json:"show_id_mode"`
+		SeasonOrder *string `json:"season_order"`
 	}
 	if err := decode(r, &in); err != nil {
 		return err
+	}
+	if in.SeasonOrder != nil && !library.ValidPresentationSeasonOrder(*in.SeasonOrder) {
+		return errField("season_order", "one of release, frozen")
 	}
 	if in.ShowIDMode != nil {
 		switch {
@@ -565,6 +569,11 @@ func (s *Server) handleUpdatePresentation(w http.ResponseWriter, r *http.Request
 	// must not be half of a change whose other half was refused.
 	if in.ShowIDMode != nil {
 		if p, err = s.app.SetShowIDMode(ctx, p, *in.ShowIDMode); err != nil {
+			return layoutError(err)
+		}
+	}
+	if in.SeasonOrder != nil {
+		if p, err = s.app.SetSeasonOrder(ctx, p, *in.SeasonOrder); err != nil {
 			return layoutError(err)
 		}
 	}
@@ -642,6 +651,9 @@ func (s *Server) handlePlan(w http.ResponseWriter, r *http.Request) error {
 		// may want to act on (renumber a show, rename a show).
 		"new_shows": orEmpty(lib.NewShows), "new_seasons": orEmpty(lib.NewSeasons),
 		"out_of_order_seasons": orEmpty(lib.OutOfOrder), "title_changes": orEmpty(lib.TitleChanges),
+		// Shows this plan would put into the order of release (ADR 0027),
+		// and shows out of order that it holds back, with the reason.
+		"reordered_shows": orEmpty(lib.Reordered), "order_held": orEmpty(lib.OrderHeld),
 		// Shows whose show ID mode gives their tvshow.nfo no ID, and why.
 		"show_id_errors": orEmpty(lib.ShowIDErrors),
 	})

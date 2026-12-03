@@ -656,6 +656,8 @@ func (s *Server) table() []Route {
 		mapping(auth(get, "/presentations/{id}/shows", s.handleListShows)),
 		auth(put, "/presentations/{id}/shows/{show_id}/show-id", s.handleSetShowID),
 		auth(post, "/presentations/{id}/shows/{show_id}/renumber", s.handleRenumberShow),
+		auth(put, "/presentations/{id}/shows/{show_id}/season-order", s.handleSetSeasonOrder),
+		auth(del, "/presentations/{id}/shows/{show_id}/season-order", s.handleReleaseSeasonOrder),
 		auth(post, "/presentations/{id}/shows/{show_id}/rename", s.handleRenameShow),
 		auth(post, "/presentations/{id}/shows/{show_id}/place", s.handlePlaceInShow),
 		auth(get, "/presentations/{id}/shows/{show_id}/seasons/{season}/poster", s.handleSeasonPoster),

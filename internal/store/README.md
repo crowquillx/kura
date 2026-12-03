@@ -35,6 +35,8 @@ st.Tx(ctx, func(q *db.Queries) error { … }) // one write transaction
 
 ## Accounts
 
+`0020_season_order.sql` adds `presentations.season_order` (`release` or `frozen`) and `presentation_shows.season_order` (`release` or `manual`) and `reordered_at` (ADR 0027). `MoveSeasonsOfShowAside` and `SetPresentationSeasonNumber` renumber a show in place in two steps, so that `UNIQUE (show_id, season)` never meets a row not yet moved.
+
 `0019_arr_sources.sql` adds `arr_sources` (a Sonarr instance: name, kind, URL, sealed API key, default profile) and `quality_profile_arr` (which Kura profile is synced from which instance and profile, and how the last sync went). The synced content is not here: it is the `arr` section of the profile's document.
 
 `0018_anizip_file_lookups.sql` adds ani.zip's side of a file lookup to `anidb_file_lookups` (`anizip_state`, `anizip_attempts`, `anizip_last_attempt_at`, `anizip_next_attempt_at`, `anizip_record`, `anizip_note`) and `source`, who supplied the record of a found row; existing found rows get `anidb-udp`. The limiter state of ani.zip's file API is the row `anizip_files` of `anidb_state`. `ListDueAniDBFileLookups` takes `anizip_first`: set, AniDB is offered only the rows ani.zip holds no record for.

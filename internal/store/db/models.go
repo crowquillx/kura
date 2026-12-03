@@ -536,6 +536,7 @@ type Presentation struct {
 	NamingOptions string
 	CreatedAt     string
 	ShowIDMode    string
+	SeasonOrder   string
 }
 
 type PresentationSeason struct {
@@ -559,6 +560,8 @@ type PresentationShow struct {
 	UpdatedAt      string
 	ShowIDMode     string
 	SyntheticImdb  string
+	SeasonOrder    string
+	ReorderedAt    string
 }
 
 type PublishJournal struct {

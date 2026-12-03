@@ -265,9 +265,13 @@ func tvShowNFO(a Anime, now time.Time) []byte {
 		if m.OriginalTitle != "" {
 			orig = m.OriginalTitle
 		}
-		if year == 0 {
-			year = yearOf(m.StartDate)
-		}
+	}
+	// The release date is the best known one (ReleaseDate), so that Silo's
+	// year and release-date sorts have a value as soon as any source, an
+	// episode's air date included, knows one.
+	released, _ := ReleaseDate(&a)
+	if year == 0 {
+		year = yearOf(released)
 	}
 	w.el("title", title)
 	if orig == "" {
@@ -281,10 +285,10 @@ func tvShowNFO(a Anime, now time.Time) []byte {
 	if year > 0 {
 		w.el("year", strconv.Itoa(year))
 	}
+	if isoDate.MatchString(released) {
+		w.el("premiered", released)
+	}
 	if m := a.Meta; m != nil {
-		if isoDate.MatchString(m.StartDate) {
-			w.el("premiered", m.StartDate)
-		}
 		if !now.IsZero() {
 			w.opt("status", status(m, now))
 		}
@@ -304,19 +308,23 @@ func tvShowNFO(a Anime, now time.Time) []byte {
 	return w.close("tvshow")
 }
 
-// SeasonNFO renders the season.nfo of a season folder. Silo's reader
-// honours <title> (or <seasonname>), <plot>, <seasonnumber> and
-// <premiered>. Season 0 is named "Specials"; season 1 carries the anime's
-// premiere date and no title, so Silo's own "Season 1" stands.
-func SeasonNFO(season int, m *Meta) []byte {
+// SeasonNFO renders the season.nfo of a season folder of anime a (nil for
+// the specials of a franchise show). Silo's reader honours <title> (or
+// <seasonname>), <plot>, <seasonnumber> and <premiered> or <aired>; it
+// reads no <year> there. Season 0 is named "Specials"; season 1 carries
+// the anime's premiere date (ReleaseDate, when it is a full date) and no
+// title, so Silo's own "Season 1" stands.
+func SeasonNFO(season int, a *Anime) []byte {
 	var w nfoWriter
 	w.open("season")
 	if season == 0 {
 		w.el("title", "Specials")
 	}
 	w.el("seasonnumber", strconv.Itoa(season))
-	if season == 1 && m != nil && isoDate.MatchString(m.StartDate) {
-		w.el("premiered", m.StartDate)
+	if season == 1 && a != nil {
+		if d, _ := ReleaseDate(a); isoDate.MatchString(d) {
+			w.el("premiered", d)
+		}
 	}
 	return w.close("season")
 }
@@ -380,7 +388,10 @@ func (w *nfoWriter) showFacts(m *Meta) {
 // FranchiseNFO renders the tvshow.nfo of a franchise show: the stored
 // title and year of the show, and the facts of its members. The plot, the
 // original title, the studios and the rating are the first member's; the
-// premiere date is the earliest; the status is "Continuing" while any
+// premiere date is the earliest full release date of any member
+// (ReleaseDate); the year is the stored one, or when none is stored (a show
+// published before any date was known) the year of the earliest member's
+// release, so that Silo's year sort has one; the status is "Continuing" while any
 // member is, "Upcoming" when none has aired, else "Ended"; the genres are
 // every member's. It carries a <uniqueid> only for the IDs handed to it,
 // which is none unless the show's ID mode asks for one (ADR 0022): a
@@ -412,10 +423,22 @@ func FranchiseNFO(title string, year int, members []*Anime, now time.Time, ids .
 	if lead != nil {
 		w.opt("plot", lead.Plot)
 	}
+	premiered, earliest := "", ""
+	for _, a := range members {
+		d, _ := ReleaseDate(a)
+		if d != "" && (earliest == "" || d < earliest) {
+			earliest = d
+		}
+		if isoDate.MatchString(d) && (premiered == "" || d < premiered) {
+			premiered = d
+		}
+	}
+	if year == 0 {
+		year = yearOf(earliest)
+	}
 	if year > 0 {
 		w.el("year", strconv.Itoa(year))
 	}
-	premiered := ""
 	states := map[string]int{}
 	var genres, tags []string
 	seen := map[string]bool{}
@@ -426,9 +449,6 @@ func FranchiseNFO(title string, year int, members []*Anime, now time.Time, ids .
 			continue
 		}
 		known++
-		if isoDate.MatchString(m.StartDate) && (premiered == "" || m.StartDate < premiered) {
-			premiered = m.StartDate
-		}
 		states[status(m, now)]++
 		for _, g := range m.Genres {
 			if !seen["g:"+g] {
@@ -478,7 +498,7 @@ func FranchiseNFO(title string, year int, members []*Anime, now time.Time, ids .
 
 // MemberSeasonNFO renders the season.nfo of one member of a franchise
 // show: the member's own title as the season title, its description and
-// its premiere date.
+// its premiere date (ReleaseDate, when it is a full date).
 func MemberSeasonNFO(season int, a *Anime) []byte {
 	var w nfoWriter
 	w.open("season")
@@ -486,9 +506,9 @@ func MemberSeasonNFO(season int, a *Anime) []byte {
 	w.el("seasonnumber", strconv.Itoa(season))
 	if m := a.Meta; m != nil {
 		w.opt("plot", m.Plot)
-		if isoDate.MatchString(m.StartDate) {
-			w.el("premiered", m.StartDate)
-		}
+	}
+	if d, _ := ReleaseDate(a); isoDate.MatchString(d) {
+		w.el("premiered", d)
 	}
 	return w.close("season")
 }

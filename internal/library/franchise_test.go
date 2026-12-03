@@ -137,6 +137,15 @@ func apply(l Layout, rep Report) Layout {
 		l.Shows = append(l.Shows, StoredShow{ID: next, Folder: s.Folder, Title: s.Title, Year: s.Year})
 		next++
 	}
+	for _, ro := range rep.Reordered {
+		for _, m := range ro.Moves {
+			for i := range l.Seasons {
+				if l.Seasons[i].AnimeID == m.AnimeID {
+					l.Seasons[i].Season = m.To
+				}
+			}
+		}
+	}
 	for _, s := range rep.NewSeasons {
 		show := s.ShowID
 		if show == 0 {
@@ -209,10 +218,12 @@ func TestFranchiseLayout(t *testing.T) {
 	}
 }
 
+// TestSeasonNumbersAreStable is the frozen season order of ADR 0015, which
+// a presentation still has with season_order = frozen.
 func TestSeasonNumbersAreStable(t *testing.T) {
 	all := narutoFranchise()
 	// First publish: Naruto and Boruto only.
-	in := Inputs{Now: now, Mode: ModeFranchise, Anime: all, Items: []Item{ep(1, 1, "R", 1), ep(8, 3, "R", 7), ep(9, 3, "S", 1)}}
+	in := Inputs{Now: now, Mode: ModeFranchise, SeasonOrder: SeasonOrderFrozen, Anime: all, Items: []Item{ep(1, 1, "R", 1), ep(8, 3, "R", 7), ep(9, 3, "S", 1)}}
 	des, rep := Plan(in)
 	layout := apply(Layout{}, rep)
 	first := paths(des)
@@ -277,7 +288,7 @@ func TestLateMemberTakesItsPlaceWhenThatRenumbersNothing(t *testing.T) {
 	// Stored: Naruto is season 1, Boruto season 3 (a person left room).
 	layout := Layout{Shows: []StoredShow{{ID: 1, Folder: "Naruto (2002)", Title: "Naruto", Year: 2002}},
 		Seasons: []StoredSeason{{AnimeID: 1, ShowID: 1, Season: 1, Title: "Naruto"}, {AnimeID: 3, ShowID: 1, Season: 3, Title: "Boruto"}}}
-	in := Inputs{Now: now, Mode: ModeFranchise, Anime: all, Layout: layout, Items: []Item{ep(1, 1, "R", 1), ep(8, 3, "R", 7), ep(5, 2, "R", 500)}}
+	in := Inputs{Now: now, Mode: ModeFranchise, SeasonOrder: SeasonOrderFrozen, Anime: all, Layout: layout, Items: []Item{ep(1, 1, "R", 1), ep(8, 3, "R", 7), ep(5, 2, "R", 500)}}
 	_, rep := Plan(in)
 	if len(rep.NewSeasons) != 1 || rep.NewSeasons[0].Season != 2 || len(rep.OutOfOrder) != 0 {
 		t.Errorf("report: new %+v, out of order %+v", rep.NewSeasons, rep.OutOfOrder)

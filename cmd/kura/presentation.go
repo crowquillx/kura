@@ -12,7 +12,7 @@ import (
 	"github.com/crowquillx/kura/internal/library"
 )
 
-const presentationUsage = "usage: kura presentation list | shows | convert | renumber | rename | place | show-id  (each with --presentation NAME)"
+const presentationUsage = "usage: kura presentation list | shows | convert | renumber | season-order | rename | place | show-id  (each with --presentation NAME)"
 
 // cmdPresentation is "kura presentation …": the stored layout of a
 // franchise presentation and the explicit actions that change it. Every
@@ -29,9 +29,9 @@ func (a *env) cmdPresentation(args []string) error {
 			return err
 		}
 		w := a.table()
-		fmt.Fprintln(w, "ID\tNAME\tMODE\tSHOW IDS\tROOT")
+		fmt.Fprintln(w, "ID\tNAME\tMODE\tSHOW IDS\tSEASON ORDER\tROOT")
 		for _, p := range rows {
-			fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\n", p.ID, p.Name, p.Mode, p.ShowIDMode, p.RootPath)
+			fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\n", p.ID, p.Name, p.Mode, p.ShowIDMode, p.SeasonOrder, p.RootPath)
 		}
 		return w.Flush()
 	}
@@ -39,8 +39,9 @@ func (a *env) cmdPresentation(args []string) error {
 	name := fs.String("presentation", "", "presentation name (required)")
 	asJSON := fs.Bool("json", false, "print JSON")
 	show := fs.Int64("show", 0, "show ID, from: kura presentation shows")
-	mode := fs.String("mode", "", "convert: the new mode, franchise or anidb; show-id: none, synthetic_imdb or tmdb, and with --show also inherit")
-	dryRun := fs.Bool("dry-run", false, "convert: plan only; change nothing on disk or in the database")
+	mode := fs.String("mode", "", "convert: the new mode, franchise or anidb; show-id: none, synthetic_imdb or tmdb, and with --show also inherit; season-order: release or frozen, and with --show release")
+	order := fs.String("order", "", "season-order with --show: every season's anime row ID, comma-separated, in the order wanted (a manual order)")
+	dryRun := fs.Bool("dry-run", false, "convert: plan only; season-order: preview the moves; change nothing on disk or in the database")
 	force := fs.Bool("force", false, "convert: apply even when the plan removes more than 20% of the published links")
 	title := fs.String("title", "", "rename: the show title; place: the title in the anime's file names")
 	year := fs.Int("year", -1, "rename: the show's year, 0 for none")
@@ -151,6 +152,67 @@ func (a *env) cmdPresentation(args []string) error {
 			return err
 		}
 		return printShow(sh)
+	case "season-order":
+		// The order of a franchise show's seasons (ADR 0027): for the
+		// whole presentation release or frozen; for one show a manual
+		// order (--order) or back to release order (--mode release).
+		if *show == 0 {
+			if *order != "" {
+				return errors.New("--order is the order of one show; give --show ID")
+			}
+			p, err := a.app.SetSeasonOrder(ctx, pres, *mode)
+			if err != nil {
+				return fmt.Errorf("presentation season-order needs --mode release or --mode frozen (or --show ID): %w", err)
+			}
+			if *asJSON {
+				return a.printJSON(map[string]any{"presentation": p.Name, "season_order": p.SeasonOrder})
+			}
+			fmt.Fprintf(a.out, "presentation %s: season order %s\n", p.Name, p.SeasonOrder)
+			if p.SeasonOrder == library.SeasonOrderRelease {
+				fmt.Fprintf(a.out, "the next publish renumbers every show out of release order that is not in manual order: kura publish --presentation %s --dry-run\n", p.Name)
+			}
+			return nil
+		}
+		var in app.SeasonOrderInput
+		switch {
+		case *order != "" && *mode == "":
+			for _, part := range strings.Split(*order, ",") {
+				id, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64)
+				if err != nil {
+					return fmt.Errorf("--order %q: anime row IDs separated by commas", *order)
+				}
+				in.AnimeIDs = append(in.AnimeIDs, id)
+			}
+		case *order == "" && *mode == library.SeasonOrderRelease:
+			in.Release = true
+		default:
+			return errors.New("presentation season-order --show ID needs --order ROW_ID,ROW_ID,… or --mode release")
+		}
+		if *dryRun {
+			prev, err := a.app.PreviewShowSeasonOrder(ctx, pres, *show, in)
+			if err != nil {
+				return err
+			}
+			if *asJSON {
+				return a.printJSON(prev)
+			}
+			a.printShows([]app.ShowView{prev.Show})
+			for _, m := range prev.Plan.Moves {
+				fmt.Fprintf(a.out, "  move %s\n    -> %s\n", m.From, m.To)
+			}
+			if !prev.Plan.Available {
+				fmt.Fprintf(a.out, "the publish that follows could not be planned: %s\n", prev.Plan.Reason)
+			} else if prev.Plan.MovesTotal > len(prev.Plan.Moves) {
+				fmt.Fprintf(a.out, "  … %d moves in all\n", prev.Plan.MovesTotal)
+			}
+			fmt.Fprintln(a.out, "dry run: nothing was stored")
+			return nil
+		}
+		sh, err := a.app.SetShowSeasonOrder(ctx, pres, *show, in)
+		if err != nil {
+			return err
+		}
+		return printShow(sh)
 	case "rename":
 		if *show == 0 {
 			return errors.New("presentation rename needs --show ID")
@@ -212,8 +274,16 @@ func (a *env) cmdPresentation(args []string) error {
 func (a *env) printShows(shows []app.ShowView) {
 	for _, sh := range shows {
 		flags := ""
-		if sh.OutOfOrder {
+		switch {
+		case sh.SeasonOrder == library.SeasonOrderManual:
+			flags += "  [manual season order]"
+		case sh.OutOfOrder && sh.AutomaticOrder:
+			flags += "  [seasons out of order; the next publish renumbers them]"
+		case sh.OutOfOrder:
 			flags += "  [seasons out of order]"
+		}
+		if sh.ReorderedAt != "" {
+			flags += "  [renumbered into release order " + sh.ReorderedAt + "]"
 		}
 		if sh.Renamed {
 			flags += fmt.Sprintf("  [metadata now gives %q or other season titles]", sh.CurrentFolder)
@@ -233,8 +303,12 @@ func (a *env) printShows(shows []app.ShowView) {
 			if s.Manual {
 				manual = " (placed by hand)"
 			}
-			fmt.Fprintf(a.out, "  Season %02d  aid %-6d anime %-5d %s  [%s]  starts %s, #%d by first airing%s\n", s.Season, s.AID, s.AnimeID, s.SeasonTitle, s.Title,
-				strings.TrimSpace(s.StartDate+" "), s.Position, manual)
+			from := ""
+			if s.StartDateSource != "" {
+				from = " (" + s.StartDateSource + ")"
+			}
+			fmt.Fprintf(a.out, "  Season %02d  aid %-6d anime %-5d %s  [%s]  starts %s%s, #%d by release%s\n", s.Season, s.AID, s.AnimeID, s.SeasonTitle, s.Title,
+				strings.TrimSpace(s.StartDate+" "), from, s.Position, manual)
 		}
 	}
 	if len(shows) == 0 {

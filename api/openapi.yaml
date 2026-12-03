@@ -1953,13 +1953,18 @@ paths:
   /presentations/{id}:
     patch:
       tags: [presentations]
-      summary: Rename a presentation, move its root while nothing is published under it, or set its show ID mode.
+      summary: Rename a presentation, move its root while nothing is published under it, or set its show ID mode or season order.
       description: |
         `show_id_mode` says which provider ID the `tvshow.nfo` of the
         presentation's shows carries (`ShowIDMode`); a mode other than `none`
         needs a presentation in mode `franchise` (`409 not_franchise`).
         Setting `synthetic_imdb` assigns each stored show its ID. The next
         publish rewrites the `tvshow.nfo` files and nothing else.
+
+        `season_order` (ADR 0027): `release`, the default, makes every plan
+        put a franchise show that is not in manual order into the order of
+        release, moving its links; `frozen` leaves season numbers to the
+        explicit actions.
       parameters:
         - $ref: "#/components/parameters/id"
       requestBody:
@@ -1976,6 +1981,9 @@ paths:
                   type: string
                 show_id_mode:
                   $ref: "#/components/schemas/ShowIDMode"
+                season_order:
+                  type: string
+                  enum: [release, frozen]
       responses:
         "200":
           description: The presentation.
@@ -2149,6 +2157,14 @@ paths:
                     type: array
                     items:
                       $ref: "#/components/schemas/PlanTitleChange"
+                  reordered_shows:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/PlanShowReorder"
+                  order_held:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/PlanOrderHeld"
         "409":
           $ref: "#/components/responses/Error"
         "422":
@@ -2283,13 +2299,16 @@ paths:
   /presentations/{id}/shows/{show_id}/renumber:
     post:
       tags: [presentations]
-      summary: Number the seasons of one show in the order of first airing.
+      summary: Number the seasons of one show in the order of release.
       description: |
-        The explicit action behind `out_of_order_seasons`: nothing renumbers
-        a published season by itself. It changes the stored layout only; the
-        next publish moves the links, and the Season 00 numbers of the
-        members that changed season with them. With `dry_run` nothing is
-        stored and the answer is a `LayoutPreview`.
+        Numbers the seasons 1 to n in the order of release and sets the
+        show's season order to `release` (ADR 0027), the same as
+        `DELETE …/season-order`. It is the explicit action behind
+        `out_of_order_seasons` in a presentation whose season order is
+        `frozen`. It changes the stored layout only; the next publish moves
+        the links, and the Season 00 numbers of the members that changed
+        season with them. With `dry_run` nothing is stored and the answer is
+        a `LayoutPreview`.
       parameters:
         - $ref: "#/components/parameters/id"
         - $ref: "#/components/parameters/show_id"
@@ -2316,6 +2335,85 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
         "409":
+          $ref: "#/components/responses/Error"
+  /presentations/{id}/shows/{show_id}/season-order:
+    put:
+      tags: [presentations]
+      summary: Set the season order of one show, by hand or back to release order.
+      description: |
+        With `anime_ids` (every season of the show, by anime row ID, each
+        once, in the order wanted) the seasons are numbered 1 to n in that
+        order and the show's season order becomes `manual`: no plan changes
+        it. With `mode: release` the show returns to the order of release
+        and is renumbered by it (ADR 0027). It changes the stored layout
+        only; the next publish moves the links, one rename each, Season 00
+        numbers included. With `dry_run` nothing is stored and the answer is
+        a `LayoutPreview` that lists the moves.
+      parameters:
+        - $ref: "#/components/parameters/id"
+        - $ref: "#/components/parameters/show_id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                anime_ids:
+                  type: array
+                  items:
+                    type: integer
+                mode:
+                  type: string
+                  enum: [manual, release]
+                  description: "`manual` (the default) takes `anime_ids`; `release` takes none."
+                dry_run:
+                  type: boolean
+                  description: "Store nothing; answer with a `LayoutPreview`."
+      responses:
+        "200":
+          description: "The show, or with `dry_run` the preview."
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/PresentationShow"
+                  - $ref: "#/components/schemas/LayoutPreview"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+    delete:
+      tags: [presentations]
+      summary: Return one show to the order of release.
+      description: |
+        The same as `PUT` with `mode: release`. `?dry_run=true` stores
+        nothing and answers with a `LayoutPreview`.
+      parameters:
+        - $ref: "#/components/parameters/id"
+        - $ref: "#/components/parameters/show_id"
+        - name: dry_run
+          in: query
+          required: false
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: "The show, or with `dry_run` the preview."
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/PresentationShow"
+                  - $ref: "#/components/schemas/LayoutPreview"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
           $ref: "#/components/responses/Error"
   /presentations/{id}/shows/{show_id}/rename:
     post:
@@ -5721,6 +5819,10 @@ components:
           enum: [franchise, anidb]
         show_id_mode:
           $ref: "#/components/schemas/ShowIDMode"
+        season_order:
+          type: string
+          enum: [release, frozen]
+          description: "`release`: plans keep franchise shows in the order of release (ADR 0027); `frozen`: only the explicit actions renumber."
         naming_options:
           type: object
         created_at:
@@ -5743,8 +5845,19 @@ components:
           description: What the metadata gives now; differs from `folder_name` when a rename would change it.
         out_of_order:
           type: boolean
+          description: The season numbers do not follow the order of release.
         title_changed:
           type: boolean
+        season_order:
+          type: string
+          enum: [release, manual]
+          description: "`release`: plans keep the show in the order of release; `manual`: an order a person set."
+        automatic_order:
+          type: boolean
+          description: True when plans keep the show in the order of release (show in `release`, presentation not `frozen`).
+        reordered_at:
+          type: string
+          description: When a plan last renumbered the show into the order of release; empty when none did.
         show_id_mode:
           type: string
           enum: ["", none, synthetic_imdb, tmdb]
@@ -5793,10 +5906,16 @@ components:
                 description: The season's display title, written to `season.nfo`.
               start_date:
                 type: string
+                description: The best known start date, the one the order of release reads; a full date, a year and a month, a year, or empty.
+              start_date_source:
+                type: string
+                description: Where `start_date` came from.
+                enum: ["", anidb, anilist, ani.zip, dataset, first_episode]
               manual:
                 type: boolean
               chronological_position:
                 type: integer
+                description: The anime's place in the order of release, from 1.
     PlanNewShow:
       type: object
       properties:
@@ -5827,7 +5946,7 @@ components:
           type: string
     PlanSeasonOrder:
       type: object
-      description: One season of a show whose numbers do not follow the order of first airing.
+      description: One season of a show whose numbers do not follow the order of release and that the plan does not renumber.
       properties:
         show_id:
           type: integer
@@ -5844,6 +5963,39 @@ components:
           type: integer
         chronological_position:
           type: integer
+    PlanShowReorder:
+      type: object
+      description: A stored show the plan puts into the order of release (ADR 0027). `moves` lists the stored seasons whose number changes; a season the plan places is in `new_seasons` with its final number.
+      properties:
+        show_id:
+          type: integer
+        show:
+          type: string
+        moves:
+          type: array
+          items:
+            type: object
+            properties:
+              anime_id:
+                type: integer
+              aid:
+                type: integer
+              title:
+                type: string
+              from:
+                type: integer
+              to:
+                type: integer
+    PlanOrderHeld:
+      type: object
+      description: A show in season order `release` that is out of order and that the plan does not renumber, and why.
+      properties:
+        show_id:
+          type: integer
+        show:
+          type: string
+        reason:
+          type: string
     PlanTitleChange:
       type: object
       description: A stored title that differs from what the metadata gives now.
@@ -5939,11 +6091,23 @@ components:
           type: array
           description: |
             Mode `franchise`. The seasons of every show whose season numbers
-            do not follow the order of first airing. An anime that joins a
-            show later is appended instead of renumbering published seasons;
+            do not follow the order of release and that this plan does not
+            renumber: the presentation's season order is `frozen`, or a mount
+            the show's links point at is not healthy (`order_held`). A show
+            in manual order is not listed.
             `POST /presentations/{id}/shows/{show_id}/renumber` renumbers.
           items:
             $ref: "#/components/schemas/PlanSeasonOrder"
+        reordered_shows:
+          type: array
+          description: Mode `franchise`. Shows this plan puts into the order of release, with the season moves (ADR 0027).
+          items:
+            $ref: "#/components/schemas/PlanShowReorder"
+        order_held:
+          type: array
+          description: Mode `franchise`. Shows out of release order this plan does not renumber, and why.
+          items:
+            $ref: "#/components/schemas/PlanOrderHeld"
         title_changes:
           type: array
           description: |

@@ -17,6 +17,8 @@ kura presentation list
 kura presentation shows    --presentation NAME [--json]
 kura presentation convert  --presentation NAME --mode franchise|anidb [--dry-run] [--force] [--json]
 kura presentation renumber --presentation NAME --show ID
+kura presentation season-order --presentation NAME --mode release|frozen
+kura presentation season-order --presentation NAME --show ID (--order ROW_ID,ROW_ID,... | --mode release) [--dry-run] [--json]
 kura presentation rename   --presentation NAME --show ID [--title T] [--year N] [--season-title ANIME_ROW_ID=TITLE]...
 kura presentation place    --presentation NAME (--aid N | --anime ROW_ID) [--show ID | --own-show] [--season N] [--title T]
 kura metadata refresh [--aid N] [--force] [--thumbs N] [--json]

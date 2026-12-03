@@ -130,3 +130,21 @@ JOIN episodes e ON e.id = ae.episode_id
 JOIN anime an ON an.id = e.anime_id
 WHERE a.state <> 'retired' AND i.current = 1 AND i.status IN ('auto', 'confirmed') AND an.anidb_aid = ?
 ORDER BY e.kind, e.number;
+
+-- name: SetPresentationSeasonOrder :exec
+UPDATE presentations SET season_order = ? WHERE id = ?;
+
+-- name: SetShowSeasonOrder :exec
+UPDATE presentation_shows SET season_order = ?, updated_at = ? WHERE id = ?;
+
+-- name: MarkShowReordered :exec
+UPDATE presentation_shows SET reordered_at = ?, updated_at = ? WHERE id = ?;
+
+-- name: MoveSeasonsOfShowAside :exec
+-- The first half of a renumber in place: every season of the show gets a
+-- number above any real one, so that the second half never meets the
+-- UNIQUE (show_id, season) of a row not yet moved.
+UPDATE presentation_seasons SET season = season + 100000 WHERE show_id = ?;
+
+-- name: SetPresentationSeasonNumber :exec
+UPDATE presentation_seasons SET season = ?, updated_at = ? WHERE presentation_id = ? AND anime_id = ?;

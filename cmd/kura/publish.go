@@ -125,8 +125,16 @@ func (a *env) printPublish(verb string, pres db.Presentation, res app.PublishOut
 	for _, s := range lrep.NewSeasons {
 		fmt.Fprintf(a.out, "  new season: aid %d is season %d (%s)\n", s.AID, s.Season, s.Title)
 	}
+	for _, ro := range lrep.Reordered {
+		for _, m := range ro.Moves {
+			fmt.Fprintf(a.out, "  release order: %s: aid %d (%s) season %d -> %d\n", ro.Show, m.AID, m.Title, m.From, m.To)
+		}
+	}
+	for _, h := range lrep.OrderHeld {
+		fmt.Fprintf(a.out, "  release order held: %s: %s\n", h.Show, h.Reason)
+	}
 	for _, o := range lrep.OutOfOrder {
-		fmt.Fprintf(a.out, "  out of order: %s: season %d is aid %d (%s), number %d by first airing; to renumber: kura presentation renumber --presentation %s --show %d\n",
+		fmt.Fprintf(a.out, "  out of order: %s: season %d is aid %d (%s), number %d by release; to renumber: kura presentation renumber --presentation %s --show %d\n",
 			o.Show, o.Season, o.AID, o.Title, o.Position, pres.Name, o.ShowID)
 	}
 	for _, e := range lrep.ShowIDErrors {

@@ -35,8 +35,12 @@ type SeasonView struct {
 	Title        string `json:"title"`
 	CurrentTitle string `json:"current_title"`
 	SeasonTitle  string `json:"season_title"`
-	StartDate    string `json:"start_date"`
-	Manual       bool   `json:"manual"`
+	// StartDate is the best known start date (library.ReleaseDate), the
+	// date the order of release reads; StartDateSource says where it came
+	// from.
+	StartDate       string `json:"start_date"`
+	StartDateSource string `json:"start_date_source"`
+	Manual          bool   `json:"manual"`
 	// Position is the anime's place in the order of first airing.
 	Position int `json:"chronological_position"`
 }
@@ -51,6 +55,14 @@ type ShowView struct {
 	OutOfOrder    bool         `json:"out_of_order"`
 	Renamed       bool         `json:"title_changed"`
 	Seasons       []SeasonView `json:"seasons"`
+	// SeasonOrder is the show's order mode, release or manual;
+	// AutomaticOrder is true when a plan keeps the show in the order of
+	// release (mode release in a presentation that is not frozen).
+	SeasonOrder    string `json:"season_order"`
+	AutomaticOrder bool   `json:"automatic_order"`
+	// ReorderedAt is when a plan last renumbered the show into the order
+	// of release; "" when none did.
+	ReorderedAt string `json:"reordered_at"`
 	// ShowIDMode is the show's own show ID mode, "" when it follows the
 	// presentation; EffectiveShowIDMode is the mode that applies.
 	ShowIDMode          string `json:"show_id_mode"`
@@ -84,6 +96,8 @@ type layoutState struct {
 	anime   map[int64]*library.Anime
 	// showIDMode is the presentation's show ID mode.
 	showIDMode string
+	// seasonOrder is the presentation's season order mode.
+	seasonOrder string
 }
 
 func (a *App) loadLayout(ctx context.Context, pres db.Presentation) (*layoutState, error) {
@@ -94,7 +108,7 @@ func (a *App) loadLayout(ctx context.Context, pres db.Presentation) (*layoutStat
 	if err != nil {
 		return nil, err
 	}
-	st := &layoutState{anime: map[int64]*library.Anime{}, showIDMode: pres.ShowIDMode}
+	st := &layoutState{anime: map[int64]*library.Anime{}, showIDMode: pres.ShowIDMode, seasonOrder: pres.SeasonOrder}
 	for i := range in.Anime {
 		st.anime[in.Anime[i].ID] = &in.Anime[i]
 	}
@@ -139,7 +153,12 @@ func (st *layoutState) bySeason(showID int64) []*library.Anime {
 }
 
 func (st *layoutState) view(sh db.PresentationShow) ShowView {
-	v := ShowView{ID: sh.ID, Folder: sh.FolderName, Title: sh.Title, Year: int(sh.Year), Seasons: []SeasonView{}}
+	v := ShowView{ID: sh.ID, Folder: sh.FolderName, Title: sh.Title, Year: int(sh.Year), Seasons: []SeasonView{},
+		SeasonOrder: sh.SeasonOrder, ReorderedAt: sh.ReorderedAt}
+	if v.SeasonOrder == "" {
+		v.SeasonOrder = library.SeasonOrderRelease
+	}
+	v.AutomaticOrder = v.SeasonOrder == library.SeasonOrderRelease && st.seasonOrder != library.SeasonOrderFrozen
 	anime, rows := st.members(sh.ID)
 	v.ShowIDMode, v.EffectiveShowIDMode, v.SyntheticIMDb = sh.ShowIDMode, sh.ShowIDMode, sh.SyntheticImdb
 	if v.EffectiveShowIDMode == "" {
@@ -173,9 +192,7 @@ func (st *layoutState) view(sh db.PresentationShow) ShowView {
 		sv := SeasonView{AnimeID: r.AnimeID, Season: int(r.Season), Title: r.Title, CurrentTitle: r.Title, Manual: r.Manual != 0, Position: pos[r.AnimeID]}
 		if an := st.anime[r.AnimeID]; an != nil {
 			sv.AID, sv.SeasonTitle, sv.CurrentTitle = an.AID, library.MemberTitle(an), library.FileTitle(library.MemberTitle(an))
-			if an.Meta != nil {
-				sv.StartDate = an.Meta.StartDate
-			}
+			sv.StartDate, sv.StartDateSource = library.ReleaseDate(an)
 			if sv.CurrentTitle != sv.Title {
 				v.Renamed = true
 			}
@@ -232,9 +249,11 @@ func (st *layoutState) folderTaken(folder string, except int64) bool {
 }
 
 // RenumberShow gives the seasons of one show the numbers 1 to n in the
-// order of first airing. It changes the stored layout only; the next
-// publish moves the links. It is the explicit action behind
-// out_of_order_seasons: nothing renumbers a published season by itself.
+// order of release and returns the show to season order release, so that
+// later plans keep it there (ADR 0027). It changes the stored layout only;
+// the next publish moves the links. It is the explicit action behind
+// out_of_order_seasons in a presentation whose season order is frozen, and
+// "back to release order" for a show in manual order.
 func (a *App) RenumberShow(ctx context.Context, pres db.Presentation, showID int64) (ShowView, error) {
 	ed, err := a.renumberEdit(ctx, pres, showID)
 	if err != nil {
@@ -274,6 +293,11 @@ func (a *App) renumberEdit(ctx context.Context, pres db.Presentation, showID int
 		}
 	}
 	after.seasons = append(after.seasons, rows...)
+	for i := range after.shows {
+		if after.shows[i].ID == showID {
+			after.shows[i].SeasonOrder = library.SeasonOrderRelease
+		}
+	}
 	return &layoutEdit{before: st, after: after, showID: showID, apply: func(q *db.Queries) (int64, error) {
 		if err := q.DeletePresentationSeasonsOfShow(ctx, showID); err != nil {
 			return 0, err
@@ -283,7 +307,13 @@ func (a *App) renumberEdit(ctx context.Context, pres db.Presentation, showID int
 				return 0, err
 			}
 		}
-		return showID, a.Store.Emit(ctx, q, "presentation.show_renumbered", map[string]any{"presentation": pres.Name, "show_id": showID, "show": sh.FolderName})
+		if sh.SeasonOrder != library.SeasonOrderRelease {
+			if err := q.SetShowSeasonOrder(ctx, db.SetShowSeasonOrderParams{SeasonOrder: library.SeasonOrderRelease, UpdatedAt: now, ID: showID}); err != nil {
+				return 0, err
+			}
+		}
+		return showID, a.Store.Emit(ctx, q, "presentation.show_renumbered", map[string]any{"presentation": pres.Name, "show_id": showID, "show": sh.FolderName,
+			"season_order": library.SeasonOrderRelease})
 	}}, nil
 }
 
@@ -300,13 +330,15 @@ type layoutEdit struct {
 }
 
 func (st *layoutState) clone() *layoutState {
-	return &layoutState{shows: append([]db.PresentationShow(nil), st.shows...), seasons: append([]db.PresentationSeason(nil), st.seasons...), anime: st.anime, showIDMode: st.showIDMode}
+	return &layoutState{shows: append([]db.PresentationShow(nil), st.shows...), seasons: append([]db.PresentationSeason(nil), st.seasons...), anime: st.anime,
+		showIDMode: st.showIDMode, seasonOrder: st.seasonOrder}
 }
 
 func (st *layoutState) layout() library.Layout {
 	var l library.Layout
 	for _, s := range st.shows {
-		l.Shows = append(l.Shows, library.StoredShow{ID: s.ID, Folder: s.FolderName, Title: s.Title, Year: int(s.Year), IDMode: s.ShowIDMode, SyntheticIMDb: s.SyntheticImdb})
+		l.Shows = append(l.Shows, library.StoredShow{ID: s.ID, Folder: s.FolderName, Title: s.Title, Year: int(s.Year), IDMode: s.ShowIDMode, SyntheticIMDb: s.SyntheticImdb,
+			SeasonOrder: s.SeasonOrder})
 	}
 	for _, s := range st.seasons {
 		l.Seasons = append(l.Seasons, library.StoredSeason{AnimeID: s.AnimeID, ShowID: s.ShowID, Season: int(s.Season), Title: s.Title})
@@ -647,6 +679,16 @@ func (a *App) placeEdit(ctx context.Context, pres db.Presentation, animeID int64
 		}
 	}
 	after.seasons = append(kept, target)
+	// A season number a person gives is an order they chose: the show
+	// leaves the order of release, or the next plan would undo it.
+	manual := in.Season != nil && newShow == nil
+	if manual {
+		for i := range after.shows {
+			if after.shows[i].ID == target.ShowID {
+				after.shows[i].SeasonOrder = library.SeasonOrderManual
+			}
+		}
+	}
 	if moved {
 		shows := after.shows[:0]
 		for _, sh := range after.shows {
@@ -669,6 +711,11 @@ func (a *App) placeEdit(ctx context.Context, pres db.Presentation, animeID int64
 		}
 		if err := q.InsertPresentationSeason(ctx, db.InsertPresentationSeasonParams(row)); err != nil {
 			return 0, err
+		}
+		if manual {
+			if err := q.SetShowSeasonOrder(ctx, db.SetShowSeasonOrderParams{SeasonOrder: library.SeasonOrderManual, UpdatedAt: now, ID: row.ShowID}); err != nil {
+				return 0, err
+			}
 		}
 		if moved {
 			if err := q.DeleteEmptyPresentationShows(ctx, pres.ID); err != nil {

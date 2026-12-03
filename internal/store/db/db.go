@@ -831,6 +831,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listWebhooksStmt, err = db.PrepareContext(ctx, listWebhooks); err != nil {
 		return nil, fmt.Errorf("error preparing query ListWebhooks: %w", err)
 	}
+	if q.markShowReorderedStmt, err = db.PrepareContext(ctx, markShowReordered); err != nil {
+		return nil, fmt.Errorf("error preparing query MarkShowReordered: %w", err)
+	}
 	if q.maxEpisodeNumbersStmt, err = db.PrepareContext(ctx, maxEpisodeNumbers); err != nil {
 		return nil, fmt.Errorf("error preparing query MaxEpisodeNumbers: %w", err)
 	}
@@ -842,6 +845,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.mergeWebhookDeliveryStmt, err = db.PrepareContext(ctx, mergeWebhookDelivery); err != nil {
 		return nil, fmt.Errorf("error preparing query MergeWebhookDelivery: %w", err)
+	}
+	if q.moveSeasonsOfShowAsideStmt, err = db.PrepareContext(ctx, moveSeasonsOfShowAside); err != nil {
+		return nil, fmt.Errorf("error preparing query MoveSeasonsOfShowAside: %w", err)
 	}
 	if q.noteAcquisitionErrorStmt, err = db.PrepareContext(ctx, noteAcquisitionError); err != nil {
 		return nil, fmt.Errorf("error preparing query NoteAcquisitionError: %w", err)
@@ -984,6 +990,12 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.setPresentationModeStmt, err = db.PrepareContext(ctx, setPresentationMode); err != nil {
 		return nil, fmt.Errorf("error preparing query SetPresentationMode: %w", err)
 	}
+	if q.setPresentationSeasonNumberStmt, err = db.PrepareContext(ctx, setPresentationSeasonNumber); err != nil {
+		return nil, fmt.Errorf("error preparing query SetPresentationSeasonNumber: %w", err)
+	}
+	if q.setPresentationSeasonOrderStmt, err = db.PrepareContext(ctx, setPresentationSeasonOrder); err != nil {
+		return nil, fmt.Errorf("error preparing query SetPresentationSeasonOrder: %w", err)
+	}
 	if q.setPresentationSeasonTitleStmt, err = db.PrepareContext(ctx, setPresentationSeasonTitle); err != nil {
 		return nil, fmt.Errorf("error preparing query SetPresentationSeasonTitle: %w", err)
 	}
@@ -992,6 +1004,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.setShowIDModeOfShowStmt, err = db.PrepareContext(ctx, setShowIDModeOfShow); err != nil {
 		return nil, fmt.Errorf("error preparing query SetShowIDModeOfShow: %w", err)
+	}
+	if q.setShowSeasonOrderStmt, err = db.PrepareContext(ctx, setShowSeasonOrder); err != nil {
+		return nil, fmt.Errorf("error preparing query SetShowSeasonOrder: %w", err)
 	}
 	if q.setShowSyntheticIMDbStmt, err = db.PrepareContext(ctx, setShowSyntheticIMDb); err != nil {
 		return nil, fmt.Errorf("error preparing query SetShowSyntheticIMDb: %w", err)
@@ -2451,6 +2466,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listWebhooksStmt: %w", cerr)
 		}
 	}
+	if q.markShowReorderedStmt != nil {
+		if cerr := q.markShowReorderedStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing markShowReorderedStmt: %w", cerr)
+		}
+	}
 	if q.maxEpisodeNumbersStmt != nil {
 		if cerr := q.maxEpisodeNumbersStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing maxEpisodeNumbersStmt: %w", cerr)
@@ -2469,6 +2489,11 @@ func (q *Queries) Close() error {
 	if q.mergeWebhookDeliveryStmt != nil {
 		if cerr := q.mergeWebhookDeliveryStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing mergeWebhookDeliveryStmt: %w", cerr)
+		}
+	}
+	if q.moveSeasonsOfShowAsideStmt != nil {
+		if cerr := q.moveSeasonsOfShowAsideStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing moveSeasonsOfShowAsideStmt: %w", cerr)
 		}
 	}
 	if q.noteAcquisitionErrorStmt != nil {
@@ -2706,6 +2731,16 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing setPresentationModeStmt: %w", cerr)
 		}
 	}
+	if q.setPresentationSeasonNumberStmt != nil {
+		if cerr := q.setPresentationSeasonNumberStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setPresentationSeasonNumberStmt: %w", cerr)
+		}
+	}
+	if q.setPresentationSeasonOrderStmt != nil {
+		if cerr := q.setPresentationSeasonOrderStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setPresentationSeasonOrderStmt: %w", cerr)
+		}
+	}
 	if q.setPresentationSeasonTitleStmt != nil {
 		if cerr := q.setPresentationSeasonTitleStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing setPresentationSeasonTitleStmt: %w", cerr)
@@ -2719,6 +2754,11 @@ func (q *Queries) Close() error {
 	if q.setShowIDModeOfShowStmt != nil {
 		if cerr := q.setShowIDModeOfShowStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing setShowIDModeOfShowStmt: %w", cerr)
+		}
+	}
+	if q.setShowSeasonOrderStmt != nil {
+		if cerr := q.setShowSeasonOrderStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setShowSeasonOrderStmt: %w", cerr)
 		}
 	}
 	if q.setShowSyntheticIMDbStmt != nil {
@@ -3209,10 +3249,12 @@ type Queries struct {
 	listSettingsStmt                       *sql.Stmt
 	listStorageRootsStmt                   *sql.Stmt
 	listWebhooksStmt                       *sql.Stmt
+	markShowReorderedStmt                  *sql.Stmt
 	maxEpisodeNumbersStmt                  *sql.Stmt
 	maxEventIDStmt                         *sql.Stmt
 	mergeQueuedJobPayloadStmt              *sql.Stmt
 	mergeWebhookDeliveryStmt               *sql.Stmt
+	moveSeasonsOfShowAsideStmt             *sql.Stmt
 	noteAcquisitionErrorStmt               *sql.Stmt
 	promoteAnimeStmt                       *sql.Stmt
 	pruneWebhookDeliveriesStmt             *sql.Stmt
@@ -3260,9 +3302,12 @@ type Queries struct {
 	setMonitorEnabledStmt                  *sql.Stmt
 	setMonitorSearchedStmt                 *sql.Stmt
 	setPresentationModeStmt                *sql.Stmt
+	setPresentationSeasonNumberStmt        *sql.Stmt
+	setPresentationSeasonOrderStmt         *sql.Stmt
 	setPresentationSeasonTitleStmt         *sql.Stmt
 	setPresentationShowIDModeStmt          *sql.Stmt
 	setShowIDModeOfShowStmt                *sql.Stmt
+	setShowSeasonOrderStmt                 *sql.Stmt
 	setShowSyntheticIMDbStmt               *sql.Stmt
 	setStorageRootScannedStmt              *sql.Stmt
 	sumIOCountersStmt                      *sql.Stmt
@@ -3574,10 +3619,12 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listSettingsStmt:                       q.listSettingsStmt,
 		listStorageRootsStmt:                   q.listStorageRootsStmt,
 		listWebhooksStmt:                       q.listWebhooksStmt,
+		markShowReorderedStmt:                  q.markShowReorderedStmt,
 		maxEpisodeNumbersStmt:                  q.maxEpisodeNumbersStmt,
 		maxEventIDStmt:                         q.maxEventIDStmt,
 		mergeQueuedJobPayloadStmt:              q.mergeQueuedJobPayloadStmt,
 		mergeWebhookDeliveryStmt:               q.mergeWebhookDeliveryStmt,
+		moveSeasonsOfShowAsideStmt:             q.moveSeasonsOfShowAsideStmt,
 		noteAcquisitionErrorStmt:               q.noteAcquisitionErrorStmt,
 		promoteAnimeStmt:                       q.promoteAnimeStmt,
 		pruneWebhookDeliveriesStmt:             q.pruneWebhookDeliveriesStmt,
@@ -3625,9 +3672,12 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		setMonitorEnabledStmt:                  q.setMonitorEnabledStmt,
 		setMonitorSearchedStmt:                 q.setMonitorSearchedStmt,
 		setPresentationModeStmt:                q.setPresentationModeStmt,
+		setPresentationSeasonNumberStmt:        q.setPresentationSeasonNumberStmt,
+		setPresentationSeasonOrderStmt:         q.setPresentationSeasonOrderStmt,
 		setPresentationSeasonTitleStmt:         q.setPresentationSeasonTitleStmt,
 		setPresentationShowIDModeStmt:          q.setPresentationShowIDModeStmt,
 		setShowIDModeOfShowStmt:                q.setShowIDModeOfShowStmt,
+		setShowSeasonOrderStmt:                 q.setShowSeasonOrderStmt,
 		setShowSyntheticIMDbStmt:               q.setShowSyntheticIMDbStmt,
 		setStorageRootScannedStmt:              q.setStorageRootScannedStmt,
 		sumIOCountersStmt:                      q.sumIOCountersStmt,

@@ -6,6 +6,8 @@ This file is the hand-over between sessions. It is updated in the same commit as
 
 **Summary of the air-date session of 2026-12-03.** The wanted set followed the dataset episode count only, so unaired episodes were searched again and again, and an anime whose count was unknown or stale wanted nothing. Now an episode is wanted once it has aired plus `monitor.air_delay_hours` (3), from stored ani.zip, AniList and AniDB dates in `metadata.source_order`. Airing anime refresh daily and shortly after each episode. A `wanted_sweep` job searches a few monitors at a time under a per-indexer hourly cap; `POST /wanted/search` starts one for everything. Finished anime are searched for packs first. `search.interval_hours` now defaults to 0, because the sweep replaces the uncapped timer. No migration. **Nothing of it ran against a live service.** Details under "Air dates and the wanted sweep, added on 2026-12-03".
 
+**Summary of the season-order session of 2026-12-03.** The owner saw Silo list a franchise's seasons out of order by year, and asked for release order by default and a way to reorder in Kura that reaches Silo. Season numbers had been assigned once (ADR 0015); a show published before its dates arrived stayed in AniDB ID order. Now a franchise show follows release date by default: a publish renumbers a show that is out of order, moving its links, only while its mounts are healthy ([ADR 0027](adr/0027-season-order-follows-release-date.md), migration `0020`). A person can set a manual order per show (drag and drop in the Shows view, `PUT …/season-order`, `kura presentation season-order`). A presentation can be set to `season_order: frozen` for the old rule. Release dates use the best known date, and `tvshow.nfo`/`season.nfo` carry a year and a full premiere date. AGENTS.md invariant 6 and its "Never" line were amended. **Silo's ordering and its handling of moved season paths were read in its source, not tested.** Details under "Season order by release date, added on 2026-12-03".
+
 **Summary of the home-network security change of 2026-12-03 (latest).** The owner got "cross-origin" refusals opening `http://kura` on a phone and did not want a long password. Kura is meant for a home network only, so the defaults now favour use over hardening ([ADR 0025](adr/0025-home-network-security-defaults.md)): no Host check unless `--allowed-host` is given; CSRF refuses only `Sec-Fetch-Site: cross-site` or an `Origin` that names a public host other than this server (scheme and port ignored, local names and addresses always pass, no header passes); any non-empty password; sessions of 90 days idle and 365 days absolute; no setup token from loopback, private, link-local or carrier-grade NAT addresses. Tests: `internal/api` `TestRelaxedCSRF` (15 cases), `TestPasswordRules`, `TestSetupToken`, `TestSessionExpiryAndLogout`, `TestEndToEnd`; `cmd/kura` `TestServe` still covers the strict allow-list through `--allowed-host`. **Not tried from a real phone or browser**: the cause of the owner's refusal was inferred from the code (the Host allow-list's `421`, or the whole-origin comparison behind a proxy), not observed.
 
 **Summary of the adding anime and hand-off session of 2026-12-02.** Two owner requests: a way to add new shows to the library, and a way to pass a torrent or NZB a person found to Decypharr, linked to the anime it is for. It also fixes missing posters (below). Added: a catalogue search over every title the datasets and stored metadata hold, by AniDB or AniList address or ID, and optionally AniList's own search (`GET /catalog/search`); an "Add anime" page that starts a monitor and a search from a result; and a hand-off (`POST /acquisitions/handoff`) that takes a magnet, a `.torrent`, an NZB link or an `.nzb`, reads it, judges it, and makes it an acquisition whose import identifies the files as the anime named. No migration. **Not run against a live AniList or Decypharr**: the AniList search was tested against the fake only, and the uploads against the Decypharr fake. Details under "Adding anime and hand-off, added on 2026-12-02".
@@ -468,6 +470,35 @@ The library had no way to add a show except an AniDB ID typed into the Wanted pa
   - Sweep state lives in `last_search_at` and `last_search.pack_search`, not in a table of its own.
   - A manual sweep can overlap a continuation that is still queued; the floor protects each monitor.
   - "Pack found" means the plan chose a release that covers more than one episode.
+
+### Season order by release date, added on 2026-12-03
+
+| Problem | Change |
+|---|---|
+| Seasons out of release order in Silo, which orders seasons by number only | A plan renumbers a stored show in season order `release` that is out of order, moving links and Season 00 numbers. It does so only while every mount the show's links point at is healthy; it journals the moves, emits `presentation.seasons_reordered` and notifies the show folder (ADR 0027, migration `0020`) |
+| A show published before its dates arrived stayed in AniDB ID order | `library.ReleaseDate`: the merged start date (in `metadata.source_order`), refined by the earliest regular episode's air date (a film's release), then the dataset year |
+| No way to choose an order | Per-show `manual` order: `PUT/DELETE /presentations/{id}/shows/{show_id}/season-order` (with `dry_run`), `kura presentation season-order`, and the Shows view with drag and drop and arrow buttons, a preview of the link moves, and "Back to release order". Presentation setting `season_order: release\|frozen` (`PATCH /presentations/{id}`) |
+| Shows without `<year>` or a full `<premiered>` | `tvshow.nfo` and `season.nfo` dates come from `ReleaseDate`; a show stored without a year gets one from its earliest member |
+| A metadata refresh could write sidecars for season numbers not yet stored | It plans against the stored order and queues a publish when `publish.auto` is on |
+
+- **Answers.** Plans carry `reordered_shows` and `order_held`. Shows carry `season_order`, `automatic_order`, `reordered_at` and a `start_date_source` per season. New event `presentation.season_order_changed`. 155 API operations.
+- **Tests.**
+  - `internal/library`: `TestReleaseDate`, `TestReleaseOrder*` (4), `TestNFODatesForSilosSorts`.
+  - `internal/app`: `TestReleaseOrderEndToEnd`, `TestDatesThatArriveLaterReorderAtThePublish`. `TestLayoutActions` and `TestSeasonNumbersAreStable` now run under `frozen`.
+  - `internal/api`: `TestFranchiseThroughTheAPI`.
+  - `cmd/kura`: `main_test`.
+  - web: `shows.test.tsx` (+3), `presentations.test.tsx` (+1).
+- **Merge note.** The branch numbered its migration `0024` with placeholders for `0020` to `0023`; at the merge into `review-fixes` it became `0020` and the placeholders were removed.
+- **Not validated live.**
+  - Silo's season and show ordering and its NFO reading were read in its source at commit `cf67b46d5`.
+  - Silo's handling of moved season paths and of their watch state is untested.
+  - Whether an NFO `<year>` replaces a year of 0 taken from a folder that has none is not known.
+- **Weaknesses left.**
+  - Dates that change at a source can reorder a show again.
+  - Seasons a person placed by hand before this change are not marked manual, so the first publish after the upgrade puts them in release order.
+  - `POST …/renumber` now sets the show back to release order, and placing a season by number makes the show manual.
+  - With `publish.auto` off, a renumber waits for the next publish someone runs.
+  - A layout preview's show card shows the stored numbers, while the publish plan in the same preview may already include an automatic renumber.
 
 ### Back-end gaps closed on 2026-11-30
 

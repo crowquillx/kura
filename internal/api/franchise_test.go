@@ -136,6 +136,45 @@ func TestFranchiseThroughTheAPI(t *testing.T) {
 	if r := h.do("POST", base+"/shows/999/renumber", nil); r.Status != 404 {
 		t.Errorf("renumber of an unknown show: %d", r.Status)
 	}
+	// The season order of the show (ADR 0027).
+	if showList[0]["season_order"] != "release" || showList[0]["automatic_order"] != true || showList[0]["reordered_at"] != "" ||
+		showList[0]["seasons"].([]any)[0].(map[string]any)["start_date_source"] != "anilist" {
+		t.Errorf("season order of a new show: %s", stored.Raw)
+	}
+	for _, body := range []M{{}, {"anime_ids": []float64{animeID, animeID}}, {"anime_ids": []float64{999}}, {"mode": "release", "anime_ids": []float64{animeID}}, {"mode": "sometimes"}} {
+		if r := h.do("PUT", show+"/season-order", body); r.Status != 422 {
+			t.Errorf("season order %v: %d %s", body, r.Status, r.Raw)
+		}
+	}
+	prev := h.want(h.do("PUT", show+"/season-order", M{"anime_ids": []float64{animeID}, "dry_run": true}), 200)
+	if prev.Body["dry_run"] != true || prev.Body["show"].(map[string]any)["season_order"] != "manual" {
+		t.Errorf("season order preview: %s", prev.Raw)
+	}
+	if r := h.want(h.do("PUT", show+"/season-order", M{"anime_ids": []float64{animeID}}), 200); r.Body["season_order"] != "manual" || r.Body["automatic_order"] != false {
+		t.Errorf("manual season order: %s", r.Raw)
+	}
+	if r := h.want(h.do("DELETE", show+"/season-order?dry_run=true", nil), 200); r.Body["dry_run"] != true || r.Body["show"].(map[string]any)["season_order"] != "release" {
+		t.Errorf("release order preview: %s", r.Raw)
+	}
+	if r := h.want(h.do("DELETE", show+"/season-order", nil), 200); r.Body["season_order"] != "release" {
+		t.Errorf("release order: %s", r.Raw)
+	}
+	if r := h.do("DELETE", base+"/shows/999/season-order", nil); r.Status != 404 {
+		t.Errorf("season order of an unknown show: %d", r.Status)
+	}
+	if r := h.do("PATCH", base, M{"season_order": "sometimes"}); r.Status != 422 {
+		t.Errorf("unknown presentation season order: %d", r.Status)
+	}
+	if r := h.want(h.do("PATCH", base, M{"season_order": "frozen"}), 200); r.Body["season_order"] != "frozen" {
+		t.Errorf("frozen: %s", r.Raw)
+	}
+	if r := h.want(h.do("GET", base+"/shows", nil), 200); items(r)[0]["automatic_order"] != false {
+		t.Errorf("a show in a frozen presentation: %s", r.Raw)
+	}
+	h.want(h.do("PATCH", base, M{"season_order": "release"}), 200)
+	if p := h.want(h.do("POST", base+"/plan", nil), 200); p.Body["reordered_shows"] == nil || p.Body["order_held"] == nil {
+		t.Errorf("plan without the season order fields: %s", p.Raw)
+	}
 	if r := h.do("POST", show+"/rename", M{"title": ""}); r.Status != 422 {
 		t.Errorf("empty title: %d %s", r.Status, r.Raw)
 	}

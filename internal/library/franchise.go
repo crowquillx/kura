@@ -3,6 +3,7 @@ package library
 import (
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/crowquillx/kura/internal/domain"
 	"github.com/crowquillx/kura/internal/publish"
@@ -20,6 +21,27 @@ type StoredShow struct {
 	// SyntheticIMDb is the show's stored synthetic IMDb ID, "" until one
 	// was assigned.
 	SyntheticIMDb string
+	// SeasonOrder is the show's order mode: SeasonOrderRelease ("" means
+	// the same) or SeasonOrderManual.
+	SeasonOrder string
+}
+
+// Season order modes (ADR 0027). A presentation is in mode release (the
+// default) or frozen; a show is in mode release (the default) or manual.
+// In mode release a plan renumbers a show whose season numbers are not in
+// the order of release; frozen is the behaviour of ADR 0015, where only the
+// explicit renumber does; manual is an order a person set, which no plan
+// changes.
+const (
+	SeasonOrderRelease = "release"
+	SeasonOrderFrozen  = "frozen"
+	SeasonOrderManual  = "manual"
+)
+
+// ValidPresentationSeasonOrder reports whether mode is a presentation's
+// season order mode.
+func ValidPresentationSeasonOrder(mode string) bool {
+	return mode == SeasonOrderRelease || mode == SeasonOrderFrozen
 }
 
 // StoredSeason is the stored placement of one anime.
@@ -70,6 +92,32 @@ type SeasonOrder struct {
 	Position int    `json:"chronological_position"`
 }
 
+// SeasonMove is one stored season a plan renumbered.
+type SeasonMove struct {
+	AnimeID int64  `json:"anime_id"`
+	AID     int    `json:"aid"`
+	Title   string `json:"title"`
+	From    int    `json:"from"`
+	To      int    `json:"to"`
+}
+
+// ShowReorder is a stored show whose seasons a plan put into the order of
+// release (ADR 0027). Moves lists the stored seasons whose number changed;
+// a member this plan placed is in NewSeasons with its final number.
+type ShowReorder struct {
+	ShowID int64        `json:"show_id"`
+	Show   string       `json:"show"`
+	Moves  []SeasonMove `json:"moves"`
+}
+
+// OrderHeld is a show in mode release whose seasons are not in the order
+// of release and that a plan did not renumber, and why.
+type OrderHeld struct {
+	ShowID int64  `json:"show_id"`
+	Show   string `json:"show"`
+	Reason string `json:"reason"`
+}
+
 // TitleChange is a stored title that differs from what the metadata gives
 // now. AnimeID is 0 for the title or the year of the show itself.
 type TitleChange struct {
@@ -90,14 +138,48 @@ func MemberTitle(a *Anime) string {
 	return a.Title
 }
 
-// startKey orders anime by first airing. A date may be a full date, a year
-// and a month, or a year; an anime without any sorts last.
-func startKey(a *Anime) string {
-	if a.Meta != nil && len(a.Meta.StartDate) >= 4 {
-		return a.Meta.StartDate
+// ReleaseDate is the best known start date of an anime, and where it came
+// from: "" when nothing is known.
+//
+// The merged start date comes first; it follows metadata.source_order, the
+// first source that has one supplies it. When it is only a year or a year
+// and a month, or missing, the air date of the anime's earliest regular
+// episode (merged in the same order) refines it if it falls in that period,
+// or stands in for it. For a film, which AniDB lists with one regular
+// episode, that is the release date. Last comes the year the datasets
+// record. The source is the merged field's ("anidb", "anilist", "ani.zip"),
+// "first_episode" for an episode's air date, or "dataset".
+func ReleaseDate(a *Anime) (date, source string) {
+	var start, startSrc, first string
+	if m := a.Meta; m != nil {
+		if len(m.StartDate) >= 4 && yearOf(m.StartDate) > 0 {
+			start, startSrc = m.StartDate, m.Sources["start_date"]
+		}
+		for k, e := range m.Episodes {
+			if k.Kind == domain.KindRegular && isoDate.MatchString(e.AirDate) && (first == "" || e.AirDate < first) {
+				first = e.AirDate
+			}
+		}
 	}
-	if a.Year > 0 {
-		return fmt.Sprintf("%04d", a.Year)
+	switch {
+	case isoDate.MatchString(start):
+		return start, startSrc
+	case first != "" && (start == "" || strings.HasPrefix(first, start)):
+		return first, "first_episode"
+	case start != "":
+		return start, startSrc
+	case a.Year > 0:
+		return fmt.Sprintf("%04d", a.Year), "dataset"
+	}
+	return "", ""
+}
+
+// startKey orders anime by release: the best known start date, which may
+// be a full date, a year and a month, or a year. An anime without any sorts
+// last.
+func startKey(a *Anime) string {
+	if d, _ := ReleaseDate(a); d != "" {
+		return d
 	}
 	return "9999"
 }
@@ -168,6 +250,8 @@ type fshow struct {
 	// idMode and synthetic are the stored show ID mode and synthetic ID.
 	idMode    string
 	synthetic string
+	// order is the stored season order mode of the show.
+	order string
 	// season number -> anime row ID, for every anime placed in the show,
 	// published now or not.
 	seasons map[int]int64
@@ -187,7 +271,7 @@ func planFranchise(in Inputs, ids []int64, animeByID map[int64]*Anime, sels map[
 	var all []*fshow
 	takenFolders := map[string]bool{}
 	for _, s := range in.Layout.Shows {
-		sh := &fshow{id: s.ID, folder: s.Folder, title: s.Title, year: s.Year, idMode: s.IDMode, synthetic: s.SyntheticIMDb, seasons: map[int]int64{}}
+		sh := &fshow{id: s.ID, folder: s.Folder, title: s.Title, year: s.Year, idMode: s.IDMode, synthetic: s.SyntheticIMDb, order: s.SeasonOrder, seasons: map[int]int64{}}
 		shows[s.ID] = sh
 		all = append(all, sh)
 		takenFolders[s.Folder] = true
@@ -286,6 +370,69 @@ func planFranchise(in Inputs, ids []int64, animeByID map[int64]*Anime, sels map[
 			title := FileTitle(MemberTitle(m))
 			where[m.ID] = placed{target, season, title}
 			rep.NewSeasons = append(rep.NewSeasons, NewSeason{AnimeID: m.ID, AID: m.AID, ShowID: target.id, ShowRef: target.ref, Season: season, Title: title})
+		}
+	}
+
+	// Release order (ADR 0027). A stored show in mode release whose season
+	// numbers do not follow the order of release is renumbered 1 to n here,
+	// links and Season 00 numbers with it, unless the presentation is
+	// frozen or a link of the show points at a mount that is not healthy:
+	// the publisher holds back the operations of such a link, and the show
+	// would be half moved. A season whose anime no longer exists keeps a
+	// number after the others, as in the explicit renumber.
+	if in.SeasonOrder != SeasonOrderFrozen {
+		for _, sh := range all {
+			if sh.id == 0 || sh.order == SeasonOrderManual || inReleaseOrder(sh, animeByID) {
+				continue
+			}
+			if why := orderHeld(sh, animeByID, sels, in.TargetHealthy); why != "" {
+				rep.OrderHeld = append(rep.OrderHeld, OrderHeld{ShowID: sh.id, Show: sh.folder, Reason: why})
+				continue
+			}
+			var known []*Anime
+			var gone []int
+			for n, id := range sh.seasons {
+				if a := animeByID[id]; a != nil {
+					known = append(known, a)
+				} else {
+					gone = append(gone, n)
+				}
+			}
+			numbers := Renumber(known)
+			sort.Ints(gone)
+			for _, n := range gone {
+				numbers[sh.seasons[n]] = len(numbers) + 1
+			}
+			fresh := map[int64]int{}
+			for i, ns := range rep.NewSeasons {
+				if ns.ShowID == sh.id {
+					fresh[ns.AnimeID] = i
+				}
+			}
+			ro := ShowReorder{ShowID: sh.id, Show: sh.folder, Moves: []SeasonMove{}}
+			seasons := map[int]int64{}
+			for old, id := range sh.seasons {
+				to := numbers[id]
+				seasons[to] = id
+				p := where[id]
+				where[id] = placed{p.show, to, p.title}
+				if i, ok := fresh[id]; ok {
+					rep.NewSeasons[i].Season = to
+					continue
+				}
+				if to != old {
+					mv := SeasonMove{AnimeID: id, Title: p.title, From: old, To: to}
+					if a := animeByID[id]; a != nil {
+						mv.AID = a.AID
+					}
+					ro.Moves = append(ro.Moves, mv)
+				}
+			}
+			sh.seasons = seasons
+			sort.Slice(ro.Moves, func(i, j int) bool { return ro.Moves[i].To < ro.Moves[j].To })
+			if len(ro.Moves) > 0 {
+				rep.Reordered = append(rep.Reordered, ro)
+			}
 		}
 	}
 
@@ -393,13 +540,8 @@ func planFranchise(in Inputs, ids []int64, animeByID map[int64]*Anime, sels map[
 			continue
 		}
 		sort.Slice(rows, func(i, j int) bool { return Before(rows[i].a, rows[j].a) })
-		ordered := true
-		for i := 1; i < len(rows); i++ {
-			if rows[i].season < rows[i-1].season {
-				ordered = false
-			}
-		}
-		if !ordered {
+		// A manual order is what a person chose: it is not reported.
+		if sh.order != SeasonOrderManual && !inReleaseOrder(sh, animeByID) {
 			for i, r := range rows {
 				rep.OutOfOrder = append(rep.OutOfOrder, SeasonOrder{ShowID: sh.id, Show: sh.folder, AnimeID: r.a.ID, AID: r.a.AID,
 					Title: MemberTitle(r.a), Season: r.season, Position: i + 1})
@@ -423,4 +565,43 @@ func planFranchise(in Inputs, ids []int64, animeByID map[int64]*Anime, sels map[
 			}
 		}
 	}
+}
+
+// inReleaseOrder reports whether the season numbers of a show follow the
+// order of release of the anime that still exist.
+func inReleaseOrder(sh *fshow, animeByID map[int64]*Anime) bool {
+	type row struct {
+		a      *Anime
+		season int
+	}
+	var rows []row
+	for n, id := range sh.seasons {
+		if a := animeByID[id]; a != nil {
+			rows = append(rows, row{a, n})
+		}
+	}
+	sort.Slice(rows, func(i, j int) bool { return Before(rows[i].a, rows[j].a) })
+	for i := 1; i < len(rows); i++ {
+		if rows[i].season < rows[i-1].season {
+			return false
+		}
+	}
+	return true
+}
+
+// orderHeld says why the seasons of a show must not be renumbered now: a
+// link of a member points at a mount that is not healthy. "" when nothing
+// holds them.
+func orderHeld(sh *fshow, animeByID map[int64]*Anime, sels map[int64]selection, healthy func(string) bool) string {
+	for _, id := range sh.seasons {
+		if animeByID[id] == nil {
+			continue
+		}
+		for _, u := range sels[id].published {
+			if u.item.State == "mount_unavailable" || (healthy != nil && !healthy(u.item.Target)) {
+				return "a mount the show's links point at is not healthy"
+			}
+		}
+	}
+	return ""
 }

@@ -693,7 +693,7 @@ export interface PlanNewSeason {
   title: string;
 }
 
-/** A season of a show whose season numbers do not follow first-airing order. `show_id` is 0 until the show is stored. */
+/** A season of a show whose season numbers do not follow the order of release and that the plan does not renumber. `show_id` is 0 until the show is stored. */
 export interface PlanOutOfOrderSeason {
   show_id: number;
   show: string;
@@ -703,6 +703,25 @@ export interface PlanOutOfOrderSeason {
   season: number;
   chronological_position: number;
 }
+
+/** A stored show a plan puts into the order of release (ADR 0027), with the stored seasons whose number changes. */
+export interface PlanShowReorder {
+  show_id: number;
+  show: string;
+  moves: { anime_id: number; aid: number | null; title: string; from: number; to: number }[];
+}
+
+/** A show out of release order that a plan does not renumber, and why (a mount its links point at is not healthy). */
+export interface PlanOrderHeld {
+  show_id: number;
+  show: string;
+  reason: string;
+}
+
+/** A show's season order: `release` (kept in the order of release by every publish) or `manual` (an order a person set). */
+export type ShowSeasonOrder = "release" | "manual";
+/** A presentation's season order: `release` (the default) or `frozen` (only the explicit actions renumber). */
+export type PresentationSeasonOrder = "release" | "frozen";
 
 /** A stored (frozen) name that differs from what metadata gives now. `show_id` is 0 until the show is stored. */
 export interface PlanTitleChange {
@@ -722,8 +741,10 @@ export interface PresentationShowSeason {
   title: string;
   current_title: string;
   season_title: string;
-  /** Empty when the metadata gives no date. */
+  /** The best known start date, the one the order of release reads; empty when nothing is known. */
   start_date: string | null;
+  /** Where `start_date` came from: anidb, anilist, ani.zip, first_episode (an episode's air date) or dataset. */
+  start_date_source?: string;
   manual: boolean;
   chronological_position: number;
 }
@@ -738,6 +759,12 @@ export interface PresentationShow {
   out_of_order: boolean;
   title_changed: boolean;
   seasons: PresentationShowSeason[];
+  /** `release`: publishes keep the show in the order of release; `manual`: an order a person set. */
+  season_order: ShowSeasonOrder;
+  /** True when publishes keep the show in the order of release (show in `release`, presentation not `frozen`). */
+  automatic_order: boolean;
+  /** When a publish last renumbered the show into the order of release; empty when none did. */
+  reordered_at: string;
   /** The show's own show ID mode; empty when it follows the presentation. */
   show_id_mode: ShowIdMode | "";
   effective_show_id_mode: ShowIdMode;
@@ -805,6 +832,8 @@ export interface Conversion {
   new_seasons: PlanNewSeason[];
   out_of_order_seasons: PlanOutOfOrderSeason[];
   title_changes: PlanTitleChange[];
+  reordered_shows?: PlanShowReorder[];
+  order_held?: PlanOrderHeld[];
 }
 
 export interface PlanOp {
@@ -853,6 +882,10 @@ export interface Plan {
   new_seasons: PlanNewSeason[];
   out_of_order_seasons: PlanOutOfOrderSeason[];
   title_changes: PlanTitleChange[];
+  /** Shows this plan would put into the order of release, with the moves (ADR 0027). */
+  reordered_shows?: PlanShowReorder[];
+  /** Shows out of release order this plan holds back, and why. */
+  order_held?: PlanOrderHeld[];
 }
 
 export interface Enqueued {
