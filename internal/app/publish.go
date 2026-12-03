@@ -54,20 +54,47 @@ type PublishOutcome struct {
 	Mounts    map[string]string
 }
 
+// overlaps reports whether two clean absolute paths are the same or one
+// lies beneath the other, by whole components.
+func overlaps(a, b string) bool {
+	return a == b || strings.HasPrefix(a+"/", b+"/") || strings.HasPrefix(b+"/", a+"/")
+}
+
+// RootOverlap says how a presentation root and a storage root overlap, and
+// which field of the storage root ("path" or "media_path") does; "" when
+// they do not. Each comparison stays in one namespace: the
+// presentation root, where Kura writes, against the storage root's path as
+// Kura sees it, which must never be written under; and, because published
+// links point at media paths, against the storage root's media path, so
+// that no link points into the published tree itself.
+func RootOverlap(presRoot string, r db.StorageRoot) (field, why string) {
+	switch {
+	case overlaps(presRoot, r.Path):
+		return "path", fmt.Sprintf("the presentation root %s overlaps storage root %q at %s: Kura would write inside a storage root", presRoot, r.Name, r.Path)
+	case r.MediaPath != "" && overlaps(presRoot, r.MediaPath):
+		return "media_path", fmt.Sprintf("the presentation root %s overlaps the media path %s of storage root %q: links would point into the published tree", presRoot, r.MediaPath, r.Name)
+	}
+	return "", ""
+}
+
 // publisher builds the publisher of a presentation. Mount health, probed
-// here, decides which link operations are withheld.
+// here, decides which link operations are withheld. A storage root that
+// overlaps the presentation root is a configuration error: it is refused,
+// never skipped, so that the problem is seen.
 func (a *App) publisher(ctx context.Context, pres db.Presentation) (*publish.Publisher, map[string]string, error) {
 	roots, err := a.Store.Q().ListStorageRoots(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
+	for _, r := range roots {
+		if _, why := RootOverlap(pres.RootPath, r); why != "" {
+			return nil, nil, fmt.Errorf("%w: %s", publish.ErrConfig, why)
+		}
+	}
 	mounts := map[string]string{}
 	var allowed []string
 	health := map[string]fsmeta.Health{} // by media path
 	for _, r := range roots {
-		if strings.HasPrefix(pres.RootPath+"/", r.MediaPath+"/") || strings.HasPrefix(r.MediaPath+"/", pres.RootPath+"/") {
-			continue // the presentation root itself is never a target
-		}
 		allowed = append(allowed, r.MediaPath)
 		h := fsmeta.HealthHealthy
 		if r.Kind == "mount" {

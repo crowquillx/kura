@@ -241,6 +241,27 @@ func TestEndToEnd(t *testing.T) {
 	}
 	pres := h.want(h.do("POST", "/presentations", M{"name": "anidb", "root_path": pubRoot, "mode": "anidb"}), 201)
 	presID := pres.Body["id"].(float64)
+	// A storage root may not overlap a presentation either, compared in the
+	// right namespace: its path where Kura writes, its media path where the
+	// links point.
+	for _, c := range []struct {
+		name  string
+		body  M
+		field string
+	}{
+		{"path inside", M{"name": "in", "kind": "library", "path": pubRoot + "/inside"}, "path"},
+		{"path above", M{"name": "above", "kind": "library", "path": filepath.Dir(pubRoot), "media_path": "/elsewhere"}, "path"},
+		{"media path inside", M{"name": "media", "kind": "library", "path": libRoot, "media_path": pubRoot + "/x"}, "media_path"},
+	} {
+		r := h.do("POST", "/storage/roots", c.body)
+		fields, _ := r.Body["error"].(map[string]any)["details"].(map[string]any)["fields"].(map[string]any)
+		if msg, _ := fields[c.field].(string); r.Status != 422 || !strings.Contains(msg, "overlaps presentation") {
+			t.Errorf("%s: %d %s", c.name, r.Status, r.Raw)
+		}
+	}
+	if r := h.do("PATCH", fmt.Sprintf("/storage/roots/%v", mountID), M{"media_path": pubRoot}); r.Status != 422 {
+		t.Errorf("a storage root changed to overlap a presentation: %d %s", r.Status, r.Raw)
+	}
 	plan := h.want(h.do("POST", fmt.Sprintf("/presentations/%v/plan", presID), nil), 200)
 	// Episodes 1, 5, 103 and 104: four links.
 	if plan.Body["op_counts"].(map[string]any)["create_link"] != float64(4) || plan.Body["dry_run"] != true || len(plan.Body["ops_sample"].([]any)) == 0 {

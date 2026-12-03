@@ -157,6 +157,7 @@ Rules:
 ### Rules
 
 1. **Nothing under a mount root is opened, unlinked or removed.** On Decypharr's mount, `rmdir` on an entry folder or `unlink` of the last file deletes the torrent from the debrid account (`research/acquisition-and-storage.md`, section 4). The publisher refuses any mutation whose path lies under an allowed target prefix, and performs every change through an `os.Root` handle on the library root, so the kernel also refuses a path that resolves outside it.
+   A storage root and a presentation root must not overlap. The check compares within one namespace: the presentation root against the storage root's path as Kura sees it (where Kura must never write), and against its media path (where links point, so no link points into the published tree). Since 2026-12-03 it is made when a storage root is created or changed as well as when a presentation is, and the publisher refuses an overlap with a configuration error naming the root; before, it compared the media path alone and silently left such a root out.
 2. **Cleanup never follows a symlink.** Every parent of a path Kura changes must be a real directory. A symlinked parent is refused even if it points inside the root.
 3. **Removals come only from the desired state.** Kura removes a link because the database no longer wants it, never because its target looks absent.
 4. **Identity is re-checked before removal.** Immediately before an unlink, the link must still point at the recorded target. Otherwise the operation is reported as drifted and the entry stays.

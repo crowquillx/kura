@@ -3,9 +3,12 @@ package app
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/crowquillx/kura/internal/publish"
 	"github.com/crowquillx/kura/internal/store/db"
 	"github.com/crowquillx/kura/internal/worker"
 )
@@ -48,4 +51,38 @@ func TestPublishGateHoldsRemovalsOnly(t *testing.T) {
 		t.Fatalf("conversion over the gate: %v", err)
 	}
 	r.assertMountUntouched()
+}
+
+// TestPublishRefusesOverlap: a storage root that overlaps the presentation
+// root is refused with a clear error, never skipped, and the comparison
+// stays in one namespace.
+func TestPublishRefusesOverlap(t *testing.T) {
+	cases := []struct {
+		name, path, media, want string
+	}{
+		// Kura sees the root inside the published tree; the media server
+		// sees it elsewhere. Comparing the media path alone missed it.
+		{"path inside", "/inside", "/media/elsewhere", "write inside a storage root"},
+		{"path above", "/..", "/media/other", "write inside a storage root"},
+		{"media path inside", "/srv/other", "/inside", "point into the published tree"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := newAcqRig(t)
+			ctx := r.ctx
+			resolve := func(p string) string {
+				if strings.HasPrefix(p, "/srv") || strings.HasPrefix(p, "/media") {
+					return p
+				}
+				return filepath.Clean(r.pub + p)
+			}
+			r.must(r.a.UpsertRoot(ctx, "overlap", "library", resolve(c.path), resolve(c.media), "", false))
+			pres, err := r.a.Store.Q().ListPresentations(ctx)
+			r.must(err)
+			_, err = r.a.Publish(ctx, pres[0], PublishOptions{DryRun: true})
+			if !errors.Is(err, publish.ErrConfig) || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), `"overlap"`) {
+				t.Fatalf("publish = %v", err)
+			}
+		})
+	}
 }

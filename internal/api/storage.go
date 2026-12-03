@@ -139,6 +139,18 @@ func (s *Server) validateRoot(ctx context.Context, root db.StorageRoot, pathChan
 			fields["path"] = "another storage root has this path"
 		}
 	}
+	// A storage root that overlaps a presentation root would make the
+	// publisher write inside a storage root, or links point into the
+	// published tree: refused here as well as by the publisher.
+	presentations, err := s.app.Store.Q().ListPresentations(ctx)
+	if err != nil {
+		return err
+	}
+	for _, p := range presentations {
+		if field, why := app.RootOverlap(p.RootPath, root); why != "" {
+			fields[field] = fmt.Sprintf("overlaps presentation %q: %s", p.Name, why)
+		}
+	}
 	if len(fields) > 0 {
 		return errInvalid(fields)
 	}
@@ -445,10 +457,8 @@ func (s *Server) validatePresentation(ctx context.Context, p db.Presentation, ch
 			return err
 		}
 		for _, root := range roots {
-			for _, rp := range []string{root.Path, root.MediaPath} {
-				if strings.HasPrefix(p.RootPath+"/", rp+"/") || strings.HasPrefix(rp+"/", p.RootPath+"/") {
-					fields["root_path"] = fmt.Sprintf("overlaps storage root %q; the published tree must be a separate directory", root.Name)
-				}
+			if _, why := app.RootOverlap(p.RootPath, root); why != "" {
+				fields["root_path"] = fmt.Sprintf("overlaps storage root %q; the published tree must be a separate directory (%s)", root.Name, why)
 			}
 		}
 	}
