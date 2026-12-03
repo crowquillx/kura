@@ -495,3 +495,29 @@ func TestUnmappedTargetAndPathMap(t *testing.T) {
 		t.Errorf("the link target is stored as written: %+v", srcs)
 	}
 }
+
+// TestConfirmManyIsAllOrNothing: several decisions are written together,
+// and one that cannot be written leaves every asset as it was.
+func TestConfirmManyIsAllOrNothing(t *testing.T) {
+	v := newEnv(t)
+	v.seed()
+	v.run()
+	const name = "Naruto.103.v4.480p.DVD.Dual-Audio.FLAC2.0.Hi10P.x264-JySzE.mkv"
+	wrong := v.asset(name)
+	err := v.e.ConfirmMany(v.ctx, []Confirmation{
+		{AssetID: wrong.ID, Refs: []domain.EpisodeRef{{AID: 239, Kind: domain.KindRegular, Number: 103}}},
+		{AssetID: 9999, Refs: []domain.EpisodeRef{{AID: 239, Kind: domain.KindRegular, Number: 1}}},
+	})
+	if !errors.Is(err, ErrNoAsset) {
+		t.Fatalf("an unknown asset: %v", err)
+	}
+	if after := v.asset(name); after.Ident.ID != wrong.Ident.ID {
+		t.Fatalf("a failed batch wrote: %+v", after.Ident)
+	}
+	v.must(v.e.ConfirmMany(v.ctx, []Confirmation{
+		{AssetID: wrong.ID, Refs: []domain.EpisodeRef{{AID: 239, Kind: domain.KindRegular, Number: 103}}, Note: "pack"},
+	}))
+	if after := v.asset(name); after.Ident.Status != "confirmed" || after.Ident.Manual != 1 || strings.Join(after.Eps, ",") != "103" {
+		t.Fatalf("batch confirm: %+v eps %v", after.Ident, after.Eps)
+	}
+}

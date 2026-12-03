@@ -174,13 +174,15 @@ func (s *Server) handleListIdentifications(w http.ResponseWriter, r *http.Reques
 		tail, tailArgs = ` LIMIT ?`, []any{p.Limit + 1}
 	}
 	rows, err := rd.QueryContext(ctx, `SELECT i.id, i.asset_id, i.status, i.tier, i.confidence, i.manual, i.reason, i.summary, i.created_at, i.decided_at,
-		a.rel_path, a.state, a.size, r.id, r.name, r.kind, r.sentinel`+from+pageCond+` ORDER BY i.reason, a.rel_path, i.id`+tail, append(pageArgs, tailArgs...)...)
+		a.rel_path, a.state, a.size, a.acquisition_id, r.id, r.name, r.kind, r.sentinel`+from+pageCond+` ORDER BY i.reason, a.rel_path, i.id`+tail, append(pageArgs, tailArgs...)...)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	items := []M{}
 	var ids []int64
+	// The items of the page by the acquisition their file came from.
+	acqs := map[int64][]int{}
 	var last identCursor
 	more := false
 	for rows.Next() {
@@ -189,9 +191,10 @@ func (s *Server) handleListIdentifications(w http.ResponseWriter, r *http.Reques
 			status, tier, reason, summary, created, rel, st string
 			rootName, rootKind, sentinel                    string
 			decided                                         sql.NullString
+			acqID                                           sql.NullInt64
 			conf                                            float64
 		)
-		if err := rows.Scan(&id, &assetID, &status, &tier, &conf, &manual, &reason, &summary, &created, &decided, &rel, &st, &size,
+		if err := rows.Scan(&id, &assetID, &status, &tier, &conf, &manual, &reason, &summary, &created, &decided, &rel, &st, &size, &acqID,
 			&rootID, &rootName, &rootKind, &sentinel); err != nil {
 			return err
 		}
@@ -205,12 +208,27 @@ func (s *Server) handleListIdentifications(w http.ResponseWriter, r *http.Reques
 			"confidence": conf, "manual": manual != 0, "reason": reason,
 			"summary": summary, "created_at": created, "decided_at": nullStr(decided),
 			"asset": M{"id": assetID, "storage_root_id": rootID, "storage_root": rootName, "rel_path": rel, "state": st, "size": size,
-				"release_folder": importer.ReleaseFolder(root, rel)},
+				"release_folder": importer.ReleaseFolder(root, rel), "acquisition_id": nullInt(acqID), "acquisition_review_files": 0},
 			"candidates": []candidate{}})
 		ids = append(ids, id)
+		if acqID.Valid {
+			acqs[acqID.Int64] = append(acqs[acqID.Int64], len(items)-1)
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return err
+	}
+	// How many files of each acquisition are in review: with two or more,
+	// the interface offers to assign them together.
+	for acqID, at := range acqs {
+		var n int
+		if err := rd.QueryRowContext(ctx, `SELECT COUNT(*) FROM media_assets b JOIN identifications j ON j.asset_id = b.id AND j.current = 1
+			WHERE b.acquisition_id = ? AND b.state <> 'retired' AND j.status = 'review'`, acqID).Scan(&n); err != nil {
+			return err
+		}
+		for _, i := range at {
+			items[i]["asset"].(M)["acquisition_review_files"] = n
+		}
 	}
 	for n, id := range ids {
 		evidence, err := s.app.Store.R().ListEvidence(ctx, id)
@@ -328,16 +346,27 @@ type episodeInput struct {
 // anime must exist and the number must not exceed its known count.
 func validateEpisodes(eps []episodeInput, data *datasets.Loaded) ([]domain.EpisodeRef, error) {
 	fields := map[string]string{}
+	refs := episodeFields(eps, data, "episodes", fields)
+	if len(fields) > 0 {
+		return nil, errInvalid(fields)
+	}
+	return refs, nil
+}
+
+// episodeFields validates the episodes of one confirm, named at in the
+// request, and adds what is wrong with them to fields.
+func episodeFields(eps []episodeInput, data *datasets.Loaded, at string, fields map[string]string) []domain.EpisodeRef {
+	list := at
 	if len(eps) == 0 {
-		fields["episodes"] = "at least one episode is required"
+		fields[list] = "at least one episode is required"
 	}
 	if len(eps) > 200 {
-		fields["episodes"] = "at most 200 episodes"
+		fields[list] = "at most 200 episodes"
 	}
 	seen := map[domain.EpisodeRef]bool{}
 	var refs []domain.EpisodeRef
 	for n, e := range eps {
-		at := fmt.Sprintf("episodes[%d]", n)
+		at := fmt.Sprintf("%s[%d]", list, n)
 		if e.Kind == "" {
 			e.Kind = "R"
 		}
@@ -367,10 +396,7 @@ func validateEpisodes(eps []episodeInput, data *datasets.Loaded) ([]domain.Episo
 		seen[ref] = true
 		refs = append(refs, ref)
 	}
-	if len(fields) > 0 {
-		return nil, errInvalid(fields)
-	}
-	return refs, nil
+	return refs
 }
 
 // rememberRule stores a match rule scoped to the asset's release folder.

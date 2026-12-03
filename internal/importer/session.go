@@ -1020,6 +1020,41 @@ func (e *Engine) Confirm(ctx context.Context, assetID int64, refs []domain.Episo
 	})
 }
 
+// Confirmation is one asset and the episodes a person gives it.
+type Confirmation struct {
+	AssetID int64
+	Refs    []domain.EpisodeRef
+	Note    string
+}
+
+// ConfirmMany records several decisions by a person, as Confirm does for
+// one, in one transaction: either every asset is confirmed or none is.
+func (e *Engine) ConfirmMany(ctx context.Context, items []Confirmation) error {
+	for _, it := range items {
+		if len(it.Refs) == 0 {
+			return fmt.Errorf("importer: confirm asset %d needs at least one episode", it.AssetID)
+		}
+	}
+	s, err := e.newSession(ctx)
+	if err != nil {
+		return err
+	}
+	return e.Store.Tx(ctx, func(q *db.Queries) error {
+		for _, it := range items {
+			if _, err := q.GetAsset(ctx, it.AssetID); errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("%w: %d", ErrNoAsset, it.AssetID)
+			} else if err != nil {
+				return err
+			}
+			res := manualResult(it.Refs, it.Note)
+			if err := s.persist(ctx, q, it.AssetID, res, res.Hash(), true, nil); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 // SetStatus records a person's decision to reject or ignore an asset. Like
 // Confirm it becomes the current identification with manual=1, so later runs
 // never replace it; it links no episode.

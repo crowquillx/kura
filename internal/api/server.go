@@ -100,7 +100,10 @@ type Server struct {
 	ui      fs.FS
 	started time.Time
 	streams atomic.Int64 // open event streams
-	hosts   hostPolicy
+	// assignPublishes counts the publishes an assignment of an
+	// acquisition's files asked for; a test reads it.
+	assignPublishes atomic.Int64
+	hosts           hostPolicy
 	// literals are the routes matched before the router (Route.Literal).
 	literals []literalRoute
 }
@@ -814,6 +817,8 @@ func (s *Server) table() []Route {
 		auth(post, "/acquisitions/{id}/retry", s.handleRetryAcquisition),
 		auth(post, "/acquisitions/{id}/blocklist", s.handleBlocklistAcquisition),
 		auth(post, "/acquisitions/{id}/remove", s.handleRemoveAcquisition),
+		auth(get, "/acquisitions/{id}/assignment", s.handleGetAssignment),
+		auth(post, "/acquisitions/{id}/assignment", s.handlePostAssignment),
 
 		auth(get, "/blocklist", s.handleListBlocklist),
 		auth(del, "/blocklist/{id}", s.handleDeleteBlock),
