@@ -130,9 +130,12 @@ export function GlobalSearch({ inputRef, onDone, autoFocus }: { inputRef?: Ref<H
         onKeyDown={onKeyDown}
         className="h-8.5 w-full rounded-md border border-line bg-raised pl-8 pr-8 text-sm text-fg placeholder:text-faint focus:border-accent focus:outline-none"
       />
-      <kbd aria-hidden="true" className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 rounded border border-line px-1 text-2xs text-faint">
-        /
-      </kbd>
+      {/* The browser's own clear button takes this place once there is text. */}
+      {text === "" ? (
+        <kbd aria-hidden="true" className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 rounded border border-line px-1 text-2xs text-faint">
+          /
+        </kbd>
+      ) : null}
       <ul
         id={listId}
         role="listbox"
