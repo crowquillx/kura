@@ -6,6 +6,8 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 
 ### Added
 
+- **Obfuscated usenet packs are avoided.** A usenet release whose NZB lists two or more video files with scrambled names (`5f4dcc3b….mkv`) would send every file to review. Setting `search.obfuscated_packs`: `avoid` (the default) tries the next release and takes such a pack only when nothing else worked, and marks the acquisition as a last resort; `allow` takes it like any other; `reject` never takes it. A release you grab from an interactive search is always taken. Tested against stand-ins only.
+- An acquisition's NZB file list, in the NZB's order, is stored and returned as `nzb_files` by `GET /api/v1/acquisitions/{id}`, with `nzb_obfuscated` and `last_resort`. Candidate outcome `obfuscated_pack`; events `acquisition.nzb_fetch_failed` and `acquisition.last_resort`. Migration `0023`.
 - **System page.** Scheduled tasks with their last and next run and "Run now", the health of every connection, the remote I/O counters and the version. API: `GET /api/v1/system/tasks`, `POST /api/v1/system/tasks/{key}/run`.
 - **Search box and keyboard shortcuts.** Find an anime in the library or the catalogue from any page; `/` focuses the search, `g` and a letter go to a page, `?` lists the shortcuts.
 - A Sonarr instance can be added from Settings → Arr sources.
@@ -60,6 +62,7 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 
 ### Changed
 
+- **Usenet grabs upload the NZB.** For a usenet release an indexer listed, Kura now fetches the NZB itself, through the indexer's rate limit, and sends the file to the download client instead of the link. The fetch counts once against `search.indexer_hourly_cap`, in place of the download client's own fetch. When the fetch fails, the download client gets the link as before. Tested against stand-ins only.
 - The `nightly` image is rebuilt from every push to `main` (linux/amd64; the Monday run still builds arm64 too), after the full CI passes. A push to `main` no longer runs CI a second time on its own.
 - **Navigation like an *arr.** Dashboard, Library, Calendar, Wanted, Activity, Review and Settings at the top, the rest under "More"; on a phone, four pages and a More sheet. Settings are grouped in a sidebar, every setting has a plain name, and SeaDex has its own page. The dashboard asks for an indexer, a download backend and a monitor while one is missing, and shows what needs attention, the queue, wanted counts and what airs this week. Setup puts the download steps first and offers a library-only setup. Cancelling a job asks first.
 - Removing a release from the blocklist asks for confirmation. The anime page shows whether each file is good enough or below the cutoff instead of a raw score.

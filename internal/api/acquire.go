@@ -1217,7 +1217,12 @@ func (s *Server) acquisitionDTO(ctx context.Context, a db.Acquisition, detail bo
 	for _, as := range assets {
 		files = append(files, M{"asset_id": as.ID, "rel_path": as.RelPath, "size": as.Size, "state": as.State, "quality_score": nullInt(as.QualityScore)})
 	}
+	// The NZB's files in the NZB's order: a later review dialog suggests an
+	// episode order from it. The NZB's link is not stored.
+	nzbFiles := []acquire.NZBFile{}
+	_ = json.Unmarshal([]byte(a.NzbFiles), &nzbFiles)
 	out["history"], out["candidates"], out["assets"] = history, list, files
+	out["nzb_files"], out["nzb_obfuscated"], out["last_resort"] = nzbFiles, a.NzbObfuscated != 0, a.LastResort != 0
 	return out, nil
 }
 

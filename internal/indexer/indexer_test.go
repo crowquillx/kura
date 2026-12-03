@@ -347,3 +347,41 @@ func TestPlanWithRicherTitles(t *testing.T) {
 		t.Errorf("with the richer titles: %s %v (%s)", res.Status, res.Refs, res.Summary)
 	}
 }
+
+// TestDownload: the NZB behind a download link comes through the polite
+// client, counted like any request, and no failure names the link or its
+// key.
+func TestDownload(t *testing.T) {
+	items := nyaaItems()
+	usenet := items[len(items)-1]
+	p, c := prowlarr(t, items...)
+	ctx := context.Background()
+	attempts := 0
+	c.HTTP().OnAttempt = func(int, error) { attempts++ }
+	doc := testfakes.NZBDoc(usenet.Title, testfakes.FakeFile{Name: usenet.Title + ".mkv", Size: 800})
+	p.ServeNZB(usenet, doc)
+	got, err := c.Download(ctx, p.DownloadURL(usenet))
+	if err != nil || string(got) != string(doc) || attempts != 1 || p.Downloads() != 1 {
+		t.Fatalf("download: %v, %d bytes, %d attempts, %d downloads", err, len(got), attempts, p.Downloads())
+	}
+	cases := map[string]struct {
+		link string
+		code string
+	}{
+		"no file behind it": {p.DownloadURL(items[0]), "bad_response"},
+		"not http":          {"ftp://indexer.example/x?apikey=" + key, "bad_response"},
+		"nowhere":           {"http://127.0.0.1:1/x?apikey=" + key, "unavailable"},
+		"wrong key":         {strings.Replace(p.DownloadURL(usenet), key, "not-the-key", 1), "auth"},
+	}
+	for name, cs := range cases {
+		_, err := c.Download(ctx, cs.link)
+		var ie *Error
+		if !errors.As(err, &ie) || ie.Code != cs.code {
+			t.Errorf("%s: %v, want code %s", name, err, cs.code)
+			continue
+		}
+		if strings.Contains(err.Error(), key) || strings.Contains(err.Error(), "apikey") || strings.Contains(err.Error(), "download?") {
+			t.Errorf("%s: the error names the link: %v", name, err)
+		}
+	}
+}

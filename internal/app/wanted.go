@@ -46,7 +46,7 @@ func init() {
 		SettingDef{Key: SettingSweepCooldown, Type: "int", Default: 24, Min: 1, Max: 8760,
 			Description: "Hours after any search of a monitored anime before a scheduled sweep searches it again. A sweep a person starts ignores it; the floor between two searches (search.floor_minutes) always applies."},
 		SettingDef{Key: SettingIndexerHourlyCap, Type: "int", Default: 60, Min: 0, Max: 100000,
-			Description: "Most requests Kura sends one indexer in any hour before the wanted sweep stops asking it. Every request counts (searches, RSS, a person's searches); only the sweep holds back, and it leaves an indexer out when a search of search.max_queries more would pass the cap. The count is kept in memory. 0: no cap."},
+			Description: "Most requests Kura sends one indexer in any hour before the wanted sweep stops asking it. Every request counts (searches, RSS, a person's searches, the NZB Kura fetches for a usenet grab); only the sweep holds back, and it leaves an indexer out when a search of search.max_queries more would pass the cap. The count is kept in memory. 0: no cap."},
 		SettingDef{Key: SettingAirSearch, Type: "bool", Default: true,
 			Description: "Search a monitored anime when one of its episodes becomes wanted by its air date (air time plus monitor.air_delay_hours), and again 1, 3, 8 and 24 hours later. The wanted sweep queues these searches, so they run at most search.sweep_interval_minutes late."},
 	)

@@ -42,6 +42,7 @@ const (
 	SettingSearchMaxQueries  = "search.max_queries"
 	SettingPackMinMissing    = "search.pack_min_missing"
 	SettingPackRetry         = "search.pack_retry_hours"
+	SettingObfuscatedPacks   = "search.obfuscated_packs"
 	SettingRSSInterval       = "rss.interval_minutes"
 	SettingAnimeToshoEnabled = "index.animetosho.enabled"
 	SettingAnimeToshoURL     = "index.animetosho.base_url"
@@ -79,6 +80,8 @@ func init() {
 			Description: "For an anime that has finished airing with at least this many regular episodes missing, a search looks for season packs and batches first, and for single episodes only where no acceptable pack covers them. 0: never."},
 		SettingDef{Key: SettingPackRetry, Type: "int", Default: 168, Min: 1, Max: 8760,
 			Description: "Hours a pack search of an anime that found no acceptable pack is not repeated; its searches meanwhile look for single episodes only."},
+		SettingDef{Key: SettingObfuscatedPacks, Type: "enum", Default: acquire.ObfuscatedAvoid, Options: acquire.ObfuscatedPolicies,
+			Description: "What is done with a usenet release whose NZB lists two or more video files with scrambled names (an obfuscated pack): Kura cannot tell which file is which episode, so every one goes to review. Kura reads the NZB before it submits it. avoid: the next candidate is tried, and the pack is taken only when every other candidate failed (a last resort, marked on the acquisition). allow: it is submitted like any other release. reject: it is never submitted. A release a person grabs from an interactive search is always submitted."},
 		SettingDef{Key: SettingRSSInterval, Type: "int", Default: 15, Min: 0, Max: 1440,
 			Description: "Minutes between RSS syncs. 0 disables them."},
 		SettingDef{Key: SettingAnimeToshoEnabled, Type: "bool", Default: false,
@@ -363,6 +366,9 @@ func (a *App) AcquireEngine(ctx context.Context) (*acquire.Engine, error) {
 		e.Settings.MinConfidence = v
 	}
 	e.Settings.OwnedElsewhere = a.OwnedPolicy(ctx)
+	if v, ok := a.settingValue(ctx, SettingObfuscatedPacks).(string); ok {
+		e.Settings.ObfuscatedPacks = v
+	}
 	e.Uploads = uploadStore{dir: filepath.Join(a.DataDir, "uploads")}
 	if h := a.SettingInt(ctx, SettingStallTimeout); h > 0 {
 		e.Settings.StallTimeout = time.Duration(h) * time.Hour

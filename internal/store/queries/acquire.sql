@@ -152,7 +152,15 @@ UPDATE acquisitions SET missing_checks = ?, updated_at = ? WHERE id = ?;
 
 -- name: ResetAcquisition :exec
 UPDATE acquisitions SET candidate_index = 0, uncached_tried = 0, job_id = '', import_step = '', missing_checks = 0, errors = 0, last_error = '',
-    progress = -1, progress_at = '', complete_at = '', updated_at = ? WHERE id = ?;
+    progress = -1, progress_at = '', complete_at = '', last_resort = 0, updated_at = ? WHERE id = ?;
+
+-- name: SetAcquisitionNZB :exec
+-- The file list of the NZB the current candidate is submitted with ('[]'
+-- when it goes by its link), and whether it is an obfuscated pack.
+UPDATE acquisitions SET nzb_files = ?, nzb_obfuscated = ? WHERE id = ?;
+
+-- name: SetAcquisitionLastResort :exec
+UPDATE acquisitions SET last_resort = ? WHERE id = ?;
 
 -- name: NoteAcquisitionError :one
 UPDATE acquisitions SET errors = errors + 1, last_error = ?, updated_at = ? WHERE id = ?

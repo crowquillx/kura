@@ -137,6 +137,10 @@ type Settings struct {
 	// OwnedElsewhere is the policy for an anime a reference library holds:
 	// allow, warn or refuse. Empty means refuse.
 	OwnedElsewhere string
+	// ObfuscatedPacks is search.obfuscated_packs: what is done with a
+	// usenet release whose NZB is an obfuscated pack (avoid, allow,
+	// reject). Empty means avoid.
+	ObfuscatedPacks string
 	// AirDelay is how long after it aired an episode is wanted by a
 	// search. An RSS sync takes an aired episode without it.
 	AirDelay time.Duration
@@ -191,6 +195,9 @@ func (s *Settings) defaults() {
 	}
 	if s.OwnedElsewhere == "" {
 		s.OwnedElsewhere = OwnedRefuse
+	}
+	if s.ObfuscatedPacks == "" {
+		s.ObfuscatedPacks = ObfuscatedAvoid
 	}
 	if s.StallTimeout == 0 {
 		s.StallTimeout = 6 * time.Hour

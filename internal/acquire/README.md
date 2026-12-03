@@ -12,7 +12,7 @@ Gets releases into the library: download backends behind one capability-based in
 |---|---|---|
 | `decypharr-torrent` | `qbit`, Decypharr dialect | `Authorization: Bearer <token>` on every request, no login. `torrents/add` with `urls` and the fixed category. 404 is `ErrNotCached`, 451 `ErrBlocked`, 400 `ErrInvalidRelease`, 502 `ErrBusy`, 401 and 403 `ErrAuth`. The job ID is the info hash. Complete is `pausedUP` with progress 1. |
 | `qbittorrent` | `qbit`, plain dialect | Login with a session cookie, repeated once on a 403. Complete is a seeding state with progress 1. |
-| `decypharr-usenet` | `sab`, Decypharr dialect | `/sabnzbd/api`, `apikey=`. `addurl` or `addfile`, `queue`, `history`, `get_files`, deletes. The job ID is the `nzo_id`. |
+| `decypharr-usenet` | `sab`, Decypharr dialect | `/sabnzbd/api`, `apikey=`. `addfile` (an NZB Kura fetched or was handed) or `addurl` (a link), `queue`, `history`, `get_files`, deletes. The job ID is the `nzo_id`. |
 | `sabnzbd` | `sab`, plain dialect | `/api`. No `get_files`: the file list is read from the finished folder. |
 | `manual` | `manual` | A directory. No submissions, no removals. |
 
@@ -69,6 +69,8 @@ Packs first: when the anime has finished airing (`monitor.Schedule.Finished`) an
 What "searching" means here: choosing the next candidate release of the acquisition and a backend for it. The search of the indexers happens before the acquisition exists, in `RunMonitorSearch`, `RSSSync` or an interactive search.
 
 Restart: a job that was submitted and not recorded is found again with `List(category)`, by info hash for a torrent and by name for an NZB (`adopt`), before anything is submitted.
+
+Usenet (`nzb.go`, since 2026-12-03, ADR 0028): before a usenet candidate an indexer listed is submitted, `nzbFor` fetches its NZB through the candidate's indexer client (`indexer.Client.Download`; the row comes from `indexer_id`), reads it with `ParseNZB` and hands `submitTo` the bytes, which go as `Payload.NZB` (`addfile`). Any failure writes `acquisition.nzb_fetch_failed` and leaves the link (`addurl`), as before. `ObfuscatedPack` is true for an NZB with at least two video files (`importer.IsVideo`) of which at least two are flagged `Obfuscated` by `parse.Parse`. `Settings.ObfuscatedPacks` (`search.obfuscated_packs`): `avoid` passes such a candidate over (`failOrNext`, cause and outcome `obfuscated_pack`) and `goBack` returns to the best one passed over once nothing else is left (`last_resort`, cause `obfuscated_last_resort`); `reject` only passes over; `allow`, and every acquisition with action `manual`, submits. The NZB's files are stored in order on `acquisitions.nzb_files` with the job.
 
 ## Import and the upgrade sequence
 
