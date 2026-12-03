@@ -96,6 +96,12 @@ const KEY_ACCESS: { value: ApiKeyScope | ""; label: string; explanation: string 
     label: "Mapping lookups only",
     explanation: "The key may only resolve episodes, look up mappings and list a presentation's shows. Use it for a media-server plugin: a key stored there cannot change Kura.",
   },
+  {
+    value: "sonarr_compat",
+    label: "Sonarr-compatible API only",
+    explanation:
+      "The key may only use the Sonarr-compatible API under /api/v3, and that API takes no other key. Use it for Seerr or another request manager: add Kura there as a Sonarr server with this key. Requests become monitors.",
+  },
 ];
 
 function accessLabel(scopes: readonly string[] | undefined): string {

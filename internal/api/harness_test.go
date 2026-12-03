@@ -235,7 +235,12 @@ func (h *harness) doWith(c *http.Client, method, path string, body any, opts ...
 		h.must(err)
 		rd = bytes.NewReader(raw)
 	}
-	req, err := http.NewRequest(method, h.ts.URL+Prefix+path, rd)
+	full := Prefix + path
+	if strings.HasPrefix(path, SonarrPrefix+"/") {
+		// The Sonarr-compatible API is not under /api/v1.
+		full = path
+	}
+	req, err := http.NewRequest(method, h.ts.URL+full, rd)
 	h.must(err)
 	if rd != nil {
 		req.Header.Set("Content-Type", "application/json")

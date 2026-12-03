@@ -1,0 +1,70 @@
+# The Sonarr-compatible API
+
+Kura answers a small part of Sonarr's `/api/v3`, so that a request manager can send it requests as it would send them to Sonarr. The decision record is [ADR 0029](adr/0029-sonarr-compatible-request-api.md); the code is `internal/api/sonarr.go` (routes) and `internal/app/requests.go` (mapping and monitors).
+
+**Not validated live.** The routes were written from the shapes Seerr's Sonarr client sends and reads (`server/api/servarr/sonarr.ts` and `base.ts` in Seerr's public repository, read on 2026-12-03 for field names only) and tested against Kura's own test client. No running Seerr, Overseerr, Jellyseerr, LunaSea, nzb360 or Homepage instance has been pointed at Kura.
+
+## Setting it up in Seerr
+
+1. In Kura, create a quality profile if there is none (Settings → Quality), and an API key with the access **Sonarr-compatible API only** (Settings → API keys, scope `sonarr_compat`).
+2. In Seerr, add a Sonarr server: Kura's host and port, the API key, SSL as Kura is reached, no URL base (unless a reverse proxy adds one). Mark it as the server for anime if Seerr should send only anime there.
+3. "Test" should list Kura's quality profiles and one root folder per presentation. Pick both; the root folder changes nothing (below).
+
+Only a key with the scope `sonarr_compat` is taken, in the `X-Api-Key` header or the `apikey` query parameter (Seerr uses the parameter). A key without that scope is refused with `403`, a session cookie with `401`, and a `sonarr_compat` key is refused everywhere outside `/api/v3`. A key in a query string can end up in a reverse proxy's access log; Kura's own log never holds a query string.
+
+## What a series is
+
+A facade series is **one TVDB series**, and its `id` is the TVDB ID. Kura stores nothing to tie the two: the mapping datasets do (Anime-Lists, Animap).
+
+- Its **seasons** are the TVDB seasons in which the datasets place regular episodes of an AniDB anime. Season 2 of a TVDB series is usually a sequel, which AniDB counts as its own anime, so a TVDB series is in most cases a franchise or part of one. A season can hold several anime (a split cour), and one anime can span several seasons (a long show).
+- A series without any such season (a long show the datasets place only in absolute order) is shown with a single season 1, which stands for its one anime.
+- A series is **in the library**, and has an `id`, when Kura holds a monitor for one of its anime, whoever made it.
+- `kura` in every series lists its anime with their monitors (`aid`, `title`, `monitor_id`, `mode`, `enabled`, `origin`). Clients ignore it.
+
+## What a request does
+
+`POST /api/v3/series` (and `PUT` for a series in the library) reads `tvdbId`, `qualityProfileId`, `monitored`, `seasons[].monitored` and `addOptions.searchForMissingEpisodes`. Every other field is accepted and ignored.
+
+1. The monitored seasons are mapped to AniDB anime (`app.TVDBSeries.Resolve`):
+   - a season the datasets place is all the anime placed there;
+   - a season they do not place is reported as `unmapped`, except in a series with no aired season at all, where it is that series' one anime; if there are several, it is `ambiguous` and nothing is picked;
+   - a season over which the datasets disagree is mapped by the winning dataset and reported as `conflict`.
+2. Each anime gets a monitor in the mode of `sonarr_compat.mode` (`all` by default, or `missing`), with the Kura quality profile `qualityProfileId`. A monitor that already exists is left as it is. The monitor is marked as made by this API (`origin` `sonarr_compat`, `origin_ref` `tvdb:<id>`).
+3. An anime a reference library holds, itself or through its franchise, is refused while `acquire.owned_elsewhere` is `refuse` (ADR 0016).
+4. `searchForMissingEpisodes` queues a search of each new monitor.
+
+The answer is the series, with `kura.request.anime` (per anime: `created`, `enabled`, `exists`, `owned_elsewhere` or `unknown`) and `kura.request.problems`. When no season maps to an anime the answer is `400`; when nothing could be monitored, `409`. Seerr reports both as a failed request.
+
+`PUT /api/v3/series` (or `/series/{id}`) with a season no longer monitored, or with `monitored: false`, switches off the monitors **this API made** for the anime no monitored season holds. `DELETE /api/v3/series/{id}` deletes them. Neither ever changes a monitor a person, an AniList rule or a Sonarr import made, and neither touches a file: `deleteFiles` is ignored.
+
+## Routes
+
+| Route | What Kura answers |
+|---|---|
+| `GET /system/status` | `appName: "Kura"`, `version: "4.0.0.0"` (so a client treats it as Sonarr v4), `kuraVersion` |
+| `GET /qualityprofile` | Kura's quality profiles, `id` and `name` |
+| `GET /languageprofile` | One profile, `Any`. Seerr asks only a v3 |
+| `GET /rootfolder` | One folder per presentation, `path` `/kura/<presentation>`: a label, not a path on any disk |
+| `GET`, `POST /tag`; `PUT /tag/{id}` | Tags a client made. Kept so the client finds them again; they change nothing |
+| `GET /series/lookup?term=` | `tvdb:<id>`, `anidb:<id>` (the TVDB series of an AniDB anime) or a title, searched in the titles Kura holds |
+| `GET /series` (`?tvdbId=`), `GET /series/{id}` | The series in the library |
+| `POST /series`, `PUT /series`, `PUT /series/{id}`, `DELETE /series/{id}` | Above |
+| `GET /episode?seriesId=` | The regular episodes the datasets place in the series, in TVDB numbering, with `hasFile` and `kura.aid`, `kura.kind`, `kura.number`. An episode ID is `aid × 1,000,000 + kind × 100,000 + number` |
+| `PUT /episode/monitor` | Accepted, does nothing: a Kura monitor covers an anime |
+| `GET /queue` | Acquisitions under way: release title, a Sonarr status, protocol, the backend's name, the first episode |
+| `POST /command` | `SeriesSearch` and `MissingEpisodeSearch` (`seriesId`) search every enabled monitor of the series' anime; `EpisodeSearch` (`episodeIds`) searches the whole anime of each episode; `RefreshMonitoredDownloads`, `RefreshSeries`, `RescanSeries` are accepted and do nothing |
+
+Paths under `/api/v3` are matched without regard to case. Errors are Kura's error object, with `details.propertyName` and `details.errorMessage` as Sonarr names them.
+
+## What never leaves Kura through it
+
+No path on a disk (a root folder is a label and a series has no `path`), no download URL, magnet, indexer or backend credential, no secret. Statistics have no sizes (`sizeOnDisk` is 0). TVDB IDs appear in the answers and in `monitors.origin_ref`; never in a library path or an NFO (ADRs 0006, 0022).
+
+## Limits
+
+- As good as the datasets' TVDB placements. A new season TVDB has and the datasets have not placed yet is `unmapped` until a dataset update.
+- No series metadata beyond a title and a year: no overview, images, network or air dates. Seerr has its own from TMDB.
+- Episode titles and air dates are empty; specials are not listed as episodes (an anime's monitor covers them).
+- The queue has no progress: Kura does not read a backend's progress figures.
+- Per-episode monitoring, series types, language profiles, root folders and tags have no Kura meaning and are ignored.
+- A client that checks `appName == "Sonarr"` refuses Kura.

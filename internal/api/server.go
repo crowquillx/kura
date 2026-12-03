@@ -137,7 +137,20 @@ type Route struct {
 	Scopes []string
 	// MaxBody replaces MaxBodyBytes for a route that takes a file.
 	MaxBody int64
-	handler func(http.ResponseWriter, *http.Request) error
+	// SonarrCompat marks a route of the Sonarr-compatible API (ADR 0029):
+	// its Path is absolute (under SonarrPrefix, not under Prefix), it takes
+	// the key in the apikey query parameter too, and it takes only an API
+	// key with the scope sonarr_compat, never a session.
+	SonarrCompat bool
+	handler      func(http.ResponseWriter, *http.Request) error
+}
+
+// fullPath is the path a route is served at.
+func (rt Route) fullPath() string {
+	if rt.SonarrCompat {
+		return rt.Path
+	}
+	return Prefix + rt.Path
 }
 
 // New builds a Server. Call Close when done.
@@ -176,8 +189,13 @@ func New(cfg Config) *Server {
 			s.literals = append(s.literals, newLiteralRoute(rt, s.wrap(rt)))
 			continue
 		}
-		s.mux.Handle(rt.Method+" "+Prefix+rt.Path, s.wrap(rt))
+		s.mux.Handle(rt.Method+" "+rt.fullPath(), s.wrap(rt))
 	}
+	s.mux.HandleFunc(SonarrPrefix+"/", func(w http.ResponseWriter, r *http.Request) {
+		s.observe(w, r, "unmatched", func(w http.ResponseWriter, r *http.Request) error {
+			return &Error{Status: http.StatusNotFound, Code: "not_found", Message: "Kura's Sonarr-compatible API has no such route or method"}
+		})
+	})
 	s.mux.HandleFunc(Prefix+"/", func(w http.ResponseWriter, r *http.Request) {
 		s.observe(w, r, "unmatched", func(w http.ResponseWriter, r *http.Request) error {
 			return &Error{Status: http.StatusNotFound, Code: "not_found", Message: "no such API route or method"}
@@ -199,6 +217,11 @@ func (s *Server) Handler() http.Handler {
 					Message: "this server does not answer to that Host; start it with --allowed-host for the name it is reached by"}
 			})
 			return
+		}
+		// Sonarr matches its routes without regard to case, and Seerr asks
+		// for /api/v3/qualityProfile.
+		if lower := strings.ToLower(r.URL.Path); strings.HasPrefix(lower, SonarrPrefix+"/") && lower != r.URL.Path {
+			r.URL.Path, r.URL.RawPath = lower, ""
 		}
 		for _, lr := range s.literals {
 			if lr.serve(w, r) {
@@ -523,7 +546,7 @@ func (s *Server) observeLimit(w http.ResponseWriter, r *http.Request, route stri
 // wrap builds the handler of a route: access control, the CSRF check, then
 // the handler.
 func (s *Server) wrap(rt Route) http.Handler {
-	label := rt.Method + " " + Prefix + rt.Path
+	label := rt.Method + " " + rt.fullPath()
 	maxBody := int64(MaxBodyBytes)
 	if rt.MaxBody > 0 {
 		maxBody = rt.MaxBody
@@ -534,15 +557,29 @@ func (s *Server) wrap(rt Route) http.Handler {
 				_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Minute))
 			}
 			need := rt.Access == Authenticated || (rt.Access == MetricsAccess && !s.app.SettingBool(r.Context(), app.SettingMetricsPublic))
-			p, err := s.authenticate(w, r)
+			p, err := s.authenticate(w, r, rt.SonarrCompat)
 			if err != nil {
 				return err
+			}
+			if rt.SonarrCompat && p != nil {
+				// Only a key made for it: not a session, and not a key
+				// without the scope, which holds more than a request
+				// manager needs and travels in its URLs.
+				if p.Via != "api_key" {
+					p = nil
+				} else if !scopeAllows(p.Scopes, []string{ScopeSonarrCompat}) {
+					return &Error{Status: http.StatusForbidden, Code: "insufficient_scope",
+						Message: "the Sonarr-compatible API takes only an API key with the scope " + ScopeSonarrCompat}
+				}
 			}
 			if p != nil {
 				// Stored in the request the access log reads.
 				*r = *r.WithContext(context.WithValue(r.Context(), keyPrincipal, p))
 			}
 			if need && p == nil {
+				if rt.SonarrCompat {
+					return &Error{Status: http.StatusUnauthorized, Code: "unauthenticated", Message: "send an API key with the scope " + ScopeSonarrCompat + " in X-Api-Key or apikey"}
+				}
 				return &Error{Status: http.StatusUnauthorized, Code: "unauthenticated", Message: "sign in or send an API key in X-Api-Key"}
 			}
 			// A scoped key is held to its scopes on every route, a public
@@ -577,7 +614,7 @@ func (s *Server) table() []Route {
 		return rt
 	}
 	const get, post, patch, put, del = http.MethodGet, http.MethodPost, http.MethodPatch, http.MethodPut, http.MethodDelete
-	return []Route{
+	return append([]Route{
 		mapping(pub(get, "/health", s.handleHealth)),
 		pub(get, "/openapi.yaml", s.handleOpenAPI),
 		pub(get, "/setup/status", s.handleSetupStatus),
@@ -767,7 +804,7 @@ func (s *Server) table() []Route {
 		{Method: get, Path: "/backups/{name}", Access: Authenticated, Stream: true, handler: s.handleDownloadBackup},
 
 		{Method: get, Path: "/metrics", Access: MetricsAccess, handler: s.handleMetrics},
-	}
+	}, s.sonarrRoutes()...)
 }
 
 // rawJSON passes stored JSON text through; an empty or invalid text becomes

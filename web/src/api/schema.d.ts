@@ -7286,6 +7286,714 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v3/system/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Who the server is: appName Kura, a Sonarr v4 version number. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Sonarr's shape, with Kura's own account under `kura` where there is one. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SonarrAny"];
+                    };
+                };
+                401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v3/qualityprofile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Kura's quality profiles as Sonarr profiles (id and name).
+         * @description Matched without regard to case, as every path under /api/v3: Seerr asks for `qualityProfile`.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Sonarr's shape, with Kura's own account under `kura` where there is one. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SonarrAny"];
+                    };
+                };
+                401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v3/languageprofile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One language profile, Any, for a client that thinks it talks to Sonarr v3. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Sonarr's shape, with Kura's own account under `kura` where there is one. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SonarrAny"];
+                    };
+                };
+                401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v3/rootfolder": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Kura's presentations as root folders.
+         * @description `path` is `/kura/<presentation>`: a label, not a path on any disk. With no presentation, one folder `/kura`. A root folder chosen in a request is ignored.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Sonarr's shape, with Kura's own account under `kura` where there is one. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SonarrAny"];
+                    };
+                };
+                401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v3/tag": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The tags clients created. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Sonarr's shape, with Kura's own account under `kura` where there is one. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SonarrAny"];
+                    };
+                };
+                401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        /** Create a tag; a label that exists answers with that tag. Tags change nothing in Kura. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["SonarrAny"];
+                };
+            };
+            responses: {
+                /** @description Sonarr's shape, with Kura's own account under `kura` where there is one. */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SonarrAny"];
+                    };
+                };
+                400: components["responses"]["Error"];
+                401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v3/tag/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Rename a tag. */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description A TVDB series ID, or a tag ID. */
+                    id: components["parameters"]["sonarrId"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["SonarrAny"];
+                };
+            };
+            responses: {
+                /** @description Sonarr's shape, with Kura's own account under `kura` where there is one. */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SonarrAny"];
+                    };
+                };
+                400: components["responses"]["Error"];
+                401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v3/series/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Find TVDB series by tvdb:<id>, anidb:<id> or a title.
+         * @description A series has an `id` (its TVDB ID) only when Kura monitors one of its AniDB anime. Its seasons are the TVDB seasons in which the mapping datasets place regular episodes of an AniDB anime; a series without such a season shows its single anime as season 1. `kura.anime` lists the anime with their monitors.
+         */
+        get: {
+            parameters: {
+                query: {
+                    term: components["parameters"]["term"];
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Sonarr's shape, with Kura's own account under `kura` where there is one. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SonarrAny"];
+                    };
+                };
+                400: components["responses"]["Error"];
+                401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v3/series": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The TVDB series of the anime Kura monitors. */
+        get: {
+            parameters: {
+                query?: {
+                    tvdbId?: components["parameters"]["tvdbIdQuery"];
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Sonarr's shape, with Kura's own account under `kura` where there is one. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SonarrAny"];
+                    };
+                };
+                400: components["responses"]["Error"];
+                401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+            };
+        };
+        /**
+         * Update a series (the id in the body).
+         * @description As `PUT /series/{id}`.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["SonarrAny"];
+                };
+            };
+            responses: {
+                /** @description Sonarr's shape, with Kura's own account under `kura` where there is one. */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SonarrAny"];
+                    };
+                };
+                400: components["responses"]["Error"];
+                401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+            };
+        };
+        /**
+         * Request a series: one monitor per AniDB anime of the monitored seasons.
+         * @description Reads `tvdbId`, `qualityProfileId` (a Kura quality profile), `monitored`, `seasons[].monitored` and `addOptions.searchForMissingEpisodes`; every other field is ignored. Monitors take the mode of `sonarr_compat.mode` and are marked as made by this API. A season the datasets do not place, or that several anime in absolute order could hold, is reported under `kura.request.problems` and not guessed; with nothing mappable the answer is 400. An anime a reference library holds is refused while `acquire.owned_elsewhere` is `refuse`; when nothing could be monitored the answer is 409.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["SonarrAny"];
+                };
+            };
+            responses: {
+                /** @description Sonarr's shape, with Kura's own account under `kura` where there is one. */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SonarrAny"];
+                    };
+                };
+                400: components["responses"]["Error"];
+                401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v3/series/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One series in the library, by TVDB ID. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description A TVDB series ID, or a tag ID. */
+                    id: components["parameters"]["sonarrId"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Sonarr's shape, with Kura's own account under `kura` where there is one. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SonarrAny"];
+                    };
+                };
+                400: components["responses"]["Error"];
+                401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+            };
+        };
+        /**
+         * Change the monitored seasons of a series.
+         * @description An anime of a newly monitored season gets a monitor. A monitor this API made is switched off when no monitored season holds its anime, or when `monitored` is false. A monitor of any other origin is never changed.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description A TVDB series ID, or a tag ID. */
+                    id: components["parameters"]["sonarrId"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["SonarrAny"];
+                };
+            };
+            responses: {
+                /** @description Sonarr's shape, with Kura's own account under `kura` where there is one. */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SonarrAny"];
+                    };
+                };
+                400: components["responses"]["Error"];
+                401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+            };
+        };
+        post?: never;
+        /**
+         * Delete the monitors this API made for the series.
+         * @description No file is touched, whatever `deleteFiles` says, and no monitor of another origin.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description A TVDB series ID, or a tag ID. */
+                    id: components["parameters"]["sonarrId"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Sonarr's shape, with Kura's own account under `kura` where there is one. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SonarrAny"];
+                    };
+                };
+                400: components["responses"]["Error"];
+                401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v3/episode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The episodes of a series in TVDB numbering, with their AniDB coordinates under kura.
+         * @description An episode ID encodes the AniDB episode (aid × 1,000,000 + kind × 100,000 + number).
+         */
+        get: {
+            parameters: {
+                query: {
+                    seriesId: components["parameters"]["seriesId"];
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Sonarr's shape, with Kura's own account under `kura` where there is one. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SonarrAny"];
+                    };
+                };
+                400: components["responses"]["Error"];
+                401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v3/episode/monitor": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Accepted and ignored: a Kura monitor covers an anime, not an episode. */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["SonarrAny"];
+                };
+            };
+            responses: {
+                /** @description Sonarr's shape, with Kura's own account under `kura` where there is one. */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SonarrAny"];
+                    };
+                };
+                400: components["responses"]["Error"];
+                401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v3/queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The acquisitions under way, as queue records.
+         * @description A record holds the release title, the state, the protocol and the backend's name: never a magnet, a download URL, a path or a secret.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    pageSize?: components["parameters"]["pageSize"];
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Sonarr's shape, with Kura's own account under `kura` where there is one. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SonarrAny"];
+                    };
+                };
+                400: components["responses"]["Error"];
+                401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v3/command": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run SeriesSearch, MissingEpisodeSearch or EpisodeSearch; accept RefreshMonitoredDownloads, RefreshSeries and RescanSeries.
+         * @description A search queues a monitor search of every enabled monitor among the anime named; EpisodeSearch searches the whole anime of each episode.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["SonarrAny"];
+                };
+            };
+            responses: {
+                /** @description Sonarr's shape, with Kura's own account under `kura` where there is one. */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SonarrAny"];
+                    };
+                };
+                400: components["responses"]["Error"];
+                401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -7361,10 +8069,13 @@ export interface components {
          * @description `read:mapping` allows `GET /episodes/resolve`, `GET /mapping/lookup`,
          *     `GET /presentations/resolve-episode`, `GET /presentations/{id}/shows`
          *     and `GET /health`, and nothing else. It is the scope for a key that
-         *     is stored in a media-server plugin.
+         *     is stored in a media-server plugin. `sonarr_compat` allows the
+         *     Sonarr-compatible API under /api/v3 and nothing else; those routes
+         *     take no other key. It is the scope for a key stored in a request
+         *     manager such as Seerr.
          * @enum {string}
          */
-        APIKeyScope: "read:mapping";
+        APIKeyScope: "read:mapping" | "sonarr_compat";
         /**
          * @description Which provider ID the `tvshow.nfo` of a franchise show carries.
          *     `none`: no ID; the media server keeps the show apart from every other
@@ -8286,6 +8997,8 @@ export interface components {
             enabled: boolean;
             kinds?: string[];
         };
+        /** @description A Sonarr v3 API object or list, as docs/sonarr-compat.md describes it. Not checked against a schema. */
+        SonarrAny: unknown;
         WebhookService: {
             format: string;
             title: string;
@@ -9154,6 +9867,12 @@ export interface components {
         };
     };
     parameters: {
+        /** @description A TVDB series ID, or a tag ID. */
+        sonarrId: number;
+        term: string;
+        tvdbIdQuery: number;
+        seriesId: number;
+        pageSize: number;
         id: number;
         show_id: number;
         limit: number;

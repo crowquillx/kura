@@ -49,6 +49,12 @@ tags:
   - name: acquisition
   - name: notifications
   - name: anilist
+  - name: sonarr-compat
+    description: |
+      The Sonarr-compatible API under /api/v3 (ADR 0029, docs/sonarr-compat.md), for request
+      managers such as Seerr. A series is one TVDB series and its ID is the TVDB ID. Only an API
+      key with the scope `sonarr_compat` is taken, in `X-Api-Key` or the `apikey` query parameter;
+      a session is not. Paths are matched without regard to case. Bodies may carry unknown fields.
 paths:
   /health:
     get:
@@ -4642,6 +4648,481 @@ paths:
                 type: string
         "401":
           $ref: "#/components/responses/Error"
+  /api/v3/system/status:
+    servers:
+      - url: /
+    get:
+      tags: [sonarr-compat]
+      summary: "Who the server is: appName Kura, a Sonarr v4 version number."
+      security:
+        - apiKey: []
+        - apiKeyQuery: []
+      responses:
+        "200":
+          description: Sonarr's shape, with Kura's own account under `kura` where there is one.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SonarrAny"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+  /api/v3/qualityprofile:
+    servers:
+      - url: /
+    get:
+      tags: [sonarr-compat]
+      summary: "Kura's quality profiles as Sonarr profiles (id and name)."
+      description: |
+        Matched without regard to case, as every path under /api/v3: Seerr asks for `qualityProfile`.
+      security:
+        - apiKey: []
+        - apiKeyQuery: []
+      responses:
+        "200":
+          description: Sonarr's shape, with Kura's own account under `kura` where there is one.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SonarrAny"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+  /api/v3/languageprofile:
+    servers:
+      - url: /
+    get:
+      tags: [sonarr-compat]
+      summary: "One language profile, Any, for a client that thinks it talks to Sonarr v3."
+      security:
+        - apiKey: []
+        - apiKeyQuery: []
+      responses:
+        "200":
+          description: Sonarr's shape, with Kura's own account under `kura` where there is one.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SonarrAny"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+  /api/v3/rootfolder:
+    servers:
+      - url: /
+    get:
+      tags: [sonarr-compat]
+      summary: "Kura's presentations as root folders."
+      description: |
+        `path` is `/kura/<presentation>`: a label, not a path on any disk. With no presentation, one folder `/kura`. A root folder chosen in a request is ignored.
+      security:
+        - apiKey: []
+        - apiKeyQuery: []
+      responses:
+        "200":
+          description: Sonarr's shape, with Kura's own account under `kura` where there is one.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SonarrAny"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+  /api/v3/tag:
+    servers:
+      - url: /
+    get:
+      tags: [sonarr-compat]
+      summary: "The tags clients created."
+      security:
+        - apiKey: []
+        - apiKeyQuery: []
+      responses:
+        "200":
+          description: Sonarr's shape, with Kura's own account under `kura` where there is one.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SonarrAny"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+    post:
+      tags: [sonarr-compat]
+      summary: "Create a tag; a label that exists answers with that tag. Tags change nothing in Kura."
+      security:
+        - apiKey: []
+        - apiKeyQuery: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SonarrAny"
+      responses:
+        "201":
+          description: Sonarr's shape, with Kura's own account under `kura` where there is one.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SonarrAny"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+  /api/v3/tag/{id}:
+    servers:
+      - url: /
+    put:
+      tags: [sonarr-compat]
+      summary: "Rename a tag."
+      security:
+        - apiKey: []
+        - apiKeyQuery: []
+      parameters:
+        - $ref: "#/components/parameters/sonarrId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SonarrAny"
+      responses:
+        "202":
+          description: Sonarr's shape, with Kura's own account under `kura` where there is one.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SonarrAny"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+  /api/v3/series/lookup:
+    servers:
+      - url: /
+    get:
+      tags: [sonarr-compat]
+      summary: "Find TVDB series by tvdb:<id>, anidb:<id> or a title."
+      description: |
+        A series has an `id` (its TVDB ID) only when Kura monitors one of its AniDB anime. Its seasons are the TVDB seasons in which the mapping datasets place regular episodes of an AniDB anime; a series without such a season shows its single anime as season 1. `kura.anime` lists the anime with their monitors.
+      security:
+        - apiKey: []
+        - apiKeyQuery: []
+      parameters:
+        - $ref: "#/components/parameters/term"
+      responses:
+        "200":
+          description: Sonarr's shape, with Kura's own account under `kura` where there is one.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SonarrAny"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+  /api/v3/series:
+    servers:
+      - url: /
+    get:
+      tags: [sonarr-compat]
+      summary: "The TVDB series of the anime Kura monitors."
+      security:
+        - apiKey: []
+        - apiKeyQuery: []
+      parameters:
+        - $ref: "#/components/parameters/tvdbIdQuery"
+      responses:
+        "200":
+          description: Sonarr's shape, with Kura's own account under `kura` where there is one.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SonarrAny"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    post:
+      tags: [sonarr-compat]
+      summary: "Request a series: one monitor per AniDB anime of the monitored seasons."
+      description: |
+        Reads `tvdbId`, `qualityProfileId` (a Kura quality profile), `monitored`, `seasons[].monitored` and `addOptions.searchForMissingEpisodes`; every other field is ignored. Monitors take the mode of `sonarr_compat.mode` and are marked as made by this API. A season the datasets do not place, or that several anime in absolute order could hold, is reported under `kura.request.problems` and not guessed; with nothing mappable the answer is 400. An anime a reference library holds is refused while `acquire.owned_elsewhere` is `refuse`; when nothing could be monitored the answer is 409.
+      security:
+        - apiKey: []
+        - apiKeyQuery: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SonarrAny"
+      responses:
+        "201":
+          description: Sonarr's shape, with Kura's own account under `kura` where there is one.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SonarrAny"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    put:
+      tags: [sonarr-compat]
+      summary: "Update a series (the id in the body)."
+      description: |
+        As `PUT /series/{id}`.
+      security:
+        - apiKey: []
+        - apiKeyQuery: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SonarrAny"
+      responses:
+        "202":
+          description: Sonarr's shape, with Kura's own account under `kura` where there is one.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SonarrAny"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+  /api/v3/series/{id}:
+    servers:
+      - url: /
+    get:
+      tags: [sonarr-compat]
+      summary: "One series in the library, by TVDB ID."
+      security:
+        - apiKey: []
+        - apiKeyQuery: []
+      parameters:
+        - $ref: "#/components/parameters/sonarrId"
+      responses:
+        "200":
+          description: Sonarr's shape, with Kura's own account under `kura` where there is one.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SonarrAny"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    put:
+      tags: [sonarr-compat]
+      summary: "Change the monitored seasons of a series."
+      description: |
+        An anime of a newly monitored season gets a monitor. A monitor this API made is switched off when no monitored season holds its anime, or when `monitored` is false. A monitor of any other origin is never changed.
+      security:
+        - apiKey: []
+        - apiKeyQuery: []
+      parameters:
+        - $ref: "#/components/parameters/sonarrId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SonarrAny"
+      responses:
+        "202":
+          description: Sonarr's shape, with Kura's own account under `kura` where there is one.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SonarrAny"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    delete:
+      tags: [sonarr-compat]
+      summary: "Delete the monitors this API made for the series."
+      description: |
+        No file is touched, whatever `deleteFiles` says, and no monitor of another origin.
+      security:
+        - apiKey: []
+        - apiKeyQuery: []
+      parameters:
+        - $ref: "#/components/parameters/sonarrId"
+      responses:
+        "200":
+          description: Sonarr's shape, with Kura's own account under `kura` where there is one.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SonarrAny"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+  /api/v3/episode:
+    servers:
+      - url: /
+    get:
+      tags: [sonarr-compat]
+      summary: "The episodes of a series in TVDB numbering, with their AniDB coordinates under kura."
+      description: |
+        An episode ID encodes the AniDB episode (aid × 1,000,000 + kind × 100,000 + number).
+      security:
+        - apiKey: []
+        - apiKeyQuery: []
+      parameters:
+        - $ref: "#/components/parameters/seriesId"
+      responses:
+        "200":
+          description: Sonarr's shape, with Kura's own account under `kura` where there is one.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SonarrAny"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+  /api/v3/episode/monitor:
+    servers:
+      - url: /
+    put:
+      tags: [sonarr-compat]
+      summary: "Accepted and ignored: a Kura monitor covers an anime, not an episode."
+      security:
+        - apiKey: []
+        - apiKeyQuery: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SonarrAny"
+      responses:
+        "202":
+          description: Sonarr's shape, with Kura's own account under `kura` where there is one.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SonarrAny"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+  /api/v3/queue:
+    servers:
+      - url: /
+    get:
+      tags: [sonarr-compat]
+      summary: "The acquisitions under way, as queue records."
+      description: |
+        A record holds the release title, the state, the protocol and the backend's name: never a magnet, a download URL, a path or a secret.
+      security:
+        - apiKey: []
+        - apiKeyQuery: []
+      parameters:
+        - $ref: "#/components/parameters/pageSize"
+      responses:
+        "200":
+          description: Sonarr's shape, with Kura's own account under `kura` where there is one.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SonarrAny"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+  /api/v3/command:
+    servers:
+      - url: /
+    post:
+      tags: [sonarr-compat]
+      summary: "Run SeriesSearch, MissingEpisodeSearch or EpisodeSearch; accept RefreshMonitoredDownloads, RefreshSeries and RescanSeries."
+      description: |
+        A search queues a monitor search of every enabled monitor among the anime named; EpisodeSearch searches the whole anime of each episode.
+      security:
+        - apiKey: []
+        - apiKeyQuery: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SonarrAny"
+      responses:
+        "201":
+          description: Sonarr's shape, with Kura's own account under `kura` where there is one.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SonarrAny"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
 components:
   securitySchemes:
     session:
@@ -4652,7 +5133,43 @@ components:
       type: apiKey
       in: header
       name: X-Api-Key
+    apiKeyQuery:
+      type: apiKey
+      in: query
+      name: apikey
+      description: Read on the Sonarr-compatible routes under /api/v3 only, which take only a key with the scope sonarr_compat.
   parameters:
+    sonarrId:
+      name: id
+      in: path
+      required: true
+      description: A TVDB series ID, or a tag ID.
+      schema:
+        type: integer
+    term:
+      name: term
+      in: query
+      required: true
+      schema:
+        type: string
+    tvdbIdQuery:
+      name: tvdbId
+      in: query
+      schema:
+        type: integer
+    seriesId:
+      name: seriesId
+      in: query
+      required: true
+      schema:
+        type: integer
+    pageSize:
+      name: pageSize
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 1000
     id:
       name: id
       in: path
@@ -4845,12 +5362,15 @@ components:
           type: [string, "null"]
     APIKeyScope:
       type: string
-      enum: ["read:mapping"]
+      enum: ["read:mapping", "sonarr_compat"]
       description: |
         `read:mapping` allows `GET /episodes/resolve`, `GET /mapping/lookup`,
         `GET /presentations/resolve-episode`, `GET /presentations/{id}/shows`
         and `GET /health`, and nothing else. It is the scope for a key that
-        is stored in a media-server plugin.
+        is stored in a media-server plugin. `sonarr_compat` allows the
+        Sonarr-compatible API under /api/v3 and nothing else; those routes
+        take no other key. It is the scope for a key stored in a request
+        manager such as Seerr.
     ShowIDMode:
       type: string
       enum: [none, synthetic_imdb, tmdb]
@@ -6514,6 +7034,8 @@ components:
           type: array
           items:
             type: string
+    SonarrAny:
+      description: A Sonarr v3 API object or list, as docs/sonarr-compat.md describes it. Not checked against a schema.
     WebhookService:
       type: object
       required: [format, title, url, url_label, secret, recipient, description]
