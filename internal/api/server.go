@@ -763,6 +763,8 @@ func (s *Server) table() []Route {
 		auth(patch, "/arr-sources/{id}", s.handleUpdateArrSource),
 		auth(del, "/arr-sources/{id}", s.handleDeleteArrSource),
 		auth(post, "/arr-sources/{id}/test", s.handleTestArrSource),
+		auth(post, "/arr-sources/{id}/import/preview", s.handlePreviewSonarrImport),
+		auth(post, "/arr-sources/{id}/import", s.handleApplySonarrImport),
 
 		auth(get, "/monitors", s.handleListMonitors),
 		auth(post, "/monitors", s.handleCreateMonitor),

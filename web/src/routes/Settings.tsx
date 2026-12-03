@@ -6,6 +6,7 @@ import { apiKeysQuery, qk, settingsQuery } from "../api/queries";
 import type { ApiKey, ApiKeyCreated, ApiKeyScope } from "../api/types";
 import { AniDBScreen } from "../features/anidb";
 import { AniListScreen } from "../features/anilist";
+import { ArrSources } from "../features/arr";
 import { BackendManager } from "../features/backends";
 import { BackupsScreen } from "../features/backups";
 import { DatasetImports, DatasetStatus } from "../features/datasets";
@@ -39,6 +40,7 @@ const LABELS: Record<SettingsSection, string> = {
   "media-server": "Media server",
   indexers: "Indexers",
   backends: "Download backends",
+  arr: "Arr sources",
   quality: "Quality profiles",
   notifications: "Notifications",
   backups: "Backups",
@@ -413,6 +415,8 @@ export function SettingsPage() {
           <IndexerManager />
         ) : section === "backends" ? (
           <BackendManager />
+        ) : section === "arr" ? (
+          <ArrSources />
         ) : section === "notifications" ? (
           <WebhookManager />
         ) : section === "quality" ? (

@@ -339,3 +339,67 @@ func keepArrSection(stored string, doc json.RawMessage) json.RawMessage {
 	}
 	return out
 }
+
+// --- Import from Sonarr ---
+
+type sonarrImportInput struct {
+	Filter    string `json:"filter"`
+	Tag       string `json:"tag"`
+	ProfileID int64  `json:"profile_id"`
+	Mode      string `json:"mode"`
+	// Keys and Search are read by an apply only.
+	Keys   []string `json:"keys"`
+	Search bool     `json:"search"`
+}
+
+func (s *Server) sonarrImportOptions(r *http.Request) (app.SonarrImportOptions, sonarrImportInput, error) {
+	row, err := s.arrSourceByID(r)
+	if err != nil {
+		return app.SonarrImportOptions{}, sonarrImportInput{}, err
+	}
+	var in sonarrImportInput
+	if err := decodeOptional(r, &in); err != nil {
+		return app.SonarrImportOptions{}, in, err
+	}
+	if len(in.Tag) > 256 || len(in.Keys) > 10000 {
+		return app.SonarrImportOptions{}, in, errField("keys", "too many keys, or a tag that is too long")
+	}
+	return app.SonarrImportOptions{Source: row.Name, Filter: in.Filter, Tag: in.Tag, ProfileID: in.ProfileID, Mode: in.Mode}, in, nil
+}
+
+func sonarrImportError(err error) error {
+	if errors.Is(err, app.ErrSonarrImport) {
+		return errField("import", strings.TrimPrefix(err.Error(), app.ErrSonarrImport.Error()+": "))
+	}
+	return arrError(err)
+}
+
+// handlePreviewSonarrImport is the dry run: Sonarr is read, nothing is
+// written.
+func (s *Server) handlePreviewSonarrImport(w http.ResponseWriter, r *http.Request) error {
+	opt, _, err := s.sonarrImportOptions(r)
+	if err != nil {
+		return err
+	}
+	prev, err := s.app.PreviewSonarrImport(r.Context(), opt)
+	if err != nil {
+		return sonarrImportError(err)
+	}
+	return writeJSON(w, http.StatusOK, prev)
+}
+
+// handleApplySonarrImport creates the monitors of the selected rows.
+func (s *Server) handleApplySonarrImport(w http.ResponseWriter, r *http.Request) error {
+	opt, in, err := s.sonarrImportOptions(r)
+	if err != nil {
+		return err
+	}
+	if len(in.Keys) == 0 {
+		return errField("keys", "select at least one row")
+	}
+	res, err := s.app.ApplySonarrImport(r.Context(), opt, in.Keys, in.Search)
+	if err != nil {
+		return sonarrImportError(err)
+	}
+	return writeJSON(w, http.StatusOK, res)
+}

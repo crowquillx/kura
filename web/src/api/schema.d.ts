@@ -5963,6 +5963,102 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/arr-sources/{id}/import/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview an import of the source's Sonarr series as monitors.
+         * @description A dry run: Sonarr's series are read (`GET /api/v3/series`, and `/tag` for a tag filter), each TVDB series and its seasons is mapped to AniDB anime through the mapping datasets, and one row is proposed per anime. Nothing is written, in Kura or in Sonarr.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["SonarrImportInput"];
+                };
+            };
+            responses: {
+                /** @description The proposed rows. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SonarrImportPreview"];
+                    };
+                };
+                404: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+                502: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/arr-sources/{id}/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create the monitors of the selected import rows.
+         * @description Reads Sonarr again and applies the rows named in `keys` whose status is still `new`; the others are listed in `skipped`. Monitors are made with origin `sonarr_import`. An existing monitor is never changed, and Sonarr is never written to.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["SonarrImportInput"];
+                };
+            };
+            responses: {
+                /** @description What was created. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SonarrImportResult"];
+                    };
+                };
+                404: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+                502: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/monitors": {
         parameters: {
             query?: never;
@@ -9420,6 +9516,81 @@ export interface components {
             profiles: string[];
             code?: string;
             detail?: string;
+        };
+        SonarrImportInput: {
+            /**
+             * @description `anime` (the default) keeps the series of type anime.
+             * @enum {string}
+             */
+            filter?: "anime" | "all";
+            /** @description Keep only the series with this Sonarr tag (its label). */
+            tag?: string;
+            /**
+             * Format: int64
+             * @description The Kura quality profile of rows whose Sonarr profile no Kura profile is synced from.
+             */
+            profile_id?: number;
+            /**
+             * @description The mode proposed for an anime of a monitored season. Default `all`.
+             * @enum {string}
+             */
+            mode?: "all" | "missing";
+            /** @description The rows to apply (apply only). */
+            keys?: string[];
+            /** @description Queue a search of each new monitor (apply only). */
+            search?: boolean;
+        };
+        SonarrImportSeasonProblem: {
+            season: number;
+            /** @enum {string} */
+            code: "unmapped" | "ambiguous" | "conflict";
+            message: string;
+        };
+        SonarrImportRow: {
+            /** @description `<series id>:<aid>`; the AniDB ID is 0 for a series that maps to none. */
+            key: string;
+            series_id: number;
+            title: string;
+            tvdb_id: number;
+            series_type: string;
+            monitored: boolean;
+            monitored_seasons: number[];
+            aid: number;
+            anime_title: string;
+            seasons: number[];
+            /** @enum {string} */
+            mode: "all" | "missing" | "none";
+            /** Format: int64 */
+            profile_id: number;
+            profile_name: string;
+            /** @enum {string} */
+            status: "new" | "already_monitored" | "owned_elsewhere" | "no_profile" | "unmapped" | "ambiguous";
+            reason?: string;
+            suggested: boolean;
+            problems: components["schemas"]["SonarrImportSeasonProblem"][];
+            /** Format: int64 */
+            monitor_id?: number;
+        };
+        SonarrImportPreview: {
+            source: string;
+            series: number;
+            considered: number;
+            rows: components["schemas"]["SonarrImportRow"][];
+        };
+        SonarrImportResult: {
+            source: string;
+            created: number;
+            rows: components["schemas"]["SonarrImportRow"][];
+            outcomes: {
+                aid: number;
+                title: string;
+                /** @enum {string} */
+                action: "created" | "enabled" | "exists" | "owned_elsewhere" | "unknown";
+                /** Format: int64 */
+                monitor_id?: number;
+                reason?: string;
+            }[];
+            skipped: string[];
         };
         ArrSyncInput: {
             /** @description Name of the Arr source. Empty means the one the profile is linked to, or the only one registered. */

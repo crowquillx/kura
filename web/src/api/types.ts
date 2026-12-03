@@ -1799,3 +1799,13 @@ export interface RssStatus {
   indexers: RssIndexer[];
   last_job: { id: number; state: JobState; created_at: string; finished_at: string | null; last_error: string; result: unknown } | null;
 }
+
+/* ---------- Arr sources and the import from Sonarr ---------- */
+
+export type ArrSource = S["ArrSource"];
+export type ArrSourceTest = S["ArrSourceTest"];
+export type SonarrImportInput = S["SonarrImportInput"];
+export type SonarrImportRow = S["SonarrImportRow"];
+export type SonarrImportStatus = SonarrImportRow["status"];
+export type SonarrImportPreview = S["SonarrImportPreview"];
+export type SonarrImportResult = S["SonarrImportResult"];

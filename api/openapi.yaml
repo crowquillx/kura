@@ -3906,6 +3906,60 @@ paths:
                 $ref: "#/components/schemas/ArrSourceTest"
         "404":
           $ref: "#/components/responses/Error"
+  /arr-sources/{id}/import/preview:
+    post:
+      tags: [acquisition]
+      summary: "Preview an import of the source's Sonarr series as monitors."
+      description: |
+        A dry run: Sonarr's series are read (`GET /api/v3/series`, and `/tag` for a tag filter), each TVDB series and its seasons is mapped to AniDB anime through the mapping datasets, and one row is proposed per anime. Nothing is written, in Kura or in Sonarr.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SonarrImportInput"
+      responses:
+        "200":
+          description: "The proposed rows."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SonarrImportPreview"
+        "404":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+        "502":
+          $ref: "#/components/responses/Error"
+  /arr-sources/{id}/import:
+    post:
+      tags: [acquisition]
+      summary: "Create the monitors of the selected import rows."
+      description: |
+        Reads Sonarr again and applies the rows named in `keys` whose status is still `new`; the others are listed in `skipped`. Monitors are made with origin `sonarr_import`. An existing monitor is never changed, and Sonarr is never written to.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SonarrImportInput"
+      responses:
+        "200":
+          description: "What was created."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SonarrImportResult"
+        "404":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+        "502":
+          $ref: "#/components/responses/Error"
   /monitors:
     get:
       tags: [acquisition]
@@ -7869,6 +7923,145 @@ components:
           type: string
         detail:
           type: string
+    SonarrImportInput:
+      type: object
+      additionalProperties: false
+      properties:
+        filter:
+          type: string
+          enum: [anime, all]
+          description: "`anime` (the default) keeps the series of type anime."
+        tag:
+          type: string
+          maxLength: 256
+          description: Keep only the series with this Sonarr tag (its label).
+        profile_id:
+          type: integer
+          format: int64
+          description: The Kura quality profile of rows whose Sonarr profile no Kura profile is synced from.
+        mode:
+          type: string
+          enum: [all, missing]
+          description: The mode proposed for an anime of a monitored season. Default `all`.
+        keys:
+          type: array
+          maxItems: 10000
+          items:
+            type: string
+          description: The rows to apply (apply only).
+        search:
+          type: boolean
+          description: Queue a search of each new monitor (apply only).
+    SonarrImportSeasonProblem:
+      type: object
+      required: [season, code, message]
+      properties:
+        season:
+          type: integer
+        code:
+          type: string
+          enum: [unmapped, ambiguous, conflict]
+        message:
+          type: string
+    SonarrImportRow:
+      type: object
+      required: [key, series_id, title, tvdb_id, series_type, monitored, monitored_seasons, aid, anime_title, seasons, mode, profile_id, profile_name, status, suggested, problems]
+      properties:
+        key:
+          type: string
+          description: "`<series id>:<aid>`; the AniDB ID is 0 for a series that maps to none."
+        series_id:
+          type: integer
+        title:
+          type: string
+        tvdb_id:
+          type: integer
+        series_type:
+          type: string
+        monitored:
+          type: boolean
+        monitored_seasons:
+          type: array
+          items:
+            type: integer
+        aid:
+          type: integer
+        anime_title:
+          type: string
+        seasons:
+          type: array
+          items:
+            type: integer
+        mode:
+          type: string
+          enum: [all, missing, none]
+        profile_id:
+          type: integer
+          format: int64
+        profile_name:
+          type: string
+        status:
+          type: string
+          enum: [new, already_monitored, owned_elsewhere, no_profile, unmapped, ambiguous]
+        reason:
+          type: string
+        suggested:
+          type: boolean
+        problems:
+          type: array
+          items:
+            $ref: "#/components/schemas/SonarrImportSeasonProblem"
+        monitor_id:
+          type: integer
+          format: int64
+    SonarrImportPreview:
+      type: object
+      required: [source, series, considered, rows]
+      properties:
+        source:
+          type: string
+        series:
+          type: integer
+        considered:
+          type: integer
+        rows:
+          type: array
+          items:
+            $ref: "#/components/schemas/SonarrImportRow"
+    SonarrImportResult:
+      type: object
+      required: [source, created, rows, outcomes, skipped]
+      properties:
+        source:
+          type: string
+        created:
+          type: integer
+        rows:
+          type: array
+          items:
+            $ref: "#/components/schemas/SonarrImportRow"
+        outcomes:
+          type: array
+          items:
+            type: object
+            required: [aid, title, action]
+            properties:
+              aid:
+                type: integer
+              title:
+                type: string
+              action:
+                type: string
+                enum: [created, enabled, exists, owned_elsewhere, unknown]
+              monitor_id:
+                type: integer
+                format: int64
+              reason:
+                type: string
+        skipped:
+          type: array
+          items:
+            type: string
     ArrSyncInput:
       type: object
       additionalProperties: false

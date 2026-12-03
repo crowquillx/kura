@@ -35,7 +35,7 @@ A facade series is **one TVDB series**, and its `id` is the TVDB ID. Kura stores
 
 The answer is the series, with `kura.request.anime` (per anime: `created`, `enabled`, `exists`, `owned_elsewhere` or `unknown`) and `kura.request.problems`. When no season maps to an anime the answer is `400`; when nothing could be monitored, `409`. Seerr reports both as a failed request.
 
-`PUT /api/v3/series` (or `/series/{id}`) with a season no longer monitored, or with `monitored: false`, switches off the monitors **this API made** for the anime no monitored season holds. `DELETE /api/v3/series/{id}` deletes them. Neither ever changes a monitor a person, an AniList rule or a Sonarr import made, and neither touches a file: `deleteFiles` is ignored.
+`PUT /api/v3/series` (or `/series/{id}`) with a season no longer monitored, or with `monitored: false`, switches off the monitors **this API made** for the anime no monitored season holds. `DELETE /api/v3/series/{id}` deletes them. Neither ever changes a monitor a person, an AniList rule or a Sonarr import ([acquisition.md](acquisition.md#importing-monitors-from-sonarr)) made, and neither touches a file: `deleteFiles` is ignored.
 
 ## Routes
 

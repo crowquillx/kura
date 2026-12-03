@@ -230,6 +230,8 @@ The first two routes, `GET /mapping/lookup`, `GET /presentations/{id}/shows` and
 | `POST /arr-sources` | `{name, kind?: sonarr, base_url, api_key, profile?}` | `201` ArrSource. Another kind is `422` |
 | `GET`, `PATCH`, `DELETE /arr-sources/{id}` | A patch without `api_key` keeps the key | `DELETE` is `409` while profiles are linked |
 | `POST /arr-sources/{id}/test` | | `200` `{ok, app_name, version, profiles, code, detail}`; a failure is `ok: false` with `code` (`auth`, `unavailable`, `bad_response`, `blocked_address`, `not_found`), not an HTTP error |
+| `POST /arr-sources/{id}/import/preview` | `{filter?: anime\|all, tag?, profile_id?, mode?: all\|missing}`, all optional | `{source, series, considered, rows}`: one row per AniDB anime of a Sonarr series (`key` `<series id>:<aid>`, `status`, `mode`, `profile_id`, `suggested`, `problems`). Writes nothing. An unknown tag or a bad option is `422`; an instance that cannot be read is `502 arr_<code>` |
+| `POST /arr-sources/{id}/import` | The same, with `keys` (required) and `search?` | `{source, created, rows, outcomes, skipped}`: monitors of origin `sonarr_import` for the selected rows still `new`; the other keys in `skipped`. Never changes an existing monitor, never writes to Sonarr |
 | `POST /quality-profiles/from-arr` | `{source, arr_profile?, name?, dry_run?}` | `201` `{result, profile}`; `200` with `profile: null` for a dry run |
 | `POST /quality-profiles/{id}/sync-arr` | `{source?, arr_profile?, dry_run?}`; all optional once the profile is linked | `{result, profile}`; `result` has `stored`, `diff`, `summary`. An instance that cannot be read is `502 arr_<code>` |
 | `DELETE /quality-profiles/{id}/arr-link` | `?remove=true` also drops the section | The profile |
