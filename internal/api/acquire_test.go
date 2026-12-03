@@ -396,6 +396,14 @@ func TestAcquisitionThroughTheAPI(t *testing.T) {
 		t.Fatalf("wanted after the upgrade: %s", w.Raw)
 	}
 
+	// --- The wanted sweep a person starts. ---
+	h.want(h.do("POST", "/wanted/search", M{"kind": "sometimes"}), 400)
+	h.want(h.do("POST", "/wanted/search", M{}), 400)
+	sweep := h.runJob("/wanted/search", M{"kind": "all"})
+	if res := sweep["result"].(map[string]any); res["kind"] != "all" || res["manual"] != true {
+		t.Fatalf("wanted sweep: %v", res)
+	}
+
 	// --- RSS, blocklist, and the guards on deletes. ---
 	rss := h.runJob("/rss/sync", nil)
 	if res := rss["result"].(map[string]any); res["items"] != float64(5) || len(res["grabbed"].([]any)) != 0 {

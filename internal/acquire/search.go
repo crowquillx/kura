@@ -411,13 +411,27 @@ func (e *Engine) Judge(ctx context.Context, aid int, results []indexer.Result, w
 
 // Search plans and runs the queries for an anime and judges the results.
 func (e *Engine) Search(ctx context.Context, aid int, wanted []domain.EpisodeRef, p quality.Profile, lib Library) (SearchResult, error) {
+	return e.search(ctx, aid, wanted, p, lib, nil)
+}
+
+// search is Search over the indexers keep accepts (all when nil).
+func (e *Engine) search(ctx context.Context, aid int, wanted []domain.EpisodeRef, p quality.Profile, lib Library, keep func(*indexer.Client) bool) (SearchResult, error) {
 	data, titles, err := e.Data(ctx)
 	if err != nil {
 		return SearchResult{}, err
 	}
-	clients, err := e.Indexers(ctx)
+	all, err := e.Indexers(ctx)
 	if err != nil {
 		return SearchResult{}, err
+	}
+	clients := all
+	if keep != nil {
+		clients = nil
+		for _, c := range all {
+			if keep(c) {
+				clients = append(clients, c)
+			}
+		}
 	}
 	var source indexer.TitleSource = indexer.IndexTitles{Index: data.Index}
 	if e.SearchTitles != nil {
@@ -630,10 +644,37 @@ func (e *Engine) GrabFound(ctx context.Context, res SearchResult, key string, pr
 	return 0, fmt.Errorf("%w: no such search result", ErrNotAllowed)
 }
 
+// What a monitor search looks for (SearchOptions.Want).
+const (
+	WantAll      = "all"
+	WantMissing  = "missing"
+	WantUpgrades = "upgrades"
+)
+
+// ValidWant reports whether w names what a search may look for.
+func ValidWant(w string) bool { return w == WantAll || w == WantMissing || w == WantUpgrades }
+
+// SearchOptions adjust one monitor search.
+type SearchOptions struct {
+	// Force skips the floor between two searches of the monitor.
+	Force bool
+	// Want limits the search to the episodes wanted as missing or as
+	// upgrades; "" or WantAll takes both. A search limited so that it has
+	// nothing to look for sends nothing and is not recorded on the monitor.
+	Want string
+	// Indexers, when set, limits the indexers asked.
+	Indexers func(c *indexer.Client) bool
+	// Cause is written into the history of what is grabbed; "monitor
+	// search" when empty.
+	Cause string
+}
+
 // SearchReport is the stored outcome of one monitor search.
 type SearchReport struct {
 	MonitorID  int64             `json:"monitor_id"`
 	AID        int               `json:"aid"`
+	Want       string            `json:"want,omitempty"`
+	Cause      string            `json:"cause,omitempty"`
 	Skipped    string            `json:"skipped,omitempty"`
 	Wanted     int               `json:"wanted"`
 	InFlight   int               `json:"in_flight"`
@@ -654,8 +695,20 @@ type SearchReport struct {
 // grabs what the plan chooses. Unless force is set it does nothing when the
 // monitor was searched less than Settings.SearchFloor ago.
 func (e *Engine) RunMonitorSearch(ctx context.Context, monitorID int64, force bool) (SearchReport, error) {
+	return e.RunMonitorSearchWith(ctx, monitorID, SearchOptions{Force: force})
+}
+
+// RunMonitorSearchWith is RunMonitorSearch with options.
+func (e *Engine) RunMonitorSearchWith(ctx context.Context, monitorID int64, opt SearchOptions) (SearchReport, error) {
 	e.Settings.defaults()
-	rep := SearchReport{MonitorID: monitorID, Grabbed: []int64{}, Failures: []indexer.Failure{}, Reasons: []string{}}
+	force := opt.Force
+	if opt.Cause == "" {
+		opt.Cause = "monitor search"
+	}
+	if opt.Want == WantAll {
+		opt.Want = ""
+	}
+	rep := SearchReport{MonitorID: monitorID, Want: opt.Want, Cause: opt.Cause, Grabbed: []int64{}, Failures: []indexer.Failure{}, Reasons: []string{}}
 	m, err := e.Store.Q().GetMonitor(ctx, monitorID)
 	if err != nil {
 		return rep, err
@@ -694,15 +747,33 @@ func (e *Engine) RunMonitorSearch(ctx context.Context, monitorID int64, force bo
 		return rep, e.Store.Emit(ctx, e.Store.Q(), "monitor.skipped", map[string]any{"monitor_id": m.ID, "aid": rep.AID, "reason": "owned_elsewhere",
 			"root": owned.Root, "show_folder": owned.ShowFolder, "via_aid": owned.ViaAID, "relation": owned.Relation})
 	}
-	wants, p, lib, err := e.WantedOf(ctx, m)
+	w, err := e.wanted(ctx, m, e.Settings.AirDelay)
 	if err != nil {
 		return rep, err
+	}
+	wants, p, lib := w.wants, w.profile, w.lib
+	if opt.Want != "" {
+		reason := monitor.ReasonMissing
+		if opt.Want == WantUpgrades {
+			reason = monitor.ReasonUpgrade
+		}
+		kept := wants[:0:0]
+		for _, x := range wants {
+			if x.Reason == reason {
+				kept = append(kept, x)
+			}
+		}
+		wants = kept
 	}
 	rep.Wanted = len(wants)
 	grabbable := monitor.Grabbable(wants)
 	rep.InFlight = len(wants) - len(grabbable)
+	if opt.Want != "" && len(grabbable) == 0 {
+		rep.Skipped = "nothing of that kind is wanted"
+		return rep, nil
+	}
 	if len(grabbable) > 0 {
-		res, err := e.Search(ctx, rep.AID, grabbable, p, lib)
+		res, err := e.search(ctx, rep.AID, grabbable, p, lib, opt.Indexers)
 		if err != nil {
 			return rep, err
 		}
@@ -713,7 +784,7 @@ func (e *Engine) RunMonitorSearch(ctx context.Context, monitorID int64, force bo
 				rep.Accepted++
 			}
 		}
-		if rep.Grabbed, rep.Duplicates, err = e.GrabPlan(ctx, res, m.ID, m.ProfileID, lib, "monitor search"); err != nil {
+		if rep.Grabbed, rep.Duplicates, err = e.GrabPlan(ctx, res, m.ID, m.ProfileID, lib, opt.Cause); err != nil {
 			return rep, err
 		}
 		if rep.Grabbed == nil {

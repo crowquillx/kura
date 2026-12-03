@@ -84,8 +84,8 @@ const (
 	metadataBatch = 40
 	// metadataBudget bounds the time a run that a publish waits for may
 	// take: a publish never waits longer than this on metadata.
-	metadataBudget     = 3 * time.Minute
-	imagesBudget       = 4 * time.Minute
+	metadataBudget = 3 * time.Minute
+	imagesBudget   = 4 * time.Minute
 	// An airing anime is refreshed daily, and soon after its next episode
 	// airs when that comes first, but never inside the twelve hours in
 	// which AniList's and ani.zip's clients answer from their cache

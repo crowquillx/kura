@@ -205,3 +205,9 @@ Not done: the per-minute AniList limit is per process; stills are held in memory
 ## Image routes and previews (added 2026-12-01)
 
 `images.go`: `imageIndex` maps anime to poster URL and episode to still URL, from the merged metadata, cached for 15 s and dropped by a refresh and by an image download, so a page of stills does not merge the library once per image. `layout.go`: each layout action is worked out as a `layoutEdit` (the layout before and after, and the writes); `applyLayoutEdit` stores it, `previewLayoutEdit` plans a publish against the layout after it (`PublishOptions.Layout`, dry run only) and stores nothing.
+
+## Air dates, air-time searches and the wanted sweep (added 2026-12-03)
+
+`airing.go`: `AiringSchedule(aid)` (above) and `monitor.air_delay_hours`. The acquisition engine's `Airing` is set to it, so every wanted set reads stored air dates.
+
+`wanted.go`: the job `wanted_sweep` (scheduled every `search.sweep_interval_minutes` while a monitor is enabled and an indexer exists). A scheduled run queues the air-time searches that are due (`monitor.AirSearchAt` over the last 26 hours, `EnqueueAirSearch`, the monitor's own search dedupe key), then searches up to `search.sweep_batch` monitors, oldest-searched first, past `search.sweep_cooldown_hours`. `SearchWanted(kind)` queues a person's sweep (`POST /wanted/search`), which goes past the cooldown and the batch size. `IndexerRequests(id)` is the in-memory count of requests sent to an indexer in the last hour, fed by each indexer client's `OnAttempt`; the sweep leaves out an indexer that a search of `search.max_queries` more would take past `search.indexer_hourly_cap`, and a person's sweep that no indexer has room for goes on in a delayed job. The count is lost at a restart. `search.interval_hours` defaults to 0 since this was added: the uncapped per-monitor timer is off unless an operator sets it.

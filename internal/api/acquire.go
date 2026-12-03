@@ -991,6 +991,23 @@ func (s *Server) handleMonitorSearch(w http.ResponseWriter, r *http.Request) err
 	return writeJSON(w, http.StatusAccepted, M{"job_id": id, "created": created})
 }
 
+func (s *Server) handleWantedSearch(w http.ResponseWriter, r *http.Request) error {
+	var in struct {
+		Kind string `json:"kind"`
+	}
+	if err := decode(r, &in); err != nil {
+		return err
+	}
+	id, created, err := s.app.SearchWanted(r.Context(), in.Kind)
+	if errors.Is(err, app.ErrBadWantKind) {
+		return errBadRequest(err.Error())
+	}
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusAccepted, M{"job_id": id, "created": created})
+}
+
 // --- Interactive search ---
 
 type searchInput struct {

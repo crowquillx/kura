@@ -734,6 +734,7 @@ func (s *Server) table() []Route {
 		auth(del, "/monitors/{id}", s.handleDeleteMonitor),
 		auth(get, "/monitors/{id}/wanted", s.handleMonitorWanted),
 		auth(post, "/monitors/{id}/search", s.handleMonitorSearch),
+		auth(post, "/wanted/search", s.handleWantedSearch),
 
 		auth(post, "/search", s.handleSearch),
 		auth(post, "/search/grab", s.handleGrab),
