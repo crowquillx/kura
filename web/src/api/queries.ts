@@ -339,6 +339,12 @@ export const jobsQuery = (p: JobListParams) =>
     refetchInterval: (q) => fallbackPoll(q.state.data?.items.some((j) => ACTIVE.has(j.state)) ?? false),
   });
 
+/** GET /system/tasks. Under the jobs family, so a job's state change reads it again. */
+export const systemTasksQuery = queryOptions({
+  queryKey: [...qk.jobs, "system-tasks"] as const,
+  queryFn: ({ signal }) => api.get<T.ItemList<T.SystemTask>>("/system/tasks", { signal }),
+});
+
 export const jobQuery = (id: number | null) =>
   queryOptions({
     queryKey: [...qk.jobs, "detail", id] as const,

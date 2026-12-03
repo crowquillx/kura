@@ -51,6 +51,9 @@ const FRIEREN = "[SubsPlease] Sousou no Frieren - 03 (1080p) [8C5B2A1F].mkv";
       expect(count(await page.getByTestId("stat-episodes").textContent())).toBe(report.episodes);
       expect(count(await page.getByTestId("stat-assets").textContent())).toBe(assetTotal);
       expect(count(await page.getByTestId("stat-review").textContent())).toBe(reviewCount);
+      // The remote I/O counters are on the System page, with the scheduled tasks.
+      await page.goto("/system");
+      await expect(page.getByTestId("system-tasks")).toBeVisible();
       await expect(page.getByTestId("stat-content-opens")).toHaveText("0");
       await expect(page.getByTestId("stat-content-bytes")).toHaveText("0 B");
       // Serving the dashboard probes the roots, so the live counter can only have grown.

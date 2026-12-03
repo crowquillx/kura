@@ -5,7 +5,7 @@ import { dashboardQuery } from "../api/queries";
 import type { Dashboard } from "../api/types";
 import { SecretsLockedNote } from "../features/backups";
 import { EventList, mergeEvents } from "../features/EventList";
-import { bytes, humanize, num, relative } from "../lib/format";
+import { humanize, num, relative } from "../lib/format";
 import { IconChevronRight } from "../ui/icons";
 import { Badge, buttonClass, Card, CardHeader, ErrorState, PageHeader, Skeleton, Stat, StateBadge } from "../ui/primitives";
 import { ConnectionState } from "./AppShell";
@@ -137,56 +137,6 @@ export function OwnershipCard({ count }: { count: number }) {
   );
 }
 
-function RemoteIo({ io }: { io: Dashboard["io"] }) {
-  return (
-    <Card data-testid="remote-io">
-      <CardHeader title="Remote I/O" description="Filesystem calls Kura made against your storage roots since they were added." />
-      <div className="grid grid-cols-3 gap-4 p-4">
-        <Stat label="Metadata calls" value={<span data-testid="stat-metadata-calls">{num(io.metadata_calls)}</span>} />
-        <Stat label="Content opens" value={<span data-testid="stat-content-opens">{num(io.content_opens)}</span>} tone={io.content_opens === 0 ? "ok" : "danger"} />
-        <Stat label="Content bytes read" value={<span data-testid="stat-content-bytes">{bytes(io.content_bytes_read)}</span>} tone={io.content_bytes_read === 0 ? "ok" : "danger"} />
-      </div>
-      {io.roots.length > 0 ? (
-        <div className="border-t border-line">
-          <table className="rtable">
-            <thead>
-              <tr>
-                <th>Root</th>
-                <th className="num">readdir</th>
-                <th className="num">stat</th>
-                <th className="num">lstat</th>
-                <th className="num">readlink</th>
-                <th className="num">Errors</th>
-                <th className="num">Timeouts</th>
-              </tr>
-            </thead>
-            <tbody>
-              {io.roots.map((r) => (
-                <tr key={r.root}>
-                  <td data-label="Root" className="font-medium">
-                    {r.root}
-                  </td>
-                  <td data-label="readdir" className="num">{num(r.readdir_calls)}</td>
-                  <td data-label="stat" className="num">{num(r.stat_calls)}</td>
-                  <td data-label="lstat" className="num">{num(r.lstat_calls)}</td>
-                  <td data-label="readlink" className="num">{num(r.readlink_calls)}</td>
-                  <td data-label="Errors" className="num">{num(r.errors)}</td>
-                  <td data-label="Timeouts" className="num">{num(r.timeouts)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : null}
-      <p className="border-t border-line px-4 py-3 text-xs text-muted">
-        The two content counters show that Kura itself opened no media file and read none of its bytes: it works from
-        names, sizes and link targets only. They say nothing about your media server, which probes and plays files on
-        its own, outside Kura.
-      </p>
-    </Card>
-  );
-}
-
 export function DashboardPage() {
   const q = useQuery(dashboardQuery);
   const stream = useEventStream();
@@ -314,8 +264,6 @@ export function DashboardPage() {
                 </ul>
               )}
             </Card>
-
-            <RemoteIo io={d.io} />
 
             {d.jobs.recent_failed.length > 0 ? (
               <Card>

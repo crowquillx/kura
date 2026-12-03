@@ -378,6 +378,12 @@ const importRoute = createRoute({
   component: lazyRouteComponent(() => import("./routes/Import"), "ImportPage"),
 });
 
+const systemRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/system",
+  component: lazyRouteComponent(() => import("./routes/System"), "SystemPage"),
+});
+
 const routeTree = rootRoute.addChildren([
   setupRoute,
   loginRoute,
@@ -395,6 +401,7 @@ const routeTree = rootRoute.addChildren([
     acquisitionRoute,
     ownershipRoute,
     importRoute,
+    systemRoute,
     settingsIndexRoute,
     settingsRoute,
     welcomeRoute,
