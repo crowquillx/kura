@@ -10,6 +10,7 @@ import { MonitorControl } from "../features/monitor";
 import { OwnedBadge, OwnedNote } from "../features/ownership";
 import { AnimeHistory } from "../features/history";
 import { SOURCE_NAMES } from "../features/quality/logic";
+import { ReidentifyDialog } from "../features/reidentify";
 import { WhyDrawer } from "../features/why";
 import { basename, bytes, cx, KIND_NAMES, KIND_ORDER, num, relative } from "../lib/format";
 import { Cover } from "../ui/Cover";
@@ -65,7 +66,7 @@ function ExternalLink({ href, children }: { href: string; children: React.ReactN
   );
 }
 
-function AssetLine({ asset, role, onWhy }: { asset: EpisodeAsset; role: "published" | "alternate" | "asset"; onWhy: (id: number) => void }) {
+function AssetLine({ asset, role, onWhy, onReidentify }: { asset: EpisodeAsset; role: "published" | "alternate" | "asset"; onWhy: (id: number) => void; onReidentify?: ((id: number) => void) | undefined }) {
   const split = asset.percent_start !== 0 || asset.percent_end !== 100;
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1" data-testid="episode-asset">
@@ -100,6 +101,11 @@ function AssetLine({ asset, role, onWhy }: { asset: EpisodeAsset; role: "publish
         <Button size="sm" variant="ghost" icon={<IconHelp size={14} />} onClick={() => onWhy(asset.asset_id)} aria-label={`Why: ${basename(asset.rel_path)}`}>
           Why
         </Button>
+        {onReidentify ? (
+          <Button size="sm" variant="ghost" onClick={() => onReidentify(asset.asset_id)} aria-label={`Re-identify: ${basename(asset.rel_path)}`}>
+            Re-identify
+          </Button>
+        ) : null}
       </span>
     </div>
   );
@@ -119,7 +125,20 @@ export function EpisodeStill({ src }: { src: string | null | undefined }) {
   );
 }
 
-export function EpisodeRow({ ep, aid, onWhy, stills = false }: { ep: Episode; aid: number | null; onWhy: (id: number) => void; /** True when some episode of the group has a still: every row then keeps the box. */ stills?: boolean }) {
+export function EpisodeRow({
+  ep,
+  aid,
+  onWhy,
+  onReidentify,
+  stills = false,
+}: {
+  ep: Episode;
+  aid: number | null;
+  onWhy: (id: number) => void;
+  /** Offers "Re-identify" on each file when set. */
+  onReidentify?: (id: number) => void;
+  /** True when some episode of the group has a still: every row then keeps the box. */ stills?: boolean;
+}) {
   const alternates = new Set(ep.alternates);
   const search =
     aid !== null ? (
@@ -170,7 +189,7 @@ export function EpisodeRow({ ep, aid, onWhy, stills = false }: { ep: Episode; ai
             {search}
           </div>
         ) : (
-          ep.assets.map((a) => <AssetLine key={a.asset_id} asset={a} role={alternates.has(a.asset_id) ? "alternate" : a.published ? "published" : "asset"} onWhy={onWhy} />)
+          ep.assets.map((a) => <AssetLine key={a.asset_id} asset={a} role={alternates.has(a.asset_id) ? "alternate" : a.published ? "published" : "asset"} onWhy={onWhy} onReidentify={onReidentify} />)
         )}
         {ep.published.map((p) => (
           <p key={`${p.presentation_id}:${p.rel_path}`} className="flex items-start gap-1.5 text-xs text-ok" data-testid="published-path">
@@ -255,6 +274,7 @@ export function AnimeDetailPage() {
   const [why, setWhy] = useState<number | null>(null);
   const [show, setShow] = useState<Show>("all");
   const [tab, setTab] = useState<"episodes" | "history">("episodes");
+  const [reidentify, setReidentify] = useState<number | null>(null);
   const [promoting, setPromoting] = useState(false);
   const navigate = route.useNavigate();
 
@@ -487,7 +507,7 @@ export function AnimeDetailPage() {
                       ) : (
                         <ol className="divide-y divide-line">
                           {visible.map((e) => (
-                            <EpisodeRow key={`${e.kind}:${e.number}`} ep={e} aid={a.aid} onWhy={setWhy} stills={stills} />
+                            <EpisodeRow key={`${e.kind}:${e.number}`} ep={e} aid={a.aid} onWhy={setWhy} onReidentify={setReidentify} stills={stills} />
                           ))}
                         </ol>
                       )}
@@ -501,7 +521,15 @@ export function AnimeDetailPage() {
           <AnimeHistory animeId={a.id} />
         )}
       </Tabs>
-      <WhyDrawer assetId={why} onClose={() => setWhy(null)} />
+      <WhyDrawer
+        assetId={why}
+        onClose={() => setWhy(null)}
+        onReidentify={(id) => {
+          setWhy(null);
+          setReidentify(id);
+        }}
+      />
+      {reidentify !== null ? <ReidentifyDialog assetId={reidentify} onClose={() => setReidentify(null)} /> : null}
       {promoting ? <PromoteDialog anime={a} onClose={() => setPromoting(false)} /> : null}
     </>
   );

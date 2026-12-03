@@ -50,7 +50,7 @@ The API is described in [`api/openapi.yaml`](../../api/openapi.yaml), served at 
 
 Fields added to existing answers, all optional for a client: `token_required` on `GET /setup/status`; `source_findings` (a list) on `GET /assets/{id}`; `source_findings` (`{open, by_kind}`) on `GET /dashboard`; `episode_count` on every anime object; `rerun_job_id` on `POST /identifications/{id}/confirm` and `POST /identifications/bulk` when a rule was remembered; `provisional_anime_id` on a confirm with `provisional`. Fields added to existing requests: `setup_token` on `POST /setup`; `provisional` on confirm, where `episodes[].aid` is then left out.
 
-`POST /identifications/{id}/confirm` with `remember` stores the rule and then queues a re-identification of the release folder, so the rule applies to the folder's other files without another step (`TestRememberedRuleTakesEffectAtOnce`).
+`POST /identifications/{id}/confirm` with `remember` stores the rule and then queues a re-identification of the release folder, so the rule applies to the folder's other files without another step (`TestRememberedRuleTakesEffectAtOnce`). Since 2026-12-03 a confirm, like a reopen, queues a publish of every presentation when `publish.auto` is on, so a file reassigned from an anime's page ("Re-identify") moves its link without a manual publish (`TestReidentifyFromTheAnimePage`). The web interface reuses this route for re-identification and shows the evidence it will record before calling it.
 
 ## Acquisition routes (added 2026-11-30)
 

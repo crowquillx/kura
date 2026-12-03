@@ -536,6 +536,9 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
+		if err := s.app.AutoPublish(ctx); err != nil {
+			return err
+		}
 		return s.writeCurrent(w, r, ident.AssetID, M{"remembered": false, "provisional_anime_id": animeID})
 	}
 	refs, err := validateEpisodes(in.Episodes, data)
@@ -574,6 +577,11 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) error {
 	if in.Remember {
 		// The rule takes effect now, for the other files of the folder.
 		extra["rerun_job_id"] = s.queueFolderRerun(ctx, folder)
+	}
+	// The asset's links follow the decision: publish when asked to, as a
+	// reopen does. A re-identification from an anime's page relies on it.
+	if err := s.app.AutoPublish(ctx); err != nil {
+		return err
 	}
 	return s.writeCurrent(w, r, ident.AssetID, extra)
 }

@@ -3,7 +3,7 @@ import { assetQuery } from "../api/queries";
 import type { Candidate, Evidence, EpisodeRef, Identification, ParsedName } from "../api/types";
 import { bytes, dateTime, epLabel, episodeText, humanize } from "../lib/format";
 import { Dialog } from "../ui/Dialog";
-import { Badge, DefList, ErrorState, Loading, StateBadge } from "../ui/primitives";
+import { Badge, Button, DefList, ErrorState, Loading, StateBadge } from "../ui/primitives";
 import { TokenLegend, TokenText } from "../ui/TokenText";
 
 export function refText(r: EpisodeRef): string {
@@ -245,7 +245,7 @@ export function IdentificationHeader({ ident }: { ident: Identification }) {
 }
 
 /** The "why" drawer of an asset: identification summary and every evidence row. */
-export function WhyDrawer({ assetId, onClose }: { assetId: number | null; onClose: () => void }) {
+export function WhyDrawer({ assetId, onClose, onReidentify }: { assetId: number | null; onClose: () => void; /** Offers "Re-identify…" when set. */ onReidentify?: (assetId: number) => void }) {
   const q = useQuery({ ...assetQuery(assetId ?? 0), enabled: assetId !== null });
   const a = q.data;
   return (
@@ -279,7 +279,14 @@ export function WhyDrawer({ assetId, onClose }: { assetId: number | null; onClos
           </section>
 
           <section aria-label="Identification" className="flex flex-col gap-3">
-            <h3 className="text-sm font-semibold">Identification</h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold">Identification</h3>
+              {onReidentify && a.identification && a.storage_root_kind !== "reference" ? (
+                <Button size="sm" onClick={() => onReidentify(a.id)}>
+                  Re-identify…
+                </Button>
+              ) : null}
+            </div>
             {a.identification ? (
               <>
                 <IdentificationHeader ident={a.identification} />
