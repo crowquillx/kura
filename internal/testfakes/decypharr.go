@@ -83,6 +83,9 @@ type Decypharr struct {
 	// ZeroProgress makes an unfinished download report no progress at all,
 	// as a torrent without a seeder does.
 	ZeroProgress bool
+	// ListStatus, when not 0, is the status torrents/info answers to a
+	// listing (a request without hashes) instead of the list.
+	ListStatus int
 
 	tree Tree
 	mu   sync.Mutex
@@ -454,6 +457,10 @@ func (d *Decypharr) uploaded(r *http.Request, field, kind string) (key string, o
 }
 
 func (d *Decypharr) qbitInfo(w http.ResponseWriter, r *http.Request) {
+	if d.ListStatus != 0 && len(r.Form["hashes"]) == 0 {
+		w.WriteHeader(d.ListStatus)
+		return
+	}
 	want := map[string]bool{}
 	for _, h := range r.Form["hashes"] {
 		want[strings.ToLower(h)] = true // "a|b" stays one value and matches nothing

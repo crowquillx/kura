@@ -56,6 +56,8 @@ failed -> pending (retry)
 
 `Reconcile` observes every imported acquisition before it moves any (`seen`), so it can brake (since 2026-12-03): when more than `Settings.MissingBrake` (0.5) of a storage root's acquisitions, and at least `brakeMinimum` (3), miss files on a healthy mount, `RootHealthy` probes the root again past the pass's cache. Unhealthy: the usual `mount_unavailable`. Healthy: the root is braked for the pass, its misses count against nothing (no transition, no `missing_checks`), an `acquisition.reconcile_braked` event is emitted, and the report counts `BrakedRoots` and `BrakeHeld`. Tested by `internal/app` `TestReconcileBrake`.
 
+Observation (`observe.go`, since 2026-12-03): `pollListings` reads one `List(category)` per backend that submits jobs, and `dirObserve` lists each acquisition folder once per pass (`ReadDir`, shared between acquisitions) instead of stat'ing every file. The job list never decides presence; its answer for the job (`complete`, `gone`, ...) goes into the transition's detail as `backend_job`. `statObserve`, one Stat per file, is the fallback for a manual backend and for a backend whose list could not be read. Tested by `internal/app` `TestHealthObservation` and, for a job the list no longer holds whose files are there, `TestReconcileBrake`.
+
 `Engine.Advance(id)` moves one acquisition as far as it can go now and may be interrupted anywhere. `Engine.Hook` is called at named points between steps; the tests stop there, reopen the application and check that it converges.
 
 What "searching" means here: choosing the next candidate release of the acquisition and a backend for it. The search of the indexers happens before the acquisition exists, in `RunMonitorSearch`, `RSSSync` or an interactive search.

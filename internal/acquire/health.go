@@ -34,6 +34,12 @@ type ReconcileReport struct {
 	// were not counted against them in this pass because of it.
 	BrakedRoots int `json:"braked_roots"`
 	BrakeHeld   int `json:"brake_held"`
+	// Listings counts the backend job lists read (one per backend that
+	// submits jobs); DirReads the folders listed; Stats the files stat'ed
+	// one by one, for acquisitions without a listing.
+	Listings int `json:"listings"`
+	DirReads int `json:"dir_reads"`
+	Stats    int `json:"stats"`
 }
 
 // brakeMinimum is the least number of acquisitions of one root that must
@@ -135,7 +141,20 @@ func (e *Engine) Reconcile(ctx context.Context) (ReconcileReport, error) {
 		}
 	}
 	broken := e.pollBroken(ctx, backendIDs)
-	observe := e.statObserve(ctx, probe, rootOf)
+	// One job list per backend that submits jobs, then one ReadDir per
+	// folder; a Stat per file only where no listing was read.
+	listed := map[int64]bool{}
+	var listIDs []int64
+	for _, state := range []string{StAvailable, StTempUnavailable, StMountUnavailable, StPermanentlyRemoved} {
+		for _, a := range byState[state] {
+			if a.ImportStep != "" && a.BackendID.Valid && !listed[a.BackendID.Int64] {
+				listed[a.BackendID.Int64] = true
+				listIDs = append(listIDs, a.BackendID.Int64)
+			}
+		}
+	}
+	listings := e.pollListings(ctx, listIDs, &rep)
+	observe := e.dirObserve(ctx, probe, rootOf, listings, e.statObserve(ctx, probe, rootOf, &rep), &rep)
 	// Observe first, decide after: the brake needs the whole pass.
 	seenOf := map[int64]seen{}
 	checkedBy, missingBy := map[int64]int{}, map[int64]int{}
@@ -329,6 +348,9 @@ func (e *Engine) Reconcile(ctx context.Context) (ReconcileReport, error) {
 					return rep, err
 				}
 				detail := map[string]any{"missing_files": len(missing), "consecutive_checks": checks, "first": path.Base(missing[0].RelPath)}
+				if s.obs.job != "" {
+					detail["backend_job"] = string(s.obs.job) // what the backend's listing said; evidence only
+				}
 				if checks < 2 || a.State != StTempUnavailable {
 					if a.State != StTempUnavailable {
 						if err := e.move(ctx, &a, StTempUnavailable, "target_missing", detail); err != nil && !errors.Is(err, ErrStale) {

@@ -129,10 +129,16 @@ type observation struct {
 	mountDown bool
 	present   []db.MediaAsset
 	missing   []db.MediaAsset
+	// job is the state of the acquisition's job in its backend's listing
+	// ("" when none was read; gone when the listing does not hold it).
+	// Evidence only: it never decides presence.
+	job State
 }
 
-// statObserve observes files with one Stat each, the root probed first.
-func (e *Engine) statObserve(ctx context.Context, probe func(int64) bool, rootOf map[int64]db.StorageRoot) func(db.Acquisition, []db.MediaAsset) observation {
+// statObserve observes files with one Stat each, the root probed first. It
+// is the fallback of dirObserve for acquisitions without a backend listing
+// (a manual directory, a backend that could not be asked).
+func (e *Engine) statObserve(ctx context.Context, probe func(int64) bool, rootOf map[int64]db.StorageRoot, rep *ReconcileReport) func(db.Acquisition, []db.MediaAsset) observation {
 	return func(_ db.Acquisition, assets []db.MediaAsset) observation {
 		var o observation
 		for _, as := range assets {
@@ -143,6 +149,7 @@ func (e *Engine) statObserve(ctx context.Context, probe func(int64) bool, rootOf
 				return observation{mountDown: true}
 			}
 			_, err := e.FS.Stat(ctx, path.Join(rootOf[as.StorageRootID].Path, as.RelPath))
+			rep.Stats++
 			switch {
 			case err == nil:
 				o.present = append(o.present, as)

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"path/filepath"
 	"reflect"
@@ -590,6 +591,65 @@ func TestReconcileBrake(t *testing.T) {
 			}
 			if got := r.links(); !reflect.DeepEqual(got, linksBefore) {
 				t.Errorf("links %v, before %v", got, linksBefore)
+			}
+			r.assertMountUntouched()
+		})
+	}
+}
+
+// TestHealthObservation: a reconciliation pass asks each backend for its
+// job list once and lists each acquisition folder once, instead of a Stat
+// per file; a backend whose list cannot be read falls back to the Stat.
+// The listing is recorded as evidence and never decides presence: a job
+// the backend still lists whose files are gone is missing.
+func TestHealthObservation(t *testing.T) {
+	cases := []struct {
+		name       string
+		listStatus int
+		expire     bool
+		wantState  string
+		wantList   int
+		wantDirs   int
+		wantStats  int
+		wantJob    string // backend_job in the transition's detail
+	}{
+		{"present", 0, false, acquire.StAvailable, 1, 1, 0, ""},
+		{"gone, job still listed", 0, true, acquire.StTempUnavailable, 1, 1, 0, "complete"},
+		{"list unreadable: stat", http.StatusInternalServerError, false, acquire.StAvailable, 0, 0, 1, ""},
+		{"list unreadable, gone", http.StatusInternalServerError, true, acquire.StTempUnavailable, 0, 0, 1, "-"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newAcqRig(t)
+			ctx := r.ctx
+			rep, err := r.engine().RunMonitorSearch(ctx, r.monitor, true)
+			r.must(err)
+			r.must(r.drive())
+			id := rep.Grabbed[0]
+			r.dec.Seed("another entry", testfakes.FakeFile{Name: "file.mkv", Size: 1})
+			r.dec.ListStatus = tc.listStatus
+			if tc.expire {
+				r.dec.Expire(h40('a'))
+			}
+			out, err := r.engine().Reconcile(ctx)
+			r.must(err)
+			if out.Listings != tc.wantList || out.DirReads != tc.wantDirs || out.Stats != tc.wantStats {
+				t.Fatalf("listings %d, dir reads %d, stats %d: %+v", out.Listings, out.DirReads, out.Stats, out)
+			}
+			a, err := r.a.Store.Q().GetAcquisition(ctx, id)
+			r.must(err)
+			if a.State != tc.wantState {
+				t.Fatalf("state %s, want %s", a.State, tc.wantState)
+			}
+			if tc.wantJob != "" {
+				hist, err := r.a.Store.Q().ListAcquisitionHistory(ctx, id)
+				r.must(err)
+				var d map[string]any
+				r.must(json.Unmarshal([]byte(hist[len(hist)-1].Detail), &d))
+				got, ok := d["backend_job"]
+				if tc.wantJob == "-" && ok || tc.wantJob != "-" && got != tc.wantJob {
+					t.Fatalf("detail %v", d)
+				}
 			}
 			r.assertMountUntouched()
 		})
