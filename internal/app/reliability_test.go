@@ -482,3 +482,116 @@ func TestPermanentlyRemovedRetiredWhenReplaced(t *testing.T) {
 	}
 	r.assertMountUntouched()
 }
+
+// TestReconcileBrake: a backend restart, a changed folder layout or a
+// partial listing looks like a mass deletion. When more than
+// acquire.missing_brake_percent of a root's acquisitions (and at least
+// three) miss files in one pass on a mount that probes healthy, none of
+// them moves toward removal and an event says so; a loss below the share,
+// or with the brake off, takes the usual path.
+func TestReconcileBrake(t *testing.T) {
+	cases := []struct {
+		name        string
+		brake       int // percent; -1 keeps the default
+		present     int // clones whose files are on the mount
+		missing     int // clones whose files are not
+		wantBraked  int
+		wantTempOut int // acquisitions made temporarily_unavailable
+	}{
+		{"all miss", -1, 0, 3, 1, 0},
+		{"most miss", -1, 1, 3, 1, 0},
+		{"half miss", -1, 3, 2, 0, 3}, // 3 of 6: not above 50 %
+		{"too few", -1, 0, 1, 0, 2},   // 2 of 2, but fewer than 3
+		{"brake off", 0, 0, 3, 0, 4},
+		{"low share", 25, 5, 2, 1, 0}, // 3 of 8 is above 25 %
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newAcqRig(t)
+			ctx := r.ctx
+			q := r.a.Store.Q()
+			if got := r.a.SettingInt(ctx, SettingMissingBrake); got != 50 {
+				t.Fatalf("default brake %d", got)
+			}
+			if tc.brake >= 0 {
+				raw, _ := json.Marshal(tc.brake)
+				invalid, err := r.a.SetSettings(ctx, map[string]json.RawMessage{SettingMissingBrake: raw})
+				if err != nil || len(invalid) != 0 {
+					t.Fatal(invalid, err)
+				}
+			}
+			rep, err := r.engine().RunMonitorSearch(ctx, r.monitor, true)
+			r.must(err)
+			r.must(r.drive())
+			orig, err := q.GetAcquisition(ctx, rep.Grabbed[0])
+			r.must(err)
+			origAssets, err := q.ListAssetsOfAcquisition(ctx, sql.NullInt64{Int64: orig.ID, Valid: true})
+			r.must(err)
+			// Another entry keeps __all__ from being empty, which the probe
+			// calls unhealthy.
+			r.dec.Seed("another entry", testfakes.FakeFile{Name: "file.mkv", Size: 1})
+			// Clones of the imported acquisition on the same root, each with
+			// its own release and file.
+			now := r.a.Store.Now()
+			for i := 0; i < tc.present+tc.missing; i++ {
+				name := fmt.Sprintf("clone %d", i)
+				if i < tc.present {
+					r.dec.Seed(name, testfakes.FakeFile{Name: "file.mkv", Size: 100})
+				}
+				id, err := q.InsertAcquisition(ctx, db.InsertAcquisitionParams{AnidbAid: orig.AnidbAid, BackendID: orig.BackendID, Ownership: "managed",
+					State: acquire.StAvailable, Protocol: "torrent", InfoHash: h40(byte('m' + i)), JobID: h40(byte('m' + i)), Title: name,
+					Candidates: "[]", Action: "grab", CreatedAt: now, UpdatedAt: now})
+				r.must(err)
+				r.must(q.SetAcquisitionImportStep(ctx, db.SetAcquisitionImportStepParams{ImportStep: "settled", UpdatedAt: now, ID: id}))
+				asset, err := q.InsertAsset(ctx, db.InsertAssetParams{StorageRootID: origAssets[0].StorageRootID, RelPath: "__all__/" + name + "/file.mkv",
+					Size: 100, State: "available", FirstSeenAt: now, LastSeenAt: now, Release: "{}"})
+				r.must(err)
+				r.must(q.SetAssetAcquired(ctx, db.SetAssetAcquiredParams{InfoHash: h40(byte('m' + i)), AcquisitionID: sql.NullInt64{Int64: id, Valid: true},
+					IdentHints: "{}", ID: asset}))
+			}
+			// The original's files go too.
+			r.dec.Expire(h40('a'))
+			linksBefore := r.links()
+
+			out, err := r.engine().Reconcile(ctx)
+			r.must(err)
+			if out.BrakedRoots != tc.wantBraked {
+				t.Fatalf("braked roots %d, want %d: %+v", out.BrakedRoots, tc.wantBraked, out)
+			}
+			temp, checks := 0, 0
+			for _, a := range r.acquisitions() {
+				switch a.State {
+				case acquire.StTempUnavailable:
+					temp++
+				case acquire.StAvailable:
+				default:
+					t.Errorf("acquisition %d is %s", a.ID, a.State)
+				}
+				checks += int(a.MissingChecks)
+			}
+			if temp != tc.wantTempOut {
+				t.Fatalf("%d temporarily unavailable, want %d: %+v", temp, tc.wantTempOut, out)
+			}
+			if n := eventKinds(t, r.a, "acquisition.reconcile_braked"); n != tc.wantBraked {
+				t.Errorf("%d reconcile_braked events", n)
+			}
+			if tc.wantBraked > 0 {
+				if out.BrakeHeld != 1+tc.missing || checks != 0 {
+					t.Errorf("held %d, missing checks %d: %+v", out.BrakeHeld, checks, out)
+				}
+				// A second braked pass still moves nothing toward removal.
+				out, err = r.engine().Reconcile(ctx)
+				r.must(err)
+				for _, a := range r.acquisitions() {
+					if a.State != acquire.StAvailable {
+						t.Errorf("second braked pass moved %d to %s", a.ID, a.State)
+					}
+				}
+			}
+			if got := r.links(); !reflect.DeepEqual(got, linksBefore) {
+				t.Errorf("links %v, before %v", got, linksBefore)
+			}
+			r.assertMountUntouched()
+		})
+	}
+}

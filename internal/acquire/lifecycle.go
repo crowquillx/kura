@@ -147,6 +147,10 @@ type Settings struct {
 	// RemovedRecheck is how often the files of a permanently_removed
 	// acquisition are looked for again (default 24 h). Negative: never.
 	RemovedRecheck time.Duration
+	// MissingBrake is the share of a storage root's acquisitions that may
+	// miss files in one reconciliation pass before the pass treats it as a
+	// mount or backend problem (default 0.5). Negative: no brake.
+	MissingBrake float64
 }
 
 func (s *Settings) defaults() {
@@ -182,6 +186,9 @@ func (s *Settings) defaults() {
 	}
 	if s.RemovedRecheck == 0 {
 		s.RemovedRecheck = 24 * time.Hour
+	}
+	if s.MissingBrake == 0 {
+		s.MissingBrake = 0.5
 	}
 }
 

@@ -15,6 +15,7 @@ var eventKindText = map[string]string{
 	"acquisition.candidate_skipped":     "A candidate release was passed over while an acquisition was searching.",
 	"acquisition.imported":              "The files of an acquisition were imported into the library.",
 	"acquisition.owned_elsewhere":       "A grab was refused or allowed with a warning because a reference library holds the franchise.",
+	"acquisition.reconcile_braked":      "Too many acquisitions of one storage root missed files in one health check on a healthy mount; none of them moved toward removal in that pass.",
 	"acquisition.transition":            "An acquisition moved from one lifecycle state to another.",
 	"anidb.file_found":                  "A file lookup was answered with an AniDB file record, by ani.zip's file API or by AniDB.",
 	"anidb.metadata_stored":             "AniDB metadata of an anime was stored.",

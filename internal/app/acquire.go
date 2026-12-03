@@ -34,6 +34,7 @@ const (
 	SettingStallTimeout      = "acquire.stall_timeout_hours"
 	SettingResolveTimeout    = "acquire.resolve_timeout_hours"
 	SettingRemovedRecheck    = "acquire.removed_recheck_hours"
+	SettingMissingBrake      = "acquire.missing_brake_percent"
 	SettingHealthInterval    = "acquire.health_interval_minutes"
 	SettingSearchInterval    = "search.interval_hours"
 	SettingSearchFloor       = "search.floor_minutes"
@@ -59,6 +60,8 @@ func init() {
 			Description: "Hours a job the backend reports complete may stay without its files on the mount before the next candidate is tried (cause unresolvable). The job is left at the backend. 0 disables the deadline."},
 		SettingDef{Key: SettingRemovedRecheck, Type: "int", Default: 24, Min: 0, Max: 8760,
 			Description: "Hours between checks for the files of an acquisition marked permanently removed. When they are back on a healthy mount it becomes available again; when other files hold its episodes it is retired. 0 never checks again."},
+		SettingDef{Key: SettingMissingBrake, Type: "int", Default: 50, Min: 0, Max: 100,
+			Description: "Percent of a storage root's acquisitions that may miss files in one health check before the check is treated as a mount or backend problem: the root is probed again and no acquisition on it moves toward removal in that pass. At least 3 must miss. 0 disables the brake."},
 		SettingDef{Key: SettingHealthInterval, Type: "int", Default: 60, Min: 0, Max: 10080,
 			Description: "Minutes between checks that the files of acquisitions are still on their mount. 0 disables the check."},
 		SettingDef{Key: SettingSearchInterval, Type: "int", Default: 6, Min: 0, Max: 8760,
@@ -329,6 +332,11 @@ func (a *App) AcquireEngine(ctx context.Context) (*acquire.Engine, error) {
 		e.Settings.RemovedRecheck = time.Duration(h) * time.Hour
 	} else {
 		e.Settings.RemovedRecheck = -1
+	}
+	if p := a.SettingInt(ctx, SettingMissingBrake); p > 0 {
+		e.Settings.MissingBrake = float64(p) / 100
+	} else {
+		e.Settings.MissingBrake = -1
 	}
 	if h := a.SettingInt(ctx, SettingResolveTimeout); h > 0 {
 		e.Settings.ResolveTimeout = time.Duration(h) * time.Hour

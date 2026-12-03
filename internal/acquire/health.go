@@ -29,6 +29,23 @@ type ReconcileReport struct {
 	RemovedRechecked int `json:"removed_rechecked"`
 	RemovedRecovered int `json:"removed_recovered"`
 	RemovedRetired   int `json:"removed_retired"`
+	// BrakedRoots counts the storage roots on which too many acquisitions
+	// missed files at once; BrakeHeld the acquisitions whose missing files
+	// were not counted against them in this pass because of it.
+	BrakedRoots int `json:"braked_roots"`
+	BrakeHeld   int `json:"brake_held"`
+}
+
+// brakeMinimum is the least number of acquisitions of one root that must
+// miss files in one pass before the brake can trip: one or two missing
+// files are an ordinary loss, not a mount that lies.
+const brakeMinimum = 3
+
+// seen is one acquisition's files and what this pass saw of them.
+type seen struct {
+	assets []db.MediaAsset
+	obs    observation
+	roots  []int64
 }
 
 // Reconcile compares what Kura believes with what is there, with metadata
@@ -53,6 +70,17 @@ type ReconcileReport struct {
 // broken stays where it is. The report never makes an acquisition
 // permanently_removed and never marks an asset missing; only two missing
 // observations on a healthy mount do that.
+//
+// Before anything moves, every imported acquisition is observed. When more
+// than Settings.MissingBrake of a storage root's acquisitions (and at least
+// brakeMinimum of them) miss files in the same pass, the root is probed
+// again: a restart of the backend, a changed folder layout or a partial
+// listing looks exactly like a mass deletion, and two such passes would
+// otherwise make every acquisition permanently_removed. Still unhealthy:
+// the usual mount_unavailable. Healthy: the root is braked for this pass;
+// its missing files count against no acquisition (no transition toward
+// removal, no missing check), and an acquisition.reconcile_braked event
+// says so. Acquisitions whose files are there are handled as usual.
 //
 // A permanently_removed acquisition is looked at again every
 // Settings.RemovedRecheck (recheckRemoved): back to available when its
@@ -108,6 +136,62 @@ func (e *Engine) Reconcile(ctx context.Context) (ReconcileReport, error) {
 	}
 	broken := e.pollBroken(ctx, backendIDs)
 	observe := e.statObserve(ctx, probe, rootOf)
+	// Observe first, decide after: the brake needs the whole pass.
+	seenOf := map[int64]seen{}
+	checkedBy, missingBy := map[int64]int{}, map[int64]int{}
+	for _, state := range []string{StAvailable, StTempUnavailable, StMountUnavailable} {
+		for _, a := range byState[state] {
+			if a.ImportStep == "" {
+				continue
+			}
+			assets, err := q.ListAssetsOfAcquisition(ctx, sql.NullInt64{Int64: a.ID, Valid: true})
+			if err != nil {
+				return rep, err
+			}
+			s := seen{assets: assets, obs: observe(a, assets)}
+			has := map[int64]bool{}
+			for _, as := range assets {
+				if as.State != importer.StateRetired && !has[as.StorageRootID] {
+					has[as.StorageRootID] = true
+					s.roots = append(s.roots, as.StorageRootID)
+				}
+			}
+			for _, r := range s.roots {
+				checkedBy[r]++
+				if !s.obs.mountDown && len(s.obs.missing) > 0 {
+					missingBy[r]++
+				}
+			}
+			seenOf[a.ID] = s
+		}
+	}
+	braked := map[int64]bool{}
+	for r, n := range missingBy {
+		if e.Settings.MissingBrake <= 0 || n < brakeMinimum || float64(n) <= e.Settings.MissingBrake*float64(checkedBy[r]) {
+			continue
+		}
+		// Ask the mount again, past this pass's cache.
+		if e.RootHealthy != nil && !e.RootHealthy(ctx, r) {
+			healthy[r] = false
+			for id, s := range seenOf {
+				for _, sr := range s.roots {
+					if sr == r {
+						s.obs = observation{mountDown: true}
+						seenOf[id] = s
+					}
+				}
+			}
+			continue
+		}
+		braked[r] = true
+		rep.BrakedRoots++
+		e.log().Warn("reconciliation braked: too many acquisitions of one storage root miss files at once; treated as a mount or backend problem",
+			"root", rootOf[r].Name, "missing", n, "checked", checkedBy[r])
+		if err := e.Store.Emit(ctx, q, "acquisition.reconcile_braked", map[string]any{"root_id": r, "root": rootOf[r].Name, "missing": n,
+			"checked": checkedBy[r], "share": e.Settings.MissingBrake}); err != nil {
+			return rep, err
+		}
+	}
 	rep.BackendReports = broken.reports
 	// lastCause is why an acquisition is in its present state.
 	lastCause := func(id int64) string {
@@ -153,13 +237,16 @@ func (e *Engine) Reconcile(ctx context.Context) (ReconcileReport, error) {
 			if a.ImportStep == "" {
 				continue // not imported yet: Advance owns it
 			}
-			assets, err := q.ListAssetsOfAcquisition(ctx, sql.NullInt64{Int64: a.ID, Valid: true})
-			if err != nil {
-				return rep, err
+			s, ok := seenOf[a.ID]
+			if !ok {
+				continue
 			}
 			rep.Checked++
-			obs := observe(a, assets)
-			mountDown, missing, present := obs.mountDown, obs.missing, obs.present
+			mountDown, missing, present := s.obs.mountDown, s.obs.missing, s.obs.present
+			held := false
+			for _, r := range s.roots {
+				held = held || braked[r]
+			}
 			now := e.Store.Now()
 			switch {
 			case mountDown:
@@ -234,6 +321,8 @@ func (e *Engine) Reconcile(ctx context.Context) (ReconcileReport, error) {
 						}
 					}
 				}
+			case held:
+				rep.BrakeHeld++ // the root is braked: this miss counts against nothing
 			default:
 				checks := a.MissingChecks + 1
 				if err := q.SetAcquisitionMissingChecks(ctx, db.SetAcquisitionMissingChecksParams{MissingChecks: checks, UpdatedAt: now, ID: a.ID}); err != nil {

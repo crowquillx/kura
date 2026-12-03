@@ -91,6 +91,7 @@ Planned, except where noted.
 | Setting | Purpose |
 |---|---|
 | Missing-file confirmation | A target is treated as lost only after two consecutive failed observations with a `healthy` probe. **Exists** for acquisitions (`internal/acquire`, `Reconcile`, every `acquire.health_interval_minutes`). |
+| Mass-miss brake | When more than `acquire.missing_brake_percent` (50) of a root's acquisitions, and at least three, miss files in one pass on a healthy probe, the root is probed again; still healthy, the pass moves none of them toward removal and emits `acquisition.reconcile_braked`. A backend restart or a partial listing is not a deletion. **Exists** since 2026-12-03; not validated against a running backend. |
 | Availability grace period | How long an asset may stay "temporarily unavailable" before Kura considers a replacement. Configurable per backend. |
 | Mount grace period | How long a mount may stay unhealthy before Kura raises it as a problem. A mount outage never starts a replacement by itself. |
 | Media-server grace | Silo keeps a missing file's item, metadata and progress for `scanner.file_removal_grace` (default 24 h). Kura's guidance is to raise it well above that. See [silo-integration.md](silo-integration.md). |
