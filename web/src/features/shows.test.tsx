@@ -6,7 +6,7 @@ import type { LayoutPreview, Presentation, PresentationShow } from "../api/types
 import { toast, Toaster } from "../ui/Toast";
 import { DeletePresentationDialog, ShowsView } from "./presentations";
 
-const PRESENTATION: Presentation = { id: 3, name: "main", root_path: "/srv/lib", mode: "franchise", show_id_mode: "none", naming_options: {}, created_at: "2026-01-01T00:00:00Z" };
+const PRESENTATION: Presentation = { id: 3, name: "main", root_path: "/srv/lib", mode: "franchise", show_id_mode: "none", season_order: "release", naming_options: {}, created_at: "2026-01-01T00:00:00Z" };
 
 /** A show that follows its presentation, in mode none. */
 const NO_ID = { show_id_mode: "", effective_show_id_mode: "none", synthetic_imdb_id: "", tmdb_id: "", tmdb_problem: "", nfo_id: null, show_id_error: "" } as const;

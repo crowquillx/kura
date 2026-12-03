@@ -138,10 +138,12 @@ Tests: `TestAniDBThroughTheAPI`, `TestAniDBRoutesNeedAnAnimeWithAnID`, and the r
 | Route | What it does |
 |---|---|
 | `POST /presentations` | `mode` is `franchise` (the default when omitted) or `anidb` |
-| `POST /presentations/{id}/plan` | The answer gained `new_shows`, `new_seasons`, `out_of_order_seasons` and `title_changes`; always arrays. `show_id` is 0 for a show that is not stored yet |
+| `POST /presentations/{id}/plan` | The answer gained `new_shows`, `new_seasons`, `out_of_order_seasons` and `title_changes`, and on 2026-12-03 `reordered_shows` and `order_held` (ADR 0027); always arrays. `show_id` is 0 for a show that is not stored yet. `PATCH /presentations/{id}` takes `season_order` (`release` or `frozen`) since 2026-12-03 |
 | `POST /presentations/{id}/convert` | `{mode, dry_run, force, confirm}`. Changes the mode and publishes in the request, under the presentation's publish lock; `dry_run` changes nothing. Reports the changed directories to the media server like a publish job |
 | `GET /presentations/{id}/shows` | The stored shows with their seasons; `409 not_franchise` for mode `anidb` |
-| `POST /presentations/{id}/shows/{show_id}/renumber` | Seasons 1 to n by first airing, in the stored layout |
+| `POST /presentations/{id}/shows/{show_id}/renumber` | Seasons 1 to n in the order of release, in the stored layout; sets the show's season order to `release` (since 2026-12-03) |
+| `PUT /presentations/{id}/shows/{show_id}/season-order` | Added 2026-12-03 (ADR 0027). `{anime_ids, dry_run}`: every season of the show in the order wanted, numbered 1 to n, and the show's season order becomes `manual`; or `{mode: "release"}`: back to the order of release. `422` for a list that is not each season once |
+| `DELETE /presentations/{id}/shows/{show_id}/season-order` | Added 2026-12-03. Back to the order of release; `?dry_run=true` previews |
 | `POST /presentations/{id}/shows/{show_id}/rename` | No body: derive the names again from the metadata. Or `{title, year, season_titles}` |
 | `PUT /presentations/{id}/seasons/{anime_id}` | `{show_id | own_show, season, title}`: the manual placement of one anime |
 | `GET /anime/{id}/poster` | The cached poster, `image/…`, `nosniff`, private cache for a day; `404` until it was downloaded. Authenticated like every other route |

@@ -34,6 +34,8 @@ func layoutError(err error) error {
 		return errField("layout", err.Error())
 	case errors.Is(err, app.ErrInvalidShowIDMode):
 		return errField("mode", "one of none, synthetic_imdb, tmdb, inherit")
+	case errors.Is(err, app.ErrInvalidSeasonOrder):
+		return errField("season_order", "one of release, frozen")
 	}
 	var refused *app.ShowIDRefused
 	if errors.As(err, &refused) {
@@ -143,6 +145,79 @@ func (s *Server) handleRenumberShow(w http.ResponseWriter, r *http.Request) erro
 		return writeJSON(w, http.StatusOK, prev)
 	}
 	out, err := s.app.RenumberShow(r.Context(), p, show)
+	if err != nil {
+		return layoutError(err)
+	}
+	return writeJSON(w, http.StatusOK, out)
+}
+
+// handleSetSeasonOrder sets the season order of one show: anime_ids, every
+// season of the show in the order wanted, makes it manual; mode "release"
+// returns it to the order of release. Either renumbers the show in the
+// stored layout; the next publish moves the links. dry_run previews.
+func (s *Server) handleSetSeasonOrder(w http.ResponseWriter, r *http.Request) error {
+	p, err := s.presentationByID(r)
+	if err != nil {
+		return err
+	}
+	show, err := pathID(r, "show_id")
+	if err != nil {
+		return err
+	}
+	var in struct {
+		AnimeIDs []int64 `json:"anime_ids"`
+		Mode     string  `json:"mode"`
+		DryRun   bool    `json:"dry_run"`
+	}
+	if err := decode(r, &in); err != nil {
+		return err
+	}
+	req := app.SeasonOrderInput{AnimeIDs: in.AnimeIDs}
+	switch in.Mode {
+	case "", library.SeasonOrderManual:
+		if len(in.AnimeIDs) == 0 {
+			return errField("anime_ids", "every season of the show, by anime row ID, in the order wanted; or mode release")
+		}
+	case library.SeasonOrderRelease:
+		if len(in.AnimeIDs) > 0 {
+			return errField("anime_ids", "mode release takes no anime_ids: the order of release decides")
+		}
+		req.Release = true
+	default:
+		return errField("mode", "manual (with anime_ids) or release")
+	}
+	return s.seasonOrder(w, r, p, show, req, in.DryRun)
+}
+
+// handleReleaseSeasonOrder returns a show to the order of release: the same
+// as PUT with mode release. ?dry_run=true previews.
+func (s *Server) handleReleaseSeasonOrder(w http.ResponseWriter, r *http.Request) error {
+	p, err := s.presentationByID(r)
+	if err != nil {
+		return err
+	}
+	show, err := pathID(r, "show_id")
+	if err != nil {
+		return err
+	}
+	dry := false
+	if v := r.URL.Query().Get("dry_run"); v != "" {
+		if dry, err = strconv.ParseBool(v); err != nil {
+			return errField("dry_run", "true or false")
+		}
+	}
+	return s.seasonOrder(w, r, p, show, app.SeasonOrderInput{Release: true}, dry)
+}
+
+func (s *Server) seasonOrder(w http.ResponseWriter, r *http.Request, p db.Presentation, show int64, in app.SeasonOrderInput, dryRun bool) error {
+	if dryRun {
+		prev, err := s.app.PreviewShowSeasonOrder(r.Context(), p, show, in)
+		if err != nil {
+			return layoutError(err)
+		}
+		return writeJSON(w, http.StatusOK, prev)
+	}
+	out, err := s.app.SetShowSeasonOrder(r.Context(), p, show, in)
 	if err != nil {
 		return layoutError(err)
 	}
@@ -304,6 +379,7 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request) error {
 		"foreign_total": len(out.Plan.Foreign), "result": out.Result.Counts,
 		"new_shows": orEmpty(lib.NewShows), "new_seasons": orEmpty(lib.NewSeasons),
 		"out_of_order_seasons": orEmpty(lib.OutOfOrder), "title_changes": orEmpty(lib.TitleChanges),
+		"reordered_shows": orEmpty(lib.Reordered), "order_held": orEmpty(lib.OrderHeld),
 	})
 }
 

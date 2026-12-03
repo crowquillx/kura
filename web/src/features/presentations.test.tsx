@@ -8,7 +8,7 @@ import { Toaster } from "../ui/Toast";
 import { ConvertDialog, forcePhrase, PlanPreview, PresentationForm } from "./presentations";
 
 const base: Plan = {
-  presentation: { id: 1, name: "anidb", root_path: "/srv/lib", mode: "anidb", show_id_mode: "none", naming_options: {}, created_at: "2026-01-01T00:00:00Z" },
+  presentation: { id: 1, name: "anidb", root_path: "/srv/lib", mode: "anidb", show_id_mode: "none", season_order: "release", naming_options: {}, created_at: "2026-01-01T00:00:00Z" },
   dry_run: true,
   desired: { shows: 6, links: 1096, sidecars: 6, new_folder_names: 6 },
   op_counts: { create_link: 1096, mkdir: 12, write_file: 6 },
