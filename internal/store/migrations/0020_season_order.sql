@@ -1,7 +1,7 @@
--- Season order of franchise shows (ADR 0027).
+-- Season order of franchise shows (ADR 0026).
 --
 -- A presentation's season order is 'release' (a plan renumbers a show
--- whose season numbers are not in the order of release, ADR 0027) or
+-- whose season numbers are not in the order of release, ADR 0026) or
 -- 'frozen' (only the explicit renumber does, as ADR 0015 decided). Every
 -- presentation starts in 'release': that is what the owner asked for.
 ALTER TABLE presentations ADD COLUMN season_order TEXT NOT NULL DEFAULT 'release'

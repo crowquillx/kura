@@ -3137,7 +3137,7 @@ export interface paths {
          *     Setting `synthetic_imdb` assigns each stored show its ID. The next
          *     publish rewrites the `tvshow.nfo` files and nothing else.
          *
-         *     `season_order` (ADR 0027): `release`, the default, makes every plan
+         *     `season_order` (ADR 0026): `release`, the default, makes every plan
          *     put a franchise show that is not in manual order into the order of
          *     release, moving its links; `frozen` leaves season numbers to the
          *     explicit actions.
@@ -3525,7 +3525,7 @@ export interface paths {
         /**
          * Number the seasons of one show in the order of release.
          * @description Numbers the seasons 1 to n in the order of release and sets the
-         *     show's season order to `release` (ADR 0027), the same as
+         *     show's season order to `release` (ADR 0026), the same as
          *     `DELETE …/season-order`. It is the explicit action behind
          *     `out_of_order_seasons` in a presentation whose season order is
          *     `frozen`. It changes the stored layout only; the next publish moves
@@ -3585,7 +3585,7 @@ export interface paths {
          *     once, in the order wanted) the seasons are numbered 1 to n in that
          *     order and the show's season order becomes `manual`: no plan changes
          *     it. With `mode: release` the show returns to the order of release
-         *     and is renumbered by it (ADR 0027). It changes the stored layout
+         *     and is renumbered by it (ADR 0026). It changes the stored layout
          *     only; the next publish moves the links, one rename each, Season 00
          *     numbers included. With `dry_run` nothing is stored and the answer is
          *     a `LayoutPreview` that lists the moves.
@@ -9322,7 +9322,7 @@ export interface components {
             mode?: "franchise" | "anidb";
             show_id_mode?: components["schemas"]["ShowIDMode"];
             /**
-             * @description `release`: plans keep franchise shows in the order of release (ADR 0027); `frozen`: only the explicit actions renumber.
+             * @description `release`: plans keep franchise shows in the order of release (ADR 0026); `frozen`: only the explicit actions renumber.
              * @enum {string}
              */
             season_order?: "release" | "frozen";
@@ -9418,7 +9418,7 @@ export interface components {
             season?: number;
             chronological_position?: number;
         };
-        /** @description A stored show the plan puts into the order of release (ADR 0027). `moves` lists the stored seasons whose number changes; a season the plan places is in `new_seasons` with its final number. */
+        /** @description A stored show the plan puts into the order of release (ADR 0026). `moves` lists the stored seasons whose number changes; a season the plan places is in `new_seasons` with its final number. */
         PlanShowReorder: {
             show_id?: number;
             show?: string;
@@ -9488,7 +9488,7 @@ export interface components {
              *     `POST /presentations/{id}/shows/{show_id}/renumber` renumbers.
              */
             out_of_order_seasons?: components["schemas"]["PlanSeasonOrder"][];
-            /** @description Mode `franchise`. Shows this plan puts into the order of release, with the season moves (ADR 0027). */
+            /** @description Mode `franchise`. Shows this plan puts into the order of release, with the season moves (ADR 0026). */
             reordered_shows?: components["schemas"]["PlanShowReorder"][];
             /** @description Mode `franchise`. Shows out of release order this plan does not renumber, and why. */
             order_held?: components["schemas"]["PlanOrderHeld"][];

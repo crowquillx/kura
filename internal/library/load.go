@@ -249,7 +249,7 @@ func LoadLayout(ctx context.Context, st *store.Store, presentationID int64) (Lay
 }
 
 // StoreLayout records the shows and seasons a plan assigned, and the
-// seasons it renumbered into the order of release (ADR 0027). It runs
+// seasons it renumbered into the order of release (ADR 0026). It runs
 // before the plan is applied, in one transaction. A plan never changes a
 // stored show's folder or title, nor a season's title; it changes a
 // season number only to put a show in mode release into the order of

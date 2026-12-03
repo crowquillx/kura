@@ -1,6 +1,6 @@
 # The Sonarr-compatible API
 
-Kura answers a small part of Sonarr's `/api/v3`, so that a request manager can send it requests as it would send them to Sonarr. The decision record is [ADR 0029](adr/0029-sonarr-compatible-request-api.md); the code is `internal/api/sonarr.go` (routes) and `internal/app/requests.go` (mapping and monitors).
+Kura answers a small part of Sonarr's `/api/v3`, so that a request manager can send it requests as it would send them to Sonarr. The decision record is [ADR 0027](adr/0027-sonarr-compatible-request-api.md); the code is `internal/api/sonarr.go` (routes) and `internal/app/requests.go` (mapping and monitors).
 
 **Not validated live.** The routes were written from the shapes Seerr's Sonarr client sends and reads (`server/api/servarr/sonarr.ts` and `base.ts` in Seerr's public repository, read on 2026-12-03 for field names only) and tested against Kura's own test client. No running Seerr, Overseerr, Jellyseerr, LunaSea, nzb360 or Homepage instance has been pointed at Kura.
 

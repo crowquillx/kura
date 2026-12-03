@@ -1,4 +1,4 @@
-# 0027. A franchise show's seasons follow release date
+# 0026. A franchise show's seasons follow release date
 
 Date: 2026-12-03. Status: Accepted. Amends [0015](0015-franchise-presentation-and-frozen-names.md) in one point: season numbers are no longer assigned once by default. Show folders and file-name titles stay assigned once.
 

@@ -27,7 +27,7 @@ const APIKeyPrefix = "kura_"
 const ScopeReadMapping = "read:mapping"
 
 // ScopeSonarrCompat limits an API key to the Sonarr-compatible API under
-// /api/v3 (ADR 0029). Those routes take no other key.
+// /api/v3 (ADR 0027). Those routes take no other key.
 const ScopeSonarrCompat = "sonarr_compat"
 
 // ScopeReadCalendar limits an API key to the episode calendar. It is the

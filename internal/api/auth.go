@@ -96,7 +96,7 @@ const (
 const ScopeReadMapping = store.ScopeReadMapping
 
 // ScopeSonarrCompat limits an API key to the Sonarr-compatible API, and is
-// the only kind of key that API takes (ADR 0029).
+// the only kind of key that API takes (ADR 0027).
 const ScopeSonarrCompat = store.ScopeSonarrCompat
 
 // ScopeReadCalendar limits an API key to GET /calendar and GET

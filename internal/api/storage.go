@@ -664,7 +664,7 @@ func (s *Server) handlePlan(w http.ResponseWriter, r *http.Request) error {
 		// may want to act on (renumber a show, rename a show).
 		"new_shows": orEmpty(lib.NewShows), "new_seasons": orEmpty(lib.NewSeasons),
 		"out_of_order_seasons": orEmpty(lib.OutOfOrder), "title_changes": orEmpty(lib.TitleChanges),
-		// Shows this plan would put into the order of release (ADR 0027),
+		// Shows this plan would put into the order of release (ADR 0026),
 		// and shows out of order that it holds back, with the reason.
 		"reordered_shows": orEmpty(lib.Reordered), "order_held": orEmpty(lib.OrderHeld),
 		// Shows whose show ID mode gives their tvshow.nfo no ID, and why.

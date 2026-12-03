@@ -1,7 +1,7 @@
 -- kura:foreign_keys=off
 --
 -- Notification services beyond the generic webhook and Discord, where
--- monitors came from, and the tags of the Sonarr-compatible API (ADR 0029).
+-- monitors came from, and the tags of the Sonarr-compatible API (ADR 0027).
 --
 -- webhooks: SQLite cannot alter a CHECK constraint, so the table is rebuilt
 -- (see 0009 for the first line) to accept the formats ntfy, gotify,

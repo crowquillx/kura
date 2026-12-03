@@ -136,7 +136,7 @@ func TestFranchiseThroughTheAPI(t *testing.T) {
 	if r := h.do("POST", base+"/shows/999/renumber", nil); r.Status != 404 {
 		t.Errorf("renumber of an unknown show: %d", r.Status)
 	}
-	// The season order of the show (ADR 0027).
+	// The season order of the show (ADR 0026).
 	if showList[0]["season_order"] != "release" || showList[0]["automatic_order"] != true || showList[0]["reordered_at"] != "" ||
 		showList[0]["seasons"].([]any)[0].(map[string]any)["start_date_source"] != "anilist" {
 		t.Errorf("season order of a new show: %s", stored.Raw)

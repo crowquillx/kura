@@ -153,7 +153,7 @@ func (a *env) cmdPresentation(args []string) error {
 		}
 		return printShow(sh)
 	case "season-order":
-		// The order of a franchise show's seasons (ADR 0027): for the
+		// The order of a franchise show's seasons (ADR 0026): for the
 		// whole presentation release or frozen; for one show a manual
 		// order (--order) or back to release order (--mode release).
 		if *show == 0 {

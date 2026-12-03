@@ -7,7 +7,7 @@ import (
 )
 
 // SettingSonarrCompatMode is the mode of a monitor the Sonarr-compatible
-// API creates (ADR 0029).
+// API creates (ADR 0027).
 const SettingSonarrCompatMode = "sonarr_compat.mode"
 
 func init() {

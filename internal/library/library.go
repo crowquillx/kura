@@ -174,7 +174,7 @@ type Report struct {
 	// order is not listed.
 	OutOfOrder []SeasonOrder `json:"out_of_order_seasons,omitempty"`
 	// Reordered lists the stored shows this plan put into the order of
-	// release (ADR 0027). The moves must be stored before the plan is
+	// release (ADR 0026). The moves must be stored before the plan is
 	// applied (StoreLayout), as NewSeasons are.
 	Reordered []ShowReorder `json:"reordered_shows,omitempty"`
 	// OrderHeld lists the shows in mode release that are out of order and

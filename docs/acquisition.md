@@ -287,7 +287,7 @@ Registering an instance has no screen in the web interface yet; Settings → Arr
 
 ## Importing monitors from Sonarr
 
-A registered Sonarr instance can also be read for its series, to start Kura's monitors from what Sonarr monitors. Sonarr is only read (`GET /api/v3/series`, `/tag`, `/qualityprofile`); nothing is written to it, and no path it reports is kept or shown. The mapping is the one the Sonarr-compatible API uses ([sonarr-compat.md](sonarr-compat.md), ADR 0029).
+A registered Sonarr instance can also be read for its series, to start Kura's monitors from what Sonarr monitors. Sonarr is only read (`GET /api/v3/series`, `/tag`, `/qualityprofile`); nothing is written to it, and no path it reports is kept or shown. The mapping is the one the Sonarr-compatible API uses ([sonarr-compat.md](sonarr-compat.md), ADR 0027).
 
 ```sh
 kura arr import --name sonarr                         # a dry run: one row per AniDB anime, nothing written

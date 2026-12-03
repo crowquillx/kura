@@ -788,7 +788,7 @@ func (a *App) publishMetadata(ctx context.Context, pres db.Presentation, want ma
 		return nil, nil // nothing of these anime is published yet
 	}
 	// The sidecars follow the stored layout. Dates that arrived may call
-	// for a renumber into release order (ADR 0027), which moves links and
+	// for a renumber into release order (ADR 0026), which moves links and
 	// stores numbers: that is a full publish's, which is queued when
 	// publish.auto is on, and not done here.
 	release := in.SeasonOrder != library.SeasonOrderFrozen

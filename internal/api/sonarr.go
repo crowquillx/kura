@@ -19,7 +19,7 @@ import (
 	"github.com/crowquillx/kura/internal/store/db"
 )
 
-// The Sonarr-compatible API (ADR 0029, docs/sonarr-compat.md): the part of
+// The Sonarr-compatible API (ADR 0027, docs/sonarr-compat.md): the part of
 // Sonarr's /api/v3 that request managers such as Seerr call, answered in
 // Kura's terms. A "series" is one TVDB series, and its ID is the TVDB ID;
 // a request becomes one Kura monitor per AniDB anime of the requested
@@ -799,7 +799,7 @@ func (s *Server) handleSonarrEpisodes(w http.ResponseWriter, r *http.Request) er
 }
 
 // handleSonarrEpisodeMonitor accepts per-episode monitoring and does
-// nothing: a Kura monitor covers an anime, not an episode (ADR 0029).
+// nothing: a Kura monitor covers an anime, not an episode (ADR 0027).
 func (s *Server) handleSonarrEpisodeMonitor(w http.ResponseWriter, r *http.Request) error {
 	var in struct {
 		EpisodeIDs []int64 `json:"episodeIds"`

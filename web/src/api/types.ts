@@ -770,7 +770,7 @@ export interface PlanOutOfOrderSeason {
   chronological_position: number;
 }
 
-/** A stored show a plan puts into the order of release (ADR 0027), with the stored seasons whose number changes. */
+/** A stored show a plan puts into the order of release (ADR 0026), with the stored seasons whose number changes. */
 export interface PlanShowReorder {
   show_id: number;
   show: string;
@@ -948,7 +948,7 @@ export interface Plan {
   new_seasons: PlanNewSeason[];
   out_of_order_seasons: PlanOutOfOrderSeason[];
   title_changes: PlanTitleChange[];
-  /** Shows this plan would put into the order of release, with the moves (ADR 0027). */
+  /** Shows this plan would put into the order of release, with the moves (ADR 0026). */
   reordered_shows?: PlanShowReorder[];
   /** Shows out of release order this plan holds back, and why. */
   order_held?: PlanOrderHeld[];

@@ -18,7 +18,7 @@ One record per significant decision: context, decision, consequences. A record i
 | [0012](0012-anime-native-quality-model.md) | Anime-native quality model: typed attributes with provenance, banded scoring | Accepted |
 | [0013](0013-not-cached-and-the-uncached-backend.md) | A cache miss is a state; an "uncached" backend instance replaces the second download client | Accepted |
 | [0014](0014-anidb-politeness-in-code.md) | AniDB's rules are enforced in the client, persisted, and not overridable by callers | Accepted |
-| [0015](0015-franchise-presentation-and-frozen-names.md) | Franchise presentation as the default mode; show folders, season numbers and file-name titles assigned once | Accepted; "no `<uniqueid>` in a franchise show" amended by 0022; "season numbers assigned once" amended by 0027 |
+| [0015](0015-franchise-presentation-and-frozen-names.md) | Franchise presentation as the default mode; show folders, season numbers and file-name titles assigned once | Accepted; "no `<uniqueid>` in a franchise show" amended by 0022; "season numbers assigned once" amended by 0026 |
 | [0016](0016-owned-elsewhere-refuses-by-default.md) | An anime another library already holds is not acquired by default (`acquire.owned_elsewhere=refuse`) | Accepted |
 | [0017](0017-scheduled-backups-on-by-default.md) | Scheduled backups are on by default; the key file stays out of them | Accepted |
 | [0018](0018-folder-consensus-at-0.85.md) | A release-folder consensus identifies at a fixed confidence of 0.85 | Accepted |
@@ -29,8 +29,8 @@ One record per significant decision: context, decision, consequences. A record i
 | [0023](0023-anizip-first-anidb-gap-filler.md) | ani.zip is read first for metadata and for file records (`files.ani.zip`, unofficial); AniDB fills the gaps. Changes the merge order and the lookup order | Accepted |
 | [0024](0024-sonarr-profile-as-scoring-source.md) | A quality profile may carry a synced copy of a Sonarr quality profile (qualities, custom formats, scores) that replaces the typed ranking; adds `regexp2` (MIT); amends 0012 | Accepted |
 | [0025](0025-home-network-security-defaults.md) | Security defaults for a home network: no Host check unless `--allowed-host`, CSRF refuses only a positive cross-site signal, any non-empty password, long sessions, no setup token from the local network | Accepted |
-| [0027](0027-season-order-follows-release-date.md) | A franchise show's seasons follow release date by default; a plan renumbers a show that is out of order while its mounts are healthy; manual order per show, `frozen` per presentation; amends 0015 | Accepted |
-| [0029](0029-sonarr-compatible-request-api.md) | A Sonarr-compatible `/api/v3` for request managers: a series is a TVDB series, a request becomes one monitor per AniDB anime; only keys with the scope `sonarr_compat` | Accepted |
+| [0026](0026-season-order-follows-release-date.md) | A franchise show's seasons follow release date by default; a plan renumbers a show that is out of order while its mounts are healthy; manual order per show, `frozen` per presentation; amends 0015 | Accepted |
+| [0027](0027-sonarr-compatible-request-api.md) | A Sonarr-compatible `/api/v3` for request managers: a series is a TVDB series, a request becomes one monitor per AniDB anime; only keys with the scope `sonarr_compat` | Accepted |
 
 ## Writing a new record
 

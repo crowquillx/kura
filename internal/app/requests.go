@@ -16,7 +16,7 @@ import (
 	"github.com/crowquillx/kura/internal/store/db"
 )
 
-// Requests by TVDB series: the Sonarr-compatible API (ADR 0029) and the
+// Requests by TVDB series: the Sonarr-compatible API (ADR 0027) and the
 // import from Sonarr both name a show the way Sonarr does, as a TVDB series
 // with seasons in TVDB's numbering, and both end in Kura monitors, one per
 // AniDB anime. What lies between is here: which AniDB anime the datasets

@@ -250,7 +250,7 @@ func (st *layoutState) folderTaken(folder string, except int64) bool {
 
 // RenumberShow gives the seasons of one show the numbers 1 to n in the
 // order of release and returns the show to season order release, so that
-// later plans keep it there (ADR 0027). It changes the stored layout only;
+// later plans keep it there (ADR 0026). It changes the stored layout only;
 // the next publish moves the links. It is the explicit action behind
 // out_of_order_seasons in a presentation whose season order is frozen, and
 // "back to release order" for a show in manual order.

@@ -1,4 +1,4 @@
-# 0029. A Sonarr-compatible API for request managers
+# 0027. A Sonarr-compatible API for request managers
 
 Date: 2026-12-03. Status: Accepted. Adds a second API surface beside `/api/v1`; it changes none of the invariants of [0002](0002-anidb-coordinates-as-identity.md), [0006](0006-kura-owned-symlink-library.md) or [0022](0022-show-id-modes.md). Described for operators in [sonarr-compat.md](../sonarr-compat.md).
 

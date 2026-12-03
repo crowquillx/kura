@@ -26,7 +26,7 @@ type StoredShow struct {
 	SeasonOrder string
 }
 
-// Season order modes (ADR 0027). A presentation is in mode release (the
+// Season order modes (ADR 0026). A presentation is in mode release (the
 // default) or frozen; a show is in mode release (the default) or manual.
 // In mode release a plan renumbers a show whose season numbers are not in
 // the order of release; frozen is the behaviour of ADR 0015, where only the
@@ -102,7 +102,7 @@ type SeasonMove struct {
 }
 
 // ShowReorder is a stored show whose seasons a plan put into the order of
-// release (ADR 0027). Moves lists the stored seasons whose number changed;
+// release (ADR 0026). Moves lists the stored seasons whose number changed;
 // a member this plan placed is in NewSeasons with its final number.
 type ShowReorder struct {
 	ShowID int64        `json:"show_id"`
@@ -373,7 +373,7 @@ func planFranchise(in Inputs, ids []int64, animeByID map[int64]*Anime, sels map[
 		}
 	}
 
-	// Release order (ADR 0027). A stored show in mode release whose season
+	// Release order (ADR 0026). A stored show in mode release whose season
 	// numbers do not follow the order of release is renumbered 1 to n here,
 	// links and Season 00 numbers with it, unless the presentation is
 	// frozen or a link of the show points at a mount that is not healthy:

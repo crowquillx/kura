@@ -141,7 +141,7 @@ type Route struct {
 	QueryKey bool
 	// MaxBody replaces MaxBodyBytes for a route that takes a file.
 	MaxBody int64
-	// SonarrCompat marks a route of the Sonarr-compatible API (ADR 0029):
+	// SonarrCompat marks a route of the Sonarr-compatible API (ADR 0027):
 	// its Path is absolute (under SonarrPrefix, not under Prefix), it takes
 	// the key in the apikey query parameter too, and it takes only an API
 	// key with the scope sonarr_compat, never a session.

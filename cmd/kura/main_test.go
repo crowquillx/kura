@@ -210,7 +210,7 @@ func TestSmoke(t *testing.T) {
 	if out := k.run(0, "presentation", "renumber", "--presentation", "anidb", "--show", "1"); !strings.Contains(out, "Season 01  aid 239") || strings.Contains(out, "manual season order") {
 		t.Errorf("presentation renumber:\n%s", out)
 	}
-	// The season order, of one show and of the presentation (ADR 0027).
+	// The season order, of one show and of the presentation (ADR 0026).
 	animeRow := regexp.MustCompile(`aid 239\s+anime (\d+)`).FindStringSubmatch(k.run(0, "presentation", "shows", "--presentation", "anidb"))
 	if animeRow == nil {
 		t.Fatal("no anime row ID in presentation shows")
