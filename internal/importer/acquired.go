@@ -142,36 +142,15 @@ func (e *Engine) ImportAcquired(ctx context.Context, in AcquiredInput) (Acquired
 		return rep, fmt.Errorf("%w: %s", ErrUnmappedTarget, rep.Unmapped[0])
 	}
 	err = e.Store.Tx(ctx, func(q *db.Queries) error {
-		now := e.Store.Now()
 		for _, p := range files {
 			hints := Hints{Context: in.Context, Attrs: in.Attrs, SeaDex: in.SeaDex}
 			if in.Manifest != nil {
 				hints.Manifest = in.Manifest(path.Base(p.rel), p.file.Size)
 			}
 			enc := hints.encode()
-			row := assetRow{rootID: p.root.ID, rel: p.rel, size: p.file.Size, state: StateAvailable, hints: enc}
-			cur, err := q.GetAssetByPath(ctx, db.GetAssetByPathParams{StorageRootID: p.root.ID, RelPath: p.rel})
-			switch {
-			case errors.Is(err, sql.ErrNoRows):
-				rel := s.parse(releaseName(p.root, p.rel))
-				row.id, err = q.InsertAsset(ctx, db.InsertAssetParams{StorageRootID: p.root.ID, RelPath: p.rel, Size: p.file.Size, State: StateAvailable,
-					FirstSeenAt: now, LastSeenAt: now, Release: stored(rel, releaseName(p.root, p.rel)), Resolution: int64(rel.Resolution), ReleaseVersion: int64(rel.Version)})
-				if err != nil {
-					return fmt.Errorf("asset %s: %w", p.rel, err)
-				}
-				if err := e.Store.Emit(ctx, q, "asset.discovered", map[string]any{"asset_id": row.id, "root": p.root.Name, "rel_path": p.rel,
-					"state": StateAvailable, "size": p.file.Size, "acquisition_id": in.AcquisitionID}); err != nil {
-					return err
-				}
-			case err != nil:
+			row, err := e.recordFile(ctx, q, s, p.root, p.rel, p.file.Size, enc, map[string]any{"acquisition_id": in.AcquisitionID})
+			if err != nil {
 				return err
-			default:
-				row.id = cur.ID
-				if cur.State != StateAvailable || cur.Size != p.file.Size {
-					if err := q.UpdateAssetObserved(ctx, db.UpdateAssetObservedParams{Size: p.file.Size, Mtime: cur.Mtime, State: StateAvailable, LastSeenAt: now, ID: cur.ID}); err != nil {
-						return err
-					}
-				}
 			}
 			score := sql.NullInt64{}
 			if in.Score != nil {
@@ -214,4 +193,39 @@ func (e *Engine) ImportAcquired(ctx context.Context, in AcquiredInput) (Acquired
 	})
 	rep.Identify = s.stats
 	return rep, err
+}
+
+// recordFile inserts the asset of a file that is present now, or marks a
+// known one available with its size. extra goes into the asset.discovered
+// event of a new asset.
+func (e *Engine) recordFile(ctx context.Context, q *db.Queries, s *session, root db.StorageRoot, rel string, size int64, hints string, extra map[string]any) (assetRow, error) {
+	now := e.Store.Now()
+	row := assetRow{rootID: root.ID, rel: rel, size: size, state: StateAvailable, hints: hints}
+	cur, err := q.GetAssetByPath(ctx, db.GetAssetByPathParams{StorageRootID: root.ID, RelPath: rel})
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		parsed := s.parse(releaseName(root, rel))
+		row.id, err = q.InsertAsset(ctx, db.InsertAssetParams{StorageRootID: root.ID, RelPath: rel, Size: size, State: StateAvailable,
+			FirstSeenAt: now, LastSeenAt: now, Release: stored(parsed, releaseName(root, rel)), Resolution: int64(parsed.Resolution), ReleaseVersion: int64(parsed.Version)})
+		if err != nil {
+			return row, fmt.Errorf("asset %s: %w", rel, err)
+		}
+		payload := map[string]any{"asset_id": row.id, "root": root.Name, "rel_path": rel, "state": StateAvailable, "size": size}
+		for k, v := range extra {
+			payload[k] = v
+		}
+		if err := e.Store.Emit(ctx, q, "asset.discovered", payload); err != nil {
+			return row, err
+		}
+	case err != nil:
+		return row, err
+	default:
+		row.id = cur.ID
+		if cur.State != StateAvailable || cur.Size != size {
+			if err := q.UpdateAssetObserved(ctx, db.UpdateAssetObservedParams{Size: size, Mtime: cur.Mtime, State: StateAvailable, LastSeenAt: now, ID: cur.ID}); err != nil {
+				return row, err
+			}
+		}
+	}
+	return row, nil
 }

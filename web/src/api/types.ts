@@ -726,6 +726,18 @@ export interface RootHealth extends RootHealthFields {
 
 export type RootKind = StorageRoot["kind"];
 
+/* ---------- manual import ---------- */
+
+export type RootListing = S["RootListing"];
+export type RootEntry = RootListing["items"][number];
+export type ImportPreview = S["ImportPreview"];
+export type ImportPreviewFile = ImportPreview["files"][number];
+export type ImportResult = S["ImportResult"];
+export interface ImportFileInput {
+  content_path: string;
+  episodes: EpisodeInput[];
+}
+
 export type Presentation = Req<S["Presentation"]>;
 
 /** `franchise`: one show per franchise, one season per AniDB anime. `anidb`: one show per AniDB anime. */

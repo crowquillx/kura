@@ -2841,6 +2841,163 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/storage/roots/{id}/browse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List one folder of a storage root.
+         * @description One `ReadDir` of the folder and nothing else: no entry is stated, followed or opened, so a reference library is listed the same way and nothing in it is read. Folders come first, then names in order; at most 2000 entries (`truncated`). `video` marks a file or link whose name has a video extension. `importable` is false for a reference root.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description A folder inside the root, relative and clean; empty for the root itself. */
+                    path?: string;
+                };
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The folder's entries. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RootListing"];
+                    };
+                };
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/storage/roots/{id}/import/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * What the identifier makes of a folder's video files, before anything is recorded.
+         * @description Resolves the folder with metadata calls only (`ReadDir`, `Readlink` on a link, `Stat` for the size; up to four levels deep, at most 1000 files) and identifies each file from its names, as a scan would, applying the release-folder consensus among the files of one folder. Nothing is written. `proposed` is set only when the identifier would decide on its own (`status` `auto`); otherwise the person picks a candidate or enters the episodes. Refused for a reference root (`reference_root`), a root whose probe is not healthy (`root_unhealthy`), a folder without video files (`no_media_files`), a link that points at nothing (`dangling_link`) and a file under no storage root (`unmapped_target`).
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description The folder, relative to the root; empty for the root itself. */
+                        path?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description A row per video file. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ImportPreview"];
+                    };
+                };
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/storage/roots/{id}/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record files of a folder with the episodes a person chose.
+         * @description The folder is resolved again and every listed `content_path` must be one of its video files. Each file needs at least one episode; a file the request does not list is left out (`left_out`), so a file the person could not decide is never guessed. Each listed file becomes an asset (or the known one is marked available) with a manual identification, the same decision a confirm in Review records, in one transaction. Unless `publish` is false, a publish of every presentation is queued. The same refusals as the preview apply.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        path?: string;
+                        files: {
+                            /** @description The file's `content_path` from the preview. */
+                            content_path: string;
+                            /** @description Without a percent range; one is set in Review afterwards. */
+                            episodes: components["schemas"]["EpisodeInput"][];
+                        }[];
+                        note?: string;
+                        /** @default true */
+                        publish?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description The files recorded. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ImportResult"];
+                    };
+                };
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/presentations": {
         parameters: {
             query?: never;
@@ -9268,6 +9425,91 @@ export interface components {
             air_time: null;
             /** @enum {string} */
             status: "in_flight" | "upgrade_wanted" | "have" | "not_aired" | "missing";
+        };
+        RootBrief: {
+            id: number;
+            name: string;
+            /** @enum {string} */
+            kind: "library" | "mount" | "reference";
+            path: string;
+        };
+        RootListing: {
+            root: components["schemas"]["RootBrief"];
+            path: string;
+            /** @description The folder above, empty for the root; null at the root. */
+            parent: string | null;
+            items: {
+                name: string;
+                path: string;
+                /** @enum {string} */
+                type: "file" | "dir" | "symlink" | "other";
+                video: boolean;
+            }[];
+            total: number;
+            videos: number;
+            truncated: boolean;
+            importable: boolean;
+        };
+        LabelledEpisodeRef: {
+            aid: number;
+            kind: components["schemas"]["EpisodeKind"];
+            number: number;
+            label: string;
+        };
+        ImportPreview: {
+            root: components["schemas"]["RootBrief"];
+            path: string;
+            total: number;
+            /** @description The title of every anime a row names, by AniDB ID. */
+            titles: {
+                [key: string]: string;
+            };
+            files: {
+                name: string;
+                /** @description The link inside the browsed root, when the folder holds a link rather than the file. */
+                link_path: string | null;
+                content_path: string;
+                /** @description The storage root the content is in. */
+                root: string;
+                rel_path: string;
+                size: number;
+                /** @description The asset already recorded for the file. */
+                asset_id: number | null;
+                /** @description The status of the asset's current identification; empty for a new file. */
+                current: string;
+                manual: boolean;
+                /** @description `auto` when the identifier would decide on its own, `review` when a person must; a match rule may give `ignored`. */
+                status: string;
+                tier: string;
+                tier_label: string;
+                confidence: number;
+                reason: string;
+                summary: string;
+                proposed: components["schemas"]["LabelledEpisodeRef"][] | null;
+                candidates: {
+                    refs: components["schemas"]["EpisodeRef"][];
+                    label: string;
+                    via: string[];
+                }[];
+                parsed: {
+                    title: string;
+                    episodes: number[];
+                    kind: string;
+                };
+            }[];
+        };
+        ImportResult: {
+            root: components["schemas"]["RootBrief"];
+            path: string;
+            imported: {
+                asset_id: number;
+                content_path: string;
+                new: boolean;
+                episodes: components["schemas"]["LabelledEpisodeRef"][];
+            }[];
+            created: number;
+            left_out: number;
+            publish_job_ids: number[];
         };
         WantedAll: {
             items: {

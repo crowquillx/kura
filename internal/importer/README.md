@@ -52,6 +52,18 @@ The release name is parsed from the content path inside its mount without the ro
 
 `session.input` reads the stored hints, so `Reidentify` and a scan reach the same result for an acquired asset as its import did.
 
+## Manual import (added 2026-12-03)
+
+A person can import the video files of any folder of a `library` or `mount` root by hand (`POST /storage/roots/{id}/import/preview` and `/import`). Both functions take files the caller resolved (`acquire.ResolveFolder`) and make no filesystem call.
+
+- `Engine.Preview` maps each content path through `import.path_map` onto a storage root and identifies it from its names with the stored hints and present links of a known asset, as a scan would. Among the previewed files of one release folder the folder consensus is applied in memory. Nothing is written.
+- `Engine.ImportManual` records every file in one transaction: the asset (inserted with an `asset.discovered` event carrying `"by": "manual_import"`, or a known one marked available with its size; its acquisition columns and hints are left alone) and a manual identification, the same result `Confirm` writes. Every file needs at least one episode; an undecided file is left out by the caller.
+- Both refuse a file under no root (`ErrUnmappedTarget`) and one inside a reference library (`ErrReferenceTarget`).
+
+`ImportAcquired` and `ImportManual` share `recordFile`. `TestManualImport`.
+
+Weak: an asset imported by hand from a mount has no library link and no acquisition, so a scan of a library root marks it `unreferenced` (the manual decision still ranks first when the library picks one asset per episode). The preview does not see the folder's files that are recorded but not in the previewed folder.
+
 ## Reference libraries
 
 `ScanReference` (added 2026-12-01) lists a storage root of kind `reference`: a library another tool owns, for example a Shoko-driven symlink tree. It takes a `Lister`, an interface with `ReadDir` and nothing else, so the scanner cannot `Readlink`, `Lstat` or `Stat` anything in that tree, and it writes nothing there. It lists the root, its show folders and their season folders (two levels below the root), descends only into real directories (a symlink is a name), and reads an AniDB ID out of every file and folder name with `ReferenceAID`: `[AniDB Anime=N]`, `[anidb-N]`, `{anidb-N}` and the other spellings `internal/parse` reads as an `anidb` ID tag.

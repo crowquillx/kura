@@ -289,6 +289,8 @@ See [deployment.md](deployment.md). In short: run as a non-root user, mount the 
 
 A storage root of kind `reference` (added 2026-12-01) is somebody else's library. The scanner is handed an interface with `ReadDir` and nothing else, lists three levels, and descends only into real directories. It never reads a link, never stats what one points at and never writes. What it stores is the AniDB IDs it read out of names, with the two folder names. Those names are untrusted input like any file name.
 
+Since 2026-12-03 a signed-in person can list a folder of any storage root for a manual import (`GET /storage/roots/{id}/browse`). The folder is a clean relative path inside the root, and every folder on the way must be a real directory, so a listing never follows a link and never leaves the root: in a reference root each parent is checked with `ReadDir` (nothing else is called there), elsewhere with `Lstat`. A reference root is never previewed or imported from (`reference_root`). An import takes only files the server resolved again from the folder, never a path the client names.
+
 ## Privacy
 
 Kura sends data to third parties only for features the user enables: dataset downloads (plain file fetches, scheduled daily by `kura serve` unless `datasets.update_interval_hours` is 0), scan requests to the configured media server (directory paths of the published library), and later indexer searches, the external index lookup (which reveals an info hash), AniDB lookups (which are tied to the user's AniDB account), SeaDex and AniList. Each is listed with what it reveals when it is implemented. There is no telemetry.

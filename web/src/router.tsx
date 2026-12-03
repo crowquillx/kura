@@ -358,6 +358,26 @@ const ownershipRoute = createRoute({
   component: lazyRouteComponent(() => import("./routes/Ownership"), "OwnershipPage"),
 });
 
+export interface ImportSearch {
+  /** The storage root browsed. */
+  root?: number;
+  /** A folder inside it; absent for the root itself. */
+  path?: string;
+}
+
+const importRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/import",
+  validateSearch: (s: Record<string, unknown>): ImportSearch => {
+    const root = posInt(s.root);
+    if (!root) return {};
+    const p = str(s.path);
+    // A relative folder only; the server checks it again.
+    return p && p.length <= 4096 && !p.startsWith("/") && !p.split("/").some((x) => x === ".." || x === "." || x === "") ? { root, path: p } : { root };
+  },
+  component: lazyRouteComponent(() => import("./routes/Import"), "ImportPage"),
+});
+
 const routeTree = rootRoute.addChildren([
   setupRoute,
   loginRoute,
@@ -374,6 +394,7 @@ const routeTree = rootRoute.addChildren([
     searchRoute,
     acquisitionRoute,
     ownershipRoute,
+    importRoute,
     settingsIndexRoute,
     settingsRoute,
     welcomeRoute,

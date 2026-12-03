@@ -1991,6 +1991,121 @@ paths:
                 type: object
         "404":
           $ref: "#/components/responses/Error"
+  /storage/roots/{id}/browse:
+    get:
+      tags: [storage]
+      summary: List one folder of a storage root.
+      description: |
+        One `ReadDir` of the folder and nothing else: no entry is stated, followed or opened, so a reference library is listed the same way and nothing in it is read. Folders come first, then names in order; at most 2000 entries (`truncated`). `video` marks a file or link whose name has a video extension. `importable` is false for a reference root.
+      parameters:
+        - $ref: "#/components/parameters/id"
+        - name: path
+          in: query
+          description: A folder inside the root, relative and clean; empty for the root itself.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The folder's entries.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RootListing"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /storage/roots/{id}/import/preview:
+    post:
+      tags: [storage]
+      summary: What the identifier makes of a folder's video files, before anything is recorded.
+      description: |
+        Resolves the folder with metadata calls only (`ReadDir`, `Readlink` on a link, `Stat` for the size; up to four levels deep, at most 1000 files) and identifies each file from its names, as a scan would, applying the release-folder consensus among the files of one folder. Nothing is written. `proposed` is set only when the identifier would decide on its own (`status` `auto`); otherwise the person picks a candidate or enters the episodes. Refused for a reference root (`reference_root`), a root whose probe is not healthy (`root_unhealthy`), a folder without video files (`no_media_files`), a link that points at nothing (`dangling_link`) and a file under no storage root (`unmapped_target`).
+      parameters:
+        - $ref: "#/components/parameters/id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                path:
+                  type: string
+                  description: The folder, relative to the root; empty for the root itself.
+      responses:
+        "200":
+          description: A row per video file.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImportPreview"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /storage/roots/{id}/import:
+    post:
+      tags: [storage]
+      summary: Record files of a folder with the episodes a person chose.
+      description: |
+        The folder is resolved again and every listed `content_path` must be one of its video files. Each file needs at least one episode; a file the request does not list is left out (`left_out`), so a file the person could not decide is never guessed. Each listed file becomes an asset (or the known one is marked available) with a manual identification, the same decision a confirm in Review records, in one transaction. Unless `publish` is false, a publish of every presentation is queued. The same refusals as the preview apply.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [files]
+              properties:
+                path:
+                  type: string
+                files:
+                  type: array
+                  minItems: 1
+                  maxItems: 1000
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [content_path, episodes]
+                    properties:
+                      content_path:
+                        type: string
+                        description: The file's `content_path` from the preview.
+                      episodes:
+                        type: array
+                        minItems: 1
+                        maxItems: 200
+                        description: Without a percent range; one is set in Review afterwards.
+                        items:
+                          $ref: "#/components/schemas/EpisodeInput"
+                note:
+                  type: string
+                  maxLength: 2000
+                publish:
+                  type: boolean
+                  default: true
+      responses:
+        "200":
+          description: The files recorded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImportResult"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
   /presentations:
     get:
       tags: [presentations]
@@ -8114,6 +8229,185 @@ components:
         status:
           type: string
           enum: [in_flight, upgrade_wanted, have, not_aired, missing]
+    RootBrief:
+      type: object
+      required: [id, name, kind, path]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        kind:
+          type: string
+          enum: [library, mount, reference]
+        path:
+          type: string
+    RootListing:
+      type: object
+      required: [root, path, parent, items, total, videos, truncated, importable]
+      properties:
+        root:
+          $ref: "#/components/schemas/RootBrief"
+        path:
+          type: string
+        parent:
+          type: [string, "null"]
+          description: The folder above, empty for the root; null at the root.
+        items:
+          type: array
+          items:
+            type: object
+            required: [name, path, type, video]
+            properties:
+              name:
+                type: string
+              path:
+                type: string
+              type:
+                type: string
+                enum: [file, dir, symlink, other]
+              video:
+                type: boolean
+        total:
+          type: integer
+        videos:
+          type: integer
+        truncated:
+          type: boolean
+        importable:
+          type: boolean
+    LabelledEpisodeRef:
+      type: object
+      required: [aid, kind, number, label]
+      properties:
+        aid:
+          type: integer
+        kind:
+          $ref: "#/components/schemas/EpisodeKind"
+        number:
+          type: integer
+        label:
+          type: string
+    ImportPreview:
+      type: object
+      required: [root, path, files, total, titles]
+      properties:
+        root:
+          $ref: "#/components/schemas/RootBrief"
+        path:
+          type: string
+        total:
+          type: integer
+        titles:
+          type: object
+          description: The title of every anime a row names, by AniDB ID.
+          additionalProperties:
+            type: string
+        files:
+          type: array
+          items:
+            type: object
+            required: [name, link_path, content_path, root, rel_path, size, asset_id, current, manual, status, tier, tier_label, confidence, reason, summary, proposed, candidates, parsed]
+            properties:
+              name:
+                type: string
+              link_path:
+                type: [string, "null"]
+                description: The link inside the browsed root, when the folder holds a link rather than the file.
+              content_path:
+                type: string
+              root:
+                type: string
+                description: The storage root the content is in.
+              rel_path:
+                type: string
+              size:
+                type: integer
+              asset_id:
+                type: [integer, "null"]
+                description: The asset already recorded for the file.
+              current:
+                type: string
+                description: The status of the asset's current identification; empty for a new file.
+              manual:
+                type: boolean
+              status:
+                type: string
+                description: "`auto` when the identifier would decide on its own, `review` when a person must; a match rule may give `ignored`."
+              tier:
+                type: string
+              tier_label:
+                type: string
+              confidence:
+                type: number
+              reason:
+                type: string
+              summary:
+                type: string
+              proposed:
+                type: [array, "null"]
+                items:
+                  $ref: "#/components/schemas/LabelledEpisodeRef"
+              candidates:
+                type: array
+                items:
+                  type: object
+                  required: [refs, label, via]
+                  properties:
+                    refs:
+                      type: array
+                      items:
+                        $ref: "#/components/schemas/EpisodeRef"
+                    label:
+                      type: string
+                    via:
+                      type: array
+                      items:
+                        type: string
+              parsed:
+                type: object
+                required: [title, episodes, kind]
+                properties:
+                  title:
+                    type: string
+                  episodes:
+                    type: array
+                    items:
+                      type: integer
+                  kind:
+                    type: string
+    ImportResult:
+      type: object
+      required: [root, path, imported, created, left_out, publish_job_ids]
+      properties:
+        root:
+          $ref: "#/components/schemas/RootBrief"
+        path:
+          type: string
+        imported:
+          type: array
+          items:
+            type: object
+            required: [asset_id, content_path, new, episodes]
+            properties:
+              asset_id:
+                type: integer
+              content_path:
+                type: string
+              new:
+                type: boolean
+              episodes:
+                type: array
+                items:
+                  $ref: "#/components/schemas/LabelledEpisodeRef"
+        created:
+          type: integer
+        left_out:
+          type: integer
+        publish_job_ids:
+          type: array
+          items:
+            type: integer
     WantedAll:
       type: object
       required: [items, total, page, page_size, kind, counts, monitors]

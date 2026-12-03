@@ -283,6 +283,17 @@ export const storageRootsQuery = queryOptions({
   queryFn: ({ signal }) => api.get<T.ItemList<T.StorageRoot>>("/storage/roots", { signal }),
 });
 
+/**
+ * One folder of a storage root, listed for a manual import. Not under
+ * qk.storage: a scan's event need not list a remote folder again.
+ */
+export const rootListingQuery = (id: number, path: string) =>
+  queryOptions({
+    queryKey: ["import", "browse", id, path] as const,
+    queryFn: ({ signal }) => api.get<T.RootListing>("/storage/roots/{id}/browse", { params: { id }, query: { path }, signal }),
+    staleTime: 30_000,
+  });
+
 export const rootHealthQuery = (id: number) =>
   queryOptions({
     queryKey: [...qk.storage, "health", id] as const,

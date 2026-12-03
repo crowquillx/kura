@@ -650,6 +650,9 @@ func (s *Server) table() []Route {
 		auth(post, "/storage/roots/{id}/test", s.handleTestRoot),
 		auth(post, "/storage/roots/{id}/scan", s.handleScanRoot),
 		auth(get, "/storage/roots/{id}/health", s.handleRootHealth),
+		auth(get, "/storage/roots/{id}/browse", s.handleBrowseRoot),
+		auth(post, "/storage/roots/{id}/import/preview", s.handleImportPreview),
+		auth(post, "/storage/roots/{id}/import", s.handleImport),
 
 		auth(get, "/presentations", s.handleListPresentations),
 		auth(post, "/presentations", s.handleCreatePresentation),

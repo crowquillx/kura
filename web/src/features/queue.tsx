@@ -9,7 +9,7 @@ import { bytes, cx, dateTime, episodeText, humanize, num, percent, relative } fr
 import { Dialog } from "../ui/Dialog";
 import { IconPlus } from "../ui/icons";
 import { Pagination } from "../ui/Pagination";
-import { Button, Card, Checkbox, EmptyState, ErrorState, Field, Input, Loading, Progress, Select } from "../ui/primitives";
+import { Button, buttonClass, Card, Checkbox, EmptyState, ErrorState, Field, Input, Loading, Progress, Select } from "../ui/primitives";
 import { toast } from "../ui/Toast";
 import { AcquisitionStateBadge, ManualAcquisitionDialog } from "./acquisitions";
 
@@ -183,6 +183,9 @@ export function Queue({ filter, onFilter, status }: { filter: QueueFilter; onFil
         {status}
         {q.data ? <span className="text-sm text-muted tnum">{num(q.data.total)} shown</span> : null}
         <div className="ml-auto flex flex-wrap gap-2">
+          <Link to="/import" className={buttonClass()}>
+            Import a folder
+          </Link>
           <Button icon={<IconPlus />} onClick={() => setAdding(true)}>
             Add from a manual directory
           </Button>
