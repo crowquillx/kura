@@ -73,7 +73,17 @@ type PlanOptions struct {
 	// BatchAbove is the number of wanted episodes above which batch
 	// queries come before per-episode ones (default 2).
 	BatchAbove int
+	// Only limits the plan to the batch queries (OnlyBatch: the titles and
+	// their batch forms) or to the per-episode ones (OnlyEpisodes). Empty
+	// plans both.
+	Only string
 }
+
+// Values of PlanOptions.Only.
+const (
+	OnlyBatch    = "batch"
+	OnlyEpisodes = "episodes"
+)
 
 var trailingYear = regexp.MustCompile(`\s+(?:19|20)\d\d$`)
 
@@ -201,9 +211,14 @@ func Plan(aid int, titles TitleSource, wanted []domain.EpisodeRef, ix *mapping.I
 		batch = append(batch, Query{Text: fmt.Sprintf("%s S%02d", main, season), Type: "search", Why: "batch"})
 	}
 	var ordered []Query
-	if len(wanted) > opt.BatchAbove {
+	switch {
+	case opt.Only == OnlyBatch:
+		ordered = batch
+	case opt.Only == OnlyEpisodes:
+		ordered = episode
+	case len(wanted) > opt.BatchAbove:
 		ordered = append(append([]Query{}, batch...), episode...)
-	} else {
+	default:
 		// The bare title is still worth one of the first slots: it is the
 		// query most likely to be answered from the cache.
 		ordered = append([]Query{batch[0]}, append(episode, batch[1:]...)...)

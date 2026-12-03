@@ -6188,6 +6188,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/wanted/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Queue a sweep of every monitored anime for missing episodes, upgrades or both.
+         * @description A person's sweep: every enabled monitor is searched, oldest-searched
+         *     first, for the episodes it wants as missing (`missing`), as upgrades
+         *     below the cutoff (`upgrades`), or both (`all`), past the sweep's
+         *     cooldown and batch size. It is still rate-limited: the floor between
+         *     two searches of one monitor (`search.floor_minutes`) applies, and an
+         *     indexer is left out once a search would take it past
+         *     `search.indexer_hourly_cap` requests in the hour; when no indexer
+         *     has room the sweep goes on in a later job. A missing episode is
+         *     wanted only once it has aired. The answer is the job; `created` is
+         *     false when a sweep of that kind is already queued or running.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        kind: "missing" | "upgrades" | "all";
+                    };
+                };
+            };
+            responses: {
+                202: components["responses"]["Enqueued"];
+                400: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/search": {
         parameters: {
             query?: never;

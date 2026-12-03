@@ -4012,6 +4012,38 @@ paths:
           $ref: "#/components/responses/Enqueued"
         "404":
           $ref: "#/components/responses/Error"
+  /wanted/search:
+    post:
+      tags: [acquisition]
+      summary: "Queue a sweep of every monitored anime for missing episodes, upgrades or both."
+      description: |
+        A person's sweep: every enabled monitor is searched, oldest-searched
+        first, for the episodes it wants as missing (`missing`), as upgrades
+        below the cutoff (`upgrades`), or both (`all`), past the sweep's
+        cooldown and batch size. It is still rate-limited: the floor between
+        two searches of one monitor (`search.floor_minutes`) applies, and an
+        indexer is left out once a search would take it past
+        `search.indexer_hourly_cap` requests in the hour; when no indexer
+        has room the sweep goes on in a later job. A missing episode is
+        wanted only once it has aired. The answer is the job; `created` is
+        false when a sweep of that kind is already queued or running.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [kind]
+              properties:
+                kind:
+                  type: string
+                  enum: [missing, upgrades, all]
+      responses:
+        "202":
+          $ref: "#/components/responses/Enqueued"
+        "400":
+          $ref: "#/components/responses/Error"
   /search:
     post:
       tags: [acquisition]

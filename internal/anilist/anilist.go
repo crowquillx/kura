@@ -120,6 +120,24 @@ type Media struct {
 	Relations struct {
 		Edges []Edge `json:"edges"`
 	} `json:"relations"`
+	// NextAiringEpisode is the next episode to air, in AniList's numbering
+	// of this entry; nil when none is scheduled.
+	NextAiringEpisode *NextAiring `json:"nextAiringEpisode"`
+}
+
+// NextAiring is the next episode of an entry to air.
+type NextAiring struct {
+	Episode int `json:"episode"`
+	// AiringAt is a Unix time in seconds.
+	AiringAt int64 `json:"airingAt"`
+}
+
+// At returns the air time; zero when AniList gave none.
+func (n *NextAiring) At() time.Time {
+	if n == nil || n.AiringAt <= 0 {
+		return time.Time{}
+	}
+	return time.Unix(n.AiringAt, 0).UTC()
 }
 
 // Finished reports whether the anime will not change any more.
@@ -152,7 +170,8 @@ const mediaFields = `
       coverImage { extraLarge large color }
       bannerImage genres averageScore meanScore
       studios(isMain: true) { nodes { name } }
-      relations { edges { relationType(version: 2) node { id type format } } }`
+      relations { edges { relationType(version: 2) node { id type format } } }
+      nextAiringEpisode { episode airingAt }`
 
 const query = `query ($ids: [Int], $page: Int) {
   Page(page: $page, perPage: 50) {

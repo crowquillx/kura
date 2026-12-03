@@ -75,7 +75,8 @@ func TestMediaParseAndCache(t *testing.T) {
 	fake, c, ck := setup(t)
 	fake.Media[20] = testfakes.AniListMedia(20, "Naruto", "NARUTO", [3]int{2002, 10, 3}, "FINISHED",
 		testfakes.AniListRel{Type: "SEQUEL", ID: 1735}, testfakes.AniListRel{Type: "ADAPTATION", ID: 30011, Manga: true}, testfakes.AniListRel{Type: "CHARACTER", ID: 999})
-	fake.Media[97938] = testfakes.AniListMedia(97938, "Boruto", "BORUTO", [3]int{2017, 4, 0}, "RELEASING")
+	fake.Media[97938] = testfakes.AniListNextAiring(testfakes.AniListMedia(97938, "Boruto", "BORUTO", [3]int{2017, 4, 0}, "RELEASING"),
+		5, time.Date(2026, 12, 6, 14, 30, 0, 0, time.UTC))
 	ctx := context.Background()
 	got, err := c.Media(ctx, []int{20, 97938, 555, 20, 0}, false)
 	if err != nil {
@@ -92,6 +93,13 @@ func TestMediaParseAndCache(t *testing.T) {
 	}
 	if got[97938].StartDate.String() != "2017-04" || got[97938].Finished() {
 		t.Errorf("media 97938: %+v", got[97938])
+	}
+	// The next episode to air, and none for a finished anime.
+	if n := got[97938].NextAiringEpisode; n == nil || n.Episode != 5 || !n.At().Equal(time.Date(2026, 12, 6, 14, 30, 0, 0, time.UTC)) {
+		t.Errorf("next airing of 97938: %+v", n)
+	}
+	if n := m.NextAiringEpisode; n != nil || !n.At().IsZero() {
+		t.Errorf("next airing of a finished anime: %+v", n)
 	}
 	if _, ok := got[555]; ok || len(got) != 2 {
 		t.Errorf("an unknown ID was returned: %v", got)

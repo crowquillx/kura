@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -77,6 +78,19 @@ func (p *Prowlarr) Searches() int {
 		}
 	}
 	return n
+}
+
+// SearchQueries returns the query text of every search request, in order.
+func (p *Prowlarr) SearchQueries() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := []string{}
+	for _, r := range p.Requests {
+		if u, err := url.Parse(r); err == nil && strings.Contains(u.Path, "/api/v1/search") {
+			out = append(out, u.Query().Get("query"))
+		}
+	}
+	return out
 }
 
 // match is how a Nyaa-like index searches: every query word must appear in

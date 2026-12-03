@@ -34,6 +34,8 @@ const (
 	SettingSearchInterval    = "search.interval_hours"
 	SettingSearchFloor       = "search.floor_minutes"
 	SettingSearchMaxQueries  = "search.max_queries"
+	SettingPackMinMissing    = "search.pack_min_missing"
+	SettingPackRetry         = "search.pack_retry_hours"
 	SettingRSSInterval       = "rss.interval_minutes"
 	SettingAnimeToshoEnabled = "index.animetosho.enabled"
 	SettingAnimeToshoURL     = "index.animetosho.base_url"
@@ -53,12 +55,16 @@ func init() {
 			Description: "Hours a job may sit at its backend with no progress at all before it is cancelled there and the next candidate is tried (cause stalled). 0 disables the timeout."},
 		SettingDef{Key: SettingHealthInterval, Type: "int", Default: 60, Min: 0, Max: 10080,
 			Description: "Minutes between checks that the files of acquisitions are still on their mount. 0 disables the check."},
-		SettingDef{Key: SettingSearchInterval, Type: "int", Default: 6, Min: 0, Max: 8760,
-			Description: "Hours between scheduled searches of each monitored anime. 0 disables scheduled searches."},
+		SettingDef{Key: SettingSearchInterval, Type: "int", Default: 0, Min: 0, Max: 8760,
+			Description: "Hours between scheduled searches of every monitored anime, each on its own, with no cap on indexer requests. 0 (the default since 2026-12-03) leaves searching to the air-time searches and the wanted sweep (search.sweep_*), which are rate-limited."},
 		SettingDef{Key: SettingSearchFloor, Type: "int", Default: 30, Min: 1, Max: 10080,
 			Description: "Least minutes between two searches of the same monitor, whoever asks."},
 		SettingDef{Key: SettingSearchMaxQueries, Type: "int", Default: 8, Min: 1, Max: 50,
 			Description: "Most queries one search of one anime sends to each indexer."},
+		SettingDef{Key: SettingPackMinMissing, Type: "int", Default: 3, Min: 0, Max: 10000,
+			Description: "For an anime that has finished airing with at least this many regular episodes missing, a search looks for season packs and batches first, and for single episodes only where no acceptable pack covers them. 0: never."},
+		SettingDef{Key: SettingPackRetry, Type: "int", Default: 168, Min: 1, Max: 8760,
+			Description: "Hours a pack search of an anime that found no acceptable pack is not repeated; its searches meanwhile look for single episodes only."},
 		SettingDef{Key: SettingRSSInterval, Type: "int", Default: 15, Min: 0, Max: 1440,
 			Description: "Minutes between RSS syncs. 0 disables them."},
 		SettingDef{Key: SettingAnimeToshoEnabled, Type: "bool", Default: false,
@@ -84,6 +90,8 @@ const SweepInterval = time.Minute
 type monitorSearchPayload struct {
 	MonitorID int64 `json:"monitor_id"`
 	Force     bool  `json:"force,omitempty"`
+	// Cause is "air" for a search queued because an episode aired.
+	Cause string `json:"cause,omitempty"`
 }
 
 type advancePayload struct {
@@ -101,6 +109,10 @@ type acquireState struct {
 	extindex *extindex.Client
 	extURL   string
 	searches map[string]*InteractiveSearch
+	// sent holds, per indexer, when the requests of the last hour were
+	// sent: the hourly cap of the wanted sweep reads it. It lives in
+	// memory; a restart forgets it.
+	sent map[int64][]time.Time
 	// engineHook is set by tests to stop the engine between steps.
 	engineHook func(point string) error
 	// tune adjusts the engine's settings, for tests.
@@ -123,7 +135,8 @@ func (a *App) acq() *acquireState {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.acquire == nil {
-		a.acquire = &acquireState{indexers: map[int64]cachedIndexer{}, backends: map[int64]cachedBackend{}, searches: map[string]*InteractiveSearch{}}
+		a.acquire = &acquireState{indexers: map[int64]cachedIndexer{}, backends: map[int64]cachedBackend{}, searches: map[string]*InteractiveSearch{},
+			sent: map[int64][]time.Time{}}
 	}
 	return a.acquire
 }
@@ -161,7 +174,9 @@ func (a *App) IndexerClient(ctx context.Context, r db.Indexer) *indexer.Client {
 		a.opts.TuneIndexer(&cfg)
 	}
 	c := indexer.New(cfg, allow)
+	id := r.ID
 	c.HTTP().OnAttempt = func(status int, err error) {
+		a.noteIndexerRequest(id)
 		outcome := "ok"
 		if err != nil || status >= 400 {
 			outcome = "error"
@@ -296,7 +311,13 @@ func (a *App) AcquireEngine(ctx context.Context) (*acquire.Engine, error) {
 			FailedBlock:    time.Duration(a.SettingInt(ctx, SettingFailedBlock)) * time.Hour,
 			SearchFloor:    time.Duration(a.SettingInt(ctx, SettingSearchFloor)) * time.Minute,
 			MaxQueries:     int(a.SettingInt(ctx, SettingSearchMaxQueries)),
+			AirDelay:       a.AirDelay(ctx),
+			PackMin:        int(a.SettingInt(ctx, SettingPackMinMissing)),
+			PackRetry:      time.Duration(a.SettingInt(ctx, SettingPackRetry)) * time.Hour,
 		}}
+	if e.Settings.PackMin == 0 {
+		e.Settings.PackMin = -1 // the setting's 0 is "never"
+	}
 	if v, ok := a.settingValue(ctx, SettingMinConfidence).(float64); ok {
 		e.Settings.MinConfidence = v
 	}
@@ -325,6 +346,7 @@ func (a *App) AcquireEngine(ctx context.Context) (*acquire.Engine, error) {
 	// Download links are sealed where they are stored and opened where
 	// they are submitted.
 	e.Facts = a.AnimeFacts
+	e.Airing = a.AiringSchedule
 	e.SealPayload = func(v string) (string, error) { return a.SealSecret(UseAcquisitionPayload, v) }
 	e.OpenPayload = func(v string) string { return a.OpenSecret(UseAcquisitionPayload, v) }
 	e.SearchTitles = a.SearchTitles
@@ -503,6 +525,7 @@ func (a *App) acquireHandlers() map[string]worker.Handler {
 		KindAcquisitionAdvance: a.runAdvance,
 		KindAcquisitionSweep:   a.runSweep,
 		KindAcquisitionHealth:  a.runHealth,
+		KindWantedSweep:        a.runWantedSweep,
 	}
 }
 
@@ -515,7 +538,11 @@ func (a *App) runMonitorSearch(ctx context.Context, j worker.Job) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	rep, err := e.RunMonitorSearch(ctx, p.MonitorID, p.Force)
+	opt := acquire.SearchOptions{Force: p.Force}
+	if p.Cause == "air" {
+		opt.Cause = "air-time search"
+	}
+	rep, err := e.RunMonitorSearchWith(ctx, p.MonitorID, opt)
 	if err != nil {
 		return nil, noData(err)
 	}
@@ -641,6 +668,10 @@ func (a *App) acquireSchedules(ctx context.Context) ([]worker.Schedule, error) {
 			out = append(out, worker.Schedule{Kind: KindMonitorSearch, DedupeKey: monitor.SearchDedupeKey(m.ID),
 				Payload: monitorSearchPayload{MonitorID: m.ID}, Every: monitor.Interval(m.ID, time.Duration(h)*time.Hour)})
 		}
+	}
+	if m := a.SettingInt(ctx, SettingSweepInterval); m > 0 && enabled > 0 {
+		out = append(out, worker.Schedule{Kind: KindWantedSweep, DedupeKey: KindWantedSweep, Payload: wantedSweepPayload{Kind: acquire.WantAll},
+			Every: time.Duration(m) * time.Minute, MaxAttempts: 1})
 	}
 	anyRSS := false
 	for _, on := range rss {

@@ -4,6 +4,8 @@ Last updated: 2026-12-03 (home-network security defaults).
 
 This file is the hand-over between sessions. It is updated in the same commit as any behaviour change. If you are starting cold, read [AGENTS.md](../AGENTS.md), then this file, then go to "Next steps for a cold start" at the bottom.
 
+**Summary of the air-date session of 2026-12-03.** The wanted set followed the dataset episode count only, so unaired episodes were searched again and again, and an anime whose count was unknown or stale wanted nothing. Now an episode is wanted once it has aired plus `monitor.air_delay_hours` (3), from stored ani.zip, AniList and AniDB dates in `metadata.source_order`. Airing anime refresh daily and shortly after each episode. A `wanted_sweep` job searches a few monitors at a time under a per-indexer hourly cap; `POST /wanted/search` starts one for everything. Finished anime are searched for packs first. `search.interval_hours` now defaults to 0, because the sweep replaces the uncapped timer. No migration. **Nothing of it ran against a live service.** Details under "Air dates and the wanted sweep, added on 2026-12-03".
+
 **Summary of the home-network security change of 2026-12-03 (latest).** The owner got "cross-origin" refusals opening `http://kura` on a phone and did not want a long password. Kura is meant for a home network only, so the defaults now favour use over hardening ([ADR 0025](adr/0025-home-network-security-defaults.md)): no Host check unless `--allowed-host` is given; CSRF refuses only `Sec-Fetch-Site: cross-site` or an `Origin` that names a public host other than this server (scheme and port ignored, local names and addresses always pass, no header passes); any non-empty password; sessions of 90 days idle and 365 days absolute; no setup token from loopback, private, link-local or carrier-grade NAT addresses. Tests: `internal/api` `TestRelaxedCSRF` (15 cases), `TestPasswordRules`, `TestSetupToken`, `TestSessionExpiryAndLogout`, `TestEndToEnd`; `cmd/kura` `TestServe` still covers the strict allow-list through `--allowed-host`. **Not tried from a real phone or browser**: the cause of the owner's refusal was inferred from the code (the Host allow-list's `421`, or the whole-origin comparison behind a proxy), not observed.
 
 **Summary of the adding anime and hand-off session of 2026-12-02.** Two owner requests: a way to add new shows to the library, and a way to pass a torrent or NZB a person found to Decypharr, linked to the anime it is for. It also fixes missing posters (below). Added: a catalogue search over every title the datasets and stored metadata hold, by AniDB or AniList address or ID, and optionally AniList's own search (`GET /catalog/search`); an "Add anime" page that starts a monitor and a search from a result; and a hand-off (`POST /acquisitions/handoff`) that takes a magnet, a `.torrent`, an NZB link or an `.nzb`, reads it, judges it, and makes it an acquisition whose import identifies the files as the anime named. No migration. **Not run against a live AniList or Decypharr**: the AniList search was tested against the fake only, and the uploads against the Decypharr fake. Details under "Adding anime and hand-off, added on 2026-12-02".
@@ -436,6 +438,36 @@ The library had no way to add a show except an AniDB ID typed into the Wanted pa
   - The nightly image workflow builds linux/amd64 only on a run by request (an input asks for both), and keeps the Go and pnpm cache mounts between runs through `reproducible-containers/buildkit-cache-dance@v3` and `actions/cache`: a deployment took about 11 minutes, about 4 of them the two-platform image with every package compiled from nothing. The speed-up is not measured yet. A run by request replaces the `nightly` tag, so an arm64 host has none until the Monday run.
   - The pass that queues missed images merges the metadata of every anime with stored replies once per server start. Not timed on a large library.
   - ~~The Playwright suite contacts AniList and ani.zip.~~ Fixed on 2026-12-03: `cmd/kura` starts with no metadata services when `KURA_OFFLINE=1` (`TestOfflineSwitch`), `web/e2e/harness.ts` sets it, and the assertion that commit `3953846` loosened is strict again. Playwright run: 9 passed, 5 skipped by the specs' own conditions (as before).
+
+### Air dates and the wanted sweep, added on 2026-12-03
+
+| Problem | Change |
+|---|---|
+| Unaired episodes were searched again and again; an unknown or stale count wanted nothing | An episode is wanted once it has aired plus `monitor.air_delay_hours` (3). Dates come from stored metadata in `metadata.source_order` (ani.zip `airDateUtc`, AniList `nextAiringEpisode`). The highest episode is the larger of the dataset count and the metadata count. `future` goes by air date. With no dates, behaviour is as before. RSS matches an episode from its air time, without the delay. `App.AiringSchedule`, `monitor.Input` with `Now`, `AirDelay`, `Created` |
+| Airing anime refreshed weekly | Daily, or 2 h after the next known episode if sooner, never within 12 h. Only the anime's own records are fetched again. Monitored anime not in the library are included. AniDB's rules are unchanged |
+| Searches ran on a timer only | Air-time searches at air plus delay, then 1, 3, 8 and 24 h later, queued by the sweep under the existing `monitor_search:<id>` key |
+| No bounded backlog search | `wanted_sweep` every 15 min: 5 monitors, oldest-searched first, 24 h cooldown, per-indexer cap of 60 requests an hour. `App.SearchWanted`, `POST /wanted/search {"kind"}` answers `202 {"job_id", "created"}`. `search.interval_hours` default 6 → 0 |
+| Packs were missed for single episodes | A finished anime with 3 or more missing regular episodes gets batch queries first (`indexer.PlanOptions.Only`), then singles for the rest. A pack search that found nothing is not repeated for 168 h |
+
+- **Settings.** `monitor.air_delay_hours` 3, `search.air_search` true, `search.sweep_interval_minutes` 15, `search.sweep_batch` 5, `search.sweep_cooldown_hours` 24, `search.indexer_hourly_cap` 60, `search.pack_min_missing` 3, `search.pack_retry_hours` 168, `search.interval_hours` 0 (was 6).
+- **Tests.**
+  - `internal/monitor`: `TestWantedByAirDate`, `TestAirSearchAt`.
+  - `internal/anilist`: `TestMediaParseAndCache`.
+  - `internal/anizip`: `TestParse`.
+  - `internal/indexer`: `TestPlan`.
+  - `internal/app`: `TestAiringSchedule`, `TestWantedFollowsAirDates`, `TestAiringRefreshCadence`, `TestAiringRefreshAt`, `TestWantedSweep`, `TestAirSearch`, `TestPackFirst`, `TestAcquireSchedules`.
+  - `internal/api`: `TestAcquisitionThroughTheAPI`, `TestOpenAPIMatchesRoutes`.
+- **Not validated live.** ani.zip's `airDateUtc` was seen once by hand. AniList's `nextAiringEpisode` was written from the schema. Every sweep, air-time search and pack-first behaviour was tested against fakes only.
+- **Weaknesses left.**
+  - A date-only air date counts from the end of its UTC day, so it can be up to about a day late.
+  - AniList's episode numbering is assumed to match AniDB's when there is exactly one link.
+  - Undated episodes wait while an earlier dated one has not aired.
+  - The per-indexer request count is kept in memory and lost at a restart, and only the sweep holds back for it.
+  - An air-time search can be up to one sweep interval late and is not capped.
+  - A sweep limited to one kind still updates `last_search_at`, which starts the cooldown for both kinds.
+  - Sweep state lives in `last_search_at` and `last_search.pack_search`, not in a table of its own.
+  - A manual sweep can overlap a continuation that is still queued; the floor protects each monitor.
+  - "Pack found" means the plan chose a release that covers more than one episode.
 
 ### Back-end gaps closed on 2026-11-30
 

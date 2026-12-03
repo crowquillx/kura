@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"path"
 	"sort"
+	"time"
 
 	"github.com/crowquillx/kura/internal/datasets"
 	"github.com/crowquillx/kura/internal/domain"
@@ -138,24 +139,67 @@ func (e *Engine) listing(ctx context.Context, aid int, p quality.Profile) (seade
 	return e.SeaDex(ctx, aid)
 }
 
-// WantedOf computes the wanted episodes of a monitor from the library.
+// WantedOf computes the wanted episodes of a monitor from the library and,
+// when Airing is set, from the air dates stored metadata gives: a missing
+// episode is wanted once it aired and Settings.AirDelay has passed.
 func (e *Engine) WantedOf(ctx context.Context, m db.Monitor) ([]monitor.Want, quality.Profile, Library, error) {
-	p := e.profileOf(ctx, sql.NullInt64{Int64: m.ProfileID, Valid: true})
-	aid := int(m.AnidbAid)
+	w, err := e.wanted(ctx, m, e.Settings.AirDelay)
+	return w.wants, w.profile, w.lib, err
+}
+
+// WantedForFeed is the wanted set an RSS sync judges a monitor's items
+// against: an item in a feed was released, so an episode counts from the
+// moment it aired, without Settings.AirDelay.
+func (e *Engine) WantedForFeed(ctx context.Context, m db.Monitor) ([]monitor.Want, error) {
+	w, err := e.wanted(ctx, m, 0)
+	return w.wants, err
+}
+
+// wantedState is a monitor's wanted set with what it was computed from.
+type wantedState struct {
+	wants   []monitor.Want
+	profile quality.Profile
+	lib     Library
+	input   monitor.Input
+}
+
+// Input returns the input of a monitor's wanted set without the library:
+// the counts, the schedule and the clock. It reads stored metadata and the
+// datasets only.
+func (e *Engine) Input(ctx context.Context, m db.Monitor) (monitor.Input, error) {
 	data, _, err := e.Data(ctx)
 	if err != nil {
-		return nil, p, Library{}, err
+		return monitor.Input{}, err
 	}
-	listing, _ := e.listing(ctx, aid, p)
-	lib, err := e.library(ctx, aid, p, listing)
-	if err != nil {
-		return nil, p, lib, err
-	}
+	aid := int(m.AnidbAid)
 	rec, _ := data.Index.Anime(aid)
-	in := monitor.Input{AID: aid, Mode: m.Mode, Last: rec.Last, Have: lib.State, InFlight: lib.InFlight}
+	in := monitor.Input{AID: aid, Mode: m.Mode, Last: rec.Last, AirDelay: e.Settings.AirDelay}
 	_ = json.Unmarshal([]byte(m.Episodes), &in.Selected)
 	_ = json.Unmarshal([]byte(m.Baseline), &in.Baseline)
-	return monitor.Wanted(in), p, lib, nil
+	if e.Airing != nil {
+		in.Schedule = e.Airing(ctx, aid)
+		in.Now = e.Store.Clock()
+		if t, err := store.ParseTime(m.CreatedAt); err == nil {
+			in.Created = t
+		}
+	}
+	return in, nil
+}
+
+func (e *Engine) wanted(ctx context.Context, m db.Monitor, delay time.Duration) (wantedState, error) {
+	w := wantedState{profile: e.profileOf(ctx, sql.NullInt64{Int64: m.ProfileID, Valid: true})}
+	in, err := e.Input(ctx, m)
+	if err != nil {
+		return w, err
+	}
+	listing, _ := e.listing(ctx, in.AID, w.profile)
+	if w.lib, err = e.library(ctx, in.AID, w.profile, listing); err != nil {
+		return w, err
+	}
+	in.Have, in.InFlight, in.AirDelay = w.lib.State, w.lib.InFlight, delay
+	w.input = in
+	w.wants = monitor.Wanted(in)
+	return w, nil
 }
 
 // Found is one search result with everything decided about it.
@@ -367,19 +411,34 @@ func (e *Engine) Judge(ctx context.Context, aid int, results []indexer.Result, w
 
 // Search plans and runs the queries for an anime and judges the results.
 func (e *Engine) Search(ctx context.Context, aid int, wanted []domain.EpisodeRef, p quality.Profile, lib Library) (SearchResult, error) {
+	return e.search(ctx, aid, wanted, p, lib, nil, "")
+}
+
+// search is Search over the indexers keep accepts (all when nil), with the
+// plan limited as indexer.PlanOptions.Only says.
+func (e *Engine) search(ctx context.Context, aid int, wanted []domain.EpisodeRef, p quality.Profile, lib Library, keep func(*indexer.Client) bool, only string) (SearchResult, error) {
 	data, titles, err := e.Data(ctx)
 	if err != nil {
 		return SearchResult{}, err
 	}
-	clients, err := e.Indexers(ctx)
+	all, err := e.Indexers(ctx)
 	if err != nil {
 		return SearchResult{}, err
+	}
+	clients := all
+	if keep != nil {
+		clients = nil
+		for _, c := range all {
+			if keep(c) {
+				clients = append(clients, c)
+			}
+		}
 	}
 	var source indexer.TitleSource = indexer.IndexTitles{Index: data.Index}
 	if e.SearchTitles != nil {
 		source = e.SearchTitles(ctx, data)
 	}
-	queries := indexer.Plan(aid, source, wanted, data.Index, indexer.PlanOptions{MaxQueries: e.Settings.MaxQueries})
+	queries := indexer.Plan(aid, source, wanted, data.Index, indexer.PlanOptions{MaxQueries: e.Settings.MaxQueries, Only: only})
 	sc := &identify.Context{AID: aid, Wanted: wanted}
 	if e.Facts != nil {
 		// What stored metadata knows about the anime, for the resolver's
@@ -586,10 +645,37 @@ func (e *Engine) GrabFound(ctx context.Context, res SearchResult, key string, pr
 	return 0, fmt.Errorf("%w: no such search result", ErrNotAllowed)
 }
 
+// What a monitor search looks for (SearchOptions.Want).
+const (
+	WantAll      = "all"
+	WantMissing  = "missing"
+	WantUpgrades = "upgrades"
+)
+
+// ValidWant reports whether w names what a search may look for.
+func ValidWant(w string) bool { return w == WantAll || w == WantMissing || w == WantUpgrades }
+
+// SearchOptions adjust one monitor search.
+type SearchOptions struct {
+	// Force skips the floor between two searches of the monitor.
+	Force bool
+	// Want limits the search to the episodes wanted as missing or as
+	// upgrades; "" or WantAll takes both. A search limited so that it has
+	// nothing to look for sends nothing and is not recorded on the monitor.
+	Want string
+	// Indexers, when set, limits the indexers asked.
+	Indexers func(c *indexer.Client) bool
+	// Cause is written into the history of what is grabbed; "monitor
+	// search" when empty.
+	Cause string
+}
+
 // SearchReport is the stored outcome of one monitor search.
 type SearchReport struct {
 	MonitorID  int64             `json:"monitor_id"`
 	AID        int               `json:"aid"`
+	Want       string            `json:"want,omitempty"`
+	Cause      string            `json:"cause,omitempty"`
 	Skipped    string            `json:"skipped,omitempty"`
 	Wanted     int               `json:"wanted"`
 	InFlight   int               `json:"in_flight"`
@@ -604,14 +690,61 @@ type SearchReport struct {
 	// OwnedElsewhere is set when the search was skipped because a
 	// reference library holds the anime or its franchise.
 	OwnedElsewhere *library.Ownership `json:"owned_elsewhere,omitempty"`
+	// Pack is the last search for packs of the anime, carried from one
+	// report to the next.
+	Pack *PackSearch `json:"pack_search,omitempty"`
+}
+
+// PackSearch is the outcome of a search for season packs and batches.
+type PackSearch struct {
+	At string `json:"at"`
+	// Found: the plan chose a release that covers more than one episode.
+	Found bool `json:"found"`
+}
+
+func (p *PackSearch) at() time.Time {
+	t, _ := store.ParseTime(p.At)
+	return t
+}
+
+// packFirst reports whether a search should look for packs first: the
+// anime has finished airing and at least Settings.PackMin regular episodes
+// are missing and grabbable.
+func (e *Engine) packFirst(w wantedState, grabbable []domain.EpisodeRef) bool {
+	if e.Settings.PackMin <= 0 || !w.input.Schedule.Finished {
+		return false
+	}
+	can := map[domain.EpisodeRef]bool{}
+	for _, ref := range grabbable {
+		can[ref] = true
+	}
+	n := 0
+	for _, x := range w.wants {
+		if x.Reason == monitor.ReasonMissing && x.Ref.Kind == domain.KindRegular && can[x.Ref] {
+			n++
+		}
+	}
+	return n >= e.Settings.PackMin
 }
 
 // RunMonitorSearch searches for the wanted episodes of one monitor and
 // grabs what the plan chooses. Unless force is set it does nothing when the
 // monitor was searched less than Settings.SearchFloor ago.
 func (e *Engine) RunMonitorSearch(ctx context.Context, monitorID int64, force bool) (SearchReport, error) {
+	return e.RunMonitorSearchWith(ctx, monitorID, SearchOptions{Force: force})
+}
+
+// RunMonitorSearchWith is RunMonitorSearch with options.
+func (e *Engine) RunMonitorSearchWith(ctx context.Context, monitorID int64, opt SearchOptions) (SearchReport, error) {
 	e.Settings.defaults()
-	rep := SearchReport{MonitorID: monitorID, Grabbed: []int64{}, Failures: []indexer.Failure{}, Reasons: []string{}}
+	force := opt.Force
+	if opt.Cause == "" {
+		opt.Cause = "monitor search"
+	}
+	if opt.Want == WantAll {
+		opt.Want = ""
+	}
+	rep := SearchReport{MonitorID: monitorID, Want: opt.Want, Cause: opt.Cause, Grabbed: []int64{}, Failures: []indexer.Failure{}, Reasons: []string{}}
 	m, err := e.Store.Q().GetMonitor(ctx, monitorID)
 	if err != nil {
 		return rep, err
@@ -650,30 +783,92 @@ func (e *Engine) RunMonitorSearch(ctx context.Context, monitorID int64, force bo
 		return rep, e.Store.Emit(ctx, e.Store.Q(), "monitor.skipped", map[string]any{"monitor_id": m.ID, "aid": rep.AID, "reason": "owned_elsewhere",
 			"root": owned.Root, "show_folder": owned.ShowFolder, "via_aid": owned.ViaAID, "relation": owned.Relation})
 	}
-	wants, p, lib, err := e.WantedOf(ctx, m)
+	w, err := e.wanted(ctx, m, e.Settings.AirDelay)
 	if err != nil {
 		return rep, err
+	}
+	wants, p, lib := w.wants, w.profile, w.lib
+	if opt.Want != "" {
+		reason := monitor.ReasonMissing
+		if opt.Want == WantUpgrades {
+			reason = monitor.ReasonUpgrade
+		}
+		kept := wants[:0:0]
+		for _, x := range wants {
+			if x.Reason == reason {
+				kept = append(kept, x)
+			}
+		}
+		wants = kept
 	}
 	rep.Wanted = len(wants)
 	grabbable := monitor.Grabbable(wants)
 	rep.InFlight = len(wants) - len(grabbable)
-	if len(grabbable) > 0 {
-		res, err := e.Search(ctx, rep.AID, grabbable, p, lib)
+	if opt.Want != "" && len(grabbable) == 0 {
+		rep.Skipped = "nothing of that kind is wanted"
+		return rep, nil
+	}
+	var prev SearchReport
+	_ = json.Unmarshal([]byte(m.LastSearch), &prev)
+	rep.Pack = prev.Pack
+	pass := func(wanted []domain.EpisodeRef, only string) (SearchResult, error) {
+		res, err := e.search(ctx, rep.AID, wanted, p, lib, opt.Indexers, only)
 		if err != nil {
-			return rep, err
+			return res, err
 		}
-		rep.Queries, rep.Candidates, rep.Failures, rep.Uncovered = len(res.Queries), len(res.Candidates), res.Failures, len(res.Plan.Uncovered)
-		rep.Reasons = res.Plan.Explanation
+		rep.Queries += len(res.Queries)
+		rep.Candidates += len(res.Candidates)
+		rep.Failures = append(rep.Failures, res.Failures...)
+		rep.Uncovered = len(res.Plan.Uncovered)
+		rep.Reasons = append(rep.Reasons, res.Plan.Explanation...)
 		for _, c := range res.Candidates {
 			if c.Decision.Accepted {
 				rep.Accepted++
 			}
 		}
-		if rep.Grabbed, rep.Duplicates, err = e.GrabPlan(ctx, res, m.ID, m.ProfileID, lib, "monitor search"); err != nil {
+		grabbed, dup, err := e.GrabPlan(ctx, res, m.ID, m.ProfileID, lib, opt.Cause)
+		rep.Grabbed = append(rep.Grabbed, grabbed...)
+		rep.Duplicates += dup
+		return res, err
+	}
+	switch {
+	case len(grabbable) == 0:
+	case e.packFirst(w, grabbable):
+		// A finished anime with several regular episodes missing: season
+		// packs and batches first, single episodes only for what no
+		// acceptable pack covers. A pack search that found nothing is not
+		// repeated for Settings.PackRetry; meanwhile only single episodes
+		// are searched for.
+		if last := rep.Pack; last != nil && !last.Found && e.Store.Clock().Sub(last.at()) < e.Settings.PackRetry {
+			rep.Reasons = append(rep.Reasons, "no acceptable pack was found on "+last.At+"; single episodes only until the pack search is tried again")
+			if _, err := pass(grabbable, indexer.OnlyEpisodes); err != nil {
+				return rep, err
+			}
+			break
+		}
+		res, err := pass(grabbable, indexer.OnlyBatch)
+		if err != nil {
 			return rep, err
 		}
-		if rep.Grabbed == nil {
-			rep.Grabbed = []int64{}
+		found := false
+		for _, ch := range res.Plan.Chosen {
+			found = found || len(ch.Covers) > 1
+		}
+		rep.Pack = &PackSearch{At: e.Store.Now(), Found: found}
+		// What the pack search left: single episodes, or, after a pack,
+		// the usual plan for the few it did not cover.
+		if rest := res.Plan.Uncovered; len(rest) > 0 {
+			only := indexer.OnlyEpisodes
+			if found {
+				only = ""
+			}
+			if _, err := pass(rest, only); err != nil {
+				return rep, err
+			}
+		}
+	default:
+		if _, err := pass(grabbable, ""); err != nil {
+			return rep, err
 		}
 	}
 	raw, _ := json.Marshal(rep)
@@ -780,11 +975,14 @@ func (e *Engine) RSSSync(ctx context.Context, rssOf func(c *indexer.Client) bool
 			rep.OwnedElsewhere += len(list)
 			continue
 		}
-		wants, p, lib, err := e.WantedOf(ctx, m)
+		// An item in the feed was released: the episode is taken from the
+		// moment it aired, without the delay a search waits.
+		w, err := e.wanted(ctx, m, 0)
 		if err != nil {
 			return rep, err
 		}
-		grabbable := monitor.Grabbable(wants)
+		p, lib := w.profile, w.lib
+		grabbable := monitor.Grabbable(w.wants)
 		if len(grabbable) == 0 {
 			continue
 		}

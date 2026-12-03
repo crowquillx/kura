@@ -121,9 +121,13 @@ type Episode struct {
 	Kind   string
 	Number int
 	// Titles by language code: "en", "x-jat", "ja".
-	Titles   map[string]string
-	AirDate  string // YYYY-MM-DD or ""
-	Runtime  int    // minutes
+	Titles  map[string]string
+	AirDate string // YYYY-MM-DD or ""
+	// AirTime is when the episode airs or aired, in UTC (RFC 3339), from
+	// the reply's airDateUtc; "" when the reply has none. The date in
+	// AirDate is the broadcaster's local date and may differ from it.
+	AirTime  string
+	Runtime  int // minutes
 	Overview string
 	Image    string
 	AniDBEID int
@@ -133,6 +137,7 @@ type rawEpisode struct {
 	Title    flexTitles `json:"title"`
 	AirDate  flexString `json:"airDate"`
 	AirDate2 flexString `json:"airdate"`
+	AirUTC   flexString `json:"airDateUtc"`
 	Runtime  flexInt    `json:"runtime"`
 	Length   flexInt    `json:"length"`
 	Overview flexString `json:"overview"`
@@ -193,6 +198,15 @@ func validDate(s string) string {
 	return ""
 }
 
+// validTime returns an RFC 3339 time in UTC, or "" for anything else.
+func validTime(s string) string {
+	t, err := time.Parse(time.RFC3339, strings.TrimSpace(s))
+	if err != nil {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
+}
+
 // Parse reads a reply. It is tolerant: a field of an unexpected type is
 // left empty and an episode entry that cannot be read is counted in
 // Skipped. Only a body that is not a JSON object is an error.
@@ -229,6 +243,7 @@ func Parse(body []byte) (*Mapping, error) {
 		if ep.AirDate == "" {
 			ep.AirDate = validDate(string(e.AirDate2))
 		}
+		ep.AirTime = validTime(string(e.AirUTC))
 		if ep.Runtime == 0 {
 			ep.Runtime = int(e.Length)
 		}

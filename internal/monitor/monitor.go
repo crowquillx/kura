@@ -2,7 +2,9 @@
 //
 // A monitor is a row per AniDB anime with a mode and a quality profile. The
 // wanted set is a pure function of the mode, the episode counts the datasets
-// know, and what the library holds. Nothing here searches or grabs.
+// and the metadata know, the air dates the metadata gives, the time it is
+// asked for, and what the library holds. Nothing here searches, grabs or
+// reads a clock.
 package monitor
 
 import (
@@ -65,6 +67,54 @@ type Want struct {
 	InFlight bool `json:"in_flight"`
 }
 
+// Airing is what stored metadata says about when one episode airs.
+type Airing struct {
+	Kind   domain.EpKind `json:"kind"`
+	Number int           `json:"number"`
+	// At is when the episode airs or aired. With Day set only the calendar
+	// day of At is known (At is midnight UTC of it), and the episode
+	// counts as aired at the end of that day.
+	At  time.Time `json:"at,omitzero"`
+	Day bool      `json:"day,omitempty"`
+	// Aired: a source says the episode has aired without saying when.
+	Aired bool `json:"aired,omitempty"`
+}
+
+// dated reports whether the episode has an air time.
+func (a Airing) dated() bool { return !a.At.IsZero() }
+
+// AiredAt is when the episode counts as aired: its air time, or the end of
+// its air day. Zero when it has no date.
+func (a Airing) AiredAt() time.Time {
+	if a.Day && !a.At.IsZero() {
+		return a.At.Add(24 * time.Hour)
+	}
+	return a.At
+}
+
+// Schedule is what stored metadata says about the episodes of one anime.
+type Schedule struct {
+	Episodes []Airing `json:"episodes"`
+	// Finished: a source says the anime has finished airing.
+	Finished bool `json:"finished"`
+}
+
+// Highest returns the highest episode number of a kind the schedule knows.
+func (s Schedule) Highest(kind domain.EpKind) int {
+	n := 0
+	for _, a := range s.Episodes {
+		if a.Kind == kind && a.Number > n {
+			n = a.Number
+		}
+	}
+	return n
+}
+
+// StaleAfter is how long after the last dated episode of an anime that is
+// not known to be finished its undated later episodes still count as not
+// aired. A weekly show has dated its next episode well within it.
+const StaleAfter = 14 * 24 * time.Hour
+
 // Input is everything Wanted reads.
 type Input struct {
 	AID  int
@@ -73,58 +123,191 @@ type Input struct {
 	// (domain.AnimeRecord.Last).
 	Last map[domain.EpKind]int
 	// Baseline is Last as it was when the monitor was created; mode
-	// "future" wants only what lies above it.
+	// "future" wants only what lies above it, for an episode with no air
+	// date.
 	Baseline map[domain.EpKind]int
 	// Selected lists the episodes of mode "selected".
 	Selected []domain.EpisodeRef
 	Have     map[domain.EpisodeRef]Have
 	InFlight map[domain.EpisodeRef]bool
+	// Schedule is what stored metadata knows about the episodes and their
+	// air dates. Its episodes count towards the highest known number.
+	Schedule Schedule
+	// Now is the time the wanted set is computed for. Zero ignores air
+	// dates: every known episode counts as aired.
+	Now time.Time
+	// AirDelay is how long after it aired an episode becomes wanted as
+	// missing.
+	AirDelay time.Duration
+	// Created is when the monitor was created; mode "future" wants an
+	// episode with an air date when it airs at or after it.
+	Created time.Time
 }
 
-// Wanted computes the wanted set, ordered by kind and number.
-//
-// An episode the library lacks is wanted as "missing" when the mode covers
-// it. An episode the library has is wanted as "upgrade" when the mode allows
-// upgrades, it is below the cutoff and no person pinned it. Episode counts
-// come from the datasets: an anime whose count is unknown has no missing
-// episodes to want, only upgrades of what is there.
-func Wanted(in Input) []Want {
-	var out []Want
-	add := func(ref domain.EpisodeRef, missing, upgrades bool) {
-		h, has := in.Have[ref]
+// highest is the highest known episode number of a kind: the datasets'
+// count or the metadata's, whichever is higher.
+func (in Input) highest(kind domain.EpKind) int {
+	return max(in.Last[kind], in.Schedule.Highest(kind))
+}
+
+// airView is what the schedule says about one kind of episode.
+type airView struct {
+	by map[int]Airing
+	// known: some episode of the kind has a date or is said to have aired.
+	known bool
+	// maxAired is the highest number of an episode known to have aired at
+	// the time asked about, delay or not; latest is the latest such air
+	// time; minPending is the lowest number of a dated episode that has
+	// not aired (0 when there is none).
+	maxAired   int
+	latest     time.Time
+	minPending int
+}
+
+func (in Input) view(kind domain.EpKind, at time.Time) airView {
+	v := airView{by: map[int]Airing{}}
+	for _, a := range in.Schedule.Episodes {
+		if a.Kind != kind || a.Number < 1 {
+			continue
+		}
+		// Two sources may name one episode; a date beats none.
+		if cur, ok := v.by[a.Number]; ok && (cur.dated() || cur.Aired) && !a.dated() {
+			continue
+		}
+		v.by[a.Number] = a
+	}
+	for n, a := range v.by {
 		switch {
-		case (!has || !h.Identified) && missing:
-			out = append(out, Want{Ref: ref, Reason: ReasonMissing, InFlight: in.InFlight[ref]})
-		case has && h.Identified && upgrades && !h.MeetsCutoff && !h.Manual:
-			out = append(out, Want{Ref: ref, Reason: ReasonUpgrade, InFlight: in.InFlight[ref]})
+		case a.Aired && !a.dated():
+			v.known = true
+			v.maxAired = max(v.maxAired, n)
+		case a.dated():
+			v.known = true
+			if t := a.AiredAt(); !t.After(at) {
+				v.maxAired = max(v.maxAired, n)
+				if t.After(v.latest) {
+					v.latest = t
+				}
+			} else if v.minPending == 0 || n < v.minPending {
+				v.minPending = n
+			}
 		}
 	}
-	span := func(kind domain.EpKind, from int, missing, upgrades bool) {
-		for n := max(from, 1); n <= in.Last[kind]; n++ {
-			add(domain.EpisodeRef{AID: in.AID, Kind: kind, Number: n}, missing, upgrades)
+	return v
+}
+
+// availableAt reports whether an episode counts as aired, with the delay,
+// at the given time.
+func (in Input) availableAt(v airView, n int, at time.Time) bool {
+	a, ok := v.by[n]
+	switch {
+	case ok && a.dated():
+		return !a.AiredAt().Add(in.AirDelay).After(at)
+	case ok && a.Aired:
+		return true
+	case !v.known:
+		// Nothing about this kind is dated: every known episode counts.
+		return true
+	case n < v.maxAired:
+		// A later episode has aired, so this one has.
+		return true
+	case v.minPending > 0 && n > v.minPending:
+		// An earlier episode is still to air.
+		return false
+	}
+	// An undated episode after the last one that aired.
+	return in.Schedule.Finished || (!v.latest.IsZero() && at.Sub(v.latest) > StaleAfter)
+}
+
+// inFuture reports whether mode "future" covers an episode: by air date
+// when it has one and the monitor's creation time is known, else by
+// number against the baseline.
+func (in Input) inFuture(v airView, ref domain.EpisodeRef) bool {
+	if a, ok := v.by[ref.Number]; ok && a.dated() && !in.Created.IsZero() {
+		return !a.AiredAt().Before(in.Created)
+	}
+	return ref.Number > in.Baseline[ref.Kind]
+}
+
+// candidate is an episode a mode covers, with what it may be wanted for.
+type candidate struct {
+	ref               domain.EpisodeRef
+	missing, upgrades bool
+}
+
+// candidates lists the episodes the mode covers.
+func (in Input) candidates() []candidate {
+	var out []candidate
+	span := func(kind domain.EpKind, missing, upgrades bool, keep func(domain.EpisodeRef) bool) {
+		for n := 1; n <= in.highest(kind); n++ {
+			ref := domain.EpisodeRef{AID: in.AID, Kind: kind, Number: n}
+			if keep == nil || keep(ref) {
+				out = append(out, candidate{ref, missing, upgrades})
+			}
 		}
 	}
 	switch in.Mode {
 	case ModeAll:
-		span(domain.KindRegular, 1, true, true)
-		span(domain.KindSpecial, 1, true, true)
+		span(domain.KindRegular, true, true, nil)
+		span(domain.KindSpecial, true, true, nil)
 	case ModeFuture:
-		span(domain.KindRegular, in.Baseline[domain.KindRegular]+1, true, true)
+		v := in.view(domain.KindRegular, in.Now)
+		span(domain.KindRegular, true, true, func(ref domain.EpisodeRef) bool { return in.inFuture(v, ref) })
 	case ModeMissing:
-		span(domain.KindRegular, 1, true, false)
+		span(domain.KindRegular, true, false, nil)
 	case ModeSpecials:
-		span(domain.KindSpecial, 1, true, true)
+		span(domain.KindSpecial, true, true, nil)
 	case ModeExistingUpgrades:
 		for ref := range in.Have {
 			if ref.AID == in.AID {
-				add(ref, false, true)
+				out = append(out, candidate{ref, false, true})
 			}
 		}
 	case ModeSelected:
 		for _, ref := range in.Selected {
 			if ref.AID == in.AID && domain.ValidKind(ref.Kind) && ref.Number >= 1 {
-				add(ref, true, true)
+				out = append(out, candidate{ref, true, true})
 			}
+		}
+	}
+	return out
+}
+
+// Wanted computes the wanted set, ordered by kind and number.
+//
+// An episode the library lacks is wanted as "missing" when the mode covers
+// it and, when Now is set, it has aired: its air time (or the end of its
+// air day) plus AirDelay has passed. An undated episode counts as aired
+// when nothing about its kind is dated, when a later episode has aired, or
+// when it follows the last aired episode of an anime that has finished or
+// whose last dated episode is older than StaleAfter. An episode the
+// library has is wanted as "upgrade" when the mode allows upgrades, it is
+// below the cutoff and no person pinned it. The episodes run to the
+// highest number the datasets or the metadata know; an anime neither
+// knows a count of has no missing episodes to want, only upgrades.
+func Wanted(in Input) []Want {
+	var out []Want
+	views := map[domain.EpKind]airView{}
+	aired := func(ref domain.EpisodeRef) bool {
+		if in.Now.IsZero() {
+			return true
+		}
+		v, ok := views[ref.Kind]
+		if !ok {
+			v = in.view(ref.Kind, in.Now)
+			views[ref.Kind] = v
+		}
+		return in.availableAt(v, ref.Number, in.Now)
+	}
+	for _, c := range in.candidates() {
+		h, has := in.Have[c.ref]
+		switch {
+		case (!has || !h.Identified) && c.missing:
+			if aired(c.ref) {
+				out = append(out, Want{Ref: c.ref, Reason: ReasonMissing, InFlight: in.InFlight[c.ref]})
+			}
+		case has && h.Identified && c.upgrades && !h.MeetsCutoff && !h.Manual:
+			out = append(out, Want{Ref: c.ref, Reason: ReasonUpgrade, InFlight: in.InFlight[c.ref]})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -142,6 +325,50 @@ func Wanted(in Input) []Want {
 		}
 	}
 	return dedup
+}
+
+// AirBackoff are the moments, after an episode became wanted by its air
+// date, at which its monitor is searched again for it: at once, then
+// after one, three, eight and 24 hours. Releases of a new episode appear
+// over the first day; later ones are left to RSS and the wanted sweep.
+var AirBackoff = []time.Duration{0, time.Hour, 3 * time.Hour, 8 * time.Hour, 24 * time.Hour}
+
+// AirSearchAt returns when a monitor should be searched because an episode
+// it covers became wanted by air date: the earliest moment after last
+// (the monitor's last search) and no later than Now plus horizon among the
+// AirBackoff steps of each dated episode. An episode the library has at
+// the cutoff, or has at all when the mode wants no upgrades, does not
+// count. ok is false when there is no such moment. It needs Now.
+func AirSearchAt(in Input, last time.Time, horizon time.Duration) (at time.Time, ok bool) {
+	if in.Now.IsZero() {
+		return time.Time{}, false
+	}
+	limit := in.Now.Add(horizon)
+	covered := map[domain.EpisodeRef]candidate{}
+	for _, c := range in.candidates() {
+		covered[c.ref] = c
+	}
+	for _, a := range in.Schedule.Episodes {
+		if !a.dated() {
+			continue
+		}
+		ref := domain.EpisodeRef{AID: in.AID, Kind: a.Kind, Number: a.Number}
+		c, ok := covered[ref]
+		if !ok {
+			continue
+		}
+		if h, has := in.Have[ref]; has && h.Identified && (!c.upgrades || h.MeetsCutoff || h.Manual) {
+			continue
+		}
+		from := a.AiredAt().Add(in.AirDelay)
+		for _, step := range AirBackoff {
+			p := from.Add(step)
+			if p.After(last) && !p.After(limit) && (at.IsZero() || p.Before(at)) {
+				at = p
+			}
+		}
+	}
+	return at, !at.IsZero()
 }
 
 func kindOrder(k domain.EpKind) int {

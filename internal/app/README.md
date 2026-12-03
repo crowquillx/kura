@@ -165,12 +165,13 @@ Limits: the session is per process; a lookup whose files were all decided by a p
 
 | Function | What it does |
 |---|---|
-| `RefreshMetadata(aid, force)` | ani.zip for the episodes; AniList for the anime and, over the relation types of `metadata.franchise_relations`, everything reachable from it; queues the images; records when the anime is due again. A source that is off or down is skipped |
+| `RefreshMetadata(aid, force)` | ani.zip for the episodes; AniList for the anime and, over the relation types of `metadata.franchise_relations`, everything reachable from it; queues the images; records when the anime is due again: a month when finished, six hours after a failure, and while airing a day or two hours after its next known episode airs, whichever is sooner, never inside twelve hours. A source that is off or down is skipped |
 | `DownloadImages(limit, maxThumbs, beat)` | Posters, backdrops and banners first, then stills; a failure is recorded and tried again later, three times in all |
 | `QueueMissingImages()` | Queues, from stored replies only, the images the current settings want that were never queued; the scheduler runs it once per process and after a change of the image settings. One poster per anime is downloaded; one refused or failed for good gives way to the next source's |
 | `PosterOf(aid)` | The first cached poster of the anime's sources, preferred source first |
 | `DueMetadata` | Library anime never fetched, then those past `next_at` |
-| `runMetadataRefresh` | The job: a batch of 40 within three minutes, show-level images, then `PublishMetadata` for what changed, then the automatic publish when a scan asked for it. Stills are left to `metadata_images` |
+| `AiringSchedule(aid)` (`airing.go`) | From stored metadata only: per episode its air time or day (source order; ani.zip's `airDateUtc` where it agrees with the date; AniList's next episode when there is one AniList entry) and whether the anime has finished. The monitor's wanted set and the refresh cadence read it |
+| `runMetadataRefresh` | The job: due library anime and enabled monitored anime the library does not hold yet, a batch of 40 within three minutes (an airing anime that is due asks again for its own ani.zip reply and AniList entries, not its franchise), show-level images, then `PublishMetadata` for what changed, then the automatic publish when a scan asked for it. Stills are left to `metadata_images` |
 | `metadataBeforePublish` | Called by the scan job instead of `AutoPublish` when a source can be asked and something is due: the refresh job publishes when it ends, whatever it achieved |
 | `franchiseRoots`, `franchiseGroups` (`franchise.go`) | The connected components over AniDB's relations and AniList's, and the planner's group per anime with the overrides resolved |
 | `PresentationShows`, `RenumberShow`, `RenameShow`, `PlaceSeason`, `ConvertPresentation` (`layout.go`) | The stored layout and the explicit actions on it. Each of the first four changes rows only; the next publish moves links |
@@ -204,3 +205,9 @@ Not done: the per-minute AniList limit is per process; stills are held in memory
 ## Image routes and previews (added 2026-12-01)
 
 `images.go`: `imageIndex` maps anime to poster URL and episode to still URL, from the merged metadata, cached for 15 s and dropped by a refresh and by an image download, so a page of stills does not merge the library once per image. `layout.go`: each layout action is worked out as a `layoutEdit` (the layout before and after, and the writes); `applyLayoutEdit` stores it, `previewLayoutEdit` plans a publish against the layout after it (`PublishOptions.Layout`, dry run only) and stores nothing.
+
+## Air dates, air-time searches and the wanted sweep (added 2026-12-03)
+
+`airing.go`: `AiringSchedule(aid)` (above) and `monitor.air_delay_hours`. The acquisition engine's `Airing` is set to it, so every wanted set reads stored air dates.
+
+`wanted.go`: the job `wanted_sweep` (scheduled every `search.sweep_interval_minutes` while a monitor is enabled and an indexer exists). A scheduled run queues the air-time searches that are due (`monitor.AirSearchAt` over the last 26 hours, `EnqueueAirSearch`, the monitor's own search dedupe key), then searches up to `search.sweep_batch` monitors, oldest-searched first, past `search.sweep_cooldown_hours`. `SearchWanted(kind)` queues a person's sweep (`POST /wanted/search`), which goes past the cooldown and the batch size. `IndexerRequests(id)` is the in-memory count of requests sent to an indexer in the last hour, fed by each indexer client's `OnAttempt`; the sweep leaves out an indexer that a search of `search.max_queries` more would take past `search.indexer_hourly_cap`, and a person's sweep that no indexer has room for goes on in a delayed job. The count is lost at a restart. `search.interval_hours` defaults to 0 since this was added: the uncapped per-monitor timer is off unless an operator sets it.

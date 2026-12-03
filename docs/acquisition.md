@@ -18,8 +18,8 @@ How Kura finds a release, decides on it, gets it from a backend, imports it and,
 
 ## From a monitor to a link
 
-1. **Wanted.** The monitor's mode, the episode counts the datasets know and what the library holds give the wanted episodes (`internal/monitor`). An episode with an acquisition under way is wanted and not searched for again.
-2. **Search plan.** For the anime and its wanted episodes: the main and one alternate title; per episode the AniDB-relative number, the series-absolute number and `SxxEyy`; batch forms. Deduplicated, at most `search.max_queries` (8).
+1. **Wanted.** The monitor's mode, the episode counts the datasets and the stored metadata know, the air dates the metadata gives and what the library holds give the wanted episodes (`internal/monitor`). A missing episode is wanted once it has aired and `monitor.air_delay_hours` (3) has passed; an anime no metadata dates is wanted by the datasets' count, as before ([Air dates](#air-dates)). An episode with an acquisition under way is wanted and not searched for again.
+2. **Search plan.** For the anime and its wanted episodes: the main and one alternate title; per episode the AniDB-relative number, the series-absolute number and `SxxEyy`; batch forms. Deduplicated, at most `search.max_queries` (8). For an anime that has finished airing with at least `search.pack_min_missing` (3) regular episodes missing, packs come first: the batch queries alone, then single episodes only for what no acceptable pack covers; a pack search that found nothing is not repeated for `search.pack_retry_hours` (168), and meanwhile only episode queries are sent (`last_search.pack_search` records it).
 3. **Search.** Every query goes to every enabled indexer. Results are normalised into one release model and deduplicated by info hash.
 4. **Resolve.** Every result is placed on AniDB episode coordinates with the same code that identifies files. The release title is one origin of evidence; the search context (which anime the query was for) is another. A result that resolves to another anime is kept and flagged `off_target`. A title that names no episode is read as a batch under the rules in [Batches without numbers](#batches-without-numbers). A result whose info hash is a SeaDex torrent record is described from that record ([SeaDex records](#seadex-records-as-the-description-of-a-result)).
 5. **Decide.** Each result is evaluated against the profile and compared with the library: typed rejections, a score with every point attributed, then `grab`, `upgrade` or `skip`.
@@ -74,17 +74,38 @@ A record that gives no coverage changes nothing. A redacted record has no hash a
 
 | Path | Trigger | Grabs |
 |---|---|---|
-| Scheduled search | Every `search.interval_hours` (6) per monitor, plus a jitter of up to a tenth that is fixed per monitor. Never more often than `search.floor_minutes` (30). `POST /monitors/{id}/search` runs one now. | What the plan chooses |
-| RSS sync | Every `rss.interval_minutes` (15). Reads each indexer's feed, resolves every item with no search context, and judges the items of each monitored anime against that monitor's wanted episodes. | What the plan chooses |
+| Air-time search | When an episode becomes wanted by its air date (air time plus `monitor.air_delay_hours`), and 1, 3, 8 and 24 hours later while the monitor covers it and the library does not hold it at the cutoff. The wanted sweep queues it (so it runs at most `search.sweep_interval_minutes` late) under the monitor's search dedupe key; the floor applies. `search.air_search` switches it off. | What the plan chooses |
+| Wanted sweep | Every `search.sweep_interval_minutes` (15): at most `search.sweep_batch` (5) monitors that still want an episode or an upgrade, oldest-searched first, none searched in the last `search.sweep_cooldown_hours` (24), and none on an indexer that would pass `search.indexer_hourly_cap` (60) requests in the hour. `POST /wanted/search` with `{"kind": "missing" \| "upgrades" \| "all"}` queues one for every monitor now ([The wanted sweep](#the-wanted-sweep)). | What the plan chooses |
+| Scheduled search | Off by default since 2026-12-03. With `search.interval_hours` above 0, every monitor on its own timer, plus a jitter of up to a tenth that is fixed per monitor, with no cap. Never more often than `search.floor_minutes` (30). `POST /monitors/{id}/search` runs one now. | What the plan chooses |
+| RSS sync | Every `rss.interval_minutes` (15). Reads each indexer's feed, resolves every item with no search context, and judges the items of each monitored anime against that monitor's wanted episodes. An item was released, so an episode counts for RSS from the moment it aired, without the delay. | What the plan chooses |
 | Interactive search | `POST /search` | Nothing. `POST /search/grab` takes one candidate because a person said so. |
 
 The profile is enforced for the first two and advisory for a person: a rejected candidate can be grabbed from an interactive search when it has a download payload and resolves to episodes.
+
+## Air dates
+
+Added on 2026-12-03. `App.AiringSchedule` reads, per anime, what is stored and sends nothing:
+
+- the air date of each regular and special episode, merged in the order of `metadata.source_order` (ani.zip, AniList, AniDB by default; AniList's records carry no per-episode dates);
+- ani.zip's exact air time (`airDateUtc`) where it lies between a day before and two days after that date, else the date alone, which counts as aired at the end of its UTC day;
+- AniList's `nextAiringEpisode`, when the anime is tied to exactly one AniList entry: its time for that episode, and every earlier regular episode as aired (AniList's numbering of the entry is taken to be AniDB's);
+- whether the anime has finished: AniList's status when there is a record, else ani.zip's finished mark (its last episode aired 30 days ago) or an AniDB end date in the past.
+
+The rules for an episode without a date are in `internal/monitor/README.md`. The highest episode is the higher of the datasets' count and the metadata's, so a show whose dataset count is unknown or stale wants the episodes the metadata lists once they air. Mode `future` goes by air date: an episode that airs at or after the monitor was created.
+
+None of this is validated live: the ani.zip field was seen in one reply by hand, AniList's field is from its schema, and both are tested on fakes.
+
+## The wanted sweep
+
+Added on 2026-12-03, job `wanted_sweep`. A scheduled run first queues the air-time searches that are due: a monitor whose episode's air-time step lies after its last search and within the last 26 hours. It then visits monitors, oldest last search first (never searched first), skipping those searched within the cooldown or just queued for an air-time search, and runs `RunMonitorSearchWith` on each. A monitor with nothing grabbable is recorded as searched and costs no request; it counts as visited, not searched. The run stops after `search.sweep_batch` searches that sent queries, ten times as many visits, or ten minutes.
+
+The cap: Kura counts every request it sends to each indexer (searches, RSS, a person's searches) over the last hour, in memory. Before each monitor the sweep keeps only the indexers that can take `search.max_queries` more under `search.indexer_hourly_cap`; when none can, it stops. Only the sweep holds back; the count is lost at a restart. A sweep a person starts (`POST /wanted/search`, `App.SearchWanted`) visits every enabled monitor, past the cooldown and the batch size, searching only for what its kind names; a monitor with nothing of that kind is not recorded. When a cap or the time budget stops it, a new job with the monitors it did not reach is queued, delayed until an indexer has room. The answer is `202 {"job_id": …, "created": …}`; `created` is false when a sweep of that kind is already queued or running.
 
 ## Duplicate grabs
 
 Three things prevent them.
 
-- **Job dedupe keys.** One search job per monitor (`monitor_search:<id>`), one RSS sync, one advance job per acquisition (`acquisition:<id>`).
+- **Job dedupe keys.** One search job per monitor (`monitor_search:<id>`; an air-time search uses the same key), one RSS sync, one scheduled wanted sweep (`wanted_sweep`) and one a person started per kind (`wanted_sweep:manual:<kind>`), one advance job per acquisition (`acquisition:<id>`).
 - **A unique index** over (anime, episode) for acquisitions that are in flight. A second grab for an episode that is on its way inserts nothing and is counted as `duplicates_prevented`.
 - **One live acquisition per info hash.** A backend holds one entry per hash (Decypharr: globally, whatever the category).
 
@@ -286,9 +307,17 @@ Since 2026-12-01 each candidate stored with an acquisition carries what became o
 | `acquire.min_confidence` | 0.70 | Lowest coverage confidence grabbed without a person |
 | `acquire.stall_timeout_hours` | 6 | Hours a backend job may show no progress before it is cancelled and the next candidate tried; 0 disables |
 | `acquire.health_interval_minutes` | 60 | Reconciliation interval; 0 disables |
-| `search.interval_hours` | 6 | Scheduled search interval per monitor; 0 disables |
+| `monitor.air_delay_hours` | 3 | Hours after an episode aired before a search wants it; RSS does not wait |
+| `search.interval_hours` | 0 | Scheduled search interval per monitor, uncapped; 0 (the default since 2026-12-03) disables |
+| `search.air_search` | true | Search a monitor when an episode becomes wanted by air date, then 1, 3, 8 and 24 hours later |
+| `search.sweep_interval_minutes` | 15 | Wanted sweep interval (and how late an air-time search may be); 0 disables both |
+| `search.sweep_batch` | 5 | Monitors one scheduled sweep searches |
+| `search.sweep_cooldown_hours` | 24 | Least time between a monitor's last search and a scheduled sweep of it |
+| `search.indexer_hourly_cap` | 60 | Requests per indexer per hour past which the sweep leaves it out; 0: no cap |
 | `search.floor_minutes` | 30 | Least time between two searches of one monitor |
 | `search.max_queries` | 8 | Queries per search per indexer |
+| `search.pack_min_missing` | 3 | Missing regular episodes of a finished anime from which packs are searched first; 0: never |
+| `search.pack_retry_hours` | 168 | How long a pack search that found nothing is not repeated |
 | `rss.interval_minutes` | 15 | RSS sync interval; 0 disables |
 | `arr.sync_interval_hours` | 24 | How often quality profiles linked to a Sonarr instance are synced; 0 disables |
 | `index.animetosho.enabled` | false | External index lookups |

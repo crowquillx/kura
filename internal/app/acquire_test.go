@@ -993,8 +993,18 @@ func TestAcquireSchedules(t *testing.T) {
 	for _, s := range plan {
 		got[s.Kind] = s.Every
 	}
-	if got[KindMonitorSearch] < 6*time.Hour || got[KindMonitorSearch] > 6*time.Hour+36*time.Minute || got[KindRSSSync] != 15*time.Minute {
+	// By default the wanted sweep searches, not a timer per monitor.
+	if _, ok := got[KindMonitorSearch]; ok || got[KindWantedSweep] != 15*time.Minute || got[KindRSSSync] != 15*time.Minute {
 		t.Fatalf("schedules %v", got)
+	}
+	r.must(r.a.SetSettingText(r.ctx, SettingSearchInterval, "6"))
+	plan, err = r.a.Schedules(r.ctx)
+	r.must(err)
+	for _, s := range plan {
+		got[s.Kind] = s.Every
+	}
+	if got[KindMonitorSearch] < 6*time.Hour || got[KindMonitorSearch] > 6*time.Hour+36*time.Minute {
+		t.Fatalf("schedules with search.interval_hours 6: %v", got)
 	}
 	if _, ok := got[KindAcquisitionSweep]; ok {
 		t.Fatal("a sweep is scheduled with no active acquisition")
@@ -1015,7 +1025,7 @@ func TestAcquireSchedules(t *testing.T) {
 	if res := sweep.(SweepResult); res.Active != 1 {
 		t.Fatalf("sweep %+v", res)
 	}
-	for _, k := range []string{KindMonitorSearch, KindRSSSync, KindAcquisitionAdvance, KindAcquisitionSweep, KindAcquisitionHealth} {
+	for _, k := range []string{KindMonitorSearch, KindRSSSync, KindAcquisitionAdvance, KindAcquisitionSweep, KindAcquisitionHealth, KindWantedSweep} {
 		if r.a.Handlers()[k] == nil {
 			t.Errorf("no handler for %s", k)
 		}
