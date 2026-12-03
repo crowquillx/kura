@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // AniListRel is one relation edge of a fake AniList record.
@@ -46,8 +47,15 @@ func AniListMedia(id int, english, romaji string, start [3]int, status string, r
 		"coverImage":  map[string]any{"extraLarge": nil, "large": nil, "color": "#e4a15d"},
 		"bannerImage": nil, "genres": []string{"Action", "Adventure"}, "averageScore": 79, "meanScore": 80,
 		"studios":   map[string]any{"nodes": []any{map[string]any{"name": "Fake Studio"}}},
-		"relations": map[string]any{"edges": edges},
+		"relations": map[string]any{"edges": edges}, "nextAiringEpisode": nil,
 	}
+}
+
+// AniListNextAiring sets the next episode to air of a media object built by
+// AniListMedia, as AniList's nextAiringEpisode field returns it.
+func AniListNextAiring(media map[string]any, episode int, at time.Time) map[string]any {
+	media["nextAiringEpisode"] = map[string]any{"episode": episode, "airingAt": at.Unix(), "timeUntilAiring": 0}
+	return media
 }
 
 // AniList is a fake of AniList's GraphQL endpoint for the one query Kura
@@ -302,9 +310,11 @@ func (f *AniList) search(w http.ResponseWriter, text string, perPage any) {
 
 // AniZipEpisode is one episode of a fake ani.zip reply.
 type AniZipEpisode struct {
-	Label    string // "1", "S1"
-	Title    string
-	AirDate  string
+	Label   string // "1", "S1"
+	Title   string
+	AirDate string
+	// AirTime is the airDateUtc field, RFC 3339; "" leaves it out.
+	AirTime  string
 	Overview string
 	Image    string
 	EID      int
@@ -318,6 +328,9 @@ func AniZipReply(aid, anilistID int, title string, images map[string]string, eps
 		episodes[e.Label] = map[string]any{
 			"episode": e.Label, "anidbEid": e.EID, "title": map[string]any{"en": e.Title, "x-jat": "Romaji " + e.Label, "ja": nil},
 			"airDate": e.AirDate, "airdate": e.AirDate, "runtime": 24, "length": 25, "overview": e.Overview, "image": e.Image, "rating": "7.5",
+		}
+		if e.AirTime != "" {
+			episodes[e.Label].(map[string]any)["airDateUtc"] = e.AirTime
 		}
 	}
 	imgs := []any{}

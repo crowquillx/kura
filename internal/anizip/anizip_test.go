@@ -70,8 +70,8 @@ func TestParse(t *testing.T) {
 	  "titles": {"en": "Naruto", "x-jat": "Naruto", "ja": null, "zh": 5},
 	  "episodes": {
 	    "1":  {"anidbEid": 2636, "title": {"en": "Enter: Naruto Uzumaki!", "ja": "参上！うずまきナルト", "x-jat": null}, "airDate": "2002-10-03", "airdate": "2002-10-03",
-	           "runtime": 23, "length": 25, "overview": " A boy. ", "summary": "ignored", "image": "https://artworks.thetvdb.com/banners/episodes/1.jpg", "rating": "7.9"},
-	    "2":  {"anidbEid": "2637", "title": {"en": "My Name is Konohamaru!"}, "airDate": "2002-10-10T10:00:00Z", "runtime": "24", "summary": "From summary."},
+	           "airDateUtc": "2002-10-03T19:30:00+09:00", "runtime": 23, "length": 25, "overview": " A boy. ", "summary": "ignored", "image": "https://artworks.thetvdb.com/banners/episodes/1.jpg", "rating": "7.9"},
+	    "2":  {"anidbEid": "2637", "title": {"en": "My Name is Konohamaru!"}, "airDate": "2002-10-10T10:00:00Z", "airDateUtc": "2002-10-10", "runtime": "24", "summary": "From summary."},
 	    "S1": {"title": {"x-jat": "Akaki Yotsuba"}, "airdate": "2003-05-24", "length": 17, "image": null},
 	    "C1": {"title": "not a map", "airDate": 5, "runtime": null},
 	    "bad": {"title": {"en": "skipped"}},
@@ -96,12 +96,13 @@ func TestParse(t *testing.T) {
 		by[e.Kind+":"+string(rune('0'+e.Number))] = e
 	}
 	if e := by["R:1"]; e.Titles["en"] != "Enter: Naruto Uzumaki!" || e.Titles["ja"] == "" || len(e.Titles) != 2 || e.AirDate != "2002-10-03" || e.Runtime != 23 ||
-		e.Overview != "A boy." || e.AniDBEID != 2636 || e.Image == "" {
+		e.Overview != "A boy." || e.AniDBEID != 2636 || e.Image == "" || e.AirTime != "2002-10-03T10:30:00Z" {
 		t.Errorf("episode 1: %+v", e)
 	}
 	// A number written as a string, a timestamp for a date, the summary
 	// when there is no overview.
-	if e := by["R:2"]; e.AniDBEID != 2637 || e.AirDate != "2002-10-10" || e.Runtime != 24 || e.Overview != "From summary." {
+	// An air time that is only a date is not an air time.
+	if e := by["R:2"]; e.AniDBEID != 2637 || e.AirDate != "2002-10-10" || e.Runtime != 24 || e.Overview != "From summary." || e.AirTime != "" {
 		t.Errorf("episode 2: %+v", e)
 	}
 	// The lower-case date and the length when the others are missing.

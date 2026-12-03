@@ -4,6 +4,8 @@ Reads anime records and their relations from AniList's public GraphQL API (`http
 
 Kura uses it for two things when AniDB is not configured: the facts of a show (titles in English, romanised and native form, description, dates, status, genres, studios, score, cover and banner) and the relations that tie anime into a franchise.
 
+Each record also carries `nextAiringEpisode` (`Media.NextAiringEpisode`: the episode number in AniList's numbering of the entry and its air time as a Unix time), added on 2026-12-03 to the same query at no extra request. The application reads it for when a monitored episode becomes wanted and for when an airing anime is refreshed. The field is from AniList's published schema and the research notes (`docs/research/mappings-and-parsing.md`, section 3); **it has not been read from the live API**, and the fake returns it as the schema describes it.
+
 ```go
 c := anilist.New(anilist.Config{Endpoint: anilist.DefaultEndpoint}, cache)
 media, err := c.Media(ctx, []int{20, 1735}, false)

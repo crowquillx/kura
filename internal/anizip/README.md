@@ -19,7 +19,7 @@ res, err := c.Get(ctx, 239, false) // res.Mapping.Episodes, res.Mapping.Image("F
 
 ## Parsing
 
-`Parse` is tolerant, because nothing documents the reply: a number written as a string, a timestamp where a date is expected, `null`, or a field of another type is read as empty; an episode entry that cannot be read is counted in `Mapping.Skipped`; only a body that is not a JSON object is an error. `overview` is used before `summary`, `airDate` before `airdate`, `runtime` before `length`. There is a fuzz test.
+`Parse` is tolerant, because nothing documents the reply: a number written as a string, a timestamp where a date is expected, `null`, or a field of another type is read as empty; an episode entry that cannot be read is counted in `Mapping.Skipped`; only a body that is not a JSON object is an error. `overview` is used before `summary`, `airDate` before `airdate`, `runtime` before `length`. `airDateUtc` (seen in a real reply, `docs/research/mappings-and-parsing.md`, section 2.7) becomes `Episode.AirTime` when it is a full RFC 3339 time, normalised to UTC; a bare date there is ignored. There is a fuzz test.
 
 ## The file-record API (`files.go`)
 
