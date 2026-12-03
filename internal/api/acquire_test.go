@@ -245,6 +245,16 @@ func TestAcquisitionThroughTheAPI(t *testing.T) {
 	if n := h.want(h.do("GET", "/acquisitions", nil), 200).Body["total"]; n != float64(0) {
 		t.Fatalf("an interactive search grabbed something: %v", n)
 	}
+	// Batches only: the plan holds no per-episode query.
+	batchOnly := h.want(h.do("POST", "/search", M{"aid": testfakes.AIDShiro, "only": "batch"}), 200)
+	for _, q := range batchOnly.Body["queries"].([]any) {
+		if why := q.(map[string]any)["why"]; why != "batch" && why != "title" {
+			t.Fatalf("a batch-only search planned %v", q)
+		}
+	}
+	if r := h.do("POST", "/search", M{"aid": testfakes.AIDShiro, "only": "season"}); r.Status != 422 {
+		t.Fatalf("an unknown scope: %d %s", r.Status, r.Raw)
+	}
 
 	// --- The monitor search: cache miss, fallback, import, publish. ---
 	j := h.runJob(fmt.Sprintf("/monitors/%d/search", monID), nil)

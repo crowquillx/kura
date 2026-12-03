@@ -428,9 +428,13 @@ func (e *Engine) Judge(ctx context.Context, aid int, results []indexer.Result, w
 			GUID: rel.GUID, InfoURL: rel.InfoURL, Indexer: rel.Indexer, IndexerID: rel.IndexerID, Size: rel.Size, Files: rel.Files, Attrs: rel.Attrs,
 			Coverage: res.Coverage, Confidence: res.Confidence, SeaDex: mark, SeaDexListed: out.SeaDex.Listed}
 		inLibrary := rel.InfoHash != "" && lib.Hashes[rel.InfoHash]
+		// inFlight: an acquisition of this release exists and has not
+		// reached the library yet. It is in_library as well, which is what
+		// makes the release ungrabbable; in_flight only tells a person why.
+		inFlight := false
 		if rel.InfoHash != "" && !inLibrary {
-			if _, err := e.Store.Q().GetLiveAcquisitionByHash(ctx, rel.InfoHash); err == nil {
-				inLibrary = true
+			if a, err := e.Store.Q().GetLiveAcquisitionByHash(ctx, rel.InfoHash); err == nil {
+				inLibrary, inFlight = true, a.State != StAvailable
 			} else if !errors.Is(err, sql.ErrNoRows) {
 				return out, err
 			}
@@ -439,6 +443,9 @@ func (e *Engine) Judge(ctx context.Context, aid int, results []indexer.Result, w
 		switch {
 		case inLibrary:
 			f.Flags = append(f.Flags, "in_library")
+			if inFlight {
+				f.Flags = append(f.Flags, "in_flight")
+			}
 			qc.NotGrabbable = "the release is in the library, or on its way, already"
 		case perr != nil:
 			f.Flags = append(f.Flags, "no_payload")
@@ -492,6 +499,13 @@ func (e *Engine) Judge(ctx context.Context, aid int, results []indexer.Result, w
 // Search plans and runs the queries for an anime and judges the results.
 func (e *Engine) Search(ctx context.Context, aid int, wanted []domain.EpisodeRef, p quality.Profile, lib Library) (SearchResult, error) {
 	return e.search(ctx, aid, wanted, p, lib, nil, "")
+}
+
+// SearchOnly is Search with the query plan limited as
+// indexer.PlanOptions.Only says: indexer.OnlyBatch asks only the batch
+// queries, indexer.OnlyEpisodes only the per-episode ones, "" both.
+func (e *Engine) SearchOnly(ctx context.Context, aid int, wanted []domain.EpisodeRef, p quality.Profile, lib Library, only string) (SearchResult, error) {
+	return e.search(ctx, aid, wanted, p, lib, nil, only)
 }
 
 // search is Search over the indexers keep accepts (all when nil), with the
