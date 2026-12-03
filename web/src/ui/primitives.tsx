@@ -275,9 +275,9 @@ const STATE_TONE: Record<string, Tone> = {
   neutral: "neutral",
 };
 
-export function StateBadge({ value, className }: { value: string; className?: string }) {
+export function StateBadge({ value, className, help }: { value: string; className?: string; help?: ReactNode }) {
   return (
-    <Badge tone={STATE_TONE[value] ?? "neutral"} className={className}>
+    <Badge tone={STATE_TONE[value] ?? "neutral"} className={className} help={help}>
       {value.replace(/_/g, " ")}
     </Badge>
   );

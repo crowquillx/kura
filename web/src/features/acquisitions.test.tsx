@@ -1,9 +1,11 @@
-import { render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AcquisitionDetail, Transition, TriedCandidate } from "../api/types";
 import { ACQUISITION_STATES } from "../api/types";
 import { ACQUISITION } from "../test/fixtures";
-import { AcquisitionStateBadge, candidateStatus, CandidatesTried, STATE_HELP, Timeline } from "./acquisitions";
+import { renderRouted, stubApi } from "../test/server";
+import { AcquisitionStateBadge, Blocklist, candidateStatus, CandidatesTried, STATE_HELP, Timeline } from "./acquisitions";
 
 const base = ACQUISITION.candidates[0] as TriedCandidate;
 const cand = (index: number, title: string): TriedCandidate => ({ ...base, index, title, current: false });
@@ -122,7 +124,7 @@ describe("AcquisitionStateBadge", () => {
       const badge = screen.getByTestId("acquisition-state");
       expect(badge).toHaveAttribute("data-state", state);
       expect(badge).toHaveTextContent(state.replace(/_/g, " "));
-      expect(badge.title).toBe(STATE_HELP[state]);
+      expect(within(badge).getByRole("button")).toHaveAccessibleDescription(STATE_HELP[state]);
       expect(STATE_HELP[state].length).toBeGreaterThan(10);
       unmount();
     }
@@ -131,7 +133,7 @@ describe("AcquisitionStateBadge", () => {
   it("gives the states a person must act on a tone of their own", () => {
     const tone = (state: string) => {
       const { unmount } = render(<AcquisitionStateBadge state={state} />);
-      const cls = screen.getByTestId("acquisition-state").firstElementChild?.className ?? "";
+      const cls = screen.getByTestId("acquisition-state").querySelector("button")?.className ?? "";
       unmount();
       return cls;
     };
@@ -141,5 +143,31 @@ describe("AcquisitionStateBadge", () => {
     expect(tone("available")).toContain("text-ok");
     expect(tone("processing")).toContain("text-accent");
     expect(tone("replacement_pending")).toContain("text-info");
+  });
+});
+
+describe("Blocklist", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("says why a release is blocked, and asks before removing it", async () => {
+    const entry = { id: 7, key: "btih:aa", title: "[Grp] Show - 05", reason: "not_cached", detail: "backend decypharr", acquisition_id: null, created_at: "2026-12-01T00:00:00Z", expires_at: "2026-12-08T00:00:00Z", active: true };
+    const calls = stubApi((c) =>
+      c.method === "GET" && c.path === "/blocklist" ? { status: 200, body: { items: [entry], total: 1, limit: 50, offset: 0 } } : c.method === "DELETE" ? { status: 204 } : undefined,
+    );
+    const user = userEvent.setup();
+    renderRouted(<Blocklist />);
+    const row = await screen.findByTestId("blocklist-row");
+    expect(within(row).getByRole("button", { name: "Not cached" })).toHaveAccessibleDescription(/no copy ready/);
+    await user.click(within(row).getByRole("button", { name: /^Remove / }));
+    const dialog = screen.getByRole("dialog", { name: "Remove from the blocklist?" });
+    expect(within(dialog).getByTestId("unblock-confirmation")).toHaveTextContent("Blocked because: Not cached · backend decypharr");
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+    await user.click(within(dialog).getByRole("button", { name: "Keep it blocked" }));
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+    await user.click(within(row).getByRole("button", { name: /^Remove / }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Remove from the blocklist" }));
+    await waitFor(() => expect(calls.filter((c) => c.method === "DELETE").map((c) => c.path)).toEqual(["/blocklist/7"]));
   });
 });

@@ -18,7 +18,7 @@ export interface ReasonInfo {
   text: string;
 }
 
-export type ReasonFamily = "identification" | "resolution" | "rejection" | "flag" | "stuck" | "indexer";
+export type ReasonFamily = "identification" | "resolution" | "rejection" | "flag" | "stuck" | "indexer" | "blocklist";
 
 /** Why a file is identified the way it is, or why it waits in Review. */
 export const IDENTIFICATION_REASONS: Record<string, ReasonInfo> = {
@@ -213,6 +213,17 @@ export const INDEXER_REASONS: Record<string, ReasonInfo> = {
   unavailable: { label: "Did not answer", text: "The request did not complete: the indexer is down, slow or unreachable." },
 };
 
+/** Why a release is on the blocklist (internal/acquire: advance.go, remove.go). */
+export const BLOCKLIST_REASONS: Record<string, ReasonInfo> = {
+  manual: { label: "Blocked by a person", text: "A person put this release on the blocklist. It stays until someone removes it." },
+  not_cached: { label: "Not cached", text: "The debrid service had no copy ready. Kura leaves it for a while and tries others." },
+  refused_by_backend: { label: "Refused by the client", text: "The download client would not take this release." },
+  backend_failed: { label: "Download failed", text: "The download client reported that the job failed." },
+  no_media_files: { label: "No video in it", text: "The finished download held no media file Kura could use." },
+  size_mismatch: { label: "Wrong size", text: "The files that arrived did not match the size the release announced." },
+  job_gone: { label: "Job vanished", text: "The download client no longer knew the job." },
+};
+
 const FAMILIES: Record<ReasonFamily, Record<string, ReasonInfo>> = {
   identification: IDENTIFICATION_REASONS,
   resolution: RESOLUTION_REASONS,
@@ -220,10 +231,11 @@ const FAMILIES: Record<ReasonFamily, Record<string, ReasonInfo>> = {
   flag: FLAG_REASONS,
   stuck: STUCK_REASONS,
   indexer: INDEXER_REASONS,
+  blocklist: BLOCKLIST_REASONS,
 };
 
 /** The order in which families are tried when none is named. */
-const SEARCH_ORDER: ReasonFamily[] = ["identification", "resolution", "rejection", "flag", "stuck", "indexer"];
+const SEARCH_ORDER: ReasonFamily[] = ["identification", "resolution", "rejection", "flag", "stuck", "indexer", "blocklist"];
 
 /**
  * The label and sentence of a reason code. The family named is tried

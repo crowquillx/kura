@@ -6,6 +6,7 @@ import { acquisitionsQuery, backendsQuery, qk } from "../api/queries";
 import type { Acquisition, AcquisitionState, BulkAcquisitionAction, BulkAcquisitionResult, StuckReason } from "../api/types";
 import { ACQUISITION_STATES } from "../api/types";
 import { bytes, cx, dateTime, episodeText, humanize, num, percent, relative } from "../lib/format";
+import { reasonInfo, STUCK_REASONS } from "../lib/reasons";
 import { Dialog } from "../ui/Dialog";
 import { IconPlus } from "../ui/icons";
 import { Pagination } from "../ui/Pagination";
@@ -13,20 +14,11 @@ import { Button, buttonClass, Card, Checkbox, EmptyState, ErrorState, Field, Inp
 import { toast } from "../ui/Toast";
 import { AcquisitionStateBadge, ManualAcquisitionDialog } from "./acquisitions";
 
-/** Why an acquisition is not moving, as a sentence for a person. */
-export const STUCK_TEXT: Record<string, string> = {
-  not_cached: "The debrid service does not have this release ready. Kura tries the next release it found.",
-  backend_auth: "The download client refused Kura's credentials. Check the backend's settings; Kura carries on when it answers again.",
-  mount_unavailable: "The storage this file lives on is not reachable right now. This says nothing about the file itself.",
-  file_missing: "A file was missing once on reachable storage. Kura checks again before it gives up on it.",
-  failed: "Kura gave up on this one. Retry tries the releases again; Remove takes it out of the library.",
-  slow_search: "Kura has been looking for a release to use for over an hour.",
-  no_progress: "The download client has shown no progress for over an hour. It may have no source for this release.",
-  waiting_for_files: "The download client says it is done, but the files have not appeared on the storage yet.",
-};
+/** Why an acquisition is not moving, as a sentence for a person (lib/reasons). */
+export const STUCK_TEXT: Record<string, string> = Object.fromEntries(Object.entries(STUCK_REASONS).map(([code, r]) => [code, r.text]));
 
 export function stuckText(s: StuckReason): string {
-  return STUCK_TEXT[s.code] ?? humanize(s.code);
+  return reasonInfo(s.code, "stuck").text || humanize(s.code);
 }
 
 /** "1h 5m", "40s". */
@@ -281,7 +273,7 @@ export function Queue({ filter, onFilter, status }: { filter: QueueFilter; onFil
                         {a.size ? <span className="ml-2 text-xs text-faint tnum">{bytes(a.size)}</span> : null}
                         {a.stuck ? (
                           <p className="mt-1 text-xs text-warn wrap-anywhere" data-testid="queue-stuck" data-code={a.stuck.code}>
-                            {stuckText(a.stuck)}
+                            <strong className="font-medium">{reasonInfo(a.stuck.code, "stuck").label}.</strong> {stuckText(a.stuck)}
                             {a.stuck.detail ? <span className="block text-faint">{a.stuck.detail}</span> : null}
                           </p>
                         ) : null}

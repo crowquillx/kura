@@ -50,7 +50,7 @@ describe("Queue", () => {
     expect(within(first).getByTestId("queue-progress")).toHaveTextContent("40% · 400 B of 1000 B");
     expect(within(first).getByTestId("queue-progress")).toHaveTextContent("1h 2m left");
     const second = rows[1] as HTMLElement;
-    expect(within(second).getByTestId("queue-stuck")).toHaveTextContent(STUCK_TEXT.failed as string);
+    expect(within(second).getByTestId("queue-stuck")).toHaveTextContent(`Failed. ${STUCK_TEXT.failed as string}`);
     expect(within(second).getByTestId("queue-stuck")).toHaveTextContent("no enabled backend accepts torrent");
     const list = calls.find((c) => c.path === "/acquisitions");
     expect(list).toBeDefined();
