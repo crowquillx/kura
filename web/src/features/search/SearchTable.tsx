@@ -9,6 +9,7 @@ import { Badge, Button, Checkbox, StateBadge, type Tone } from "../../ui/primiti
 import { ReasonLine } from "../../ui/Reason";
 import { ownedPath, ownedSentence, policyText } from "../ownership";
 import { attrText, DecisionView } from "../quality/decision";
+import { SOURCE_NAMES } from "../quality/logic";
 
 /** The tone of each flag shown as a badge; the words come from lib/reasons. */
 const FLAG_TONE: Partial<Record<CandidateFlag, Tone>> = {
@@ -264,7 +265,8 @@ export function SearchTable({ candidates, onGrab, grabbing, grabbed = {}, ownedP
             const acquisition = grabbed[c.key];
             const group = attrText(c.attrs.group);
             const resolution = resolutionText(c);
-            const source = attrText(c.attrs.source);
+            const sourceCode = attrText(c.attrs.source);
+            const source = sourceCode === null ? null : (SOURCE_NAMES[sourceCode] ?? sourceCode);
             return (
               <Fragment key={c.key}>
                 <tr data-testid="candidate-row" data-key={c.key} data-off-target={off || undefined} data-accepted={c.decision.accepted}>

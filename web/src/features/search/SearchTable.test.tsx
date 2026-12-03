@@ -236,7 +236,7 @@ describe("SearchTable", () => {
     render(<SearchTable candidates={[typed]} onGrab={() => undefined} />);
     const row = rowOf(typed);
     expect(row.querySelector("td[data-label='Resolution']")).toHaveTextContent("1080p");
-    expect(row.querySelector("td[data-label='Source']")).toHaveTextContent("bd");
+    expect(row.querySelector("td[data-label='Source']")).toHaveTextContent("Blu-ray");
   });
 
   it("sorts by a column, reverses on a second click and returns to the server's order on a third", async () => {

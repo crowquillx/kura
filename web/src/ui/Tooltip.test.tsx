@@ -102,7 +102,12 @@ describe("Term", () => {
   });
 
   it("takes other words for the same term", () => {
-    render(<Term term="anidb_numbering">AniDB numbers</Term>);
+    render(
+      <>
+        <Term term="anidb_numbering">AniDB numbers</Term> <Term term="seadex" />
+      </>,
+    );
+    expect(screen.getByRole("button", { name: "SeaDex" })).toHaveAccessibleDescription(/community list/);
     expect(screen.getByRole("button", { name: "AniDB numbers" })).toHaveAccessibleDescription(/Episode numbers as AniDB counts them/);
   });
 });
