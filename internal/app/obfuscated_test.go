@@ -10,6 +10,7 @@ import (
 	"github.com/crowquillx/kura/internal/domain"
 	"github.com/crowquillx/kura/internal/identify"
 	"github.com/crowquillx/kura/internal/importer"
+	"github.com/crowquillx/kura/internal/seadex"
 	"github.com/crowquillx/kura/internal/store/db"
 	"github.com/crowquillx/kura/internal/testfakes"
 )
@@ -88,6 +89,38 @@ func TestObfuscatedUsenetEpisode(t *testing.T) {
 	}
 	if _, target := linkFor(r.links(), "S01E03"); !strings.HasSuffix(target, "/"+relUsenet+"/"+name) {
 		t.Fatalf("links %v", r.links())
+	}
+	r.assertMountUntouched()
+}
+
+// TestObfuscatedUsenetPackBySize: an obfuscated usenet pack whose files have
+// the exact sizes of a SeaDex-listed batch takes the batch's file names.
+// SeaDex's record has an info hash the usenet acquisition does not; size
+// alone decides, one-to-one.
+func TestObfuscatedUsenetPackBySize(t *testing.T) {
+	r := newAcqRig(t)
+	listed := map[string]int64{}
+	var files []testfakes.FakeFile
+	for i, f := range batchFiles() {
+		listed[f.Name] = f.Size
+		files = append(files, testfakes.FakeFile{Name: obfuscatedName(i + 1), Size: f.Size})
+	}
+	r.sea.Set(testfakes.AniListShiro, testfakes.SeaDexTorrent{InfoHash: h40('c'), Tracker: "Nyaa", Group: "Kulot", IsBest: true, Files: listed})
+	r.must(r.a.SetSeaDexConfig(r.ctx, seadex.Config{Enabled: true, BaseURL: r.sea.Server.URL}))
+	r.usenetGrab(relBatch, []int{1, 2, 3, 4}, files...)
+	links := r.links()
+	for i := range files {
+		name := obfuscatedName(i + 1)
+		ident, hints := r.identOf(name)
+		if ident.Status != identify.StatusAuto || ident.Tier != string(domain.TierInferred) || ident.Confidence != identify.ConfManifestSize {
+			t.Errorf("%s: identification %+v", name, ident)
+		}
+		if len(hints.Manifest) != 1 || hints.Manifest[0].MatchedBy != identify.MatchedBySize || hints.Manifest[0].Size != files[i].Size {
+			t.Errorf("%s: hints %+v", name, hints.Manifest)
+		}
+		if _, target := linkFor(links, fmt.Sprintf("S01E%02d", i+1)); path.Base(target) != name {
+			t.Errorf("episode %d links to %q; links %v", i+1, target, links)
+		}
 	}
 	r.assertMountUntouched()
 }

@@ -78,6 +78,7 @@ export const ORIGIN_NAMES: Record<string, string> = {
   size: "File size",
   user: "A person",
   manifest: "Catalogue",
+  manifest_name: "Catalogue's name for this file size",
   acquisition: "The download",
   context: "Search",
   anidb: "AniDB",

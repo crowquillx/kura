@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/crowquillx/kura/internal/domain"
+	"github.com/crowquillx/kura/internal/extindex"
 	"github.com/crowquillx/kura/internal/identify"
 	"github.com/crowquillx/kura/internal/importer"
 	"github.com/crowquillx/kura/internal/quality"
@@ -657,7 +658,7 @@ func (e *Engine) stepImport(ctx context.Context, a db.Acquisition) (waiting bool
 		for _, t := range targets {
 			in.Files = append(in.Files, importer.AcquiredFile{Path: t.Path, Size: t.Size})
 		}
-		in.Manifest = e.manifestFor(ctx, a)
+		in.Manifest, in.BySize = e.manifestFor(ctx, a)
 		imp, err := e.Importer(ctx)
 		if err != nil {
 			return false, err
@@ -733,25 +734,28 @@ func (e *Engine) stepImport(ctx context.Context, a db.Acquisition) (waiting bool
 
 // manifestFor gathers the manifest evidence for the files of an
 // acquisition: SeaDex's file lists for the anime and, when the external
-// index is on, its file list for the torrent.
-func (e *Engine) manifestFor(ctx context.Context, a db.Acquisition) func(name string, size int64) []identify.ManifestEntry {
+// index is on and the acquisition has an info hash, its file list for the
+// torrent. byName matches a file by base name and exact size; bySize lists
+// every catalogue file of exactly a size, whatever its name, for a file
+// whose own name is obfuscated (usually a usenet release). SeaDex's lists
+// are searched by size regardless of info hash, because a usenet
+// acquisition has none and an obfuscated upload is usually a byte-identical
+// copy of a listed torrent; the importer accepts a size match only when it
+// is unique and one-to-one (importer.AcquiredInput.BySize).
+func (e *Engine) manifestFor(ctx context.Context, a db.Acquisition) (byName func(name string, size int64) []identify.ManifestEntry, bySize func(size int64) []identify.ManifestEntry) {
 	var listing seadex.Listing
 	haveListing := false
 	if e.SeaDex != nil {
 		listing, haveListing = e.SeaDex(ctx, int(a.AnidbAid))
 	}
-	var tor interface {
-		Manifest(name string, size int64) []identify.ManifestEntry
-	}
+	var tor *extindex.Torrent
 	if e.ExtIndex != nil && a.InfoHash != "" {
-		if t := e.ExtIndex(ctx, a.InfoHash); t != nil {
-			tor = t
-		}
+		tor = e.ExtIndex(ctx, a.InfoHash)
 	}
 	if !haveListing && tor == nil {
-		return nil
+		return nil, nil
 	}
-	return func(name string, size int64) []identify.ManifestEntry {
+	byName = func(name string, size int64) []identify.ManifestEntry {
 		var out []identify.ManifestEntry
 		if haveListing {
 			out = append(out, listing.Manifest(a.InfoHash, name, size)...)
@@ -761,6 +765,17 @@ func (e *Engine) manifestFor(ctx context.Context, a db.Acquisition) func(name st
 		}
 		return out
 	}
+	bySize = func(size int64) []identify.ManifestEntry {
+		var out []identify.ManifestEntry
+		if haveListing {
+			out = append(out, listing.BySize(size)...)
+		}
+		if tor != nil {
+			out = append(out, tor.BySize(size)...)
+		}
+		return out
+	}
+	return byName, bySize
 }
 
 // scoreSiblings gives a quality score to the other assets of the episodes

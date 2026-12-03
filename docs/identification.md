@@ -61,6 +61,7 @@ asset (path, size, link target)
 | Exact file size | (input, not a kind) | No (confirms a candidate file record) | `Lstat` | Recorded in Phase 1; used in Phase 4 |
 | Search context: the anime a search was for | `search_context` | No. It names an anime, never an episode | Kura's own record of the search | Exists |
 | Manifest match: a catalogue's file list holds a file of this exact base name and byte length | `manifest_match` | No. It names the catalogue's anime | SeaDex; the AnimeTosho-successor index (opt-in) | Exists; tested against fakes only |
+| Manifest match by size: for an acquired file with an obfuscated name, the one catalogue file of exactly its byte length, matched one-to-one across the acquisition | `manifest_match` with `matched_by: size` | No; its name is read in place of the obfuscated one, and that name's `release_numbering` is positional | SeaDex, regardless of info hash; the index for the acquisition's own info hash | Exists since 2026-12-03; tested against fakes only |
 | Grab coverage: the one episode an acquisition was grabbed for, given to its only video file when no name of the file gives an episode | `grab_coverage` | Yes, only in that case | Kura's own record of the grab (`acquisition_episodes`) and the number of video files it delivered | Exists since 2026-12-03; tested against fakes only |
 | AniDB file record for an exact size and an ED2K supplied by an external index | `anidb_file` | Yes, authoritative | External index, plus ani.zip's file API or, for what it lacks, AniDB UDP `FILE` | Exists; tested against fakes only. Shown with the label "hash from index", or "hash from index, file record from ani.zip" |
 | Manual identification | (a claim with `manual = 1`) | Yes, final | The user | Phase 1 |
@@ -285,6 +286,7 @@ A file Kura acquired has more to go on than a file it found in a library, and le
 | Search context | Which anime the search that found the release was for | `search_context`: an account of the anime |
 | Manifest match | SeaDex, or the external index, lists a file of exactly this base name and byte length under an anime | `manifest_match`: an account of the anime |
 | Grab coverage | The acquisition is one video file and was grabbed for exactly one episode | `grab_coverage`: positional, only when no name gives an episode |
+| Manifest match by size | For a file with an obfuscated name: the one catalogue file of exactly its byte length | `manifest_match` (`matched_by: size`); its name is read as the release name, provenance `manifest_name:` |
 
 The two new kinds name an anime and never an episode. They do two things, and only these:
 
@@ -307,6 +309,13 @@ A usenet upload is often obfuscated: Decypharr's folder carries the release name
 - the acquisition delivered exactly one video file, counted by container extension (`importer.IsVideo`, the files `acquire.ResolveFolder` returns). Samples and extras are not told apart, because with obfuscated names nothing can tell them apart: a release with a sample has two video files and gets no claim;
 - the grab covered exactly one episode (`Context.Wanted`, from `acquisition_episodes`). It never chooses between two;
 - no ID tag or match rule pins another anime, and the names' candidate anime, when there are any, include the grab's.
+
+**Catalogue name by exact size.** Obfuscated packs are usually byte-identical re-uploads of a known torrent. For a file whose name the parser flags `Obfuscated`, and for which no catalogue lists a file of its exact name and size, the importer asks for every catalogue file of the acquisition's anime with exactly its byte length, whatever the name: every SeaDex record of the anime regardless of info hash (a usenet acquisition has none), and the external index's file list when the acquisition has an info hash. The match is accepted only one-to-one, which needs the whole acquisition and so is decided in `importer.ImportAcquired`, not in the identifier:
+
+- no other file of the acquisition, obfuscated or not, has the same byte length (two files of one length could each be either catalogue file), and
+- the catalogue files of that length carry one base name (one length under two names could be either). The same name from several records or providers is one file; all its entries are kept.
+
+An accepted match stores those entries with `matched_by: size` in `ident_hints`. The identifier then reads the catalogue's name in place of the obfuscated one, joined to the release folder (`release_numbering` with provenance `manifest_name:…`, `release_tags` with `name_from`), and records the `manifest_match` with `name_lent`. The catalogue names the anime, so a claim from one such name is 0.80 (`ConfManifestSize`, level with the search context, below an exact name-and-size match because the name is the catalogue's and not a second account). The tier stays `inferred`: this is not a content check. An ED2K among the entries (only the external index lists one) is recorded as `ed2k_from_index`, exactly as for a name-and-size match, so the `anidb_file_lookups` job can later make the claim `verified` through ani.zip or AniDB. A rejected size match is not stored, so it leaves no hash behind. A file whose own name is readable keeps the name-and-size rule unchanged, and a size match is ignored for it. When a size match lends a name, that name gives an episode, so grab coverage does not apply.
 
 0.70 is the level of one name: the grab's episode is the release title as the search read it. The search context is the same account and does not raise it. It meets the default auto threshold (0.70) and no stricter one. When the names give no episode and the rule does not apply, the `grab_coverage` evidence is recorded as neutral with `not_applied` saying why. The number of video files is stored in the hints (`grab_files`), because a re-identification sees one asset and not the acquisition.
 
@@ -340,7 +349,7 @@ Why a disagreement goes to review instead of letting AniDB win: the research say
 
 `internal/extindex` implements `identify.ExternalIndex` for the AnimeTosho-successor JSON API by info hash. It is off by default (`index.animetosho.enabled`), and it has not been run against the live service.
 
-What it returns is a file list: name, exact size, ED2K, CRC32. Kura uses it for one thing: when the backend's file and the index's file have the same base name and the same byte length, that is a `manifest_match`. It raises confidence to 0.90, and the ED2K and CRC32 are written into the evidence (`ed2k_from_index`) for a later AniDB lookup.
+What it returns is a file list: name, exact size, ED2K, CRC32. Kura uses it for one thing: when the backend's file and the index's file have the same base name and the same byte length, that is a `manifest_match`. For a backend file with an obfuscated name, the one file of the torrent with its exact byte length, accepted one-to-one, is a `manifest_match` by size (see "Obfuscated usenet releases"). It raises confidence to 0.90, and the ED2K and CRC32 are written into the evidence (`ed2k_from_index`) for a later AniDB lookup.
 
 **By itself it does not produce tier `verified`.** `verified` means an AniDB file record matched the exact size and an ED2K; the index supplies the ED2K and the lookup above (ani.zip, then AniDB) does the rest. **The index is the only source of an ED2K.** While it is off, which is the default, no file has one and neither lookup channel has anything to ask about. `extindex.Client.AniDBFile` is that lookup behind the `identify.ExternalIndex` interface; it fails with a typed error while AniDB is off or unconfigured. The index's own `anidb_aid` is the index's claim about the torrent and is used only as the anime of the manifest match. Nothing in Kura compares an ED2K or a CRC32 with file content.
 

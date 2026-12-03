@@ -11,6 +11,7 @@ import (
 	"github.com/crowquillx/kura/internal/domain"
 	"github.com/crowquillx/kura/internal/fsmeta"
 	"github.com/crowquillx/kura/internal/identify"
+	"github.com/crowquillx/kura/internal/parse"
 	"github.com/crowquillx/kura/internal/store"
 	"github.com/crowquillx/kura/internal/store/db"
 )
@@ -22,7 +23,9 @@ type Hints struct {
 	// Context is the search the release was found by.
 	Context *identify.Context `json:"context,omitempty"`
 	// Manifest holds catalogue file-list entries of this exact name and
-	// size (SeaDex, an external index).
+	// size (SeaDex, an external index), or, for a file whose own name is
+	// obfuscated, the entries of this exact size that acquiredManifests
+	// accepted (MatchedBy "size").
 	Manifest []identify.ManifestEntry `json:"manifest,omitempty"`
 	// GrabFiles is the number of video files the acquisition had. It is
 	// stored because the grab_coverage rule needs the whole acquisition
@@ -74,6 +77,11 @@ type AcquiredInput struct {
 	Context       *identify.Context
 	// Manifest returns the catalogue evidence for a file; nil means none.
 	Manifest func(name string, size int64) []identify.ManifestEntry
+	// BySize returns every catalogue file-list entry of the acquisition's
+	// anime with exactly this byte length, whatever its name; nil means
+	// none. It is asked only about a file whose own name is obfuscated
+	// and that Manifest has nothing for (see acquiredManifests).
+	BySize func(size int64) []identify.ManifestEntry
 	// Score is the quality score of the release under the profile it was
 	// grabbed with; nil when there was no decision.
 	Score  *int64
@@ -145,12 +153,14 @@ func (e *Engine) ImportAcquired(ctx context.Context, in AcquiredInput) (Acquired
 	if len(rep.Unmapped) > 0 {
 		return rep, fmt.Errorf("%w: %s", ErrUnmappedTarget, rep.Unmapped[0])
 	}
+	names, sizes := make([]string, len(files)), make([]int64, len(files))
+	for i, p := range files {
+		names[i], sizes[i] = path.Base(p.rel), p.file.Size
+	}
+	manifests := acquiredManifests(in, names, sizes)
 	err = e.Store.Tx(ctx, func(q *db.Queries) error {
-		for _, p := range files {
-			hints := Hints{Context: in.Context, GrabFiles: len(files), Attrs: in.Attrs, SeaDex: in.SeaDex}
-			if in.Manifest != nil {
-				hints.Manifest = in.Manifest(path.Base(p.rel), p.file.Size)
-			}
+		for i, p := range files {
+			hints := Hints{Context: in.Context, Manifest: manifests[i], GrabFiles: len(files), Attrs: in.Attrs, SeaDex: in.SeaDex}
 			enc := hints.encode()
 			row, err := e.recordFile(ctx, q, s, p.root, p.rel, p.file.Size, enc, map[string]any{"acquisition_id": in.AcquisitionID})
 			if err != nil {
@@ -197,6 +207,52 @@ func (e *Engine) ImportAcquired(ctx context.Context, in AcquiredInput) (Acquired
 	})
 	rep.Identify = s.stats
 	return rep, err
+}
+
+// acquiredManifests returns the manifest evidence of each file of an
+// acquisition (names and sizes are parallel). A file keeps what
+// in.Manifest gives for its name and size. A file whose own name the parser
+// flags obfuscated, and for which that gives nothing, may be matched by its
+// exact byte length alone, and only one-to-one:
+//
+//   - no other file of the acquisition has the same length (two files of one
+//     length could each be either catalogue file), and
+//   - the catalogue entries of that length carry one base name (one length,
+//     two names could be either). Entries of one name from several records or
+//     providers are one file and are all kept: an ED2K among them is recorded
+//     for the later AniDB file lookup.
+//
+// Otherwise the file gets no size match. Sizes are file metadata: nothing
+// is read.
+func acquiredManifests(in AcquiredInput, names []string, sizes []int64) [][]identify.ManifestEntry {
+	out := make([][]identify.ManifestEntry, len(names))
+	count := map[int64]int{}
+	for _, n := range sizes {
+		count[n]++
+	}
+	for i, name := range names {
+		if in.Manifest != nil {
+			out[i] = in.Manifest(name, sizes[i])
+		}
+		if len(out[i]) > 0 || in.BySize == nil || sizes[i] <= 0 || count[sizes[i]] != 1 || !identify.Obfuscated(parse.Parse(name)) {
+			continue
+		}
+		var keep []identify.ManifestEntry
+		distinct := map[string]bool{}
+		for _, m := range in.BySize(sizes[i]) {
+			base := path.Base(m.Name)
+			if m.Size != sizes[i] || base == "" || base == "." || base == "/" {
+				continue
+			}
+			m.Name, m.MatchedBy = base, identify.MatchedBySize
+			distinct[base] = true
+			keep = append(keep, m)
+		}
+		if len(distinct) == 1 {
+			out[i] = keep
+		}
+	}
+	return out
 }
 
 // recordFile inserts the asset of a file that is present now, or marks a

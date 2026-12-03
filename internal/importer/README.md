@@ -50,9 +50,11 @@ The release name is parsed from the content path inside its mount without the ro
 - It is identified in the same transaction, with the hints as extra evidence, by the same `decide` every other asset goes through. A manual decision is never replaced.
 - It is idempotent: the same input again writes nothing but the asset's acquisition columns.
 
+A file whose name the parser flags obfuscated, and for which `AcquiredInput.Manifest` gives nothing, may be matched by exact byte length through `AcquiredInput.BySize` (`acquiredManifests`), only one-to-one: no other file of the acquisition has that length, and the catalogue entries of that length carry one base name. An accepted match is stored in `Hints.Manifest` with `matched_by: size`, and the identifier reads its name in place of the obfuscated one. A rejected one is not stored. See [docs/identification.md](../../docs/identification.md#obfuscated-usenet-releases).
+
 `session.input` reads the stored hints, so `Reidentify` and a scan reach the same result for an acquired asset as its import did. An asset imported before 2026-12-03 has no `grab_files` and never gets a `grab_coverage` claim.
 
-Tests: `TestImportAcquiredObfuscatedSingleFile` (one obfuscated file and one grabbed episode, two files, two episodes, a readable name; a re-identification from the stored hints).
+Tests: `TestImportAcquiredObfuscatedSingleFile` (one obfuscated file and one grabbed episode, two files, two episodes, a readable name; a re-identification from the stored hints), `TestImportAcquiredObfuscatedPackBySize` (unique sizes, two files of one size, one size under two catalogue names, a readable name, a readable file of the same size; a stored index hash; re-identification).
 
 ## Manual import (added 2026-12-03)
 

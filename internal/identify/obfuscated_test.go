@@ -116,3 +116,108 @@ func TestGrabCoverage(t *testing.T) {
 		})
 	}
 }
+
+// TestCatalogueNameBySize covers an obfuscated file whose exact size the
+// caller matched to one catalogue file: that file's name is read instead.
+func TestCatalogueNameBySize(t *testing.T) {
+	ix, titles := fixture()
+	entry := func(name string) ManifestEntry {
+		return ManifestEntry{Provider: "seadex", Name: name, Size: obfSize, AIDs: []int{4}, MatchedBy: MatchedBySize, Note: "SeaDex best"}
+	}
+	pack := func(release string, entries ...ManifestEntry) Input {
+		in := sized(obfSize, release)
+		in.Context = &Context{AID: 4, Wanted: refs(4, "R", 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)}
+		in.GrabFiles = 12
+		in.Manifest = entries
+		return in
+	}
+	named := "[G] Short Show - 07 [1080p] [ABCD1234].mkv"
+	cases := []struct {
+		name       string
+		in         Input
+		status     string
+		reason     string
+		refs       []domain.EpisodeRef
+		confidence float64
+		lent       bool
+	}{
+		{name: "the catalogue's name gives the episode",
+			in: pack("[G] Short Show (01-12) [1080p]/"+obfName, entry(named)), status: StatusAuto, refs: refs(4, "R", 7), confidence: ConfManifestSize, lent: true},
+		{name: "two providers listing the same name are one file",
+			in: pack("[G] Short Show (01-12) [1080p]/"+obfName, entry(named), ManifestEntry{Provider: "animetosho", Name: "sub/" + named, Size: obfSize, MatchedBy: MatchedBySize, ED2K: "6B75DB98"}),
+			status: StatusAuto, refs: refs(4, "R", 7), confidence: ConfManifestSize, lent: true},
+		{name: "two catalogue names of this size lend nothing",
+			in:     pack("[G] Short Show (01-12) [1080p]/"+obfName, entry(named), entry("[G] Short Show - 08 [1080p].mkv")),
+			status: StatusReview, reason: ReasonNoNumber},
+		{name: "an entry of another size lends nothing",
+			in: func() Input {
+				in := pack("[G] Short Show (01-12) [1080p]/"+obfName, entry(named))
+				in.Size++
+				return in
+			}(),
+			status: StatusReview, reason: ReasonNoNumber},
+		{name: "a readable file name is never replaced",
+			in:     pack("[G] Short Show (01-12) [1080p]/[G] Short Show - 03 [1080p].mkv", entry(named)),
+			status: StatusAuto, refs: refs(4, "R", 3), confidence: ConfContext},
+		{name: "the lent name wins over a single grabbed episode",
+			in: func() Input {
+				in := pack(obfFolder+obfName, entry(named))
+				in.GrabFiles, in.Context.Wanted = 1, refs(4, "R", 5)
+				return in
+			}(),
+			status: StatusAuto, refs: refs(4, "R", 7), confidence: ConfManifestSize, lent: true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			res := Identify(c.in, ix, titles, Options{})
+			if res.Status != c.status || res.Reason != c.reason {
+				t.Fatalf("status %q reason %q, want %q %q: %s", res.Status, res.Reason, c.status, c.reason, res.Summary)
+			}
+			if res.Tier == domain.TierVerified {
+				t.Error("a size match gave tier verified")
+			}
+			if c.status == StatusAuto && (!reflect.DeepEqual(res.Refs, c.refs) || res.Confidence != c.confidence || res.Tier != domain.TierInferred) {
+				t.Errorf("refs %v confidence %.2f tier %q, want %v %.2f inferred: %s", res.Refs, res.Confidence, res.Tier, c.refs, c.confidence, res.Summary)
+			}
+			rel := evidenceOf(res, KindReleaseNumbering)
+			m := evidenceOf(res, KindManifestMatch)
+			if m == nil || m.Detail["matched_by"] != MatchedBySize {
+				t.Fatalf("manifest evidence %+v", m)
+			}
+			if !c.lent {
+				if m.Verdict != VerdictNeutral || m.Detail["name_lent"] != nil {
+					t.Errorf("unused size match recorded as %q %v", m.Verdict, m.Detail)
+				}
+				if rel != nil && strings.HasPrefix(rel.Provenance, "manifest_name:") {
+					t.Errorf("provenance %q", rel.Provenance)
+				}
+				return
+			}
+			if rel == nil || !strings.HasPrefix(rel.Provenance, "manifest_name:") || !strings.HasSuffix(rel.Provenance, named) {
+				t.Errorf("release numbering %+v", rel)
+			}
+			if m.Verdict != VerdictSupports || m.Detail["name_lent"] != named {
+				t.Errorf("manifest evidence %+v", m)
+			}
+			if g := evidenceOf(res, KindGrabCoverage); g != nil {
+				t.Errorf("grab coverage applied beside a lent name: %+v", g)
+			}
+			if tags := evidenceOf(res, KindReleaseTags); tags == nil || tags.Detail["name_from"] != "seadex" {
+				t.Errorf("release tags %+v", tags)
+			}
+		})
+	}
+}
+
+// TestSizeMatchRecordsTheHash: an ED2K on a size-matched entry is kept for
+// the later AniDB file lookup, exactly as on a name-and-size match.
+func TestSizeMatchRecordsTheHash(t *testing.T) {
+	ix, titles := fixture()
+	in := sized(obfSize, "[G] Short Show (01-12) [1080p]/"+obfName)
+	in.Manifest = []ManifestEntry{{Provider: "animetosho", Name: "[G] Short Show - 02 [1080p].mkv", Size: obfSize, AIDs: []int{4}, ED2K: "6B75DB98", MatchedBy: MatchedBySize}}
+	res := Identify(in, ix, titles, Options{})
+	m := evidenceOf(res, KindManifestMatch)
+	if res.Status != StatusAuto || m == nil || m.Detail["ed2k_from_index"] != "6B75DB98" || res.Tier != domain.TierInferred {
+		t.Fatalf("status %q tier %q manifest %+v: %s", res.Status, res.Tier, m, res.Summary)
+	}
+}
