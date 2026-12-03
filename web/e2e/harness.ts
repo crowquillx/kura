@@ -139,6 +139,9 @@ export async function start(seeded: Seeded): Promise<Running> {
   let log = "";
   const child: ChildProcess = spawn(BIN, [...seeded.globalArgs, "serve", "--no-scheduler", "--listen", `127.0.0.1:${port}`], {
     cwd: REPO,
+    // No test may contact AniList, ani.zip or an image host: the server
+    // starts with every metadata service switched off.
+    env: { ...process.env, KURA_OFFLINE: "1" },
     stdio: ["ignore", "pipe", "pipe"],
   });
   child.stdout?.on("data", (b: Buffer) => (log += b.toString()));

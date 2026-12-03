@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/crowquillx/kura/internal/api"
@@ -93,8 +94,23 @@ Global flags:
 
 // metadataServices returns the services AniList, ani.zip and the image
 // hosts are reached at. The tests of this package replace it, so that no
-// test reaches the network.
-var metadataServices = app.DefaultMetadataServices
+// test reaches the network; KURA_OFFLINE=1 does the same for a test that
+// runs the built binary (the Playwright suite).
+var metadataServices = func() app.MetadataServices {
+	if offline() {
+		return app.MetadataServices{}
+	}
+	return app.DefaultMetadataServices()
+}
+
+// offline reports whether KURA_OFFLINE asks for no metadata services.
+func offline() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("KURA_OFFLINE"))) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
+}
 
 // env is the state shared by every command. The wiring itself lives in
 // internal/app, which the HTTP server shares.
