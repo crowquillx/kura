@@ -285,7 +285,12 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request, sonarr, qu
 //     address such as http://kura never receives it.
 //   - Without Sec-Fetch-Site, an Origin is refused only when it names a
 //     public host other than this server (see sameOrigin).
-//   - A request with neither header passes.
+//   - "Origin: null" passes, like a request with neither header. A browser
+//     sends it for its own page's POST when the page's referrer policy is
+//     no-referrer (the Fetch standard's origin serialisation), which is how
+//     a phone reached http://kura and was refused. The other senders of
+//     "null" (a sandboxed frame, a data: page) sit on another site, and
+//     the SameSite=Lax cookie does not go with their POST.
 func (s *Server) checkCSRF(r *http.Request, p *principal) error {
 	switch r.Method {
 	case http.MethodGet, http.MethodHead, http.MethodOptions:
@@ -303,7 +308,7 @@ func (s *Server) checkCSRF(r *http.Request, p *principal) error {
 		}
 		return nil
 	}
-	if origin := r.Header.Get("Origin"); origin != "" {
+	if origin := r.Header.Get("Origin"); origin != "" && origin != "null" {
 		if !s.sameOrigin(origin, r) {
 			return refuse("cross-origin request refused: the page that sent it is on " + originHost(origin) +
 				"; if that is how you reach Kura, start it with --base-url or --allowed-host for that name")

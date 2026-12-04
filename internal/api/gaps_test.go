@@ -744,7 +744,10 @@ func TestRelaxedCSRF(t *testing.T) {
 		{"forwarded host", "10.0.0.2", map[string]string{"Origin": "https://media.example.net", "X-Forwarded-Host": "media.example.net"}, true},
 		{"foreign public site", "kura", map[string]string{"Origin": "https://evil.example"}, false},
 		{"foreign public address", "kura", map[string]string{"Origin": "http://203.0.113.9"}, false},
-		{"opaque origin", "kura", map[string]string{"Origin": "null"}, false},
+		{"null origin from a no-referrer page over plain http", "kura", map[string]string{"Origin": "null"}, true},
+		{"null origin with same-origin fetch metadata", "kura", map[string]string{"Origin": "null", "Sec-Fetch-Site": "same-origin"}, true},
+		{"null origin reported cross-site", "kura", map[string]string{"Origin": "null", "Sec-Fetch-Site": "cross-site"}, false},
+		{"unparsable origin", "kura", map[string]string{"Origin": "::"}, false},
 	} {
 		r := httptest.NewRequest("POST", "http://"+c.host+"/api/v1/monitors", nil)
 		r.Host = c.host

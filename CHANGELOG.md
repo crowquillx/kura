@@ -88,6 +88,10 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 - Web interface: the dashboard's acquisition counts come from the server, and it warns when stored secrets are locked. The outcome of each candidate of an acquisition is the one the server recorded.
 - Web interface: metadata and backup settings moved from Settings → General to their own tabs.
 
+### Fixed
+
+- **Phones on `http://kura` were still refused** with "cross-origin request refused … an unknown origin". Kura's `Referrer-Policy: no-referrer` made Safari (every iPhone browser) send `Origin: null` with the interface's own requests, and the check refused it. `Origin: null` now passes like a request with no origin, and pages are sent with `Referrer-Policy: same-origin`.
+
 ## [0.1.0] - 2026-12-01
 
 ### Added

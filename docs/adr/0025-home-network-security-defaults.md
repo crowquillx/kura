@@ -21,7 +21,7 @@ Each control was built as if the server were exposed. On a home network they cos
   - the host of `--base-url`, or an `--allowed-host`;
   - a local name or address: loopback, RFC 1918, RFC 4193, link-local and `100.64.0.0/10` addresses, a name without a dot, and names under `.local`, `.lan`, `.home`, `.home.arpa`, `.internal`, `.localhost`, `.localdomain`, `.intranet`, `.private` and `.ts.net`.
 
-  Scheme and port are ignored. A request with neither header passes. The session cookie stays `SameSite=Lax`, which already keeps it off a cross-site `POST` in current browsers. API keys stay exempt.
+  Scheme and port are ignored. A request with neither header passes, and so does `Origin: null` without `Sec-Fetch-Site` (amended the same day, below). The session cookie stays `SameSite=Lax`, which already keeps it off a cross-site `POST` in current browsers. API keys stay exempt.
 - **Any non-empty password.** At most 1024 bytes, as before. The username is no longer checked against it.
 - **Long sessions.** 90 days idle and 365 days absolute, up from 24 hours and 30 days. Logout, a password change and session deletion still end sessions at once.
 - **Setup without a token from the local network.** The one-time setup token is needed only when the request comes from outside the local network (loopback, private, link-local and carrier-grade NAT addresses). A request passed on by a proxy that is not trusted is judged by the first address of its `X-Forwarded-For`.
@@ -34,3 +34,7 @@ Unchanged: argon2id hashing, the login rate limit, API keys and scopes, secrets 
 - A Kura instance that is exposed to the internet is now weakly protected: short passwords, no Host check, and a setup that anyone behind the same proxy might complete. [security.md](../security.md) and [deployment.md](../deployment.md) say so. Anyone who exposes it should set `--allowed-host` and `--base-url`, choose a long password, and put an authenticating reverse proxy in front.
 - The local-name rule is a list of suffixes, not a DNS lookup. A public domain used only inside a home network is not "local" by its name; it passes when it is the request's own `Host`, the forwarded host, `--base-url` or an `--allowed-host`.
 - Tests: `internal/api` `TestRelaxedCSRF`, `TestPasswordRules`, `TestSetupToken` (local-network cases), `TestSessionExpiryAndLogout`, `TestEndToEnd`; `cmd/kura` `TestServe` keeps the strict allow-list path through `--allowed-host`.
+
+## Amendment, 2026-12-03: `Origin: null`
+
+The phone still got "cross-origin request refused … an unknown origin" on `http://kura` after this change. Every response carried `Referrer-Policy: no-referrer`, and under that policy the Fetch standard serialises the origin of a non-GET request as `null`, even for the page's own request; over plain HTTP no `Sec-Fetch-Site` came with it. The check read `null` as a foreign origin. Now `Origin: null` counts as no signal (the SameSite=Lax cookie keeps the other senders of `null`, a sandboxed frame or a `data:` page on another site, unauthenticated), and responses carry `Referrer-Policy: same-origin`, so a browser names the real origin again. The tests had set headers by hand and never as a browser does; `TestRelaxedCSRF` now has the `null` cases. Still not tried from a real phone.
