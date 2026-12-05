@@ -497,7 +497,7 @@ func planFranchise(in Inputs, ids []int64, animeByID map[int64]*Anime, sels map[
 		for _, art := range []struct {
 			name string
 			img  Image
-		}{{"poster", lead.poster()}, {"fanart", lead.fanart()}, {"banner", lead.banner()}} {
+		}{{"poster", lead.poster()}, {"fanart", lead.fanart()}, {"banner", lead.banner()}, {"clearlogo", lead.logo()}} {
 			if art.img.ok() {
 				des.Files = append(des.Files, publish.Sidecar{RelPath: sh.folder + "/" + art.name + "." + art.img.Ext, Content: art.img.Data, Key: art.name + ":" + key})
 			}

@@ -6,6 +6,7 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 
 ### Added
 
+- **Series logos.** A show gets `clearlogo.<ext>` beside `tvshow.nfo` when ani.zip names a logo for it, which Silo shows as the series logo. Not tested against a running Silo.
 - **Assign a download's files to episodes in one step.** For a pack whose file names are scrambled, "Assign files" on an acquisition's page (and in Review, on a file whose download has two or more files waiting) lists every file with an episode to choose. "Fill in suggested order" pairs the files, in the order the NZB lists them, with the episodes in number order, when there are as many files as episodes; you can change any of it, preview, and confirm. Each file is recorded as your own decision. An acquisition's page now lists the files its NZB names. `GET`/`POST /api/v1/acquisitions/{id}/assignment`. Tested against stand-ins only.
 - **Obfuscated usenet episodes are identified.** A usenet download for one episode whose only video file has a scrambled name (or any name without a number) is identified as the episode it was grabbed for, instead of going to review. Files whose names carry a number keep it. Tested against stand-ins only.
 - **Obfuscated packs matched by exact size.** When a downloaded file has a scrambled name, Kura looks for the one file of exactly the same size in SeaDex's file lists for the anime (and the external index's, for a torrent) and reads that file's name instead. A size shared by two files of the download, or by two catalogue files, matches nothing. Tested against stand-ins only.
@@ -90,6 +91,7 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 
 ### Fixed
 
+- **Episodes added later had no still.** Stills were queued only for the episodes the library held when an anime's metadata was refreshed, and a new file does not start a refresh, so later episodes stayed without a `-thumb` image (Silo then shows the series backdrop for each) until the next monthly refresh or a restart. A publish that adds episodes now queues their stills and starts the image download.
 - **Phones on `http://kura` were still refused** with "cross-origin request refused … an unknown origin". Kura's `Referrer-Policy: no-referrer` made Safari (every iPhone browser) send `Origin: null` with the interface's own requests, and the check refused it. `Origin: null` now passes like a request with no origin, and pages are sent with `Referrer-Policy: same-origin`.
 
 ## [0.1.0] - 2026-12-01

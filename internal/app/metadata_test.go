@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -772,3 +773,38 @@ func TestConvertPresentation(t *testing.T) {
 }
 
 func nullAID(aid int) sql.NullInt64 { return sql.NullInt64{Int64: int64(aid), Valid: true} }
+
+// An episode that arrives after its anime's metadata was refreshed gets
+// its still: the refresh queued stills only for the episodes the library
+// held then, and no refresh is due when the file arrives. The show gets
+// ani.zip's clear logo as clearlogo.<ext>.
+func TestLaterEpisodeGetsItsStill(t *testing.T) {
+	m := newMetaRig(t, library.ModeFranchise)
+	host, _ := url.Parse(m.img.URL)
+	m.az.Replies[testfakes.AIDShiro] = strings.Replace(m.az.Replies[testfakes.AIDShiro], "http://insecure.example/logo.png", m.img.Put("/logo/shiro.png", testfakes.TinyPNG), 1)
+	m.acquire(shiro1, shiroSize+1, "")
+	m.refreshAll()
+	m.publishAll()
+	if _, err := m.a.Store.Q().GetMetadataImage(m.ctx, m.img.URL+"/ep/2.jpg"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("the still of an episode the library does not hold was queued: %v", err)
+	}
+
+	m.acquire("[SubsPlease] Kura no Shiro - 02 (1080p) [ABCD0002].mkv", shiroSize+5, "")
+	if due, _ := m.a.DueMetadata(m.ctx); len(due) != 0 {
+		t.Fatalf("a refresh is due, so the test does not test the gap: %v", due)
+	}
+	m.publishAll()
+	row, err := m.a.Store.Q().GetMetadataImage(m.ctx, m.img.URL+"/ep/2.jpg")
+	if err != nil || row.Kind != "thumb" {
+		t.Fatalf("the publish did not queue the new episode's still: %+v, %v", row, err)
+	}
+	m.run(KindMetadataImages)
+	_, files := m.tree()
+	show := "Castle of the Storehouse (2020)"
+	if files[show+"/Season 01/Castle of the Storehouse - S01E02 [AniDB Anime=800001] [AniDB Episode=2]-thumb.jpg"] != string(testfakes.TinyJPEG) {
+		t.Errorf("the new episode's still was not published: %q", keys(files))
+	}
+	if files[show+"/clearlogo.png"] != string(testfakes.TinyPNG) || m.img.Hits["/logo/shiro.png"] != 1 {
+		t.Errorf("the clear logo was not published (%d downloads of %s): %q", m.img.Hits["/logo/shiro.png"], host.Host, keys(files))
+	}
+}

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -14,6 +16,7 @@ import (
 	"github.com/crowquillx/kura/internal/fsmeta"
 	"github.com/crowquillx/kura/internal/library"
 	"github.com/crowquillx/kura/internal/publish"
+	"github.com/crowquillx/kura/internal/store"
 	"github.com/crowquillx/kura/internal/store/db"
 )
 
@@ -301,8 +304,63 @@ func (a *App) Publish(ctx context.Context, pres db.Presentation, opts PublishOpt
 			return out, err
 		}
 		a.notifyReordered(ctx, pres, lrep.Reordered)
+		a.queueLinkedImages(ctx, linkedAIDs(res))
 	}
 	return out, nil
+}
+
+// linkedAIDs lists the AniDB anime a publish created or retargeted an
+// episode link of.
+func linkedAIDs(res publish.Result) []int {
+	seen := map[int]bool{}
+	var out []int
+	for _, r := range res.Ops {
+		if !r.Changed || r.Outcome != publish.OutcomeDone || (r.Op.Kind != publish.OpCreateLink && r.Op.Kind != publish.OpRetargetLink) {
+			continue
+		}
+		parts := strings.SplitN(r.Op.Key, ":", 3)
+		if len(parts) < 3 || parts[0] != "ep" {
+			continue
+		}
+		if aid, err := strconv.Atoi(parts[1]); err == nil && aid > 0 && !seen[aid] {
+			seen[aid] = true
+			out = append(out, aid)
+		}
+	}
+	sort.Ints(out)
+	return out
+}
+
+// queueLinkedImages queues the images of anime that just got episode
+// links, and starts the image job when any was queued. A metadata refresh
+// queues stills only for the episodes the library holds at the time, and
+// an anime whose metadata is fresh is not refreshed when a file arrives:
+// without this, the stills of episodes imported later were queued only at
+// the next refresh or restart. A failure is logged; the publish stands.
+func (a *App) queueLinkedImages(ctx context.Context, aids []int) {
+	if len(aids) == 0 || !a.SettingBool(ctx, SettingMetadataImages) {
+		return
+	}
+	ext, err := a.loadExternal(ctx)
+	if err != nil {
+		a.Log.Warn("images of new episodes not queued", "error", err)
+		return
+	}
+	var data *datasets.Loaded
+	if d, _, derr := a.Data(ctx); derr == nil {
+		data = d
+	}
+	n, err := a.queueStoredImages(ctx, ext, data, aids)
+	if err != nil {
+		a.Log.Warn("images of new episodes not queued", "error", err)
+		return
+	}
+	if n == 0 {
+		return
+	}
+	if _, _, err := a.enqueue(ctx, KindMetadataImages, KindMetadataImages, struct{}{}, store.EnqueueOptions{MaxAttempts: 1}); err != nil {
+		a.Log.Warn("image job not queued", "error", err)
+	}
 }
 
 // entryEventAnime bounds the per-anime events of one publish. A publish

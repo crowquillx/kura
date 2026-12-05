@@ -21,7 +21,9 @@ type Facts struct {
 	PosterURL string
 	FanartURL string
 	BannerURL string
-	Episodes  map[EpisodeKey]EpisodeFacts
+	// LogoURL is a transparent title logo (a "clearlogo").
+	LogoURL  string
+	Episodes map[EpisodeKey]EpisodeFacts
 }
 
 // EpisodeFacts is what one source says about an episode.
@@ -105,6 +107,7 @@ func MergeOrdered(base *Meta, order []string, before, after []Facts) *Meta {
 		posterURL(l.PosterURL)
 		str("fanart", &m.FanartURL, l.FanartURL, l.Source)
 		str("banner", &m.BannerURL, l.BannerURL, l.Source)
+		str("logo", &m.LogoURL, l.LogoURL, l.Source)
 		if len(m.Genres) == 0 && len(l.Genres) > 0 {
 			m.Genres, m.Sources["genres"] = append([]string(nil), l.Genres...), l.Source
 		}
@@ -173,9 +176,10 @@ func MergeOrdered(base *Meta, order []string, before, after []Facts) *Meta {
 			m.PosterURL, m.Sources["poster"] = base.PosterURL, src
 		}
 		posterURL(base.PosterURL)
-		m.Fanart, m.Banner = base.Fanart, base.Banner
+		m.Fanart, m.Banner, m.Logo = base.Fanart, base.Banner, base.Logo
 		str("fanart", &m.FanartURL, base.FanartURL, src)
 		str("banner", &m.BannerURL, base.BannerURL, src)
+		str("logo", &m.LogoURL, base.LogoURL, src)
 		for k, b := range base.Episodes {
 			e := m.Episodes[k]
 			if e.Sources == nil {

@@ -90,7 +90,7 @@ Mode `franchise`, which mirrors the main anime library that the owner's Silo plu
 ```
 <library root>/
   <Show title> (<year>)/                       one show per franchise
-    tvshow.nfo  poster.<ext>  fanart.<ext>  banner.<ext>          regular files
+    tvshow.nfo  poster.<ext>  fanart.<ext>  banner.<ext>  clearlogo.<ext>   regular files
     Season 01/                                 one season per AniDB anime, in the order of release
       season.nfo  poster.<ext>
       <Member title> - S01E<nn> [AniDB Anime=<aid>] [AniDB Episode=<label>].<ext>       symlink -> <mount, in Silo's namespace>/…
@@ -187,6 +187,7 @@ All as regular files through the publisher, tracked in its manifest (`internal/l
 | `Season NN/season.nfo` | Mode `franchise`: `<title>` (the member's own title), `<seasonnumber>`, `<plot>`, `<premiered>` (the member's release date, a full date only); "Specials" for season 0 |
 | `<link base name>.nfo` | `<title>`, `<season>` and `<episode>` as in the link name, `<aired>`, `<plot>`, `<runtime>`, `<uniqueid type="anidb">` with the AniDB episode ID when known |
 | `poster.<ext>`, `fanart.<ext>`, `banner.<ext>` | The first member's cover, backdrop and banner |
+| `clearlogo.<ext>` | The first member's title logo, from ani.zip. Silo reads `logo` or `clearlogo` in the series folder as the series logo (`internal/metadata/nfo/images.go`, read at `silo-server` commit `cf67b46d5`; not tested against a running Silo) |
 | `Season NN/poster.<ext>` | Each member's own cover; the show's for `Season 00` |
 | `<link base name>-thumb.<ext>` | The episode's still, with `metadata.episode_thumbnails` on |
 
@@ -196,7 +197,7 @@ All as regular files through the publisher, tracked in its manifest (`internal/l
 |---|---|---|
 | AniDB HTTP API | Everything it has; it wins every field it supplies | A client the operator registers ([anidb.md](anidb.md)). Optional, and never run against AniDB |
 | AniList (`graphql.anilist.co`) | Titles (English, romanised, native), description, dates, status, genres, studios, score, cover, banner, relations | Nothing: public, no account. Setting `metadata.anilist.enabled`, default on |
-| ani.zip (`api.ani.zip`) | Per episode: titles, air date, overview, runtime, still, AniDB episode ID. Per show: a backdrop | Nothing. **Unofficial, undocumented, no published terms.** Setting `metadata.anizip.enabled`, default on |
+| ani.zip (`api.ani.zip`) | Per episode: titles, air date, overview, runtime, still, AniDB episode ID. Per show: a backdrop and a logo | Nothing. **Unofficial, undocumented, no published terms.** Setting `metadata.anizip.enabled`, default on |
 | Mapping datasets | The title, when nothing else has one | Nothing |
 
 The merge is per field, in that order, and each field's source is recorded (`metadata_sources` in the API). Images are downloaded once into `<data dir>/images` over `https` from an allow-list of hosts (`s4.anilist.co`, `artworks.thetvdb.com`, `image.tmdb.org`), checked for content type, size (10 MiB) and format, and copied into the tree. A failed image never blocks a publish.

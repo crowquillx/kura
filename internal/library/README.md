@@ -10,7 +10,7 @@ One show per franchise, one season per AniDB anime in it:
 
 ```
 <show title> (<year>)/
-    tvshow.nfo  poster.<ext>  fanart.<ext>  banner.<ext>
+    tvshow.nfo  poster.<ext>  fanart.<ext>  banner.<ext>  clearlogo.<ext>
     Season 01/season.nfo  Season 01/poster.<ext>
     Season 01/<member title> - S01E<NN> [AniDB Anime=<aid>] [AniDB Episode=<label>].<ext>      symlink
     Season 01/<member title> - S01E<NN> [AniDB Anime=<aid>] [AniDB Episode=<label>].nfo
@@ -84,7 +84,7 @@ One show folder per AniDB anime.
 
 ```
 <sanitised main title> [anidb-<aid>]/
-    tvshow.nfo  poster.<ext>  fanart.<ext>  banner.<ext>      images once they are in Kura's cache
+    tvshow.nfo  poster.<ext>  fanart.<ext>  banner.<ext>  clearlogo.<ext>   images once they are in Kura's cache
     Season 01/season.nfo                                      once metadata was fetched
     Season 01/<title> - S01E<NN>.<ext>                        regular episodes (symlink)
     Season 01/<title> - S01E<NN>.nfo  …-thumb.<ext>           once metadata was fetched
@@ -125,6 +125,7 @@ One show folder per AniDB anime.
 **Dates in the NFOs** (since 2026-12-03). `<year>` and `<premiered>` of a `tvshow.nfo` and `<premiered>` of a `season.nfo` come from `ReleaseDate`, not from the merged start date alone: a start date that is only a year or a month is refined by the earliest regular episode's air date, a film's one episode gives its release date, and the dataset year stands in last. `<premiered>` is written only as a full date, because Silo's `firstDate` keeps nothing else. A franchise show stored without a year (published before any date was known; its folder has none) gets `<year>` from its earliest member, so that Silo's year sort does not see 0; a stored year is kept. Silo sorts shows by `<year>` (`media_items.year`) and by the first air date from `<premiered>`, and orders seasons by number only (see `docs/silo-integration.md`, "Season order and dates"). `TestNFODatesForSilosSorts`.
 | `<link base name>.nfo` | `<title>`, `<season>`, `<episode>` (as the file name states them), `<aired>`, `<plot>`, `<runtime>` (minutes), `<uniqueid type="anidb">` with the AniDB episode ID when known | When a source says anything about the episode. A file of several episodes gets the first one's |
 | `poster.<ext>`, `fanart.<ext>`, `banner.<ext>` | The first member's cover, backdrop and banner | When the image is in Kura's cache |
+| `clearlogo.<ext>` | The first member's title logo (ani.zip's `Clearlogo`, a TVDB image); Silo reads `clearlogo` or `logo` beside `tvshow.nfo` as the series logo | When the image is in Kura's cache |
 | `Season NN/poster.<ext>` | Mode `franchise`: each member's own cover; the show's for `Season 00` | When the image is in Kura's cache |
 | `<link base name>-thumb.<ext>` | The episode's still | When the image is in Kura's cache and `metadata.episode_thumbnails` is on |
 

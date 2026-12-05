@@ -321,7 +321,7 @@ func anilistFacts(m *anilist.Media) library.Facts {
 }
 
 func anizipFacts(m *anizip.Mapping) library.Facts {
-	f := library.Facts{Source: SourceAniZip, Titles: m.Titles, PosterURL: m.Image("Poster"), FanartURL: m.Image("Fanart"), BannerURL: m.Image("Banner"),
+	f := library.Facts{Source: SourceAniZip, Titles: m.Titles, PosterURL: m.Image("Poster"), FanartURL: m.Image("Fanart"), BannerURL: m.Image("Banner"), LogoURL: m.Image("Clearlogo"),
 		Episodes: map[library.EpisodeKey]library.EpisodeFacts{}}
 	for _, e := range m.Episodes {
 		f.Episodes[library.EpisodeKey{Kind: domain.EpKind(e.Kind), Number: e.Number}] = library.EpisodeFacts{EID: e.AniDBEID, Titles: e.Titles,
@@ -605,7 +605,7 @@ func (a *App) addImages(ctx context.Context, in *library.Inputs) {
 				}
 			}
 		}
-		m.Fanart, m.Banner = load(m.FanartURL), load(m.BannerURL)
+		m.Fanart, m.Banner, m.Logo = load(m.FanartURL), load(m.BannerURL), load(m.LogoURL)
 		if !thumbs {
 			continue
 		}
@@ -849,7 +849,7 @@ func (a *App) queueImages(ctx context.Context, aid int, layers []library.Facts) 
 		}
 		break
 	}
-	wants = append(wants, want{m.FanartURL, "fanart"}, want{m.BannerURL, "banner"})
+	wants = append(wants, want{m.FanartURL, "fanart"}, want{m.BannerURL, "banner"}, want{m.LogoURL, "logo"})
 	if a.SettingBool(ctx, SettingEpisodeThumbnails) {
 		rows, err := a.Store.Q().ListPublishableEpisodesOfAID(ctx, sql.NullInt64{Int64: int64(aid), Valid: true})
 		if err != nil {

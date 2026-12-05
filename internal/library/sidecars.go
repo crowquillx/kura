@@ -57,12 +57,15 @@ type Meta struct {
 	PosterExt string
 	Fanart    Image
 	Banner    Image
-	// PosterURL, FanartURL and BannerURL are where the images come from.
-	// The planner never reads them: the application fills Poster, Fanart
-	// and Banner from its cache.
+	// Logo is a transparent title logo, published as clearlogo.<ext>.
+	Logo Image
+	// PosterURL, FanartURL, BannerURL and LogoURL are where the images
+	// come from. The planner never reads them: the application fills
+	// Poster, Fanart, Banner and Logo from its cache.
 	PosterURL string
 	FanartURL string
 	BannerURL string
+	LogoURL   string
 	// PosterURLs is every source's poster URL, in the order the sources
 	// are read; PosterURL is the first of them. The application shows the
 	// first one its cache holds, so a poster of a source further down
@@ -95,6 +98,15 @@ func (m *Meta) banner() Image {
 		return Image{}
 	}
 	return m.Banner
+}
+
+// logo is the show's title logo. Silo reads clearlogo.<ext> (or
+// logo.<ext>) beside tvshow.nfo as the series logo.
+func (m *Meta) logo() Image {
+	if m == nil {
+		return Image{}
+	}
+	return m.Logo
 }
 
 // EpisodeKey addresses an episode inside one anime.

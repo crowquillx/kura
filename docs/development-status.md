@@ -1,8 +1,10 @@
 # Development status
 
-Last updated: 2026-12-03 (obfuscated usenet releases: identification, grab-time NZB check and assigning a download's files together; review fixes: security defaults, remote storage, air dates, season order, Sonarr API and import, notifications, interface).
+Last updated: 2026-12-05 (artwork: series logos, stills of episodes added later).
 
 This file is the hand-over between sessions. It is updated in the same commit as any behaviour change. If you are starting cold, read [AGENTS.md](../AGENTS.md), then this file, then go to "Next steps for a cold start" at the bottom.
+
+**Summary of the artwork session of 2026-12-05.** The owner saw in Silo that every episode of a show showed the same image, that no show had a logo, and that a single-anime show had the same poster for the show, its season and its specials. Stills were queued only for episodes the library held at the anime's last metadata refresh, and a new file starts no refresh: a publish that adds links now queues the images of those anime. ani.zip's `Clearlogo` is now published as `clearlogo.<ext>`. No migration. **Not tested against a running Silo.** Details under "Artwork, added on 2026-12-05".
 
 **Summary of the obfuscated usenet session of 2026-12-03.** Every usenet file with a scrambled name went to review, even a single episode, because neither its name nor its folder gives an episode to the identifier. Now an acquisition of one video file grabbed for one episode gives that episode to the file when no name of it gives one (`grab_coverage`, `inferred`, 0.70), and an obfuscated file whose exact byte length is that of exactly one catalogue file of the anime (SeaDex regardless of info hash; the external index for the acquisition's own hash), one-to-one across the acquisition, is read under that file's name (`manifest_match` by size, `inferred`, 0.80). Library imports are unchanged. No migration. **Not run against a live Decypharr or indexer.** Details under "Obfuscated usenet releases, added on 2026-12-03".
 
@@ -659,6 +661,16 @@ What, and the rules: [identification.md](identification.md#assigning-a-downloads
   - A file with no identification row at all counts as in review; this has not been seen.
   - The dialog lists at most 500 other episodes of the anime and only regular and special ones.
   - The publish counter that proves one publish per submission (`Server.assignPublishes`) is a test seam; the job itself is deduplicated by key, so the jobs table cannot show it.
+
+### Artwork, added on 2026-12-05
+
+| Change | Tests |
+|---|---|
+| A publish that creates or retargets episode links queues the images of those anime from stored replies (`queueLinkedImages`) and starts `metadata_images`; before, a still was queued only for episodes the library held at the last refresh, and the refresh is not due when a file of an anime with fresh metadata arrives | `internal/app` `TestLaterEpisodeGetsItsStill` (fails without the change) |
+| ani.zip's `Clearlogo` is merged as `Meta.LogoURL` (per field, in `metadata.source_order`), queued as kind `logo`, and published as `clearlogo.<ext>` beside `tvshow.nfo` in both modes | `TestLaterEpisodeGetsItsStill`; `TestMetadataEndToEnd` (a logo on an `http` URL is refused and not published) |
+
+- **Silo, from its source** (`silo-server` commit `cf67b46d5`, read, not run): a scan re-reads an episode's `-thumb` and `.nfo` when their name, size or modification time change, without the media file changing (`internal/metadata/local_sidecar.go`), as long as the series is matched, the NFO provider is in the library's chain, and `metadata.cache_images` is on; a new `-thumb` also triggers a realtime folder scan. An episode without a still is shown with the series backdrop. `logo` and `clearlogo` in the series folder are the series logo (`internal/metadata/nfo/images.go`). So the missing stills were Kura's; whether the owner's Silo then shows them was not observed.
+- **Weakness left.** Only ani.zip supplies a logo; a show it has none for gets none.
 
 ### Calendar, queue, history and bulk actions, added on 2026-12-03
 

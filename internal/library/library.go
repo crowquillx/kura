@@ -636,7 +636,7 @@ func planAniDB(in Inputs, ids []int64, animeByID map[int64]*Anime, sels map[int6
 		for _, art := range []struct {
 			name string
 			img  Image
-		}{{"poster", a.Meta.poster()}, {"fanart", a.Meta.Fanart}, {"banner", a.Meta.Banner}} {
+		}{{"poster", a.Meta.poster()}, {"fanart", a.Meta.Fanart}, {"banner", a.Meta.Banner}, {"clearlogo", a.Meta.Logo}} {
 			if art.img.ok() {
 				des.Files = append(des.Files, publish.Sidecar{RelPath: folder + "/" + art.name + "." + art.img.Ext,
 					Content: art.img.Data, Key: fmt.Sprintf("%s:%d", art.name, a.AID)})
