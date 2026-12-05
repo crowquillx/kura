@@ -22,6 +22,7 @@ import (
 	"github.com/crowquillx/kura/internal/store"
 	"github.com/crowquillx/kura/internal/store/db"
 	"github.com/crowquillx/kura/internal/testfakes"
+	"github.com/crowquillx/kura/internal/tmdb"
 )
 
 // metaRig is an installation whose AniList, ani.zip and image host are
@@ -31,6 +32,8 @@ type metaRig struct {
 	al  *testfakes.AniList
 	az  *testfakes.AniZip
 	img *testfakes.ImageHost
+	// tm is TMDB, which stays off until a test stores a key.
+	tm *testfakes.TMDB
 }
 
 const (
@@ -42,10 +45,11 @@ const (
 
 func newMetaRig(t *testing.T, mode string) *metaRig {
 	t.Helper()
-	m := &metaRig{al: testfakes.NewAniList(), az: testfakes.NewAniZip(), img: testfakes.NewImageHost()}
+	m := &metaRig{al: testfakes.NewAniList(), az: testfakes.NewAniZip(), img: testfakes.NewImageHost(), tm: testfakes.NewTMDB()}
 	t.Cleanup(m.al.Close)
 	t.Cleanup(m.az.Close)
 	t.Cleanup(m.img.Close)
+	t.Cleanup(m.tm.Close)
 	host, _ := url.Parse(m.img.URL)
 	m.anidbRig = newAniDBRigWith(t, func(o *Options) {
 		o.Metadata = MetadataServices{AniListEndpoint: m.al.URL, AniZipURL: m.az.URL, ImageHosts: []string{host.Hostname()},
@@ -54,7 +58,9 @@ func newMetaRig(t *testing.T, mode string) *metaRig {
 				nowait := func(context.Context, time.Duration) error { return nil }
 				al.HTTP.Sleep, az.HTTP.Sleep, images.HTTP.Sleep = nowait, nowait, nowait
 				images.HTTP.HTTP = m.img.Client()
-			}}
+			},
+			TMDBURL: m.tm.URL + "/3", TMDBImageBase: m.img.URL + "/t/p/",
+			TuneTMDB: func(c *tmdb.Client) { c.HTTP.Sleep = func(context.Context, time.Duration) error { return nil } }}
 	})
 	// The tests on this rig were written around AniList's titles and covers.
 	// They keep AniList ahead of ani.zip on purpose; the default order

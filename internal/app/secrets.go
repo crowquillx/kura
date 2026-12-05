@@ -302,6 +302,18 @@ func (a *App) sealExisting(ctx context.Context) (int, error) {
 		}
 		n++
 	}
+	var tm TMDBSettings
+	if found, err := a.Store.Setting(ctx, SettingKeyTMDB, &tm); err != nil {
+		return n, err
+	} else if found && tm.APIKey != "" && !secretbox.IsSealed(tm.APIKey) {
+		if tm.APIKey, err = a.SealSecret(UseTMDBKey, tm.APIKey); err != nil {
+			return n, err
+		}
+		if err := a.Store.SetSetting(ctx, SettingKeyTMDB, tm); err != nil {
+			return n, err
+		}
+		n++
+	}
 	return n, nil
 }
 
@@ -415,6 +427,16 @@ func (a *App) ResetSecrets(ctx context.Context) (int, error) {
 	} else if found && secretbox.IsSealed(ad.Password) {
 		ad.Password = ""
 		if err := a.Store.SetSetting(ctx, SettingKeyAniDB, ad); err != nil {
+			return n, err
+		}
+		n++
+	}
+	var tm TMDBSettings
+	if found, err := a.Store.Setting(ctx, SettingKeyTMDB, &tm); err != nil {
+		return n, err
+	} else if found && secretbox.IsSealed(tm.APIKey) {
+		tm.APIKey = ""
+		if err := a.Store.SetSetting(ctx, SettingKeyTMDB, tm); err != nil {
 			return n, err
 		}
 		n++

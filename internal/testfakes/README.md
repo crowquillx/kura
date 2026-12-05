@@ -2,7 +2,7 @@
 
 `httptest` fakes of the external services Kura talks to, and the synthetic dataset the acquisition tests run on. Only tests import this package.
 
-Every fake but `Sonarr` and `PushReceiver` is written from the documents under `docs/research/` and from nothing else. None is a recording of a live service; `Sonarr` serves two saved replies of one. A test that passes against a fake shows that Kura does what the research document says the service expects; it shows nothing about the live service.
+Every fake but `Sonarr`, `PushReceiver` and `TMDB` is written from the documents under `docs/research/` and from nothing else. None is a recording of a live service; `Sonarr` serves two saved replies of one. A test that passes against a fake shows that Kura does what the research document says the service expects; it shows nothing about the live service.
 
 | Fake | Written from | Behaviour it pins |
 |---|---|---|
@@ -16,6 +16,7 @@ Every fake but `Sonarr` and `PushReceiver` is written from the documents under `
 | `AniDBHTTP` | anidb-identification.md, section 1.6, and the document format as that README lists it | `request=anime` with `client`, `clientver`, `protover=1`; gzip; `<error>` documents for a ban, an unknown client and an unknown anime; HTTP status failures; an image host under `/images/main/` |
 | `Sonarr` | Not from the research: from two replies of a real Sonarr v4, `GET /api/v3/qualityprofile` (the profile "Anime Remux") and an excerpt of `GET /api/v3/customformat` (32 of its 55 formats, select options cut away), under `testdata/sonarr/`. The formats are the public TRaSH Guides and Dumpstarr anime formats | `X-Api-Key` (401 without it, and with a key in the query); the routes Kura reads (profiles, formats, status, and since 2026-12-03 `series` and `tag`, served from synthetic rows: invented titles on the synthetic dataset's TVDB IDs, one unknown series, one of type standard); read-only; a status on demand; scores, profile fields and formats changed between two syncs |
 | `PushReceiver` | Not from the research: from the public documentation of ntfy, Gotify, Pushover, Telegram's Bot API and the Apprise API, as recalled on 2026-12-03. **Not validated against any of them** | ntfy JSON publishing at the root with an optional Bearer token (403 for a wrong one); Gotify `/message` with `X-Gotify-Key` (401); Pushover `/1/messages.json` with `token` and `user` (400 with `status: 0`); Telegram `/bot<token>/sendMessage` (401 for a wrong token, 400 for an unknown chat or a `parse_mode`); Apprise `/notify/<key>` and stateless `/notify` with `urls`; a status and a `Retry-After` on demand |
+| `TMDB` | Not from the research documents: from TMDB's published API reference (developer.themoviedb.org, read on 2026-12-05) as `docs/research.md`, "TMDB", records it. **Not validated against TMDB** | `GET /3/tv/{id}` only; a bearer read access token or an `api_key` parameter (`TMDBToken`, `TMDBKey`, both made up), else 401 with `status_code` 7; 404 with `status_code` 34 for an unknown series; a `seasons` array with season 0; `Broken` answers 503. `TMDBSeriesRecord` builds a record with synthetic values |
 
 `FakeClock` is a clock whose `Sleep` advances it and returns at once, so the tests observe the four-second spacing without waiting for it. `AniDBAnimeXML` renders a synthetic anime document; nothing in it is AniDB data.
 

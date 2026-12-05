@@ -148,3 +148,16 @@ UPDATE presentation_seasons SET season = season + 100000 WHERE show_id = ?;
 
 -- name: SetPresentationSeasonNumber :exec
 UPDATE presentation_seasons SET season = ?, updated_at = ? WHERE presentation_id = ? AND anime_id = ?;
+
+-- name: GetTMDBSeries :one
+SELECT * FROM tmdb_series WHERE id = ?;
+
+-- name: ListTMDBSeries :many
+SELECT * FROM tmdb_series WHERE not_found = 0 ORDER BY id;
+
+-- name: UpsertTMDBSeries :exec
+INSERT INTO tmdb_series (id, fetched_at, not_found, body) VALUES (?, ?, ?, ?)
+ON CONFLICT (id) DO UPDATE SET fetched_at = excluded.fetched_at, not_found = excluded.not_found, body = excluded.body;
+
+-- name: DeleteTMDBSeriesBefore :execrows
+DELETE FROM tmdb_series WHERE fetched_at < ?;

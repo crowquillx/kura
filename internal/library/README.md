@@ -126,7 +126,7 @@ One show folder per AniDB anime.
 | `<link base name>.nfo` | `<title>`, `<season>`, `<episode>` (as the file name states them), `<aired>`, `<plot>`, `<runtime>` (minutes), `<uniqueid type="anidb">` with the AniDB episode ID when known | When a source says anything about the episode. A file of several episodes gets the first one's |
 | `poster.<ext>`, `fanart.<ext>`, `banner.<ext>` | The first member's cover, backdrop and banner | When the image is in Kura's cache |
 | `clearlogo.<ext>` | The first member's title logo (ani.zip's `Clearlogo`, a TVDB image); Silo reads `clearlogo` or `logo` beside `tvshow.nfo` as the series logo | When the image is in Kura's cache |
-| `Season NN/poster.<ext>` | Mode `franchise`: each member's own cover; the show's for `Season 00` | When the image is in Kura's cache |
+| `Season NN/poster.<ext>` | Mode `franchise`: each member's TMDB season poster (`Meta.SeasonPoster`), else its own cover; for `Season 00` the first member's TMDB specials poster (`Meta.SpecialsPoster`), else the show's cover. Mode `anidb`: `Season 01` and `Season 00` from TMDB only (ADR 0029) | When the image is in Kura's cache |
 | `<link base name>-thumb.<ext>` | The episode's still | When the image is in Kura's cache and `metadata.episode_thumbnails` is on |
 
 Every sidecar is a regular file written through the publisher and tracked in its manifest; an image is a copy of the cached file, never a symlink. No `tvdb`, `tmdb` or `imdb` ID is written anywhere. AniDB's tags are written as `<tag>`, not `<genre>`: they are not genres. AniDB's inline links in a description (`http://anidb.net/ch123 [Name]`) become the name.

@@ -32,7 +32,8 @@ These are decided. Each has an ADR in [docs/adr/](docs/adr/). Do not reopen one 
 - Never call a backend's `get_config` or `config`: Decypharr answers with provider passwords. Never log, return or put into an event an indexer key, a backend secret, a magnet or a download URL.
 - Never present something tested against a fake as validated against the live service.
 - Never let a test contact AniDB, and never send AniDB anything except through `internal/anidb`'s limiter. Never ship or borrow an AniDB client name.
-- Never let a test contact AniList, ani.zip or an image host. Never call either service except through its package's polite client and SQL cache.
+- Never let a test contact AniList, ani.zip, TMDB or an image host. Never call any of them except through its package's polite client and SQL cache.
+- Never ship a TMDB key, never read anything from TMDB but season posters, and never write a TMDB ID anywhere because of them (ADR 0029).
 - Never let an AniList list delete anything, change a monitor a person made, or get an anime monitored that a reference library holds. Never send AniList a mutation while Kura has no watch data. (ADR 0020)
 - Never put an event's payload into a webhook message as it is: a message is built from named fields, and holds no path outside the library-relative form, no URL and no secret. Never return, log or put into an event a webhook's URL or secret, the AniList client secret, an authorization code or the token. (ADR 0019)
 - Never let a plan change a stored show folder or file-name title. Only the explicit layout actions do. A plan changes a stored season number only to put a show in season order `release` into release order, never a `manual` order or one in a `frozen` presentation, and never while a mount the show's links point at is not healthy (ADR 0026).
@@ -71,6 +72,7 @@ These are decided. Each has an ADR in [docs/adr/](docs/adr/). Do not reopen one 
 | `internal/anidb` | AniDB HTTP and UDP clients, the limiter, the poster downloader. Disabled until configured. | Exists; never run against AniDB |
 | `internal/anilist` | AniList GraphQL client: show metadata and the relations that form a franchise, without an account; and the account part (OAuth code exchange, viewer, lists, the unused progress mutation). | Exists; the anonymous part run by hand against the live API once, the account part never |
 | `internal/anizip` | ani.zip clients: episode metadata by AniDB ID, and AniDB file records by ED2K (`files.ani.zip`). Unofficial, undocumented service; one setting switches it off, and the file channel has its own. | Exists; the metadata client run by hand against the live service once, the file client never |
+| `internal/tmdb` | TMDB client for one request, a series record by ID, read for season and specials posters. The operator's own key; off without one. | Exists; never run against TMDB |
 | `internal/artwork` | Image cache under the data directory: https only, allow-listed hosts, type and size checked. | Exists |
 | `internal/secretbox` | Envelope encryption (AES-256-GCM) of the secrets stored in SQLite; the key file. Standard library only. | Exists |
 | `internal/backup` | The backup archive: write, extract, verify. Reads and writes Kura's own files only. | Exists |
@@ -84,14 +86,14 @@ These are decided. Each has an ADR in [docs/adr/](docs/adr/). Do not reopen one 
 | `web` | Embed of the built web interface (`web/dist`). | Placeholder only |
 | `cmd/kura` | Command-line entry point, `serve`, `healthcheck`. | Exists |
 
-Checked on 2026-12-01, after webhooks, the AniList account, the store pass and the ani.zip file channel were added. Check the tree.
+Checked on 2026-12-05, after the TMDB client was added. Check the tree.
 
 ### Dependency direction
 
 An arrow points from a package to the packages that may import it. Nothing imports upward.
 
 ```
-domain  <-  parse, mapping, fsmeta, netguard  <-  publish, identify, release  <-  quality, indexer, seadex, extindex, anidb, anilist, anizip, artwork, monitor, importer, library  <-  acquire  <-  app  <-  api, cmd
+domain  <-  parse, mapping, fsmeta, netguard  <-  publish, identify, release  <-  quality, indexer, seadex, extindex, anidb, anilist, anizip, tmdb, artwork, monitor, importer, library  <-  acquire  <-  app  <-  api, cmd
 ```
 
 - `domain` imports nothing from Kura.
@@ -101,8 +103,8 @@ domain  <-  parse, mapping, fsmeta, netguard  <-  publish, identify, release  <-
 - `netguard` imports nothing from Kura. Every outbound HTTP client is built on it.
 - `mediaserver`, `notify` and `worker` are infrastructure for `app`: `mediaserver` and `notify` import only `netguard`, and `worker` imports only `store`.
 - `release`, `quality` and `monitor` are pure: no database, no network, no clock. `quality` never reads a release title.
-- `acquire` is the only package that calls a download backend, and `indexer`, `seadex`, `extindex`, `anidb`, `anilist`, `anizip` and `artwork` the only ones that call their services. `anidb` imports only `domain` and `netguard`; it reaches the database through two small interfaces that `app` implements. `anilist`, `anizip` and `artwork` import only `netguard`; `app` implements their caches in SQL and turns their answers into `library.Facts`, so `library` stays free of them.
-- `app.Options.Metadata` names the services AniList, ani.zip and the image hosts are reached at. Its zero value disables all three: a test that does not set it cannot reach the network. Only `cmd/kura` passes the real addresses, and its tests replace them. Each has an `httptest` fake in `internal/testfakes`, written from `docs/research/`, and a README that says it is not validated against a live service.
+- `acquire` is the only package that calls a download backend, and `indexer`, `seadex`, `extindex`, `anidb`, `anilist`, `anizip`, `tmdb` and `artwork` the only ones that call their services. `anidb` imports only `domain` and `netguard`; it reaches the database through two small interfaces that `app` implements. `anilist`, `anizip`, `tmdb` and `artwork` import only `netguard`; `app` implements their caches in SQL and turns their answers into `library.Facts`, so `library` stays free of them.
+- `app.Options.Metadata` names the services AniList, ani.zip, TMDB and the image hosts are reached at. Its zero value disables all of them: a test that does not set it cannot reach the network. Only `cmd/kura` passes the real addresses, and its tests replace them. Each has an `httptest` fake in `internal/testfakes`, written from `docs/research/`, and a README that says it is not validated against a live service.
 - `secretbox` and `backup` import nothing from Kura. `app` wires both; `api` uses `backup` only to check an archive name.
 - `app` is the only package that wires the others together. `cmd` and `api` build on it.
 - Every API route is declared once, in the table in `internal/api/server.go`, with its access rule, and must also be in `api/openapi.yaml`; a test compares the two.

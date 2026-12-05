@@ -24,6 +24,7 @@ import (
 	"github.com/crowquillx/kura/internal/monitor"
 	"github.com/crowquillx/kura/internal/store"
 	"github.com/crowquillx/kura/internal/store/db"
+	"github.com/crowquillx/kura/internal/tmdb"
 	"github.com/crowquillx/kura/internal/worker"
 )
 
@@ -139,12 +140,19 @@ type MetadataServices struct {
 	// Tune adjusts the clients as they are built. Tests use it to remove
 	// rate-limit waits and to trust a fake's certificate.
 	Tune func(*anilist.Client, *anizip.Client, *artwork.Cache)
+	// TMDBURL is TMDB's API and TMDBImageBase its image host (empty means
+	// tmdb.DefaultImageBase). Empty TMDBURL, TMDB is never asked, whatever
+	// the settings say; it is also off until an operator enters a key.
+	TMDBURL       string
+	TMDBImageBase string
+	// TuneTMDB adjusts the TMDB client as it is built.
+	TuneTMDB func(*tmdb.Client)
 }
 
 // DefaultMetadataServices are the real services.
 func DefaultMetadataServices() MetadataServices {
 	return MetadataServices{AniListEndpoint: anilist.DefaultEndpoint, AniListAuthorizeURL: anilist.DefaultAuthorizeURL, AniListTokenURL: anilist.DefaultTokenURL,
-		AniZipURL: anizip.DefaultBaseURL, AniZipFilesURL: anizip.DefaultFilesURL}
+		AniZipURL: anizip.DefaultBaseURL, AniZipFilesURL: anizip.DefaultFilesURL, TMDBURL: tmdb.DefaultBaseURL}
 }
 
 type metaClients struct {
@@ -336,6 +344,10 @@ type externalMeta struct {
 	zip    map[int]*anizip.Mapping // by AniDB ID
 	links  map[int][]int           // AniDB ID -> AniList IDs
 	states map[int]db.MetadataState
+	// tmdb holds the stored TMDB series by ID, and tmdbc builds their
+	// image URLs; tmdbc is nil when no TMDB data is read.
+	tmdb  map[int]*tmdb.Series
+	tmdbc *tmdb.Client
 }
 
 // loadExternal reads everything the metadata sources have stored. It sends
@@ -360,6 +372,12 @@ func (a *App) loadExternal(ctx context.Context) (*externalMeta, error) {
 		if m, err := anizip.Parse([]byte(r.Body)); err == nil {
 			ext.zip[int(r.Aid)] = m
 		}
+	}
+	if ext.tmdb, err = a.loadTMDB(ctx); err != nil {
+		return nil, err
+	}
+	if len(ext.tmdb) > 0 {
+		ext.tmdbc = a.tmdbClient(ctx)
 	}
 	states, err := q.ListMetadataState(ctx)
 	if err != nil {
@@ -460,9 +478,16 @@ func orderLayers(order []string, aniList *anilist.Media, zip *anizip.Mapping) (b
 }
 
 // layers returns what AniList and ani.zip say about one anime, split
-// around AniDB's place in the source order.
+// around AniDB's place in the source order, and TMDB's season posters
+// last: no other source has them.
 func (ext *externalMeta) layers(data *datasets.Loaded, aid int, order []string) (before, after []library.Facts) {
-	return orderLayers(order, ext.primary(ext.linksOf(data, aid)), ext.zip[aid])
+	before, after = orderLayers(order, ext.primary(ext.linksOf(data, aid)), ext.zip[aid])
+	if ext.tmdbc != nil {
+		if f, ok := tmdbFacts(ext.tmdbc, data, ext.tmdb, aid); ok {
+			after = append(after, f)
+		}
+	}
+	return before, after
 }
 
 // mergeExternal merges the stored AniList and ani.zip data into the
@@ -606,6 +631,7 @@ func (a *App) addImages(ctx context.Context, in *library.Inputs) {
 			}
 		}
 		m.Fanart, m.Banner, m.Logo = load(m.FanartURL), load(m.BannerURL), load(m.LogoURL)
+		m.SeasonPoster, m.SpecialsPoster = load(m.SeasonPosterURL), load(m.SpecialsPosterURL)
 		if !thumbs {
 			continue
 		}
@@ -642,6 +668,9 @@ type SourceRefresh struct {
 	// "no_link" or "error".
 	AniZip  string `json:"ani_zip"`
 	AniList string `json:"anilist"`
+	// TMDB is "fetched", "cached", "not_found", "no_link", "disabled" or
+	// "error": the series the anime's season posters come from.
+	TMDB string `json:"tmdb"`
 	// Related is how many AniList records the franchise walk holds.
 	Related   int      `json:"related"`
 	Truncated bool     `json:"walk_truncated,omitempty"`
@@ -750,10 +779,28 @@ func (a *App) refreshMetadata(ctx context.Context, aid int, force, own bool) (So
 		}
 	}
 
+	// TMDB is asked for season posters only, and its failure does not
+	// count as a failed refresh: the other sources are what an anime
+	// needs.
+	res.TMDB, err = a.refreshTMDB(ctx, data, aid, force)
+	if err != nil {
+		if ctx.Err() != nil {
+			return res, ctx.Err()
+		}
+		res.Errors = append(res.Errors, err.Error())
+	}
+
 	// What the sidecars of this anime are rendered from, in the order the
 	// sources are read in. The order is part of the hash below, so a refresh
 	// after a change of metadata.source_order counts as a change.
 	before, after := orderLayers(a.sourceOrder(ctx), self, zip)
+	if res.TMDB == "fetched" || res.TMDB == "cached" {
+		if series, err := a.loadTMDB(ctx); err == nil {
+			if f, ok := tmdbFacts(a.tmdbClient(ctx), data, series, aid); ok {
+				after = append(after, f)
+			}
+		}
+	}
 	layers := append(append([]library.Facts(nil), before...), after...)
 	// fmt prints a map in key order, whatever the key type: the episode
 	// maps have struct keys, which encoding/json refuses.
@@ -849,7 +896,8 @@ func (a *App) queueImages(ctx context.Context, aid int, layers []library.Facts) 
 		}
 		break
 	}
-	wants = append(wants, want{m.FanartURL, "fanart"}, want{m.BannerURL, "banner"}, want{m.LogoURL, "logo"})
+	wants = append(wants, want{m.FanartURL, "fanart"}, want{m.BannerURL, "banner"}, want{m.LogoURL, "logo"},
+		want{m.SeasonPosterURL, "season_poster"}, want{m.SpecialsPosterURL, "season_poster"})
 	if a.SettingBool(ctx, SettingEpisodeThumbnails) {
 		rows, err := a.Store.Q().ListPublishableEpisodesOfAID(ctx, sql.NullInt64{Int64: int64(aid), Valid: true})
 		if err != nil {

@@ -26,6 +26,7 @@ export const qk = {
   events: ["events"] as const,
   settings: ["settings"] as const,
   mediaServer: ["media-server"] as const,
+  tmdb: ["tmdb-settings"] as const,
   indexers: ["indexers"] as const,
   backends: ["backends"] as const,
   backendAudit: ["backend-audit"] as const,
@@ -368,6 +369,11 @@ export const settingsQuery = queryOptions({
 export const mediaServerQuery = queryOptions({
   queryKey: qk.mediaServer,
   queryFn: ({ signal }) => api.get<T.MediaServer>("/settings/media-server", { signal }),
+});
+
+export const tmdbSettingsQuery = queryOptions({
+  queryKey: qk.tmdb,
+  queryFn: ({ signal }) => api.get<T.TMDBSettings>("/settings/tmdb", { signal }),
 });
 
 /* ---------- acquisition ---------- */

@@ -1,6 +1,7 @@
 package library
 
 import (
+	"bytes"
 	"encoding/xml"
 	"reflect"
 	"regexp"
@@ -535,5 +536,59 @@ func TestStripHTML(t *testing.T) {
 	}
 	if got := StripHTML("a < b and c > d"); got != "a < b and c > d" {
 		t.Errorf("a comparison was taken for a tag: %q", got)
+	}
+}
+
+// A TMDB season poster stands in for an anime's own poster in its season
+// folder, and TMDB's specials poster for the first member's in Season 00.
+// In mode anidb a season folder gets a poster only from TMDB.
+func TestSeasonPostersFromTMDB(t *testing.T) {
+	jpg := Image{Data: []byte{0xFF, 0xD8, 0xFF, 1}, Ext: "jpg"}
+	season := Image{Data: []byte{0xFF, 0xD8, 0xFF, 2}, Ext: "jpg"}
+	specials := Image{Data: []byte("\x89PNG\r\n\x1a\nspecials"), Ext: "png"}
+	own := []byte("\x89PNG\r\n\x1a\nshippuden")
+	setup := func() []Anime {
+		all := narutoFranchise()
+		all[0].Meta = &Meta{Title: "Naruto", StartDate: "2002-10-03", Poster: jpg.Data, PosterExt: "jpg", SeasonPoster: season, SpecialsPoster: specials,
+			Episodes: map[EpisodeKey]EpisodeMeta{}}
+		all[1].Meta = &Meta{Title: "Naruto: Shippuden", StartDate: "2007-02-15", Poster: own, PosterExt: "png", Episodes: map[EpisodeKey]EpisodeMeta{}}
+		return all
+	}
+	items := []Item{ep(1, 1, "R", 1), ep(3, 1, "S", 1), ep(5, 2, "R", 500)}
+	plan := func(mode string) map[string][]byte {
+		des, _ := Plan(Inputs{Now: now, Mode: mode, Anime: setup(), Items: items})
+		out := map[string][]byte{}
+		for _, f := range des.Files {
+			out[f.RelPath] = f.Content
+		}
+		return out
+	}
+	files := plan(ModeFranchise)
+	for p, want := range map[string][]byte{
+		"Naruto (2002)/poster.jpg":           jpg.Data,
+		"Naruto (2002)/Season 00/poster.png": specials.Data,
+		"Naruto (2002)/Season 01/poster.jpg": season.Data,
+		"Naruto (2002)/Season 02/poster.png": own,
+	} {
+		if !bytes.Equal(files[p], want) {
+			t.Errorf("franchise %s: %q", p, files[p])
+		}
+	}
+	if _, ok := files["Naruto (2002)/Season 00/poster.jpg"]; ok {
+		t.Error("Season 00 has two posters")
+	}
+
+	var seasonPosters []string
+	for p, b := range plan(ModeAniDB) {
+		if strings.Contains(p, "/Season 0") && strings.Contains(p, "/poster.") {
+			seasonPosters = append(seasonPosters, p)
+			if strings.HasSuffix(p, "/Season 00/poster.png") != bytes.Equal(b, specials.Data) || strings.HasSuffix(p, "/Season 01/poster.jpg") != bytes.Equal(b, season.Data) {
+				t.Errorf("anidb %s: %q", p, b)
+			}
+		}
+	}
+	// Naruto's two season folders; Shippuden has no TMDB poster.
+	if len(seasonPosters) != 2 {
+		t.Errorf("anidb season posters: %v", seasonPosters)
 	}
 }

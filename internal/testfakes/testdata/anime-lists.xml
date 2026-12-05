@@ -2,10 +2,10 @@
 <!-- Synthetic fixture in the format of Anime-Lists' anime-list-master.xml.
      The anime, their IDs and their titles are invented for Kura's tests. -->
 <anime-list>
-  <anime anidbid="800001" tvdbid="990001" defaulttvdbseason="1" episodeoffset="" tmdbtv="" tmdbseason="" tmdboffset="" tmdbid="" imdbid="">
+  <anime anidbid="800001" tvdbid="990001" defaulttvdbseason="1" episodeoffset="" tmdbtv="990101" tmdbseason="1" tmdboffset="" tmdbid="" imdbid="">
     <name>Kura no Shiro</name>
   </anime>
-  <anime anidbid="800002" tvdbid="990001" defaulttvdbseason="2" episodeoffset="" tmdbtv="" tmdbseason="" tmdboffset="" tmdbid="" imdbid="">
+  <anime anidbid="800002" tvdbid="990001" defaulttvdbseason="2" episodeoffset="" tmdbtv="990101" tmdbseason="2" tmdboffset="" tmdbid="" imdbid="">
     <name>Kura no Shiro Zoku</name>
   </anime>
   <anime anidbid="800003" tvdbid="990002" defaulttvdbseason="a" episodeoffset="" tmdbtv="" tmdbseason="" tmdboffset="" tmdbid="" imdbid="">

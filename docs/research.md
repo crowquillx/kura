@@ -165,7 +165,7 @@ The reports recommend designs. The lead's decisions are final. These are the dif
 | SeaDex | None found | Planned, optional. Ask the maintainers before scheduled polling. |
 | TRaSH Guides | MIT | Planned default group tiers, with the notice. |
 | AniList API | Terms not re-read; live limit header showed 30 per minute | Planned (Phase 4). |
-| TMDB API | Non-commercial with attribution; user's own key | Optional. |
+| TMDB API | Non-commercial with attribution; user's own key; no cache longer than six months | Season posters only, with the operator's own key, off without one ([ADR 0029](adr/0029-tmdb-season-posters.md)). |
 | TVDB v4 API | Attribution required; open-source terms unclear | Do not embed a project key. |
 | Nyaa | No API terms found | RSS only, if used. |
 
@@ -283,6 +283,17 @@ Added on 2026-11-30, when both became metadata sources. These are notes by the i
 - Seen in the one live run (six anime): the reply shape `internal/anizip` expects; every image URL was on `artworks.thetvdb.com`; `mappings.anilist_id` was present.
 
 **Images.** AniList's and TheTVDB's image hosts were asked for 29 files in the live run. Their terms for automated downloads were not examined. Kura downloads each file once, for library anime only, and serves it to nobody but the owner's own media server and interface.
+
+### TMDB
+
+Added on 2026-12-05, when TMDB became the source of season posters ([ADR 0029](adr/0029-tmdb-season-posters.md)). Read from TMDB's developer documentation and terms on that day; **the client was never run against TMDB**, and no reply for a real series was seen.
+
+- **Authentication** (developer.themoviedb.org/docs/authentication-application): API v3 takes either the `api_key` query parameter or the API read access token as `Authorization: Bearer`; the page says both "provide the same level of access". A bad key is HTTP 401, code 7 (developer.themoviedb.org/docs/errors).
+- **Series record** (developer.themoviedb.org/reference/tv-series-details): `GET /3/tv/{series_id}` has `poster_path`, `backdrop_path` and `seasons`, whose elements have `air_date`, `episode_count`, `id`, `name`, `overview`, `poster_path`, `season_number` and `vote_average`. The documented example has season 0, named "Specials".
+- **Not found**: the error table lists HTTP 404 with code 6 ("Invalid id") and code 34 ("The resource you requested could not be found"); which one an unknown series gets is not stated. Kura reads the status only.
+- **Images** (developer.themoviedb.org/docs/image-basics, /reference/configuration-details): `https://image.tmdb.org/t/p/{size}{file_path}`; poster sizes in the example configuration are `w92` to `w780` and `original`. Logos may be SVG; Kura reads no logo from TMDB.
+- **Rate limit** (developer.themoviedb.org/docs/rate-limiting): the old 40 per 10 seconds was removed on 2019-12-16; the upper limit is "somewhere in the 40 requests per second range" and may change; a 429 is to be respected.
+- **Terms** (themoviedb.org/api-terms-of-use): no commercial use without a written agreement; the TMDB logo and the notice that the product "uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB" are to be shown; no cache of any information for longer than six months, and a purge on termination; TMDB is not to be used as an image host for other material. Kura shows the shorter notice TMDB's attribution page uses ("This product uses the TMDB API but is not endorsed or certified by TMDB."); it does not show the TMDB logo, which the terms ask for and which is not settled.
 
 ### Closed by decision
 

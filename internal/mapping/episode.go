@@ -263,3 +263,33 @@ func (ix *Index) TMDBSeries(aid int) string {
 	}
 	return ""
 }
+
+// TMDBSeason returns the TMDB series and season that hold an anime's first
+// regular episode in TMDB's aired order, and whether a regular episode of
+// another AniDB anime is placed in that season too. ok is false when the
+// datasets place that episode in no TMDB season, in two places, or in
+// season 0: an anime TMDB files among the specials has no season of its
+// own.
+func (ix *Index) TMDBSeason(aid int) (series string, season int, shared, ok bool) {
+	for _, t := range ix.ToProvider(domain.EpisodeRef{AID: aid, Kind: domain.KindRegular, Number: 1}, "tmdb", OrderingAired) {
+		s := t.Segment
+		if t.State == StateAbsent || len(t.Episodes) == 0 || !s.HasSeason || s.ObjKind != ObjSeries {
+			continue
+		}
+		if ok && (s.ExternalID != series || s.Season != season) {
+			return "", 0, false, false
+		}
+		series, season, ok = s.ExternalID, s.Season, true
+	}
+	if !ok || season == 0 {
+		return "", 0, false, false
+	}
+	for _, i := range ix.byObj[objKey{"tmdb", series}] {
+		s := &ix.segs[i].Segment
+		if s.AID != aid && s.Kind == domain.KindRegular && s.Ordering == OrderingAired && s.HasSeason && s.Season == season && s.State != StateAbsent {
+			shared = true
+			break
+		}
+	}
+	return series, season, shared, true
+}

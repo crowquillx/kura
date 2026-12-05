@@ -753,6 +753,8 @@ func (s *Server) table() []Route {
 		auth(get, "/settings/seadex", s.handleGetSeaDex),
 		auth(put, "/settings/seadex", s.handlePutSeaDex),
 		auth(post, "/settings/seadex/test", s.handleTestSeaDex),
+		auth(get, "/settings/tmdb", s.handleGetTMDB),
+		auth(put, "/settings/tmdb", s.handlePutTMDB),
 
 		auth(get, "/indexers", s.handleListIndexers),
 		auth(post, "/indexers", s.handleCreateIndexer),

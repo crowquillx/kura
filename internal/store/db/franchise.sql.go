@@ -63,6 +63,18 @@ func (q *Queries) DeletePresentationShow(ctx context.Context, id int64) error {
 	return err
 }
 
+const deleteTMDBSeriesBefore = `-- name: DeleteTMDBSeriesBefore :execrows
+DELETE FROM tmdb_series WHERE fetched_at < ?
+`
+
+func (q *Queries) DeleteTMDBSeriesBefore(ctx context.Context, fetchedAt string) (int64, error) {
+	result, err := q.exec(ctx, q.deleteTMDBSeriesBeforeStmt, deleteTMDBSeriesBefore, fetchedAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const getAniListMedia = `-- name: GetAniListMedia :one
 SELECT id, fetched_at, not_found, body FROM anilist_media WHERE id = ?
 `
@@ -211,6 +223,22 @@ func (q *Queries) GetPresentationShowBySyntheticIMDb(ctx context.Context, synthe
 		&i.SyntheticImdb,
 		&i.SeasonOrder,
 		&i.ReorderedAt,
+	)
+	return i, err
+}
+
+const getTMDBSeries = `-- name: GetTMDBSeries :one
+SELECT id, fetched_at, not_found, body FROM tmdb_series WHERE id = ?
+`
+
+func (q *Queries) GetTMDBSeries(ctx context.Context, id int64) (TmdbSeries, error) {
+	row := q.queryRow(ctx, q.getTMDBSeriesStmt, getTMDBSeries, id)
+	var i TmdbSeries
+	err := row.Scan(
+		&i.ID,
+		&i.FetchedAt,
+		&i.NotFound,
+		&i.Body,
 	)
 	return i, err
 }
@@ -663,6 +691,38 @@ func (q *Queries) ListSeasonsOfShow(ctx context.Context, showID int64) ([]Presen
 	return items, nil
 }
 
+const listTMDBSeries = `-- name: ListTMDBSeries :many
+SELECT id, fetched_at, not_found, body FROM tmdb_series WHERE not_found = 0 ORDER BY id
+`
+
+func (q *Queries) ListTMDBSeries(ctx context.Context) ([]TmdbSeries, error) {
+	rows, err := q.query(ctx, q.listTMDBSeriesStmt, listTMDBSeries)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TmdbSeries{}
+	for rows.Next() {
+		var i TmdbSeries
+		if err := rows.Scan(
+			&i.ID,
+			&i.FetchedAt,
+			&i.NotFound,
+			&i.Body,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markShowReordered = `-- name: MarkShowReordered :exec
 UPDATE presentation_shows SET reordered_at = ?, updated_at = ? WHERE id = ?
 `
@@ -947,6 +1007,28 @@ func (q *Queries) UpsertMetadataState(ctx context.Context, arg UpsertMetadataSta
 		arg.ContentHash,
 		arg.ChangedAt,
 		arg.Error,
+	)
+	return err
+}
+
+const upsertTMDBSeries = `-- name: UpsertTMDBSeries :exec
+INSERT INTO tmdb_series (id, fetched_at, not_found, body) VALUES (?, ?, ?, ?)
+ON CONFLICT (id) DO UPDATE SET fetched_at = excluded.fetched_at, not_found = excluded.not_found, body = excluded.body
+`
+
+type UpsertTMDBSeriesParams struct {
+	ID        int64
+	FetchedAt string
+	NotFound  int64
+	Body      string
+}
+
+func (q *Queries) UpsertTMDBSeries(ctx context.Context, arg UpsertTMDBSeriesParams) error {
+	_, err := q.exec(ctx, q.upsertTMDBSeriesStmt, upsertTMDBSeries,
+		arg.ID,
+		arg.FetchedAt,
+		arg.NotFound,
+		arg.Body,
 	)
 	return err
 }

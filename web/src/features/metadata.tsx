@@ -2,15 +2,15 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import { api, ApiError, buildUrl } from "../api/client";
-import { animeRelatedQuery, metadataStatusQuery, qk, settingsQuery } from "../api/queries";
-import type { Anime, AnimeRelated, Franchise, MetadataRefresh, MetadataRefreshAll, MetadataStatus } from "../api/types";
+import { animeRelatedQuery, metadataStatusQuery, qk, settingsQuery, tmdbSettingsQuery } from "../api/queries";
+import type { Anime, AnimeRelated, Franchise, MetadataRefresh, MetadataRefreshAll, MetadataStatus, TMDBSettings, TMDBSettingsInput } from "../api/types";
 import { humanize, num } from "../lib/format";
 import { IconRefresh } from "../ui/icons";
-import { Badge, Button, Card, CardHeader, ErrorState, Field, Input, Loading, Skeleton, Stat } from "../ui/primitives";
+import { Badge, Button, Card, CardHeader, Checkbox, ErrorState, Field, Input, Loading, Skeleton, Stat } from "../ui/primitives";
 import { toast } from "../ui/Toast";
 import { SettingsForm, type SettingText } from "./settingsForm";
 
-const SOURCE_NAMES: Record<string, string> = { anilist: "AniList", "ani.zip": "ani.zip", anizip: "ani.zip", anidb: "AniDB", dataset: "datasets" };
+const SOURCE_NAMES: Record<string, string> = { anilist: "AniList", "ani.zip": "ani.zip", anizip: "ani.zip", anidb: "AniDB", dataset: "datasets", tmdb: "TMDB" };
 
 export function sourceName(s: string): string {
   return SOURCE_NAMES[s] ?? s;
@@ -301,6 +301,70 @@ export function MetadataStatusCard({ status }: { status: MetadataStatus }) {
   );
 }
 
+/** Settings → Metadata → Season posters: the operator's own TMDB key. The key is write-only. */
+export function TMDBSettingsCard() {
+  const q = useQuery(tmdbSettingsQuery);
+  return (
+    <section aria-labelledby="metadata-tmdb" className="flex flex-col gap-2" data-testid="tmdb-settings">
+      <h2 id="metadata-tmdb" className="text-sm font-semibold">
+        Season posters from TMDB
+      </h2>
+      <p className="max-w-[80ch] text-sm text-muted">
+        TMDB has a poster for each season of a series and for its specials, which the other sources do not. With your own TMDB API key (free for personal use, from your TMDB account's API settings), Kura asks TMDB once a month per series and publishes those posters in the season folders; a season TMDB shares between several AniDB anime keeps the anime's own poster. Kura sends TMDB the series IDs the mapping datasets name and nothing else. Needs “Download artwork”.
+      </p>
+      {q.isPending ? <Loading /> : q.isError ? <ErrorState error={q.error} retry={() => void q.refetch()} /> : <TMDBForm key={JSON.stringify(q.data)} initial={q.data} />}
+      <p className="text-xs text-faint">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
+    </section>
+  );
+}
+
+function TMDBForm({ initial }: { initial: TMDBSettings }) {
+  const client = useQueryClient();
+  const [enabled, setEnabled] = useState(initial.enabled);
+  const [apiKey, setApiKey] = useState("");
+  const put = useMutation({
+    mutationFn: (body: TMDBSettingsInput) => api.put<TMDBSettings>("/settings/tmdb", { body }),
+    onSuccess: (_, body) => {
+      toast.ok(body.clear_api_key ? "TMDB key removed" : "TMDB settings saved");
+      setApiKey("");
+      void client.invalidateQueries({ queryKey: qk.tmdb });
+    },
+  });
+  const fields = put.error instanceof ApiError ? put.error.fields : {};
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    // The key is write-only: an empty value keeps the stored one.
+    const body: TMDBSettingsInput = { enabled };
+    if (apiKey.trim() !== "") body.api_key = apiKey.trim();
+    put.mutate(body);
+  }
+  return (
+    <Card>
+      <form onSubmit={submit} className="flex flex-col gap-3 p-4" aria-label="TMDB">
+        <Checkbox label="Ask TMDB for season posters" hint="Off, nothing is asked; posters already downloaded stay in use." checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+        <Field label="API key or read access token" hint={initial.api_key_set ? "A key is stored. Leave empty to keep it." : "No key is stored: TMDB is not asked."} error={fields.api_key}>
+          {(a) => (
+            <div className="flex items-center gap-2">
+              <Input {...a} type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} autoComplete="off" placeholder={initial.api_key_set ? "••••••••" : ""} data-testid="tmdb-key" />
+              {initial.api_key_set ? (
+                <Button onClick={() => put.mutate({ enabled, clear_api_key: true })} data-testid="tmdb-clear-key">
+                  Clear
+                </Button>
+              ) : null}
+            </div>
+          )}
+        </Field>
+        {put.isError && Object.keys(fields).length === 0 ? <ErrorState error={put.error} title="The TMDB settings were not saved" /> : null}
+        <div>
+          <Button type="submit" variant="primary" busy={put.isPending} data-testid="tmdb-save">
+            Save
+          </Button>
+        </div>
+      </form>
+    </Card>
+  );
+}
+
 const TEXT: Record<string, SettingText> = {
   // The one-line description of each service is the server's own, shown under the switch.
   "metadata.anilist.enabled": { title: "Use AniList" },
@@ -358,6 +422,7 @@ export function MetadataScreen() {
             </h2>
             <SettingsForm data={settings.data} names={IMAGES} label="Image options" text={TEXT} />
           </section>
+          <TMDBSettingsCard />
         </>
       )}
     </div>

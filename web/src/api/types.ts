@@ -1019,6 +1019,9 @@ export interface Settings {
 export type MediaServer = Req<S["MediaServer"]>;
 export type MediaServerInput = S["MediaServerInput"] & { clear_api_key?: boolean };
 
+export type TMDBSettings = Req<S["TMDBSettings"]>;
+export type TMDBSettingsInput = S["TMDBSettingsInput"];
+
 export interface MediaServerTest {
   ok: boolean;
   status?: number;

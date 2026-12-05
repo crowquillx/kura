@@ -533,6 +533,8 @@ type PruneJobResult struct {
 	HeldByStream bool `json:"held_by_event_stream"`
 	// WebhookDeliveries is the number of delivery-log rows deleted.
 	WebhookDeliveries int64 `json:"webhook_deliveries"`
+	// TMDBSeries is the number of stored TMDB replies deleted for age.
+	TMDBSeries int64 `json:"tmdb_series"`
 }
 
 // runPrune applies retention: finished jobs older than retention.jobs_days
@@ -590,6 +592,12 @@ func (a *App) runPrune(ctx context.Context, _ worker.Job) (any, error) {
 			}
 		}
 	}
+	// TMDB's terms allow no cache of its data longer than six months.
+	n, err := a.pruneTMDB(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("prune TMDB replies: %w", err)
+	}
+	res.TMDBSeries = n
 	if res.Jobs+res.Events > 0 {
 		a.Log.Info("retention", "jobs_deleted", res.Jobs, "events_deleted", res.Events)
 	}

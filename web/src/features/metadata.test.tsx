@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AnimeRelated, MetadataStatus } from "../api/types";
 import { refusal, renderWithQuery, stubApi } from "../test/server";
 import { toast } from "../ui/Toast";
-import { FranchiseOverride, MetadataStatusCard } from "./metadata";
+import { FranchiseOverride, MetadataStatusCard, TMDBSettingsCard } from "./metadata";
 
 const STATUS: MetadataStatus = {
   anilist_enabled: true,
@@ -101,5 +101,33 @@ describe("FranchiseOverride", () => {
     await user.click(screen.getByRole("button", { name: "Remove override" }));
     expect(await screen.findByText("Franchise override removed")).toBeInTheDocument();
     expect(calls.filter((c) => c.method === "DELETE")).toEqual([{ method: "DELETE", path: "/anime/3/franchise", body: undefined }]);
+  });
+});
+
+describe("TMDBSettingsCard", () => {
+  it("sends a new key, never shows a stored one, and clears it on request", async () => {
+    let stored = false;
+    const calls = stubApi((c) => {
+      if (c.path !== "/settings/tmdb") return undefined;
+      if (c.method === "PUT") {
+        const body = c.body as { api_key?: string; clear_api_key?: boolean };
+        stored = body.clear_api_key ? false : stored || Boolean(body.api_key);
+      }
+      return { status: 200, body: { enabled: true, api_key_set: stored } };
+    });
+    const user = userEvent.setup();
+    renderWithQuery(<TMDBSettingsCard />);
+    expect(await screen.findByText("No key is stored: TMDB is not asked.")).toBeInTheDocument();
+    expect(screen.getByTestId("tmdb-settings")).toHaveTextContent("not endorsed or certified by TMDB");
+    await user.type(screen.getByTestId("tmdb-key"), " abc123 ");
+    await user.click(screen.getByTestId("tmdb-save"));
+    expect(await screen.findByText("A key is stored. Leave empty to keep it.")).toBeInTheDocument();
+    expect(screen.getByTestId("tmdb-key")).toHaveValue("");
+    // Saving with the field empty keeps the stored key: no api_key is sent.
+    await user.click(screen.getByTestId("tmdb-save"));
+    await user.click(await screen.findByTestId("tmdb-clear-key"));
+    expect(await screen.findByText("No key is stored: TMDB is not asked.")).toBeInTheDocument();
+    const puts = calls.filter((c) => c.method === "PUT").map((c) => c.body);
+    expect(puts).toEqual([{ enabled: true, api_key: "abc123" }, { enabled: true }, { enabled: true, clear_api_key: true }]);
   });
 });

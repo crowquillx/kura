@@ -22,8 +22,13 @@ type Facts struct {
 	FanartURL string
 	BannerURL string
 	// LogoURL is a transparent title logo (a "clearlogo").
-	LogoURL  string
-	Episodes map[EpisodeKey]EpisodeFacts
+	LogoURL string
+	// SeasonPosterURL is the poster of the season the anime is at a
+	// provider that has season posters, when that season is the anime's
+	// alone; SpecialsPosterURL is the poster of that series' specials.
+	SeasonPosterURL   string
+	SpecialsPosterURL string
+	Episodes          map[EpisodeKey]EpisodeFacts
 }
 
 // EpisodeFacts is what one source says about an episode.
@@ -108,6 +113,8 @@ func MergeOrdered(base *Meta, order []string, before, after []Facts) *Meta {
 		str("fanart", &m.FanartURL, l.FanartURL, l.Source)
 		str("banner", &m.BannerURL, l.BannerURL, l.Source)
 		str("logo", &m.LogoURL, l.LogoURL, l.Source)
+		str("season_poster", &m.SeasonPosterURL, l.SeasonPosterURL, l.Source)
+		str("specials_poster", &m.SpecialsPosterURL, l.SpecialsPosterURL, l.Source)
 		if len(m.Genres) == 0 && len(l.Genres) > 0 {
 			m.Genres, m.Sources["genres"] = append([]string(nil), l.Genres...), l.Source
 		}

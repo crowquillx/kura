@@ -123,3 +123,27 @@ func TestTMDBSeries(t *testing.T) {
 		}
 	}
 }
+
+func TestTMDBSeason(t *testing.T) {
+	ix := resolveFixture()
+	type want struct {
+		series        string
+		season        int
+		shared, found bool
+	}
+	for aid, w := range map[int]want{
+		100: {"500", 2, false, true},
+		200: {},                     // in season 0
+		300: {"502", 1, true, true}, // anime 301 is in the same season
+		400: {"503", 1, false, true},
+		500: {}, // a film
+		600: {}, // filed in two places
+		700: {}, // an absolute numbering only
+		999: {},
+	} {
+		series, season, shared, ok := ix.TMDBSeason(aid)
+		if got := (want{series, season, shared, ok}); got != w {
+			t.Errorf("TMDBSeason(%d) = %+v, want %+v", aid, got, w)
+		}
+	}
+}

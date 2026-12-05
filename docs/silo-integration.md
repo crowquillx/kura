@@ -188,7 +188,7 @@ All as regular files through the publisher, tracked in its manifest (`internal/l
 | `<link base name>.nfo` | `<title>`, `<season>` and `<episode>` as in the link name, `<aired>`, `<plot>`, `<runtime>`, `<uniqueid type="anidb">` with the AniDB episode ID when known |
 | `poster.<ext>`, `fanart.<ext>`, `banner.<ext>` | The first member's cover, backdrop and banner |
 | `clearlogo.<ext>` | The first member's title logo, from ani.zip. Silo reads `logo` or `clearlogo` in the series folder as the series logo (`internal/metadata/nfo/images.go`, read at `silo-server` commit `cf67b46d5`; not tested against a running Silo) |
-| `Season NN/poster.<ext>` | Each member's own cover; the show's for `Season 00` |
+| `Season NN/poster.<ext>` | Each member's TMDB season poster when TMDB has one and the season is that member's alone, else its own cover; for `Season 00` TMDB's specials poster of the first member's series, else the show's cover. Mode `anidb`: `Season 01` and `Season 00` only from TMDB ([ADR 0029](adr/0029-tmdb-season-posters.md)) |
 | `<link base name>-thumb.<ext>` | The episode's still, with `metadata.episode_thumbnails` on |
 
 ### Where it comes from
@@ -197,7 +197,8 @@ All as regular files through the publisher, tracked in its manifest (`internal/l
 |---|---|---|
 | AniDB HTTP API | Everything it has; it wins every field it supplies | A client the operator registers ([anidb.md](anidb.md)). Optional, and never run against AniDB |
 | AniList (`graphql.anilist.co`) | Titles (English, romanised, native), description, dates, status, genres, studios, score, cover, banner, relations | Nothing: public, no account. Setting `metadata.anilist.enabled`, default on |
-| ani.zip (`api.ani.zip`) | Per episode: titles, air date, overview, runtime, still, AniDB episode ID. Per show: a backdrop and a logo | Nothing. **Unofficial, undocumented, no published terms.** Setting `metadata.anizip.enabled`, default on |
+| ani.zip (`api.ani.zip`) | Per episode: titles, air date, overview, runtime, still, AniDB episode ID. Per show: a backdrop and a logo |
+| TMDB (`api.themoviedb.org`) | Season and specials posters only | The operator's own key (Settings → Metadata). Off without one. **Never run against TMDB** | Nothing. **Unofficial, undocumented, no published terms.** Setting `metadata.anizip.enabled`, default on |
 | Mapping datasets | The title, when nothing else has one | Nothing |
 
 The merge is per field, in that order, and each field's source is recorded (`metadata_sources` in the API). Images are downloaded once into `<data dir>/images` over `https` from an allow-list of hosts (`s4.anilist.co`, `artworks.thetvdb.com`, `image.tmdb.org`), checked for content type, size (10 MiB) and format, and copied into the tree. A failed image never blocks a publish.

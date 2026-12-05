@@ -5242,6 +5242,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/settings/tmdb": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** TMDB configuration, without the API key. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Configuration. `api_key_set` says whether a key is stored. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["TMDBSettings"];
+                    };
+                };
+            };
+        };
+        /**
+         * Replace the TMDB configuration.
+         * @description TMDB supplies season posters only (ADR 0029). It is asked only while
+         *     `enabled` is true, a key is stored and `metadata.images` is on. The
+         *     key is the operator's own TMDB API key (v3) or API read access token
+         *     (v4). `api_key` is write-only: leaving it out, or sending an empty
+         *     string, keeps the stored key.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["TMDBSettingsInput"];
+                };
+            };
+            responses: {
+                /** @description Configuration after the change, without the API key. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["TMDBSettings"];
+                    };
+                };
+                422: components["responses"]["Error"];
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/settings/seadex/test": {
         parameters: {
             query?: never;
@@ -9779,6 +9847,16 @@ export interface components {
             api_key_set?: boolean;
             library_id?: string;
             path_map?: components["schemas"]["PathMapping"][];
+        };
+        TMDBSettings: {
+            enabled: boolean;
+            api_key_set: boolean;
+        };
+        TMDBSettingsInput: {
+            enabled?: boolean;
+            api_key?: string;
+            /** @description Remove the stored key. Not together with a new `api_key`. */
+            clear_api_key?: boolean;
         };
         MediaServerInput: {
             /** @description Remove the stored key. Only together with `enabled` false and no new `api_key`; an enabled media server needs a key. */

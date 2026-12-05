@@ -3701,6 +3701,41 @@ paths:
                 $ref: "#/components/schemas/SeaDexConfig"
         "422":
           $ref: "#/components/responses/Error"
+  /settings/tmdb:
+    get:
+      tags: [settings]
+      summary: TMDB configuration, without the API key.
+      responses:
+        "200":
+          description: Configuration. `api_key_set` says whether a key is stored.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TMDBSettings"
+    put:
+      tags: [settings]
+      summary: Replace the TMDB configuration.
+      description: |
+        TMDB supplies season posters only (ADR 0029). It is asked only while
+        `enabled` is true, a key is stored and `metadata.images` is on. The
+        key is the operator's own TMDB API key (v3) or API read access token
+        (v4). `api_key` is write-only: leaving it out, or sending an empty
+        string, keeps the stored key.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TMDBSettingsInput"
+      responses:
+        "200":
+          description: Configuration after the change, without the API key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TMDBSettings"
+        "422":
+          $ref: "#/components/responses/Error"
   /settings/seadex/test:
     post:
       tags: [acquisition]
@@ -7449,6 +7484,26 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/PathMapping"
+    TMDBSettings:
+      type: object
+      required: [enabled, api_key_set]
+      properties:
+        enabled:
+          type: boolean
+        api_key_set:
+          type: boolean
+    TMDBSettingsInput:
+      type: object
+      additionalProperties: false
+      properties:
+        enabled:
+          type: boolean
+        api_key:
+          type: string
+          writeOnly: true
+        clear_api_key:
+          type: boolean
+          description: Remove the stored key. Not together with a new `api_key`.
     MediaServerInput:
       type: object
       additionalProperties: false

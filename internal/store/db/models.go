@@ -666,6 +666,13 @@ type StorageRoot struct {
 	CreatedAt       string
 }
 
+type TmdbSeries struct {
+	ID        int64
+	FetchedAt string
+	NotFound  int64
+	Body      string
+}
+
 type User struct {
 	ID           int64
 	Username     string

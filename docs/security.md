@@ -191,6 +191,15 @@ Added on 2026-11-30. On by default; see [deployment.md](deployment.md#outbound-s
 - **A copy, not a link.** Images are written into the published tree as regular files by the publisher, inside the library root, like every other sidecar.
 - Not done: the image hosts' certificates are checked by Go's default verification only; there is no pinning. A compromised allow-listed host could serve a large number of valid images; the queue is bounded by the library's episodes.
 
+### Season posters from TMDB
+
+Added on 2026-12-05 ([ADR 0029](adr/0029-tmdb-season-posters.md)). Off until an operator enters a key.
+
+- **A credential: the operator's TMDB key.** Stored sealed under the key file (`tmdb.api_key`, use `tmdb.api_key`), never returned by the API (`api_key_set` only), never in a log, an event or an error, and removed by `ResetSecrets` like the others. A v3 key travels in the query string (`api_key`), a read access token in `Authorization`; `netguard` strips the URL from transport errors, so the key does not reach an error message either way. A read access token is preferred for that reason.
+- **What leaves Kura:** TMDB series IDs from the mapping datasets, and the key. Nothing about files.
+- **The reply is untrusted.** Capped at 2 MiB, parsed into a fixed shape by fuzz-tested code; an image path is used only if it is one segment ending in `.jpg`, `.jpeg` or `.png`, and the URL built from it then passes the image allow-list like any other.
+- **Retention.** Stored replies are deleted after 180 days by the prune job (TMDB's terms allow six months).
+
 ### File records from ani.zip
 
 Added on 2026-12-01 ([ADR 0023](adr/0023-anizip-first-anidb-gap-filler.md)). On by default while ani.zip is on; `metadata.anizip.file_lookups` switches it off.

@@ -26,6 +26,9 @@ type imageIndex struct {
 	// posters are an anime's poster URLs, preferred first.
 	posters map[int][]string
 	thumbs  map[int]map[library.EpisodeKey]string
+	// seasons and specials are an anime's TMDB season poster and the
+	// poster of its series' specials.
+	seasons, specials map[int]string
 }
 
 func (a *App) imageIndex(ctx context.Context) (*imageIndex, error) {
@@ -36,10 +39,17 @@ func (a *App) imageIndex(ctx context.Context) (*imageIndex, error) {
 	if err != nil {
 		return nil, err
 	}
-	idx := &imageIndex{at: time.Now(), posters: map[int][]string{}, thumbs: map[int]map[library.EpisodeKey]string{}}
+	idx := &imageIndex{at: time.Now(), posters: map[int][]string{}, thumbs: map[int]map[library.EpisodeKey]string{},
+		seasons: map[int]string{}, specials: map[int]string{}}
 	for aid, m := range meta {
 		if m == nil {
 			continue
+		}
+		if m.SeasonPosterURL != "" {
+			idx.seasons[aid] = m.SeasonPosterURL
+		}
+		if m.SpecialsPosterURL != "" {
+			idx.specials[aid] = m.SpecialsPosterURL
 		}
 		if urls := posterURLs(m); len(urls) > 0 {
 			idx.posters[aid] = urls
@@ -147,9 +157,10 @@ func (a *App) StillsOf(ctx context.Context, aid int) map[library.EpisodeKey]bool
 }
 
 // SeasonPosterOf returns the poster the published tree shows for one
-// season of a stored show: the poster of the anime placed there, and for
-// season 0 (the specials) the poster of the show's first season, as the
-// sidecars have it. It never fetches anything.
+// season of a stored show, as the sidecars have it: the anime's TMDB season
+// poster, else the poster of the anime placed there; for season 0 (the
+// specials) TMDB's specials poster of the show's first season, else that
+// anime's poster. It never fetches anything.
 func (a *App) SeasonPosterOf(ctx context.Context, pres db.Presentation, showID int64, season int) (data []byte, ext string, ok bool, err error) {
 	if pres.Mode != library.ModeFranchise {
 		return nil, "", false, ErrNotFranchise
@@ -185,6 +196,15 @@ func (a *App) SeasonPosterOf(ctx context.Context, pres db.Presentation, showID i
 	}
 	if !aid.Valid {
 		return nil, "", false, nil
+	}
+	if idx, err := a.imageIndex(ctx); err == nil {
+		u := idx.seasons[int(aid.Int64)]
+		if season == 0 {
+			u = idx.specials[int(aid.Int64)]
+		}
+		if data, ext, ok = a.cachedImage(ctx, u); ok {
+			return data, ext, true, nil
+		}
 	}
 	data, ext, ok = a.PosterOf(ctx, int(aid.Int64))
 	return data, ext, ok, nil

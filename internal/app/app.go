@@ -112,6 +112,7 @@ type App struct {
 	progressBook *progressBook
 	anidbSt      anidbState
 	azFiles      anizipFilesState
+	tmdb         tmdbState
 	// imgIdx caches which image belongs to which anime and episode for
 	// the routes that serve images (imageIndex).
 	imgIdx  atomic.Pointer[imageIndex]

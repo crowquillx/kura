@@ -41,6 +41,7 @@ var settingGroups = map[string]struct {
 	mediaserver.SettingKey: {secret: map[string]bool{"api_key": true}, what: "media server"},
 	SettingKeyAniDB:        {secret: map[string]bool{"password": true}, what: "AniDB"},
 	seadex.SettingKey:      {what: "SeaDex"},
+	SettingKeyTMDB:         {secret: map[string]bool{"api_key": true}, what: "TMDB"},
 }
 
 // ErrInvalidSetting reports a value a setting does not accept.
@@ -62,6 +63,8 @@ func (a *App) groupFields(ctx context.Context, group string) (fields map[string]
 		v, err = a.AniDBSettings(ctx)
 	case seadex.SettingKey:
 		v, err = a.SeaDexConfig(ctx)
+	case SettingKeyTMDB:
+		v, err = a.TMDBSettings(ctx)
 	default:
 		return nil, nil, ErrUnknownSetting
 	}
@@ -261,6 +264,18 @@ func (a *App) setGroupField(ctx context.Context, group, field, text string, clea
 			return &ErrInvalidSetting{Key: group + "." + field, Reason: strings.Join(parts, "; ")}
 		}
 		return err
+	case SettingKeyTMDB:
+		var cfg TMDBSettings
+		if err := strict(&cfg); err != nil {
+			return err
+		}
+		if clear {
+			cfg.APIKey = ""
+		}
+		if err := a.SetTMDBSettings(ctx, cfg, clear); err != nil {
+			return &ErrInvalidSetting{Key: group + "." + field, Reason: err.Error()}
+		}
+		return nil
 	default:
 		var cfg seadex.Config
 		if err := strict(&cfg); err != nil {

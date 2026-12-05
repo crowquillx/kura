@@ -249,6 +249,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.deleteStorageRootStmt, err = db.PrepareContext(ctx, deleteStorageRoot); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteStorageRoot: %w", err)
 	}
+	if q.deleteTMDBSeriesBeforeStmt, err = db.PrepareContext(ctx, deleteTMDBSeriesBefore); err != nil {
+		return nil, fmt.Errorf("error preparing query DeleteTMDBSeriesBefore: %w", err)
+	}
 	if q.deleteWebhookStmt, err = db.PrepareContext(ctx, deleteWebhook); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteWebhook: %w", err)
 	}
@@ -398,6 +401,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.getStorageRootByNameStmt, err = db.PrepareContext(ctx, getStorageRootByName); err != nil {
 		return nil, fmt.Errorf("error preparing query GetStorageRootByName: %w", err)
+	}
+	if q.getTMDBSeriesStmt, err = db.PrepareContext(ctx, getTMDBSeries); err != nil {
+		return nil, fmt.Errorf("error preparing query GetTMDBSeries: %w", err)
 	}
 	if q.getUserStmt, err = db.PrepareContext(ctx, getUser); err != nil {
 		return nil, fmt.Errorf("error preparing query GetUser: %w", err)
@@ -846,6 +852,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listStorageRootsStmt, err = db.PrepareContext(ctx, listStorageRoots); err != nil {
 		return nil, fmt.Errorf("error preparing query ListStorageRoots: %w", err)
 	}
+	if q.listTMDBSeriesStmt, err = db.PrepareContext(ctx, listTMDBSeries); err != nil {
+		return nil, fmt.Errorf("error preparing query ListTMDBSeries: %w", err)
+	}
 	if q.listWebhooksStmt, err = db.PrepareContext(ctx, listWebhooks); err != nil {
 		return nil, fmt.Errorf("error preparing query ListWebhooks: %w", err)
 	}
@@ -1154,6 +1163,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.upsertSettingStmt, err = db.PrepareContext(ctx, upsertSetting); err != nil {
 		return nil, fmt.Errorf("error preparing query UpsertSetting: %w", err)
+	}
+	if q.upsertTMDBSeriesStmt, err = db.PrepareContext(ctx, upsertTMDBSeries); err != nil {
+		return nil, fmt.Errorf("error preparing query UpsertTMDBSeries: %w", err)
 	}
 	return &q, nil
 }
@@ -1535,6 +1547,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing deleteStorageRootStmt: %w", cerr)
 		}
 	}
+	if q.deleteTMDBSeriesBeforeStmt != nil {
+		if cerr := q.deleteTMDBSeriesBeforeStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing deleteTMDBSeriesBeforeStmt: %w", cerr)
+		}
+	}
 	if q.deleteWebhookStmt != nil {
 		if cerr := q.deleteWebhookStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing deleteWebhookStmt: %w", cerr)
@@ -1783,6 +1800,11 @@ func (q *Queries) Close() error {
 	if q.getStorageRootByNameStmt != nil {
 		if cerr := q.getStorageRootByNameStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getStorageRootByNameStmt: %w", cerr)
+		}
+	}
+	if q.getTMDBSeriesStmt != nil {
+		if cerr := q.getTMDBSeriesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getTMDBSeriesStmt: %w", cerr)
 		}
 	}
 	if q.getUserStmt != nil {
@@ -2530,6 +2552,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listStorageRootsStmt: %w", cerr)
 		}
 	}
+	if q.listTMDBSeriesStmt != nil {
+		if cerr := q.listTMDBSeriesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listTMDBSeriesStmt: %w", cerr)
+		}
+	}
 	if q.listWebhooksStmt != nil {
 		if cerr := q.listWebhooksStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listWebhooksStmt: %w", cerr)
@@ -3045,6 +3072,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing upsertSettingStmt: %w", cerr)
 		}
 	}
+	if q.upsertTMDBSeriesStmt != nil {
+		if cerr := q.upsertTMDBSeriesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing upsertTMDBSeriesStmt: %w", cerr)
+		}
+	}
 	return err
 }
 
@@ -3159,6 +3191,7 @@ type Queries struct {
 	deleteSessionStmt                      *sql.Stmt
 	deleteSettingStmt                      *sql.Stmt
 	deleteStorageRootStmt                  *sql.Stmt
+	deleteTMDBSeriesBeforeStmt             *sql.Stmt
 	deleteWebhookStmt                      *sql.Stmt
 	failExhaustedJobsStmt                  *sql.Stmt
 	failJobStmt                            *sql.Stmt
@@ -3209,6 +3242,7 @@ type Queries struct {
 	getSonarrCompatTagByLabelStmt          *sql.Stmt
 	getStorageRootStmt                     *sql.Stmt
 	getStorageRootByNameStmt               *sql.Stmt
+	getTMDBSeriesStmt                      *sql.Stmt
 	getUserStmt                            *sql.Stmt
 	getUserByUsernameStmt                  *sql.Stmt
 	getWebhookStmt                         *sql.Stmt
@@ -3358,6 +3392,7 @@ type Queries struct {
 	listSettingsStmt                       *sql.Stmt
 	listSonarrCompatTagsStmt               *sql.Stmt
 	listStorageRootsStmt                   *sql.Stmt
+	listTMDBSeriesStmt                     *sql.Stmt
 	listWebhooksStmt                       *sql.Stmt
 	markShowReorderedStmt                  *sql.Stmt
 	maxEpisodeNumbersStmt                  *sql.Stmt
@@ -3461,6 +3496,7 @@ type Queries struct {
 	upsertPublishedFileStmt                *sql.Stmt
 	upsertPublishedLinkStmt                *sql.Stmt
 	upsertSettingStmt                      *sql.Stmt
+	upsertTMDBSeriesStmt                   *sql.Stmt
 }
 
 func (q *Queries) WithTx(tx *sql.Tx) *Queries {
@@ -3542,6 +3578,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		deleteSessionStmt:                      q.deleteSessionStmt,
 		deleteSettingStmt:                      q.deleteSettingStmt,
 		deleteStorageRootStmt:                  q.deleteStorageRootStmt,
+		deleteTMDBSeriesBeforeStmt:             q.deleteTMDBSeriesBeforeStmt,
 		deleteWebhookStmt:                      q.deleteWebhookStmt,
 		failExhaustedJobsStmt:                  q.failExhaustedJobsStmt,
 		failJobStmt:                            q.failJobStmt,
@@ -3592,6 +3629,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		getSonarrCompatTagByLabelStmt:          q.getSonarrCompatTagByLabelStmt,
 		getStorageRootStmt:                     q.getStorageRootStmt,
 		getStorageRootByNameStmt:               q.getStorageRootByNameStmt,
+		getTMDBSeriesStmt:                      q.getTMDBSeriesStmt,
 		getUserStmt:                            q.getUserStmt,
 		getUserByUsernameStmt:                  q.getUserByUsernameStmt,
 		getWebhookStmt:                         q.getWebhookStmt,
@@ -3741,6 +3779,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listSettingsStmt:                       q.listSettingsStmt,
 		listSonarrCompatTagsStmt:               q.listSonarrCompatTagsStmt,
 		listStorageRootsStmt:                   q.listStorageRootsStmt,
+		listTMDBSeriesStmt:                     q.listTMDBSeriesStmt,
 		listWebhooksStmt:                       q.listWebhooksStmt,
 		markShowReorderedStmt:                  q.markShowReorderedStmt,
 		maxEpisodeNumbersStmt:                  q.maxEpisodeNumbersStmt,
@@ -3844,5 +3883,6 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		upsertPublishedFileStmt:                q.upsertPublishedFileStmt,
 		upsertPublishedLinkStmt:                q.upsertPublishedLinkStmt,
 		upsertSettingStmt:                      q.upsertSettingStmt,
+		upsertTMDBSeriesStmt:                   q.upsertTMDBSeriesStmt,
 	}
 }

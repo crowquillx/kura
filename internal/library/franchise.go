@@ -505,9 +505,10 @@ func planFranchise(in Inputs, ids []int64, animeByID map[int64]*Anime, sels map[
 		if seasonsOf[sh][0] {
 			dir := sh.folder + "/Season 00"
 			des.Files = append(des.Files, publish.Sidecar{RelPath: dir + "/season.nfo", Content: SeasonNFO(0, nil), Key: "nfo:season:" + key + ":0"})
-			// The specials season shows the show's own poster, as in the
+			// The specials season shows TMDB's poster of the first member's
+			// specials, and without one the show's own poster, as in the
 			// library this mode mirrors.
-			if img := lead.poster(); img.ok() {
+			if img := lead.specialsPoster(); img.ok() {
 				des.Files = append(des.Files, publish.Sidecar{RelPath: dir + "/poster." + img.Ext, Content: img.Data, Key: "poster:" + key + ":0"})
 			}
 		}
@@ -517,7 +518,7 @@ func planFranchise(in Inputs, ids []int64, animeByID map[int64]*Anime, sels map[
 			}
 			dir := fmt.Sprintf("%s/Season %02d", sh.folder, m.season)
 			des.Files = append(des.Files, publish.Sidecar{RelPath: dir + "/season.nfo", Content: MemberSeasonNFO(m.season, m.a), Key: fmt.Sprintf("nfo:season:%s:%d", key, m.season)})
-			if img := m.a.Meta.poster(); img.ok() {
+			if img := m.a.Meta.seasonPoster(); img.ok() {
 				des.Files = append(des.Files, publish.Sidecar{RelPath: dir + "/poster." + img.Ext, Content: img.Data, Key: fmt.Sprintf("poster:%s:%d", key, m.season)})
 			}
 		}

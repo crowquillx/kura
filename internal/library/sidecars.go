@@ -59,6 +59,11 @@ type Meta struct {
 	Banner    Image
 	// Logo is a transparent title logo, published as clearlogo.<ext>.
 	Logo Image
+	// SeasonPoster is the poster of the anime's own season at TMDB, and
+	// SpecialsPoster the poster of that series' specials. Either stands
+	// in for Poster in a season folder when it is in the cache.
+	SeasonPoster   Image
+	SpecialsPoster Image
 	// PosterURL, FanartURL, BannerURL and LogoURL are where the images
 	// come from. The planner never reads them: the application fills
 	// Poster, Fanart, Banner and Logo from its cache.
@@ -66,6 +71,10 @@ type Meta struct {
 	FanartURL string
 	BannerURL string
 	LogoURL   string
+	// SeasonPosterURL and SpecialsPosterURL are where SeasonPoster and
+	// SpecialsPoster come from.
+	SeasonPosterURL   string
+	SpecialsPosterURL string
 	// PosterURLs is every source's poster URL, in the order the sources
 	// are read; PosterURL is the first of them. The application shows the
 	// first one its cache holds, so a poster of a source further down
@@ -98,6 +107,30 @@ func (m *Meta) banner() Image {
 		return Image{}
 	}
 	return m.Banner
+}
+
+// seasonPoster is the poster of the season folder this anime fills: its
+// own season poster when there is one, else its poster.
+func (m *Meta) seasonPoster() Image {
+	if m == nil {
+		return Image{}
+	}
+	if m.SeasonPoster.ok() {
+		return m.SeasonPoster
+	}
+	return m.poster()
+}
+
+// specialsPoster is the poster of a Season 00 this anime leads: the
+// specials poster when there is one, else its poster.
+func (m *Meta) specialsPoster() Image {
+	if m == nil {
+		return Image{}
+	}
+	if m.SpecialsPoster.ok() {
+		return m.SpecialsPoster
+	}
+	return m.poster()
 }
 
 // logo is the show's title logo. Silo reads clearlogo.<ext> (or
