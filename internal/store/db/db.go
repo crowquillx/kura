@@ -951,6 +951,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.setAcquisitionProgressStmt, err = db.PrepareContext(ctx, setAcquisitionProgress); err != nil {
 		return nil, fmt.Errorf("error preparing query SetAcquisitionProgress: %w", err)
 	}
+	if q.setAcquisitionWaitReasonStmt, err = db.PrepareContext(ctx, setAcquisitionWaitReason); err != nil {
+		return nil, fmt.Errorf("error preparing query SetAcquisitionWaitReason: %w", err)
+	}
 	if q.setAniDBFileLookupFoundStmt, err = db.PrepareContext(ctx, setAniDBFileLookupFound); err != nil {
 		return nil, fmt.Errorf("error preparing query SetAniDBFileLookupFound: %w", err)
 	}
@@ -2717,6 +2720,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing setAcquisitionProgressStmt: %w", cerr)
 		}
 	}
+	if q.setAcquisitionWaitReasonStmt != nil {
+		if cerr := q.setAcquisitionWaitReasonStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setAcquisitionWaitReasonStmt: %w", cerr)
+		}
+	}
 	if q.setAniDBFileLookupFoundStmt != nil {
 		if cerr := q.setAniDBFileLookupFoundStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing setAniDBFileLookupFoundStmt: %w", cerr)
@@ -3425,6 +3433,7 @@ type Queries struct {
 	setAcquisitionMissingChecksStmt        *sql.Stmt
 	setAcquisitionNZBStmt                  *sql.Stmt
 	setAcquisitionProgressStmt             *sql.Stmt
+	setAcquisitionWaitReasonStmt           *sql.Stmt
 	setAniDBFileLookupFoundStmt            *sql.Stmt
 	setAniDBFileLookupMissedStmt           *sql.Stmt
 	setAniDBFileLookupRecordStmt           *sql.Stmt
@@ -3812,6 +3821,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		setAcquisitionMissingChecksStmt:        q.setAcquisitionMissingChecksStmt,
 		setAcquisitionNZBStmt:                  q.setAcquisitionNZBStmt,
 		setAcquisitionProgressStmt:             q.setAcquisitionProgressStmt,
+		setAcquisitionWaitReasonStmt:           q.setAcquisitionWaitReasonStmt,
 		setAniDBFileLookupFoundStmt:            q.setAniDBFileLookupFoundStmt,
 		setAniDBFileLookupMissedStmt:           q.setAniDBFileLookupMissedStmt,
 		setAniDBFileLookupRecordStmt:           q.setAniDBFileLookupRecordStmt,

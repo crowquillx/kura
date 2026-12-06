@@ -12,6 +12,7 @@ import (
 
 	"github.com/crowquillx/kura/internal/domain"
 	"github.com/crowquillx/kura/internal/extindex"
+	"github.com/crowquillx/kura/internal/fsmeta"
 	"github.com/crowquillx/kura/internal/identify"
 	"github.com/crowquillx/kura/internal/importer"
 	"github.com/crowquillx/kura/internal/quality"
@@ -569,6 +570,59 @@ func (e *Engine) locate(ctx context.Context, cfg Config, st Status) (string, boo
 	return "", false
 }
 
+// locateAll finds the folders of a completed job: its own, or, when the
+// backend split it and its own folder does not exist, one per part. missing
+// names the first folder that did not appear.
+func (e *Engine) locateAll(ctx context.Context, cfg Config, st Status) (dirs []string, missing string) {
+	if dir, ok := e.locate(ctx, cfg, st); ok {
+		return []string{dir}, ""
+	}
+	if len(st.Parts) == 0 {
+		return nil, folderName(st)
+	}
+	for _, p := range st.Parts {
+		dir, ok := e.locate(ctx, cfg, p)
+		if !ok {
+			return nil, folderName(p)
+		}
+		dirs = append(dirs, dir)
+	}
+	return dirs, ""
+}
+
+func folderName(st Status) string {
+	if st.ContentHint != "" {
+		return path.Base(st.ContentHint)
+	}
+	return st.Name
+}
+
+// contentDirs lists the folders an available acquisition's files are in.
+func contentDirs(a db.Acquisition) []string {
+	var dirs []string
+	if err := json.Unmarshal([]byte(a.ContentDirs), &dirs); err == nil && len(dirs) > 0 {
+		return dirs
+	}
+	return []string{a.ContentPath}
+}
+
+// resolveFolders resolves each folder and returns their files together,
+// sorted by path. One folder not ready makes the whole job not ready.
+func resolveFolders(ctx context.Context, fsys fsmeta.FS, dirs []string, mapTarget func(string) string) ([]Target, error) {
+	var out []Target
+	for _, dir := range dirs {
+		targets, err := ResolveFolder(ctx, fsys, dir, mapTarget)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, targets...)
+	}
+	if len(dirs) > 1 {
+		sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	}
+	return out, nil
+}
+
 // stepPoll asks the backend how the job is doing.
 func (e *Engine) stepPoll(ctx context.Context, a db.Acquisition) (waiting bool, err error) {
 	if !a.BackendID.Valid {
@@ -643,8 +697,13 @@ func (e *Engine) stepPoll(ctx context.Context, a db.Acquisition) (waiting bool, 
 	}
 	// unresolved waits for the folder, until the resolve deadline: then
 	// the candidate is given up with a cause a person can read. The job
-	// stays at the backend; nothing destructive is asked for.
+	// stays at the backend; nothing destructive is asked for. Until then
+	// the reason is kept with the acquisition, so a person can see what it
+	// waits for.
 	unresolved := func(why string) (bool, error) {
+		if err := e.Store.Q().SetAcquisitionWaitReason(ctx, db.SetAcquisitionWaitReasonParams{Reason: why, ID: a.ID}); err != nil {
+			return false, err
+		}
 		at, perr := store.ParseTime(completeAt)
 		if e.Settings.ResolveTimeout <= 0 || perr != nil {
 			return true, nil
@@ -655,12 +714,12 @@ func (e *Engine) stepPoll(ctx context.Context, a db.Acquisition) (waiting bool, 
 		}
 		return false, giveUp(CauseUnresolvable, fmt.Sprintf("the backend reported the job complete %s ago, and %s", age.Round(time.Minute), why), e.Settings.FailedBlock)
 	}
-	dir, ok := e.locate(ctx, cfg, st)
-	if !ok {
+	dirs, missing := e.locateAll(ctx, cfg, st)
+	if missing != "" {
 		// Decypharr names the folder before it exists.
-		return unresolved(fmt.Sprintf("no folder %q appeared under the download folder %s", path.Base(st.ContentHint), cfg.DownloadDir))
+		return unresolved(fmt.Sprintf("no folder %q appeared under the download folder %s", missing, cfg.DownloadDir))
 	}
-	targets, err := ResolveFolder(ctx, e.FS, dir, e.mapTarget(ctx))
+	targets, err := resolveFolders(ctx, e.FS, dirs, e.mapTarget(ctx))
 	switch {
 	case errors.Is(err, ErrNotReady):
 		return unresolved(fmt.Sprintf("its files did not resolve on the mount (%v); check import.path_map and the mount", err))
@@ -680,10 +739,22 @@ func (e *Engine) stepPoll(ctx context.Context, a db.Acquisition) (waiting bool, 
 		}
 	}
 	err = e.Store.Tx(ctx, func(q *db.Queries) error {
-		if err := q.SetAcquisitionContent(ctx, db.SetAcquisitionContentParams{ContentPath: dir, UpdatedAt: e.Store.Now(), ID: a.ID}); err != nil {
+		contentDirs := "[]"
+		if len(dirs) > 1 {
+			raw, err := json.Marshal(dirs)
+			if err != nil {
+				return err
+			}
+			contentDirs = string(raw)
+		}
+		if err := q.SetAcquisitionContent(ctx, db.SetAcquisitionContentParams{ContentPath: dirs[0], ContentDirs: contentDirs, UpdatedAt: e.Store.Now(), ID: a.ID}); err != nil {
 			return err
 		}
-		return e.transition(ctx, q, &a, StAvailable, "backend_complete", map[string]any{"backend": cfg.Name, "files": len(targets)})
+		detail := map[string]any{"backend": cfg.Name, "files": len(targets)}
+		if len(dirs) > 1 {
+			detail["folders"] = len(dirs)
+		}
+		return e.transition(ctx, q, &a, StAvailable, "backend_complete", detail)
 	})
 	if err != nil {
 		return false, err
@@ -707,7 +778,7 @@ func (e *Engine) stepImport(ctx context.Context, a db.Acquisition) (waiting bool
 		if err := e.hook("before_import"); err != nil {
 			return false, err
 		}
-		targets, err := ResolveFolder(ctx, e.FS, a.ContentPath, e.mapTarget(ctx))
+		targets, err := resolveFolders(ctx, e.FS, contentDirs(a), e.mapTarget(ctx))
 		if errors.Is(err, ErrNotReady) {
 			return true, nil
 		}

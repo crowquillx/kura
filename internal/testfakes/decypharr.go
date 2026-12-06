@@ -1,6 +1,7 @@
 package testfakes
 
 import (
+	"crypto/md5" //nolint:gosec // Decypharr's season-part IDs are MD5s
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -37,6 +38,16 @@ type fakeContent struct {
 	cached bool
 	fail   bool
 	files  []FakeFile
+	// parts, when set, are the seasons Decypharr splits the pack into.
+	parts []FakePart
+}
+
+// FakePart is one season of a pack Decypharr splits: the name of its entry
+// and the base names of the files that go into it.
+type FakePart struct {
+	Season int
+	Name   string
+	Files  []string
 }
 
 type fakeEntry struct {
@@ -48,6 +59,11 @@ type fakeEntry struct {
 	files    []FakeFile
 	// linked is true once the symlink folder exists.
 	linked bool
+	// split marks a pack split into season parts: it gets no folder.
+	split bool
+	// mountName is the folder on the mount the entry's files are in, when
+	// not its own name: a season part's files stay in the pack's folder.
+	mountName string
 }
 
 // Decypharr is a fake of Decypharr's qBittorrent-compatible API, its
@@ -62,6 +78,10 @@ type fakeEntry struct {
 //   - symlinks are flat under <download_folder>/<category>/<name>/ and
 //     point into <mount>/__all__/<name>/;
 //   - there is one entry per info hash;
+//   - a pack given SplitSeasons is split, on completion, into one entry
+//     per season with the ID MD5("<hash>-<season>") and its own folder;
+//     the pack's entry is complete and gets no folder (skip_multi_season
+//     off, as a running Decypharr did on 2026-12-05);
 //   - a qBittorrent or SABnzbd delete never touches the provider; only
 //     DELETE /api/torrents/...?removeFromDebrid=true does.
 type Decypharr struct {
@@ -157,6 +177,22 @@ func (d *Decypharr) Torrent(infoHash, name string, cached bool, files ...FakeFil
 	d.mu.Unlock()
 }
 
+// SplitSeasons makes the fake split a torrent given to Torrent into season
+// parts when it completes.
+func (d *Decypharr) SplitSeasons(infoHash string, parts ...FakePart) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if c := d.content[strings.ToLower(infoHash)]; c != nil {
+		c.parts = parts
+	}
+}
+
+// SeasonPartID is the ID Decypharr gives one season part of a pack.
+func SeasonPartID(infoHash string, season int) string {
+	sum := md5.Sum([]byte(fmt.Sprintf("%s-%d", strings.ToLower(infoHash), season))) //nolint:gosec // an identifier
+	return hex.EncodeToString(sum[:])
+}
+
 // NZB tells the fake what an NZB URL holds. fail makes its processing end
 // in a failed history entry.
 func (d *Decypharr) NZB(url, name string, fail bool, files ...FakeFile) {
@@ -183,6 +219,15 @@ func (d *Decypharr) ReleaseLinks() {
 		if e.state == "pausedUP" && !e.linked {
 			d.link(e)
 		}
+	}
+}
+
+// ReleaseLink creates the symlink folder HoldLinks held back for one entry.
+func (d *Decypharr) ReleaseLink(id string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if e := d.queue[strings.ToLower(id)]; e != nil && e.state == "pausedUP" && !e.linked {
+		d.link(e)
 	}
 }
 
@@ -270,19 +315,45 @@ func (d *Decypharr) complete(e *fakeEntry) {
 			d.mountPaths[p] = f.Size
 		}
 	}
+	if c := d.content[e.id]; c != nil && len(c.parts) > 0 && !e.usenet {
+		e.split = true
+		sizes := map[string]int64{}
+		for _, f := range e.files {
+			sizes[path.Base(f.Name)] = f.Size
+		}
+		for _, p := range c.parts {
+			part := &fakeEntry{id: SeasonPartID(e.id, p.Season), name: p.Name, category: e.category, state: "pausedUP", mountName: e.name}
+			for _, base := range p.Files {
+				part.files = append(part.files, FakeFile{Name: base, Size: sizes[base]})
+			}
+			d.queue[part.id] = part
+			d.library[part.id] = true
+			if !d.HoldLinks {
+				d.link(part)
+			}
+		}
+		return
+	}
 	if !d.HoldLinks {
 		d.link(e)
 	}
 }
 
 func (d *Decypharr) link(e *fakeEntry) {
+	if e.split {
+		return
+	}
 	mount := d.MountDir
 	if d.LinkMountDir != "" {
 		mount = d.LinkMountDir
 	}
+	folder := e.name
+	if e.mountName != "" {
+		folder = e.mountName
+	}
 	for _, f := range e.files {
 		base := path.Base(f.Name)
-		_ = d.tree.AddSymlink(path.Join(d.linkDir(e), base), path.Join(mount, "__all__", e.name, base))
+		_ = d.tree.AddSymlink(path.Join(d.linkDir(e), base), path.Join(mount, "__all__", folder, base))
 	}
 	e.linked = true
 }

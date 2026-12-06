@@ -1115,3 +1115,70 @@ func TestAuthFailureAndReturn(t *testing.T) {
 		t.Fatalf("history %q", h)
 	}
 }
+
+// TestSeasonSplitPack: Decypharr, with skip_multi_season off, splits a pack
+// whose files span seasons into one entry and one symlink folder per
+// season, and the pack's own folder never appears. The acquisition waits,
+// saying which folder it waits for, until every part's folder is there, and
+// then imports the files of all of them as one acquisition.
+func TestSeasonSplitPack(t *testing.T) {
+	r := newAcqRig(t)
+	ctx := r.ctx
+	files := batchFiles()
+	base := func(i int) string { return files[i].Name }
+	partOne := "[Kulot] Kura no Shiro (01-04) [BD S01 1080p HEVC FLAC] [Batch]"
+	partTwo := "[Kulot] Kura no Shiro (01-04) [BD S02 1080p HEVC FLAC] [Batch]"
+	r.dec.SplitSeasons(h40('c'),
+		testfakes.FakePart{Season: 1, Name: partOne, Files: []string{base(0), base(1)}},
+		testfakes.FakePart{Season: 2, Name: partTwo, Files: []string{base(2), base(3)}})
+	r.dec.HoldLinks = true
+	var eps []domain.EpisodeRef
+	for n := 1; n <= 4; n++ {
+		eps = append(eps, domain.EpisodeRef{AID: testfakes.AIDShiro, Kind: domain.KindRegular, Number: n})
+	}
+	id, err := r.engine().Grab(ctx, acquire.GrabInput{AID: testfakes.AIDShiro, Claims: eps, Cause: "test",
+		Candidates: []acquire.Candidate{{Title: relBatch, Protocol: "torrent", InfoHash: h40('c'), Magnet: "magnet:?xt=urn:btih:" + h40('c'), Coverage: eps}}})
+	r.must(err)
+	waitsFor := func(folder string) {
+		t.Helper()
+		r.must(r.drive())
+		a, err := r.a.Store.Q().GetAcquisition(ctx, id)
+		r.must(err)
+		if !acquire.InFlight(a.State) || !strings.Contains(a.LastError, folder) || a.Errors != 0 {
+			t.Fatalf("state %s, errors %d, reason %q; want a wait for %q", a.State, a.Errors, a.LastError, folder)
+		}
+	}
+	waitsFor(partOne)
+	r.dec.ReleaseLink(testfakes.SeasonPartID(h40('c'), 1))
+	waitsFor(partTwo)
+	r.dec.ReleaseLinks()
+	r.must(r.drive())
+	a, err := r.a.Store.Q().GetAcquisition(ctx, id)
+	r.must(err)
+	if a.State != acquire.StAvailable || a.ImportStep != "settled" || a.LastError != "" {
+		t.Fatalf("state %s step %s reason %q", a.State, a.ImportStep, a.LastError)
+	}
+	var dirs []string
+	r.must(json.Unmarshal([]byte(a.ContentDirs), &dirs))
+	if want := []string{"/downloads/kura/" + partOne, "/downloads/kura/" + partTwo}; !reflect.DeepEqual(dirs, want) || a.ContentPath != want[0] {
+		t.Fatalf("content %q %v, want %v", a.ContentPath, dirs, want)
+	}
+	links := r.links()
+	for n := 1; n <= 4; n++ {
+		if _, target := linkFor(links, fmt.Sprintf("E%02d", n)); !strings.HasSuffix(target, "/"+relBatch+"/"+base(n-1)) {
+			t.Fatalf("episode %d links to %q; links %v", n, target, links)
+		}
+	}
+	r.assertMountUntouched()
+
+	// Forgetting the pack drops the parts' entries and folders with it.
+	b, _, err := r.engine().Backend(ctx, a.BackendID.Int64)
+	r.must(err)
+	r.must(b.Forget(ctx, acquire.JobID(a.JobID)))
+	if n := r.dec.QueueLen(); n != 0 {
+		t.Fatalf("%d queue entries left", n)
+	}
+	if _, err := r.mem.Lstat(ctx, "/downloads/kura/"+partOne); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("a part's folder is left: %v", err)
+	}
+}

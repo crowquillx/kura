@@ -424,3 +424,27 @@ func TestEntryHealth(t *testing.T) {
 		t.Errorf("repair writes %d, config calls %d", writes, r.fake.ConfigCalls)
 	}
 }
+
+// TestSeasonPartID: Decypharr's ID for one season of a split pack is the
+// MD5 of "<hash>-<season>", the season unpadded, the hash in lower case.
+// The expected values were computed with md5sum.
+func TestSeasonPartID(t *testing.T) {
+	hash := strings.Repeat("c", 40)
+	for _, tc := range []struct {
+		hash   string
+		season int
+		want   string
+	}{
+		{hash, 0, "e56ccc0a5080c03036320ba29c1b7ccd"},
+		{hash, 1, "ec27964c9838e340467db9db41424e6c"},
+		{hash, 12, "db5445e4fd0477bbaaae894365374672"},
+		{strings.ToUpper(hash), 1, "ec27964c9838e340467db9db41424e6c"},
+	} {
+		if got := seasonPartID(tc.hash, tc.season); got != tc.want {
+			t.Errorf("seasonPartID(%s, %d) = %s, want %s", tc.hash, tc.season, got, tc.want)
+		}
+	}
+	if ids := seasonPartIDs(JobID(hash)); len(ids) != maxSeasonPart+1 || ids[1] != "ec27964c9838e340467db9db41424e6c" {
+		t.Errorf("seasonPartIDs: %d IDs", len(ids))
+	}
+}

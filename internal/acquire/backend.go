@@ -121,6 +121,11 @@ type Status struct {
 	// content_path, SABnzbd storage), in the backend's namespace. It is a
 	// hint for finding the files, never a playback path.
 	ContentHint string `json:"content_hint,omitempty"`
+	// Parts are the entries the backend split the job into, each with its
+	// own folder: Decypharr makes one per season of a multi-season pack
+	// unless skip_multi_season is set. The job is complete when every part
+	// is. Empty when the job is one entry.
+	Parts []Status `json:"parts,omitempty"`
 }
 
 // File is one file of a manifest.

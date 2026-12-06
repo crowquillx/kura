@@ -3,12 +3,14 @@ package acquire
 import (
 	"bytes"
 	"context"
+	"crypto/md5" //nolint:gosec // Decypharr names a season part by an MD5; nothing here relies on it being secure
 	"encoding/json"
 	"errors"
 	"fmt"
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
 
@@ -28,6 +30,11 @@ import (
 //   - torrents/delete removes the queue entry, and with deleteFiles=true
 //     also Decypharr's symlink folder. It never touches the debrid account.
 //     Only the REST route with removeFromDebrid=true does.
+//   - Unless skip_multi_season is set, a pack whose files span several
+//     seasons is split into one entry per season, each with its own ID and
+//     symlink folder, and the entry of the pack itself gets no folder. The
+//     parts are found by their IDs (seasonPartID) and reported as
+//     Status.Parts.
 type qbit struct {
 	cfg       Config
 	http      *netguard.Client
@@ -271,10 +278,79 @@ func (b *qbit) Status(ctx context.Context, id JobID) (Status, error) {
 	}
 	for _, t := range list {
 		if strings.EqualFold(t.Hash, string(id)) {
-			return b.status(t), nil
+			st := b.status(t)
+			if b.decypharr && st.State == StateComplete {
+				return b.withParts(ctx, st)
+			}
+			return st, nil
 		}
 	}
 	return Status{ID: id, State: StateGone}, nil
+}
+
+// maxSeasonPart is the highest season Decypharr reads from a file name
+// (extractSeason accepts 1 to 99). Season 0 is asked for as well: it costs
+// nothing, and a specials folder would be one.
+const maxSeasonPart = 99
+
+// seasonPartID is the ID Decypharr gives the entry of one season of a pack
+// it splits: the hexadecimal MD5 of "<info hash>-<season>", the season
+// without padding (generateSeasonHash in pkg/manager/multiseason.go, v2.7.2;
+// checked against the four parts a running Decypharr made of one pack on
+// 2026-12-05).
+func seasonPartID(hash string, season int) string {
+	sum := md5.Sum([]byte(fmt.Sprintf("%s-%d", strings.ToLower(hash), season))) //nolint:gosec // an identifier, not a security measure
+	return fmt.Sprintf("%x", sum)
+}
+
+// seasonPartIDs lists every ID a season part of the job may have.
+func seasonPartIDs(id JobID) []string {
+	out := make([]string, 0, maxSeasonPart+1)
+	for s := 0; s <= maxSeasonPart; s++ {
+		out = append(out, seasonPartID(string(id), s))
+	}
+	return out
+}
+
+// withParts adds the season parts of a completed Decypharr entry. The pack
+// is complete only when every part is: Decypharr marks the pack complete
+// as soon as it has split it, and builds each part's folder afterwards.
+func (b *qbit) withParts(ctx context.Context, st Status) (Status, error) {
+	list, err := b.info(ctx, "", seasonPartIDs(st.ID)...)
+	if err != nil {
+		return Status{}, err
+	}
+	want := map[string]bool{}
+	for _, h := range seasonPartIDs(st.ID) {
+		want[h] = true
+	}
+	var size, done float64
+	for _, t := range list {
+		if !want[strings.ToLower(t.Hash)] {
+			continue
+		}
+		p := b.status(t)
+		st.Parts = append(st.Parts, p)
+		size += float64(p.Size)
+		done += float64(p.Size) * p.Progress
+	}
+	if len(st.Parts) == 0 {
+		return st, nil
+	}
+	sort.Slice(st.Parts, func(i, j int) bool { return st.Parts[i].Name < st.Parts[j].Name })
+	for _, p := range st.Parts {
+		switch {
+		case p.State == StateFailed:
+			st.State, st.Error = StateFailed, "season part "+p.Name+": "+p.Error
+			return st, nil
+		case p.State != StateComplete:
+			st.State = StateProcessing
+		}
+	}
+	if st.State != StateComplete && size > 0 {
+		st.Progress = done / size
+	}
+	return st, nil
 }
 
 func (b *qbit) List(ctx context.Context, category string) ([]Status, error) {
@@ -313,8 +389,15 @@ func (b *qbit) Manifest(ctx context.Context, id JobID) ([]File, error) {
 	return sortFiles(out), nil
 }
 
+// delete removes the job's queue entry. On Decypharr the entries of the
+// season parts it may have split the job into go with it: they and their
+// symlink folders belong to the job. An ID that matches nothing is ignored.
 func (b *qbit) delete(ctx context.Context, id JobID, deleteFiles bool) error {
-	form := url.Values{"hashes": {string(id)}, "deleteFiles": {fmt.Sprint(deleteFiles)}}.Encode()
+	hashes := []string{string(id)}
+	if b.decypharr {
+		hashes = append(hashes, seasonPartIDs(id)...)
+	}
+	form := url.Values{"hashes": hashes, "deleteFiles": {fmt.Sprint(deleteFiles)}}.Encode()
 	res, err := b.call(ctx, b.http, http.MethodPost, "/api/v2/torrents/delete", func() (string, []byte) {
 		return "application/x-www-form-urlencoded", []byte(form)
 	})
@@ -338,7 +421,12 @@ func (b *qbit) Remove(ctx context.Context, id JobID, category string) error {
 	if !b.decypharr {
 		return b.delete(ctx, id, true)
 	}
-	return decypharrRemove(ctx, b.http, b.cfg, id, category)
+	if err := decypharrRemove(ctx, b.http, b.cfg, id, category); err != nil {
+		return err
+	}
+	// The season parts' queue entries and folders would dangle: the
+	// content they point at is gone.
+	return b.delete(ctx, id, true)
 }
 
 // decypharrRemove calls DELETE /api/torrents/{category}/{hash}?removeFromDebrid=true.

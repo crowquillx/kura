@@ -310,7 +310,7 @@ Planned guidance for Phase 3, from `research/acquisition-and-storage.md`. Check 
 | A category for Kura | One fixed name | Kura submits everything under it. |
 | `use_auth` | On | Otherwise every request passes. |
 | `folder_naming` | `infohash` | Removes folder-name collisions and makes the mount path computable and stable across a database rebuild. |
-| `skip_multi_season` | `true` | Otherwise a multi-season pack is split into synthetic entries. |
+| `skip_multi_season` | `true` | Otherwise a multi-season pack is split into one entry and folder per season. Kura imports a split pack too (since 2026-12-05), but one folder is simpler. |
 | `download_uncached` | A deliberate choice | The add is the cache check; with this off, an uncached add is rejected with a typed error. |
 | `skip_pre_cache` | Operator's choice | When off, Decypharr reads the first and last 2 MB of up to five files on completion. |
 | Hearsay `publish` and `participate` | Operator's choice | On by default; they publish cache hits and misses to a peer network. |

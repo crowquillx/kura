@@ -274,7 +274,7 @@ From the research ([research/acquisition-and-storage.md](research/acquisition-an
 - Add a category `kura` to Decypharr's `categories`.
 - Turn `use_auth` on and give Kura the API token. Kura sends it as a bearer token and never logs in.
 - Leave `download_uncached` off on the instance Kura uses first. For uncached downloads configure a second instance with it on, and mark that backend `uncached` in Kura.
-- `skip_multi_season: true`, so a multi-season pack is not split into synthetic entries.
+- `skip_multi_season: true`, so a multi-season pack is not split into synthetic entries. Since 2026-12-05 Kura also imports a split pack: it finds the per-season entries by the IDs Decypharr gives them, waits for every one, and imports their folders as one acquisition. Seen on a running Decypharr; one folder per pack is still simpler.
 - `folder_naming: infohash` makes mount paths stable across a rebuild of Decypharr's database.
 - Know what `hearsay.publish` and `hearsay.participate` do: by default Decypharr shares cache hits and misses, by content hash, with a public peer network.
 - In Kura: add the mount as a storage root of kind `mount` with sentinel `__all__`; set the backend's `download_dir` to Decypharr's download folder as Kura sees it; if Kura and Decypharr see the mount under different paths, add an `import.path_map` entry from Decypharr's path to Kura's. The targets of Decypharr's links are translated with it before they are stat'ed (since 2026-12-03; before, such a job never resolved).

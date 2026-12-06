@@ -662,6 +662,25 @@ What, and the rules: [identification.md](identification.md#assigning-a-downloads
   - The dialog lists at most 500 other episodes of the anime and only regular and special ones.
   - The publish counter that proves one publish per submission (`Server.assignPublishes`) is a test seam; the job itself is deduplicated by key, so the jobs table cannot show it.
 
+### Split multi-season packs, fixed on 2026-12-05
+
+A 112-file pack grabbed on the owner's installation stayed "Waiting for files" for over an hour although Decypharr reported it complete. Decypharr runs there without `skip_multi_season` (the setup guide recommends it), so it split the pack into four per-season entries, each with its own symlink folder, and gave the pack's own `content_path` no folder. Kura looked only for that folder, and would have given the release up as `unresolvable` after `acquire.resolve_timeout_hours` (6) and tried the next candidate. The queue only said "Waiting for files" because the reason was kept nowhere until the give-up.
+
+| Change | Tests |
+|---|---|
+| `qbit.Status` on Decypharr: when the pack is complete, the season parts (IDs `md5("<hash>-<season>")`, seasons 0 to 99) are read with one `torrents/info` and returned as `Status.Parts`; complete only when every part is, failed when one is, progress weighted by size | `internal/acquire` `TestSeasonPartID`; `internal/app` `TestSeasonSplitPack` |
+| `stepPoll` resolves the pack's folder, or else every part's folder (`locateAll`, `resolveFolders`); several folders are stored in `acquisitions.content_dirs` (migration `0025`) and the import reads them all | `TestSeasonSplitPack` (fails without the change with the symptom seen live) |
+| While a completed job does not resolve, the reason is kept in `last_error` (`SetAcquisitionWaitReason`) and shown by the queue; it is not counted as an error and is cleared by the next transition | `TestSeasonSplitPack` (names the first part's folder, then the second's, `errors` stays 0) |
+| `Cancel`, `Forget` and `Remove` on Decypharr also delete the parts' queue entries and folders | `TestSeasonSplitPack` (a forget leaves no entry and no part folder) |
+| The Decypharr fake splits a pack given `SplitSeasons` the way the running Decypharr did | — |
+
+- **Seen live, not validated live.** The ID formula comes from Decypharr's source (`generateSeasonHash`, MIT) and matched the four part IDs on the running Decypharr; the parts' `content_path`, `save_path` and states were read from its `torrents/info`. The fixed engine was tested against the fake only; the stuck acquisition on the owner's installation resolves after the next nightly image is deployed, if it is not given up first.
+- **Weaknesses left.**
+  - Each poll of a completed Decypharr pack sends a second `torrents/info` with 100 hashes in its query string.
+  - A part Decypharr has not created yet is not known: if the parts appeared one by one and the first were complete before the rest existed, the pack would resolve with only some of its files (the missing episodes would be wanted again). Decypharr's source makes the parts in one pass (`convertToMultiSeason`), unverified; on the running Decypharr the four parts' sizes added up to the pack's exactly.
+  - `CheckManifest` compares the files of all parts with the pack's own manifest; whether Decypharr's `torrents/files` for a split pack lists every file was not checked.
+  - The repair-health path (`broken.go`) keys on the pack's info hash; a broken report for a part's synthetic ID would not be matched.
+
 ### Artwork, added on 2026-12-05
 
 | Change | Tests |

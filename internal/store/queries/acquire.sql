@@ -142,7 +142,13 @@ WHERE a.broken_step = 'replace' AND a.state IN ('temporarily_unavailable', 'repl
 ORDER BY m.id;
 
 -- name: SetAcquisitionContent :exec
-UPDATE acquisitions SET content_path = ?, updated_at = ? WHERE id = ?;
+UPDATE acquisitions SET content_path = ?, content_dirs = ?, updated_at = ? WHERE id = ?;
+
+-- name: SetAcquisitionWaitReason :exec
+-- Why a job the backend reports complete is not resolved yet. It is shown
+-- with the acquisition and cleared by its next transition; it is not an
+-- error and does not count towards the error limit.
+UPDATE acquisitions SET last_error = sqlc.arg(reason) WHERE id = sqlc.arg(id) AND last_error <> sqlc.arg(reason);
 
 -- name: SetAcquisitionImportStep :exec
 UPDATE acquisitions SET import_step = ?, updated_at = ? WHERE id = ?;

@@ -22,9 +22,9 @@ Deletes, exactly as the research describes them (section 5):
 
 | Call | Decypharr | Plain client |
 |---|---|---|
-| `Cancel` | `torrents/delete` with `deleteFiles=true`, or `queue` `name=delete`: the queue entry and Decypharr's own symlink folder. The debrid account is not touched. | The job and its partial data |
+| `Cancel` | `torrents/delete` with `deleteFiles=true`, or `queue` `name=delete`: the queue entry and Decypharr's own symlink folder, and those of the season parts of a split pack. The debrid account is not touched. | The job and its partial data |
 | `Forget` | The same call. The library entry and the provider torrent stay. | The job record; the files stay |
-| `Remove` | `DELETE /api/torrents/<category>/<id>?removeFromDebrid=true`. The only call that removes content at the provider. | `torrents/delete` with `deleteFiles=true`, or `history` delete with `del_files=1` |
+| `Remove` | `DELETE /api/torrents/<category>/<id>?removeFromDebrid=true`, then `torrents/delete` of the season parts' entries, whose links would dangle. The only call that removes content at the provider. | `torrents/delete` with `deleteFiles=true`, or `history` delete with `del_files=1` |
 
 Rules the adapters hold to:
 
@@ -34,6 +34,10 @@ Rules the adapters hold to:
 - An error never holds the request URL.
 
 `Library.MissingHashes` holds the info hashes of `missing` assets; they are left out of `Library.Hashes`, so a release whose files went missing can be grabbed again, and `SameReleaseFirst` puts it first among a choice's candidates. `forgetStale` drops the stale backend entry of such a release (a `permanently_removed`, managed acquisition on the same backend, listed in Kura's category) with an audited `Forget` before the add.
+
+**Split packs.** Unless `skip_multi_season` is set, Decypharr splits a pack whose files span seasons into one queue entry per season, with the ID `md5("<info hash>-<season>")` (`generateSeasonHash`, `pkg/manager/multiseason.go`, v2.7.2) and its own symlink folder named after the part; the pack's entry is marked complete and never gets a folder. Seen on a running Decypharr on 2026-12-05: four parts of a 112-file pack, IDs matching the formula. When the pack is complete, `qbit.Status` asks `torrents/info` for the 100 possible part IDs (seasons 0 to 99) and reports the ones it holds as `Status.Parts`; the job is complete only when every part is, and failed when one is. `stepPoll` uses the pack's own folder when it exists and otherwise one folder per part (`locateAll`); every folder must resolve. More than one folder is stored in `acquisitions.content_dirs` (JSON, migration 0025), with the first in `content_path`; the import resolves them all (`contentDirs`, `resolveFolders`). `Cancel`, `Forget` and `Remove` delete the parts' entries with the pack's. The parts appear in `List` as entries of Kura's category that no acquisition records; nothing adopts them.
+
+While a completed job does not resolve, the reason (the folder that has not appeared, or the file that points at nothing) is kept in `last_error` (`SetAcquisitionWaitReason`), so the queue shows it; it does not count as an error and is cleared by the next transition.
 
 `ResolveFolder` lists a finished job's media files with `ReadDir`, `Readlink` and `Stat` only. A symlink's target is written in the backend's namespace: since 2026-12-03 it is translated with `import.path_map` (`Engine.PathMap`) and the translated path is stat'ed, the order the library importer uses. Before, the link itself was stat'ed, which followed the untranslated target in Kura's namespace and never resolved when Kura and Decypharr see the mount at different paths. `CheckManifest` compares them with the backend's manifest by base name; a listed file of another size is `ErrSizeMismatch`, a hard failure.
 
