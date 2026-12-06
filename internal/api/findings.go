@@ -137,7 +137,16 @@ func (s *Server) openFindingCounts(ctx context.Context) (M, error) {
 
 func matchRuleDTO(m db.MatchRule) M {
 	return M{"id": m.ID, "scope_kind": m.ScopeKind, "scope_value": m.ScopeValue, "action": m.Action, "aid": nullInt(m.AnidbAid),
-		"episode_offset": m.EpisodeOffset, "note": m.Note, "enabled": m.Enabled != 0, "created_at": m.CreatedAt}
+		"episode_offset": m.EpisodeOffset, "note": m.Note, "enabled": m.Enabled != 0, "created_at": m.CreatedAt, "season": seasonOrNil(m.Season)}
+}
+
+// seasonOrNil is a rule's season for the API: null for a rule that covers
+// every file of its scope.
+func seasonOrNil(season int64) any {
+	if season < 0 {
+		return nil
+	}
+	return season
 }
 
 func (s *Server) handleListMatchRules(w http.ResponseWriter, r *http.Request) error {

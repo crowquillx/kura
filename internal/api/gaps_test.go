@@ -82,6 +82,63 @@ func TestSourceFindings(t *testing.T) {
 	}
 }
 
+// TestRememberedRuleKeepsToItsSeason: a pack folder holds the files of two
+// seasons. Confirming a season 2 file with remember stores a rule for
+// season 2: the other season 2 file follows it, and the season 1 files stay
+// where they were instead of being put into the anime the rule names.
+func TestRememberedRuleKeepsToItsSeason(t *testing.T) {
+	h := newHarness(t, harnessOptions{})
+	const folder = "[Grp] NRT (Complete) [480p]"
+	for _, n := range []string{"S1 - 05", "S1 - 06", "S2 - 05", "S2 - 06"} {
+		h.link("unsorted/"+n+".mkv", mountRoot+"/__all__/"+folder+"/[Grp] "+n+" - Name [480p].mkv", 1000)
+	}
+	h.setupAndLogin()
+	libID, _ := h.addRoots()
+	h.runJob(fmt.Sprintf("/storage/roots/%v/scan", libID), nil)
+	queue := h.want(h.do("GET", "/identifications?status=review&reason=unknown_anime", nil), 200)
+	if queue.Body["total"] != float64(4) {
+		t.Fatalf("four files with a title nothing knows: %s", queue.Raw)
+	}
+	var s2 map[string]any
+	for _, it := range items(queue) {
+		if strings.Contains(it["asset"].(map[string]any)["rel_path"].(string), "S2 - 05") {
+			s2 = it
+		}
+	}
+	done := h.want(h.do("POST", fmt.Sprintf("/identifications/%v/confirm", s2["id"]), M{"episodes": []M{{"aid": 239, "number": 5}}, "remember": true}), 200)
+	h.waitJob(done.Body["rerun_job_id"].(float64))
+
+	rule := items(h.want(h.do("GET", "/match-rules", nil), 200))[0]
+	if rule["season"] != float64(2) || rule["aid"] != float64(239) {
+		t.Fatalf("the rule must keep to season 2: %v", rule)
+	}
+	for _, a := range items(h.want(h.do("GET", "/assets?q=NRT&sort=path", nil), 200)) {
+		name, ident := filepath.Base(a["rel_path"].(string)), a["identification"].(map[string]any)
+		switch {
+		case strings.Contains(name, "S2 - 06"):
+			if !hasRuleEvidence(h, a["id"]) {
+				t.Errorf("%s: the rule did not reach it: %v", name, ident)
+			}
+		case strings.Contains(name, "S1 - "):
+			if ident["status"] != "review" || ident["reason"] != "unknown_anime" || hasRuleEvidence(h, a["id"]) {
+				t.Errorf("%s: a season 2 rule changed a season 1 file: %v", name, ident)
+			}
+		}
+	}
+}
+
+// hasRuleEvidence reports whether an asset's current identification read a
+// match rule.
+func hasRuleEvidence(h *harness, assetID any) bool {
+	ident := h.want(h.do("GET", fmt.Sprintf("/assets/%v", assetID), nil), 200).Body["identification"].(map[string]any)
+	for _, ev := range ident["evidence"].([]any) {
+		if ev.(map[string]any)["kind"] == "match_rule" {
+			return true
+		}
+	}
+	return false
+}
+
 // TestRememberedRuleTakesEffectAtOnce: confirming one file with remember
 // stores a rule and queues a rerun of the release folder, which identifies
 // the other files of the folder without another step. Then the rule is
@@ -151,7 +208,7 @@ func TestRememberedRuleTakesEffectAtOnce(t *testing.T) {
 		t.Fatalf("match rules: %s", rules.Raw)
 	}
 	rule := items(rules)[0]
-	if rule["scope_kind"] != "release_folder" || rule["scope_value"] != folder || rule["action"] != "assign_anime" || rule["aid"] != float64(239) || rule["enabled"] != true {
+	if rule["scope_kind"] != "release_folder" || rule["scope_value"] != folder || rule["action"] != "assign_anime" || rule["aid"] != float64(239) || rule["enabled"] != true || rule["season"] != nil {
 		t.Fatalf("rule: %v", rule)
 	}
 

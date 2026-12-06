@@ -64,3 +64,42 @@ func TestStatedSeasonAgainstTitle(t *testing.T) {
 		})
 	}
 }
+
+// TestRuleKeepsToItsSeason: a pack holds "S1 - NN" and "S2 - NN" in one
+// folder. A rule remembered from a season 2 file pins the sequel for the
+// season 2 files and leaves the season 1 files alone; a rule without a
+// season pins every file, the old behaviour, which put season 1's files
+// into the sequel.
+func TestRuleKeepsToItsSeason(t *testing.T) {
+	ix, titles := seasonFixture()
+	dir := "[G] Saga (Complete) [BD][1080p]"
+	s2 := Rule{ScopeKind: "release_folder", ScopeValue: dir, Action: "assign_anime", AID: 11, HasSeason: true, Season: 2}
+	any := Rule{ScopeKind: "release_folder", ScopeValue: dir, Action: "assign_anime", AID: 11}
+	cases := []struct {
+		name, file string
+		rule       Rule
+		status     string
+		refs       []domain.EpisodeRef
+	}{
+		{name: "season 2 file follows the season 2 rule", file: "[G] S2 - 02 - Name [BD][1080p].mkv", rule: s2,
+			status: StatusAuto, refs: refs(11, "R", 2)},
+		{name: "season 1 file ignores the season 2 rule", file: "[G] S1 - 02 - Name [BD][1080p].mkv", rule: s2,
+			status: StatusAuto, refs: refs(10, "R", 2)},
+		{name: "season 1 episode past the sequel's end stays matched", file: "[G] S1 - 12 - Name [BD][1080p].mkv", rule: s2,
+			status: StatusAuto, refs: refs(10, "R", 12)},
+		{name: "a file that states no season is covered", file: "[G] Saga - 02 [BD][1080p].mkv", rule: s2,
+			status: StatusAuto, refs: refs(11, "R", 2)},
+		{name: "a rule without a season covers season 1 too", file: "[G] S1 - 02 - Name [BD][1080p].mkv", rule: any,
+			status: StatusAuto, refs: refs(11, "R", 2)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			in := input(dir + "/" + tc.file)
+			in.Rules = []Rule{tc.rule}
+			res := Identify(in, ix, titles, Options{})
+			if res.Status != tc.status || !reflect.DeepEqual(res.Refs, tc.refs) {
+				t.Fatalf("%s/%s %v: %s", res.Status, res.Reason, res.Refs, res.Summary)
+			}
+		})
+	}
+}

@@ -9585,6 +9585,8 @@ export interface components {
             note?: string;
             enabled: boolean;
             created_at: string;
+            /** @description The season a file's name must state for the rule to apply to it; a file that states none is always covered. Null for a rule that covers every file of its scope. A rule remembered from a confirmed file takes the season its name states. */
+            season?: number | null;
         };
         EpisodeAvailability: {
             episode_id?: number | null;

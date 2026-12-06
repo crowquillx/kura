@@ -17,7 +17,7 @@ Each returns `Evidence{Kind, Provenance, Verdict, Weight, Detail, Readings}`. A 
 
 | Kind | Origin | Source | Readings |
 |---|---|---|---|
-| `match_rule` | — | a rule whose scope matches the release folder or the normalised title plus group | `ignore` ends identification; `assign_anime` pins the anime; `offset` shifts release numbers |
+| `match_rule` | — | a rule whose scope matches the release folder or the normalised title plus group, and whose season (`Rule.HasSeason`), if any, is the one the release name states or the name states none | `ignore` ends identification; `assign_anime` pins the anime; `offset` shifts release numbers |
 | `id_tag` | — | `tvdb`, `tmdb`, `imdb`, `anidb` tags in a link path or the release name | candidate anime through `AnimeByExternal`; an `anidb` tag pins the anime |
 | `title_match` | — | the release title against the title index: exact normalised match, then the match after trailing year or season wording is removed | candidate anime only; supplies candidates when no tag did |
 | `library_numbering` | library | `SxxEyy` in a link name | `FromProvider(series, season, episode)` |

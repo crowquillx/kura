@@ -180,6 +180,7 @@ export function RulesPanel() {
                   <td data-label="Applies to">
                     <Badge className="mr-1.5">{r.scope_kind.replace(/_/g, " ")}</Badge>
                     <span className="font-mono text-xs wrap-anywhere">{r.scope_value}</span>
+                    {r.season != null ? <Badge className="ml-1.5">season {r.season} only</Badge> : null}
                   </td>
                   <td data-label="Rule" className="tnum">
                     {ruleText(r)}

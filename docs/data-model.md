@@ -225,7 +225,7 @@ Not implemented yet, from `research/mappings-and-parsing.md`, section 6.5: a `pi
 
 **Identification decisions** (`identifications` with `manual = 1`). A user's confirmation or assignment for one asset. It is keyed by the asset, and the association rows are keyed by Kura's own `episodes.id`. Re-running identification after a dataset refresh does not replace a manual decision: user corrections take priority over automatic matching.
 
-**Match rules** (`match_rules`). A remembered correction that applies to future files: scope `release_folder` or `title_group`, action `assign_anime`, `offset` or `ignore`. The identifier applies rules before its own decision rule. Rules are listed and deleted through `/api/v1/match-rules`; creating or deleting one re-identifies the release folder it is scoped to.
+**Match rules** (`match_rules`). A remembered correction that applies to future files: scope `release_folder` or `title_group`, action `assign_anime`, `offset` or `ignore`, and `season`: the season a file's name must state for the rule to apply (a file that states none is always covered), or -1 for every file. A rule remembered from a confirmed file takes the season its name states, so a pack folder that holds several seasons gets one rule per season. The identifier applies rules before its own decision rule. Rules are listed and deleted through `/api/v1/match-rules`; creating or deleting one re-identifies the release folder it is scoped to.
 
 ## What changing a presentation does not touch
 

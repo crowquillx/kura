@@ -307,7 +307,7 @@ function Detail({
           }
           hint={
             item.asset.release_folder
-              ? "When confirming, also store a rule that files in this folder belong to the confirmed anime. The rest of the folder is identified again at once."
+              ? "When confirming, also store a rule that files in this folder belong to the confirmed anime: when this file's name states a season, only the files that state the same season or none. The rest of the folder is identified again at once."
               : "This file has no release folder to scope a rule to."
           }
           checked={remember}

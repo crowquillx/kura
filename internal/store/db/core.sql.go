@@ -473,7 +473,7 @@ func (q *Queries) GetMappingOverride(ctx context.Context, id int64) (MappingOver
 }
 
 const getMatchRule = `-- name: GetMatchRule :one
-SELECT id, scope_kind, scope_value, "action", anidb_aid, episode_offset, note, enabled, created_at FROM match_rules WHERE id = ?
+SELECT id, scope_kind, scope_value, "action", anidb_aid, episode_offset, note, enabled, created_at, season FROM match_rules WHERE id = ?
 `
 
 func (q *Queries) GetMatchRule(ctx context.Context, id int64) (MatchRule, error) {
@@ -489,6 +489,7 @@ func (q *Queries) GetMatchRule(ctx context.Context, id int64) (MatchRule, error)
 		&i.Note,
 		&i.Enabled,
 		&i.CreatedAt,
+		&i.Season,
 	)
 	return i, err
 }
@@ -1115,7 +1116,7 @@ func (q *Queries) ListAllMappingOverrides(ctx context.Context) ([]MappingOverrid
 }
 
 const listAllMatchRules = `-- name: ListAllMatchRules :many
-SELECT id, scope_kind, scope_value, "action", anidb_aid, episode_offset, note, enabled, created_at FROM match_rules ORDER BY id
+SELECT id, scope_kind, scope_value, "action", anidb_aid, episode_offset, note, enabled, created_at, season FROM match_rules ORDER BY id
 `
 
 func (q *Queries) ListAllMatchRules(ctx context.Context) ([]MatchRule, error) {
@@ -1137,6 +1138,7 @@ func (q *Queries) ListAllMatchRules(ctx context.Context) ([]MatchRule, error) {
 			&i.Note,
 			&i.Enabled,
 			&i.CreatedAt,
+			&i.Season,
 		); err != nil {
 			return nil, err
 		}
@@ -1747,7 +1749,7 @@ func (q *Queries) ListMappingOverrides(ctx context.Context) ([]MappingOverride, 
 }
 
 const listMatchRules = `-- name: ListMatchRules :many
-SELECT id, scope_kind, scope_value, "action", anidb_aid, episode_offset, note, enabled, created_at FROM match_rules WHERE enabled = 1 ORDER BY id
+SELECT id, scope_kind, scope_value, "action", anidb_aid, episode_offset, note, enabled, created_at, season FROM match_rules WHERE enabled = 1 ORDER BY id
 `
 
 func (q *Queries) ListMatchRules(ctx context.Context) ([]MatchRule, error) {
@@ -1769,6 +1771,7 @@ func (q *Queries) ListMatchRules(ctx context.Context) ([]MatchRule, error) {
 			&i.Note,
 			&i.Enabled,
 			&i.CreatedAt,
+			&i.Season,
 		); err != nil {
 			return nil, err
 		}
@@ -2510,9 +2513,9 @@ func (q *Queries) UpdateStorageRootFull(ctx context.Context, arg UpdateStorageRo
 }
 
 const upsertMatchRule = `-- name: UpsertMatchRule :exec
-INSERT INTO match_rules (scope_kind, scope_value, action, anidb_aid, episode_offset, note, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT (scope_kind, scope_value, action) DO UPDATE
+INSERT INTO match_rules (scope_kind, scope_value, action, anidb_aid, episode_offset, note, created_at, season)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT (scope_kind, scope_value, action, season) DO UPDATE
 SET anidb_aid = excluded.anidb_aid, episode_offset = excluded.episode_offset, note = excluded.note, enabled = 1
 `
 
@@ -2524,6 +2527,7 @@ type UpsertMatchRuleParams struct {
 	EpisodeOffset int64
 	Note          string
 	CreatedAt     string
+	Season        int64
 }
 
 func (q *Queries) UpsertMatchRule(ctx context.Context, arg UpsertMatchRuleParams) error {
@@ -2535,6 +2539,7 @@ func (q *Queries) UpsertMatchRule(ctx context.Context, arg UpsertMatchRuleParams
 		arg.EpisodeOffset,
 		arg.Note,
 		arg.CreatedAt,
+		arg.Season,
 	)
 	return err
 }

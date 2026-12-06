@@ -215,7 +215,8 @@ func (e *Engine) newSession(ctx context.Context) (*session, error) {
 		return nil, err
 	}
 	for _, r := range rules {
-		s.rules = append(s.rules, identify.Rule{ScopeKind: r.ScopeKind, ScopeValue: r.ScopeValue, Action: r.Action, AID: int(r.AnidbAid.Int64), Offset: int(r.EpisodeOffset)})
+		s.rules = append(s.rules, identify.Rule{ScopeKind: r.ScopeKind, ScopeValue: r.ScopeValue, Action: r.Action, AID: int(r.AnidbAid.Int64), Offset: int(r.EpisodeOffset),
+			HasSeason: r.Season >= 0, Season: int(max(r.Season, 0))})
 	}
 	if _, err := e.Store.Setting(ctx, SettingAutoThreshold, &s.opt.AutoThreshold); err != nil {
 		return nil, fmt.Errorf("setting %s: %w", SettingAutoThreshold, err)

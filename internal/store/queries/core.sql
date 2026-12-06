@@ -152,9 +152,9 @@ ORDER BY ae.asset_id, e.anime_id, e.kind, e.number;
 SELECT * FROM match_rules WHERE enabled = 1 ORDER BY id;
 
 -- name: UpsertMatchRule :exec
-INSERT INTO match_rules (scope_kind, scope_value, action, anidb_aid, episode_offset, note, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT (scope_kind, scope_value, action) DO UPDATE
+INSERT INTO match_rules (scope_kind, scope_value, action, anidb_aid, episode_offset, note, created_at, season)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT (scope_kind, scope_value, action, season) DO UPDATE
 SET anidb_aid = excluded.anidb_aid, episode_offset = excluded.episode_offset, note = excluded.note, enabled = 1;
 
 -- name: ListReview :many

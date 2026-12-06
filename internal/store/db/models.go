@@ -466,6 +466,7 @@ type MatchRule struct {
 	Note          string
 	Enabled       int64
 	CreatedAt     string
+	Season        int64
 }
 
 type MediaAsset struct {

@@ -6945,6 +6945,9 @@ components:
           type: boolean
         created_at:
           type: string
+        season:
+          type: [integer, "null"]
+          description: The season a file's name must state for the rule to apply to it; a file that states none is always covered. Null for a rule that covers every file of its scope. A rule remembered from a confirmed file takes the season its name states.
     EpisodeAvailability:
       type: object
       required: [kind, number, label, available, assets, published, alternates]

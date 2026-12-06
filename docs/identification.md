@@ -37,7 +37,7 @@ asset (path, size, link target)
 6. record -----------------> identifications, identification_evidence, asset_episodes
 ```
 
-1. **Match rules.** `match_rules` rows for the file's release folder or title group are applied before anything else: assign an anime, apply an episode offset, or ignore.
+1. **Match rules.** `match_rules` rows for the file's release folder or title group are applied before anything else: assign an anime, apply an episode offset, or ignore. A rule with a season applies only to files whose name states that season or none.
 2. **Parse.** `parse.ParsePath` reads the library-relative path: file name plus up to three parent folders. When the library entry is a symlink, the target's file name is parsed as well. The parser reports each number as written, with its marker, and does not decide whether it is absolute or seasonal.
 3. **Gather evidence.** See the table below.
 4. **Resolve candidates.** Each positional reading is resolved through the mapping index to `EpisodeRef` candidates: `FromProvider` for a season and episode under a provider ID, `FromAbsolute` for an absolute number, direct for an AniDB number under a known `aid`.

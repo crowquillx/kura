@@ -359,7 +359,7 @@ export function ManualAssignDialog({ item, busy, onClose, onConfirm }: ManualAss
           <div className="flex flex-col gap-3">
             <Checkbox
               label="Remember for this release folder"
-              hint={`Stores a rule: files in “${item.asset.release_folder}” belong to ${anime.title}. The folder is identified again at once.`}
+              hint={`Stores a rule: files in “${item.asset.release_folder}” belong to ${anime.title}. When this file's name states a season, the rule covers only files that state the same season or none. The folder is identified again at once.`}
               checked={remember}
               onChange={(e) => setRemember(e.target.checked)}
             />

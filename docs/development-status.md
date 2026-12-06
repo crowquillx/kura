@@ -742,6 +742,18 @@ A review of the Decypharr integration after the split-pack fix, against Decyphar
   - `heldElsewhere` costs one more `torrents/info` (and, for a completed entry, the season-part query) per torrent add.
   - The grace for a job the backend does not list (10 minutes) and the number of refusals (3) are not settings.
 
+### Match rules keep to a stated season, fixed on 2026-12-06
+
+On the owner's installation, confirming the first season 2 file of the WBDP Arslan pack with "Remember for this release folder" stored an `assign_anime` rule for the whole folder. The pack names its files `[WBDP] S1 - 01 …` and `[WBDP] S2 - 01 …` side by side, so the rerun put season 1 episodes 1–8 and both OP/ED pairs into *Fuujin Ranbu*, and episodes 9–25 into review (`unmapped_numbering`). Deleting the rule restored them; the season 2 files went back to review.
+
+| Change | Tests |
+|---|---|
+| `match_rules.season` (migration `0027`, -1 for every file; part of the unique key). A rule remembered by `POST /identifications/{id}/confirm` takes the one season the file's release name states; the folder assignment (`POST /identifications/bulk`) stays unscoped | `internal/api` `TestRememberedRuleKeepsToItsSeason` (fails without the change); `TestRememberedRuleTakesEffectAtOnce` (no season stated: `season` null) |
+| `identify.Rule.HasSeason`/`Season`: a rule with a season skips a file whose name states another season; a file that states none, or a range that holds it, is covered | `internal/identify` `TestRuleKeepsToItsSeason` |
+| `GET /match-rules` returns `season`; the rules list shows "season N only"; the hints of "Remember for this release folder" say so | `TestRememberedRuleKeepsToItsSeason`; the rules list has no web test (typecheck and the existing vitest suite pass) |
+
+- **Weaknesses left.** A rule made before the change covers every file of its folder. A pack folder whose file names state no season but whose subfolders do (`Season 1/01.mkv`) is not affected: there each season is its own release folder. A rule remembered from a file that states season 2 still covers a file in the folder that states no season at all, which in a pack of named seasons is usually an extra.
+
 ### Artwork, added on 2026-12-05
 
 | Change | Tests |

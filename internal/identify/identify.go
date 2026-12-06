@@ -175,6 +175,11 @@ type Rule struct {
 	Action     string // "assign_anime", "offset" or "ignore"
 	AID        int
 	Offset     int
+	// HasSeason limits the rule to files whose name states Season, and to
+	// files that state none. A folder can hold several seasons of a pack,
+	// and a rule remembered from a season 2 file is about season 2.
+	HasSeason bool
+	Season    int
 }
 
 // ExternalFile is one file of a release as an external index lists it.
@@ -580,7 +585,7 @@ func (d *identifier) rules() (Result, bool) {
 	for _, r := range d.in.Rules {
 		hit := (r.ScopeKind == "release_folder" && d.in.ReleaseFolder != "" && r.ScopeValue == d.in.ReleaseFolder) ||
 			(r.ScopeKind == "title_group" && rel.Title != "" && r.ScopeValue == tg)
-		if !hit {
+		if !hit || !r.coversSeason(rel) {
 			continue
 		}
 		e := Evidence{Kind: KindMatchRule, Provenance: r.ScopeKind + ":" + r.ScopeValue, Verdict: VerdictSupports, Weight: 1,
@@ -602,6 +607,17 @@ func (d *identifier) rules() (Result, bool) {
 		d.ev = append(d.ev, e)
 	}
 	return Result{}, false
+}
+
+// coversSeason reports whether a rule applies to a file with this parse: a
+// rule without a season applies to every file, one with a season to the
+// files that state that season or a range holding it, and to those that
+// state none.
+func (r Rule) coversSeason(p parse.Result) bool {
+	if !r.HasSeason || !p.HasSeason {
+		return true
+	}
+	return r.Season >= p.Season && r.Season <= max(p.Season, p.SeasonEnd)
 }
 
 // namedRelease returns the parse that stands for the release name: the

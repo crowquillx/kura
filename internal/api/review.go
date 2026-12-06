@@ -399,16 +399,33 @@ func episodeFields(eps []episodeInput, data *datasets.Loaded, at string, fields 
 	return refs
 }
 
-// rememberRule stores a match rule scoped to the asset's release folder.
-func (s *Server) rememberRule(ctx context.Context, q *db.Queries, folder, action string, aid, offset int, note string) error {
-	p := db.UpsertMatchRuleParams{ScopeKind: "release_folder", ScopeValue: folder, Action: action, EpisodeOffset: int64(offset), Note: note, CreatedAt: s.app.Store.Now()}
+// rememberRule stores a match rule scoped to the asset's release folder,
+// and to the files of one stated season when season is not -1.
+func (s *Server) rememberRule(ctx context.Context, q *db.Queries, folder, action string, aid, offset, season int, note string) error {
+	p := db.UpsertMatchRuleParams{ScopeKind: "release_folder", ScopeValue: folder, Action: action, EpisodeOffset: int64(offset), Note: note, CreatedAt: s.app.Store.Now(),
+		Season: int64(season)}
 	if aid > 0 {
 		p.AnidbAid = sql.NullInt64{Int64: int64(aid), Valid: true}
 	}
 	if err := q.UpsertMatchRule(ctx, p); err != nil {
 		return err
 	}
-	return s.app.Store.Emit(ctx, q, "match_rule.saved", M{"scope_kind": "release_folder", "scope_value": folder, "action": action, "aid": aid, "offset": offset})
+	ev := M{"scope_kind": "release_folder", "scope_value": folder, "action": action, "aid": aid, "offset": offset}
+	if season >= 0 {
+		ev["season"] = season
+	}
+	return s.app.Store.Emit(ctx, q, "match_rule.saved", ev)
+}
+
+// statedSeason is the one season an asset's release name states, or -1. A
+// rule remembered from that file covers the files of that season: a pack
+// folder may hold "S1 - 01" and "S2 - 01" side by side.
+func statedSeason(root db.StorageRoot, asset db.MediaAsset) int {
+	p := parse.ParsePath(importer.ReleaseName(root, asset.RelPath))
+	if !p.HasSeason || (p.SeasonEnd != 0 && p.SeasonEnd != p.Season) {
+		return -1
+	}
+	return p.Season
 }
 
 func (s *Server) releaseFolderOf(ctx context.Context, assetID int64) (string, db.MediaAsset, db.StorageRoot, error) {
@@ -592,7 +609,7 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		if in.Remember {
-			return s.rememberRule(ctx, q, folder, "assign_anime", refs[0].AID, 0, in.Note)
+			return s.rememberRule(ctx, q, folder, "assign_anime", refs[0].AID, 0, statedSeason(root, asset), in.Note)
 		}
 		return nil
 	})
@@ -840,11 +857,11 @@ func (s *Server) handleBulkIdentify(w http.ResponseWriter, r *http.Request) erro
 	if in.Remember && !in.DryRun {
 		// The rules are stored first: if they cannot be, nothing changes.
 		err := s.app.Store.Tx(ctx, func(q *db.Queries) error {
-			if err := s.rememberRule(ctx, q, in.ReleaseFolder, "assign_anime", in.AID, 0, in.Note); err != nil {
+			if err := s.rememberRule(ctx, q, in.ReleaseFolder, "assign_anime", in.AID, 0, -1, in.Note); err != nil {
 				return err
 			}
 			if in.Offset != 0 {
-				return s.rememberRule(ctx, q, in.ReleaseFolder, "offset", 0, in.Offset, in.Note)
+				return s.rememberRule(ctx, q, in.ReleaseFolder, "offset", 0, in.Offset, -1, in.Note)
 			}
 			return nil
 		})
