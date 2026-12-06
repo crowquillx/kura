@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 
@@ -147,13 +148,21 @@ func (d *identifier) decide() Result {
 	// read as the number inside the anime and as that season of the
 	// provider series. When the two land in different anime, the title
 	// names the franchise and the season names another anime of it: the
-	// name contradicts itself, and neither the title nor what else is known
-	// about the anime may pick the reading that ignores the season. What
-	// else is known may pick the reading that follows it: a catalogue that
-	// files this exact file under that anime, or a search made for it.
+	// name contradicts itself, and no tie-breaker may pick the reading that
+	// ignores the season. One may pick the reading that follows it: a
+	// catalogue that files this exact file under that anime, a search made
+	// for it, or, for a credit of the title's own season, the title.
 	followers := d.seasonFollowers(resolved, left)
 	seasonSplit := followers != nil
-	if len(left) > 1 && len(d.titleAIDs) > 0 && !seasonSplit {
+	follow := func(keys []string) bool {
+		for _, k := range keys {
+			if seasonSplit && !followers[k] {
+				return false
+			}
+		}
+		return true
+	}
+	if len(left) > 1 && len(d.titleAIDs) > 0 {
 		var byTitle []string
 		for _, k := range left {
 			all := true
@@ -164,14 +173,14 @@ func (d *identifier) decide() Result {
 				byTitle = append(byTitle, k)
 			}
 		}
-		if len(byTitle) == 1 {
+		if len(byTitle) == 1 && follow(byTitle) {
 			if why, ok := d.titleTie(byTitle[0], left, refsOf, "index"); ok {
 				left = byTitle
 				note += "; " + why
 			}
 		}
 	}
-	if len(left) > 1 && !seasonSplit {
+	if len(left) > 1 {
 		// Second tie-breaker: the release title against the dataset titles of
 		// the candidate anime themselves, as a subtitle of the series.
 		if named := d.candidateTitles(left, refsOf); len(named) > 0 {
@@ -185,7 +194,7 @@ func (d *identifier) decide() Result {
 					byTitle = append(byTitle, k)
 				}
 			}
-			if len(byTitle) == 1 {
+			if len(byTitle) == 1 && follow(byTitle) {
 				if why, ok := d.titleTie(byTitle[0], left, refsOf, "candidate"); ok {
 					left = byTitle
 					note += "; " + why
@@ -198,9 +207,7 @@ func (d *identifier) decide() Result {
 		// that found the release, and a catalogue file list that holds this
 		// exact file, each name an anime. They break a tie between anime
 		// only: every reading inside the named anime stays, so two readings
-		// in one anime are still ambiguous_episode. On a season split a hint
-		// counts only when it keeps the readings that follow the stated
-		// season and nothing else.
+		// in one anime are still ambiguous_episode.
 		for _, hint := range d.animeHints() {
 			var in []string
 			for _, k := range left {
@@ -212,15 +219,7 @@ func (d *identifier) decide() Result {
 					in = append(in, k)
 				}
 			}
-			if seasonSplit {
-				for _, k := range in {
-					if !followers[k] {
-						in = nil
-						break
-					}
-				}
-			}
-			if len(in) > 0 && len(in) < len(left) {
+			if len(in) > 0 && len(in) < len(left) && follow(in) {
 				left = in
 				note += "; " + hint.what + " broke a tie between anime"
 			}
@@ -948,6 +947,16 @@ func (d *identifier) seasonFollowers(resolved []*Evidence, left []string) map[st
 			}
 			if r, ok := e.has(k); ok {
 				read = true
+				if holders, ok := e.Detail["season_anime"].([]int); ok {
+					// A credit or special: it follows the season when it
+					// lies in the anime that holds that season.
+					in := len(r.Refs) > 0
+					for _, a := range aidsOf(r.Refs) {
+						in = in && slices.Contains(holders, a)
+					}
+					follows = follows || in
+					continue
+				}
 				follows = follows || strings.Contains(r.Via, "provider_season_episode")
 			}
 		}

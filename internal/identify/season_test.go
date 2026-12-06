@@ -19,8 +19,8 @@ func seasonFixture() (*mapping.Index, *TitleIndex) {
 	s1.ExternalID, s2.ExternalID = "300", "300"
 	eff := &mapping.Effective{
 		Anime: []domain.AnimeRecord{
-			{AID: 10, Type: "TV", Titles: []domain.Title{{Type: "main", Value: "Saga (2015)"}}, Last: map[domain.EpKind]int{"R": 25}, Links: link},
-			{AID: 11, Type: "TV", Titles: []domain.Title{{Type: "main", Value: "Saga: Dust Dance"}}, Last: map[domain.EpKind]int{"R": 8}, Links: link},
+			{AID: 10, Type: "TV", Titles: []domain.Title{{Type: "main", Value: "Saga (2015)"}}, Last: map[domain.EpKind]int{"R": 25, "C": 2}, Links: link},
+			{AID: 11, Type: "TV", Titles: []domain.Title{{Type: "main", Value: "Saga: Dust Dance"}}, Last: map[domain.EpKind]int{"R": 8, "C": 2}, Links: link},
 		},
 		Segments: []mapping.EffectiveSegment{s1, s2},
 	}
@@ -135,6 +135,53 @@ func TestStatedSeasonHints(t *testing.T) {
 			in.Size, in.Manifest = size, tc.manifest
 			if tc.context > 0 {
 				in.Context = &Context{AID: tc.context}
+			}
+			res := Identify(in, ix, titles, Options{})
+			if res.Status != tc.status || res.Reason != tc.reason || (tc.refs != nil && !reflect.DeepEqual(res.Refs, tc.refs)) {
+				t.Fatalf("%s/%s %v: %s", res.Status, res.Reason, res.Refs, res.Summary)
+			}
+		})
+	}
+}
+
+// TestStatedSeasonCredits: a credit names no provider number, but the
+// season it states belongs to an anime. "S2 - NCOP 01" under the
+// franchise title is not the first anime's credit: a catalogue or search
+// for the second anime settles it, nothing else does. A credit of the
+// title's own season keeps the title.
+func TestStatedSeasonCredits(t *testing.T) {
+	ix, titles := seasonFixture()
+	const dir = "[G] Saga S2 [BD][1080p]/"
+	const size = 100_000_000
+	cases := []struct {
+		name, file string
+		dir        string
+		manifest   []int
+		status     string
+		reason     string
+		refs       []domain.EpisodeRef
+	}{
+		{name: "season 2 credit with the catalogue for season 2", file: "[G] Saga S2 - NCOP 01 [BD][1080p].mkv", manifest: []int{11},
+			status: StatusAuto, refs: refs(11, "C", 1)},
+		{name: "season 2 credit without a hint: review, not the first anime", file: "[G] Saga S2 - NCOP 01 [BD][1080p].mkv",
+			status: StatusReview, reason: ReasonAmbiguousAnime},
+		{name: "season 1 credit: the title decides", file: "[G] Saga S1 - NCOP 01 [BD][1080p].mkv",
+			status: StatusAuto, refs: refs(10, "C", 1)},
+		{name: "credit in a folder that states the season", file: "[G] Saga - NCOP 01 [BD][1080p].mkv",
+			status: StatusReview, reason: ReasonAmbiguousAnime},
+		{name: "credit with no season anywhere: the title decides", dir: "[G] Saga [BD][1080p]/", file: "[G] Saga - NCOP 01 [BD][1080p].mkv",
+			status: StatusAuto, refs: refs(10, "C", 1)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			folder := dir
+			if tc.dir != "" {
+				folder = tc.dir
+			}
+			in := input(folder + tc.file)
+			in.Size = size
+			if tc.manifest != nil {
+				in.Manifest = []ManifestEntry{{Provider: "seadex", Name: tc.file, Size: size, AIDs: tc.manifest}}
 			}
 			res := Identify(in, ix, titles, Options{})
 			if res.Status != tc.status || res.Reason != tc.reason || (tc.refs != nil && !reflect.DeepEqual(res.Refs, tc.refs)) {

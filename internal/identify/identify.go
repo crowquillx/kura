@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -922,6 +923,23 @@ func (d *identifier) seasonal(via string, season int, nums []int) []Reading {
 	return combine(via, per)
 }
 
+// seasonAnime lists the anime that hold the first episode of a provider
+// season of the candidate series.
+func (d *identifier) seasonAnime(season int) []int {
+	seen := map[int]bool{}
+	var out []int
+	for _, r := range d.seasonal("", season, []int{1}) {
+		for _, a := range aidsOf(r.Refs) {
+			if !seen[a] {
+				seen[a] = true
+				out = append(out, a)
+			}
+		}
+	}
+	sort.Ints(out)
+	return out
+}
+
 func (d *identifier) absolute(via string, nums []int) []Reading {
 	per := make([][]alt, len(nums))
 	for i, n := range nums {
@@ -1045,6 +1063,26 @@ func (d *identifier) release() {
 		if alsoRegular {
 			e.Readings = append(e.Readings, d.relative("anidb_regular_of_non_tv", domain.KindRegular, []int{n},
 				func(a domain.AnimeRecord) bool { return a.Type != "" && a.Type != "TV" })...)
+		}
+		// "S2 - NCOP 01": a credit or special carries no provider number,
+		// but the season it states belongs to an anime. The readings in
+		// that anime follow the season (seasonFollowers).
+		if p.HasSeason && p.Season >= 1 {
+			e.Detail["season"] = p.Season
+			if holders := d.seasonAnime(p.Season); len(holders) > 0 {
+				e.Detail["season_anime"] = holders
+				// The anime holding the season is a candidate whether or
+				// not the title names it.
+				for _, aid := range holders {
+					if slices.Contains(d.cand, aid) {
+						continue
+					}
+					ref := domain.EpisodeRef{AID: aid, Kind: kind, Number: n}
+					if known, ok := d.real(ref); ok && (known || d.pin[aid]) {
+						e.Readings = append(e.Readings, Reading{Via: "anidb_kind_" + string(kind) + "_of_stated_season", Refs: []domain.EpisodeRef{ref}})
+					}
+				}
+			}
 		}
 		d.ev = append(d.ev, e)
 		return
