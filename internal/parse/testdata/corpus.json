@@ -352,5 +352,8 @@
 {"input": "[Group] Title - 112 - S04E18 [1080p].mkv", "want": {"title": "Title", "season": 4, "episodes": [{"start": 18, "end": 18, "marker": "SxxEyy", "width": 2}], "alt_episodes": [{"start": 112, "end": 112, "marker": "dash", "width": 3}]}},
 {"input": "[Group] Title - 049-050 - S02E24-E25 [1080p].mkv", "want": {"title": "Title", "season": 2, "episodes": [{"start": 24, "end": 25, "marker": "SxxEyy", "width": 2}], "alt_episodes": [{"start": 49, "end": 50, "marker": "dash", "width": 3}]}},
 {"input": "[Group] Title - 2 - S01E05 [1080p].mkv", "want": {"title": "Title - 2", "season": 1, "episodes": [{"start": 5, "end": 5, "marker": "SxxEyy", "width": 2}]}},
-{"input": "[Group] Title - 049 S02E24 [1080p].mkv", "want": {"title": "Title - 049", "season": 2, "episodes": [{"start": 24, "end": 24, "marker": "SxxEyy", "width": 2}]}}
+{"input": "[Group] Title - 049 S02E24 [1080p].mkv", "want": {"title": "Title - 049", "season": 2, "episodes": [{"start": 24, "end": 24, "marker": "SxxEyy", "width": 2}]}},
+{"input": "[Group] Title (Complete) [BD][1080p-FLAC-FLAC][HEVC]/[Group] S1 - 01 - Episode Name [BD][1080p-FLAC-FLAC][HEVC] [8E014D93].mkv", "path": true, "want": {"title": "Title", "release_group": "Group", "season": 1, "has_season": true, "episodes": [{"start": 1, "end": 1, "marker": "dash", "width": 2}], "episode_title": "Episode Name", "crc32": "8E014D93", "from_folder": ["title"]}},
+{"input": "[Other] Title (Complete)/[Keroro].148.[Xvid.mp3].avi", "path": true, "want": {"title": "Keroro", "episodes": [{"start": 148, "end": 148, "marker": "none", "width": 3}]}},
+{"input": "Keroro/[Keroro].148.[Xvid.mp3].avi", "path": true, "want": {"title": "Keroro", "episodes": [{"start": 148, "end": 148, "marker": "none", "width": 3}]}}
 ]

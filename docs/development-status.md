@@ -662,6 +662,18 @@ What, and the rules: [identification.md](identification.md#assigning-a-downloads
   - The dialog lists at most 500 other episodes of the anime and only regular and special ones.
   - The publish counter that proves one publish per submission (`Server.assignPublishes`) is a test seam; the job itself is deduplicated by key, so the jobs table cannot show it.
 
+### Folder title and stated season, fixed on 2026-12-05
+
+A second split pack on the owner's installation (25 + 8 episodes and credits of two AniDB anime, files named `[Group] S1 - 01 - Name [...]` in a folder `[Group] Title (Complete) [...]`) had failed as `unresolvable` before the split fix. Retried after the fix, its 39 files imported, and 37 went to review as `unknown_anime` "Group": the file names carry no title, so the parser took the leading bracket for one, and `ParsePath` let the file's "title" win over the folder's.
+
+| Change | Tests |
+|---|---|
+| `ParsePath`: when the file's title is its leading bracket (`title_leading_bracket`) and a parent folder names the same bracket as its release group, the bracket is the group and the folder's title fills the title (`from_folder` `title`) | `internal/parse` corpus: three path cases, two of them the nearest things it must not read (a folder with another group, a folder named after the bracket) |
+| `identify`: with the title found, `S2 - 02` was claimed for the anime the title names (relative reading) over the provider's season 2 reading, which places it in the sequel; the title broke the tie, and so would the search context. `seasonSplit` now stops every tie-breaker when the sets left differ in whether they follow a stated season; the file goes to review (`ambiguous_anime`) | `internal/identify` `TestStatedSeasonAgainstTitle` (five cases; the two review cases fail without the change) |
+
+- Checked with the private datasets: the first season's files identify as episodes of the first anime, its credits as its credits; the second season's episodes go to review (before: unknown anime; with the title fix alone: wrongly the first season's episodes 1 to 8).
+- **Weakness left.** A credit with a stated season (`S2 - OP`) is read with the episode kind only, inside the anime the title names, so the second season's opening is claimed as the first anime's `C1`. SeaDex's file list for the first anime, which holds the whole pack, says the same.
+
 ### Absolute number before `SxxEyy`, fixed on 2026-12-05
 
 The 112 files of the split pack above were imported and all went to review as `unknown_anime`: their names (`[Group] Title - 049 - S02E24 [...]`) put the absolute number before `SxxEyy`, and the parser read the title as "Title - 049". It already read the opposite order (`S01E03 - 003 - Title`) as an alternate numbering.

@@ -91,6 +91,26 @@ func mergeFolder(r, f *Result) {
 			title = ""
 		}
 	}
+	// "[Group] Title (Complete)/[Group] S1 - 01 - Name.mkv": the file has no
+	// title, so Parse took its leading bracket for one. The folder names the
+	// same bracket as its release group: it is the group, and the folder's
+	// title is the file's.
+	if title != "" && r.ReleaseGroup == "" && r.Title != "" && r.Title == f.ReleaseGroup && leadingBracketTitle(r) {
+		r.ReleaseGroup, r.Title = r.Title, ""
+		for i := range r.Tokens {
+			if r.Tokens[i].Rule == "title_leading_bracket" {
+				r.Tokens[i].Class, r.Tokens[i].Rule = ClassReleaseGroup, "group_leading"
+			}
+		}
+		amb := r.Ambiguities[:0]
+		for _, a := range r.Ambiguities {
+			if !strings.HasPrefix(a, "title/release_group: ") {
+				amb = append(amb, a)
+			}
+		}
+		r.Ambiguities = amb
+		r.Ambiguous = len(r.Ambiguities) > 0
+	}
 	if r.Title == "" && title != "" {
 		r.Title = title
 		from("title")
@@ -158,4 +178,15 @@ func mergeFolder(r, f *Result) {
 	for _, t := range f.InfoTags {
 		addUnique(&r.InfoTags, t)
 	}
+}
+
+// leadingBracketTitle reports whether r's title is its leading bracket,
+// taken for a title because the name has no other.
+func leadingBracketTitle(r *Result) bool {
+	for _, t := range r.Tokens {
+		if t.Rule == "title_leading_bracket" {
+			return true
+		}
+	}
+	return false
 }

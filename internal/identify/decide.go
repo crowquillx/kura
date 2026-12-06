@@ -143,7 +143,14 @@ func (d *identifier) decide() Result {
 		left = append(left, k)
 	}
 	sort.Slice(left, func(i, j int) bool { return refLess(refsOf[left[i]], refsOf[left[j]]) })
-	if len(left) > 1 && len(d.titleAIDs) > 0 {
+	// A name that states a season beside a plain number ("S2 - 02") is
+	// read as the number inside the anime and as that season of the
+	// provider series. When the two land in different anime, the title
+	// names the franchise and the season names another anime of it: the
+	// name contradicts itself, and neither the title nor what else is known
+	// about the anime may pick the reading that ignores the season.
+	seasonSplit := d.seasonSplit(resolved, left)
+	if len(left) > 1 && len(d.titleAIDs) > 0 && !seasonSplit {
 		var byTitle []string
 		for _, k := range left {
 			all := true
@@ -161,7 +168,7 @@ func (d *identifier) decide() Result {
 			}
 		}
 	}
-	if len(left) > 1 {
+	if len(left) > 1 && !seasonSplit {
 		// Second tie-breaker: the release title against the dataset titles of
 		// the candidate anime themselves, as a subtitle of the series.
 		if named := d.candidateTitles(left, refsOf); len(named) > 0 {
@@ -183,7 +190,7 @@ func (d *identifier) decide() Result {
 			}
 		}
 	}
-	if len(left) > 1 {
+	if len(left) > 1 && !seasonSplit {
 		// Third tie-breaker: what else is known about the anime. The search
 		// that found the release, and a catalogue file list that holds this
 		// exact file, each name an anime. They break a tie between anime
@@ -219,6 +226,9 @@ func (d *identifier) decide() Result {
 		reason, what := ReasonAmbiguousEpisode, "several readings inside one anime"
 		if len(aids) > 1 {
 			reason, what = ReasonAmbiguousAnime, fmt.Sprintf("candidates span anime %v and nothing breaks the tie", sortedKeys(aids))
+			if seasonSplit {
+				what = fmt.Sprintf("candidates span anime %v: the name states season %d, which the provider's numbering places in another anime than the one its title names", sortedKeys(aids), d.namedRelease().Season)
+			}
 		}
 		return review(reason, what+": "+listCands())
 	}
@@ -901,4 +911,38 @@ func withAniDBFile(names Result, x *ExternalMatch) Result {
 		res.Reason, res.SourceFindings = names.Reason, names.SourceFindings
 	}
 	return res
+}
+
+// seasonSplit reports whether the release numbering states a season beside
+// a number that is not SxxEyy, and the candidates left differ in whether
+// they follow it: some come from the provider's season reading, some only
+// from reading the number inside an anime.
+func (d *identifier) seasonSplit(resolved []*Evidence, left []string) bool {
+	if len(left) < 2 {
+		return false
+	}
+	seasonal, other := false, false
+	for _, k := range left {
+		follows, read := false, false
+		for _, e := range resolved {
+			if e.Kind != KindReleaseNumbering {
+				continue
+			}
+			if _, stated := e.Detail["season"]; !stated || e.Detail["marker"] == parse.MarkerSxxEyy {
+				continue
+			}
+			if r, ok := e.has(k); ok {
+				read = true
+				follows = follows || strings.Contains(r.Via, "provider_season_episode")
+			}
+		}
+		switch {
+		case !read:
+		case follows:
+			seasonal = true
+		default:
+			other = true
+		}
+	}
+	return seasonal && other
 }

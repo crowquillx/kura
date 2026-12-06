@@ -1,0 +1,66 @@
+package identify
+
+import (
+	"reflect"
+	"testing"
+
+	"github.com/crowquillx/kura/internal/domain"
+	"github.com/crowquillx/kura/internal/mapping"
+)
+
+// seasonFixture: TVDB series 300 holds two AniDB anime of one franchise.
+//
+//	aid 10 "Saga (2015)" (TV, 25 episodes): S1 = 1-25
+//	aid 11 "Saga: Dust Dance" (TV, 8 episodes): S2 = 1-8
+func seasonFixture() (*mapping.Index, *TitleIndex) {
+	link := []domain.AnimeLink{{Provider: "tvdb", ObjKind: mapping.ObjSeries, ExternalID: "300"}}
+	s1 := seg(10, domain.KindRegular, 1, 25, 1, 1, mapping.ConfAgreed)
+	s2 := seg(11, domain.KindRegular, 1, 8, 2, 1, mapping.ConfAgreed)
+	s1.ExternalID, s2.ExternalID = "300", "300"
+	eff := &mapping.Effective{
+		Anime: []domain.AnimeRecord{
+			{AID: 10, Type: "TV", Titles: []domain.Title{{Type: "main", Value: "Saga (2015)"}}, Last: map[domain.EpKind]int{"R": 25}, Links: link},
+			{AID: 11, Type: "TV", Titles: []domain.Title{{Type: "main", Value: "Saga: Dust Dance"}}, Last: map[domain.EpKind]int{"R": 8}, Links: link},
+		},
+		Segments: []mapping.EffectiveSegment{s1, s2},
+	}
+	return mapping.NewIndex(eff), NewTitleIndex(eff.Anime)
+}
+
+// TestStatedSeasonAgainstTitle: a name whose title is the franchise's and
+// whose season is a later anime's contradicts itself. Neither the title
+// nor the search context picks the reading that ignores the season.
+func TestStatedSeasonAgainstTitle(t *testing.T) {
+	ix, titles := seasonFixture()
+	folder := "[G] Saga (Complete) [BD][1080p]/"
+	cases := []struct {
+		name, release string
+		context       int
+		status        string
+		reason        string
+		refs          []domain.EpisodeRef
+	}{
+		{name: "season 2 beside a plain number: review", release: folder + "[G] S2 - 02 - Name [BD][1080p].mkv",
+			status: StatusReview, reason: ReasonAmbiguousAnime},
+		{name: "the search context does not decide it either", release: folder + "[G] S2 - 02 - Name [BD][1080p].mkv", context: 10,
+			status: StatusReview, reason: ReasonAmbiguousAnime},
+		{name: "season 1 agrees with the title", release: folder + "[G] S1 - 02 - Name [BD][1080p].mkv",
+			status: StatusAuto, refs: refs(10, "R", 2)},
+		{name: "no season: the title decides", release: "[G] Saga - 02 [1080p].mkv",
+			status: StatusAuto, refs: refs(10, "R", 2)},
+		{name: "SxxEyy reads the season only", release: "[G] Saga - S02E02 [1080p].mkv",
+			status: StatusAuto, refs: refs(11, "R", 2)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			in := input(tc.release)
+			if tc.context > 0 {
+				in.Context = &Context{AID: tc.context}
+			}
+			res := Identify(in, ix, titles, Options{})
+			if res.Status != tc.status || res.Reason != tc.reason || (tc.refs != nil && !reflect.DeepEqual(res.Refs, tc.refs)) {
+				t.Fatalf("%s/%s %v: %s", res.Status, res.Reason, res.Refs, res.Summary)
+			}
+		})
+	}
+}

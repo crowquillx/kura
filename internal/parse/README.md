@@ -75,6 +75,12 @@ dashed number of two or more digits that sits right before a dashed
 `SxxEyy` as an alternate (`Title - 049 - S02E24`), so it does not end up in
 the title; `Title - 2 - S01E05` keeps its `2` in the title.
 
+`ParsePath` also corrects one reading of `Parse`: a file name with no title
+of its own (`[Group] S1 - 01 - Name.mkv`) has its leading bracket read as the
+title (`title_leading_bracket`). When a parent folder names the same bracket
+as its release group (`[Group] Title (Complete)/…`), it is the group, and
+the folder's title is the file's.
+
 Two facts about the whole name are set outside the rule table. `Script` names
 the first script other than Latin, kana and Han that the name has a word of
 three letters in (`cyrillic`, `arabic`, `hangul`, `thai`, `hebrew`,
