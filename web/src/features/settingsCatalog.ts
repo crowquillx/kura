@@ -47,6 +47,7 @@ export const SETTING_TITLES: Record<string, string> = {
 
   "arr.sync_interval_hours": "Sonarr profile sync interval (hours)",
   "sonarr_compat.mode": "Monitor mode of a request from Seerr",
+  "sonarr_compat.show_id_mode": "Show ID of a new show a request asked for",
 
   "datasets.update_interval_hours": "Dataset update interval (hours)",
   "retention.jobs_days": "Keep finished jobs (days)",
@@ -66,7 +67,7 @@ export const SETTING_AREAS: SettingArea[] = [
   { id: "library", title: "Library and identification", description: "How files are identified and when the library is scanned and published.", prefixes: ["identify.", "import.", "library.", "scan.", "publish."] },
   { id: "searching", title: "Searching", description: "When monitored anime are searched, and how hard indexers are asked.", prefixes: ["search.", "monitor.", "rss.", "index."] },
   { id: "downloads", title: "Downloads", description: "What is grabbed, how long a download may take, and what happens to replaced ones.", prefixes: ["acquire."] },
-  { id: "sonarr", title: "Sonarr", description: "Profiles synced from Sonarr and requests from Seerr.", prefixes: ["arr.", "sonarr_compat."] },
+  { id: "sonarr", title: "Sonarr", description: "Profiles synced from Sonarr and requests from Seerr or Silo.", prefixes: ["arr.", "sonarr_compat."] },
   { id: "datasets", title: "Datasets", description: "The mapping datasets Kura downloads.", prefixes: ["datasets."] },
   { id: "maintenance", title: "Maintenance", description: "How long history is kept.", prefixes: ["retention."] },
   { id: "network", title: "Network and access", description: "Outbound requests and the metrics endpoint.", prefixes: ["network.", "metrics."] },

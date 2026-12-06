@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/crowquillx/kura/internal/store/db"
 )
 
 // scopedRoutes are the routes the scope read:mapping may call. A route
@@ -394,5 +396,67 @@ func TestTMDBShowIDRefusedForAnOwnedFranchise(t *testing.T) {
 	errs, _ := plan.Body["show_id_errors"].([]any)
 	if len(errs) != 1 || !strings.HasPrefix(fmt.Sprint(errs[0].(map[string]any)["error"]), "refused") || plan.Body["ops_total"] != float64(0) {
 		t.Fatalf("plan: %s", plan.Raw)
+	}
+}
+
+// TestRequestedShowTakesTMDB: a new show that holds an anime a request
+// through the Sonarr-compatible API asked for is stored in mode tmdb by the
+// publish that creates it, so its first tvshow.nfo carries the TMDB series.
+// With sonarr_compat.show_id_mode inherit, or a monitor a person made, it
+// follows the presentation.
+func TestRequestedShowTakesTMDB(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		origin  string
+		setting string
+		want    string // the show's own mode after the first publish
+	}{
+		{"requested", "sonarr_compat", "", "tmdb"},
+		{"a person's monitor", "", "", ""},
+		{"setting inherit", "sonarr_compat", "inherit", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, harnessOptions{})
+			h.seed()
+			h.setupAndLogin()
+			libID, _ := h.addRoots()
+			pubRoot := filepath.Join(t.TempDir(), "published")
+			h.must(os.Mkdir(pubRoot, 0o755))
+			pres := h.want(h.do("POST", "/presentations", M{"name": "anime", "root_path": pubRoot}), 201)
+			base := fmt.Sprintf("/presentations/%v", pres.Body["id"])
+			h.want(h.do("PATCH", base, M{"show_id_mode": "synthetic_imdb"}), 200)
+			if tc.setting != "" {
+				h.want(h.do("PATCH", "/settings", M{"sonarr_compat.show_id_mode": tc.setting}), 200)
+			}
+			def := h.want(h.do("GET", "/quality-profiles/default", nil), 200)
+			profile := h.want(h.do("POST", "/quality-profiles", M{"name": "Anime", "document": def.Body["document"]}), 201).Body["id"]
+			mon := h.want(h.do("POST", "/monitors", M{"aid": 239, "mode": "all", "profile_id": profile}), 201)
+			if tc.origin != "" {
+				h.must(h.rt.Store.Q().SetMonitorOrigin(h.ctx, db.SetMonitorOriginParams{Origin: tc.origin, ID: int64(mon.Body["id"].(float64))}))
+			}
+			h.runJob(fmt.Sprintf("/storage/roots/%v/scan", libID), nil)
+			h.runJob(base+"/publish", nil)
+			shows := items(h.want(h.do("GET", base+"/shows", nil), 200))
+			if len(shows) != 1 {
+				t.Fatalf("shows: %v", shows)
+			}
+			show := shows[0]
+			b, err := os.ReadFile(filepath.Join(pubRoot, show["folder_name"].(string), "tvshow.nfo"))
+			h.must(err)
+			nfo := string(b)
+			if show["show_id_mode"] != tc.want {
+				t.Fatalf("show mode %q, want %q: %v", show["show_id_mode"], tc.want, show)
+			}
+			if tc.want == "tmdb" {
+				if !strings.Contains(nfo, `<uniqueid type="tmdb" default="true">46260</uniqueid>`) || strings.Contains(nfo, "imdb") || show["synthetic_imdb_id"] != "" {
+					t.Fatalf("the first tvshow.nfo: %s (show %v)", nfo, show)
+				}
+			} else if m := syntheticID.FindStringSubmatch(nfo); m == nil || m[1] != show["synthetic_imdb_id"] {
+				t.Fatalf("the first tvshow.nfo: %s (show %v)", nfo, show)
+			}
+			if plan := h.want(h.do("POST", base+"/plan", nil), 200); plan.Body["ops_total"] != float64(0) {
+				t.Fatalf("the publish did not converge: %s", plan.Raw)
+			}
+		})
 	}
 }

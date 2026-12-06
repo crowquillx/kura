@@ -252,12 +252,18 @@ func (a *App) Publish(ctx context.Context, pres db.Presentation, opts PublishOpt
 		// A show gets its synthetic ID once it has a row, which for a new
 		// show is now. The tree is then planned again over the stored
 		// layout, so the first tvshow.nfo of a new show already carries
-		// the ID; what the first plan assigned stays in the report.
+		// the ID; what the first plan assigned stays in the report. A new
+		// show a request asked for takes its mode first (ADR 0031), so it
+		// gets no synthetic ID it would not use.
+		requested, err := a.requestedShowIDModes(ctx, pres, in, lrep)
+		if err != nil {
+			return out, err
+		}
 		assigned, err := a.assignShowIDs(ctx, pres)
 		if err != nil {
 			return out, err
 		}
-		if assigned > 0 {
+		if assigned+requested > 0 {
 			if in.Layout, err = library.LoadLayout(ctx, a.Store, pres.ID); err != nil {
 				return out, err
 			}

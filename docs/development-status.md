@@ -772,6 +772,17 @@ On the owner's installation, confirming the first season 2 file of the WBDP Arsl
 - **A publish request merged into a running publish was lost.** `Store.EnqueueWith` returned the active job of a key, queued or running. A running publish had already planned, so the change behind the request waited for the next publish. `EnqueueOptions.FollowRunning` (used by `EnqueuePublish` only) queues one follow-up job, `publish:<id>:follow-up`, instead; `pubLocks` keeps the two apart. Test: `internal/store` `TestEnqueueFollowRunning`. Other kinds keep merging into a running job; a scan or rerun asked for while one runs may miss a change the same way, not seen so far.
 - **Weaknesses left.** A rule made before the change covers every file of its folder. A pack folder whose file names state no season but whose subfolders do (`Season 1/01.mkv`) is not affected: there each season is its own release folder. A rule remembered from a file that states season 2 still covers a file in the folder that states no season at all, which in a pack of named seasons is usually an extra.
 
+### Requested shows carry their TMDB series, added on 2026-12-06
+
+Silo marks a season request complete only when its library holds the series under the request's TMDB ID, and a scan keeps an identity Silo already holds when the NFO names another; the four shows of 2026-12-06 needed the mode set by hand and Silo's manual metadata refresh (above, and [ADR 0031](adr/0031-requested-shows-carry-tmdb.md)).
+
+| Change | Tests |
+|---|---|
+| `requestedShowIDModes`: the publish that stores a new show gives it show ID mode `tmdb` when one of its anime has a monitor of origin `sonarr_compat`, before the re-plan that writes its first `tvshow.nfo` and before synthetic IDs are assigned. `TMDBShowID`'s refusals leave it following the presentation (logged). Setting `sonarr_compat.show_id_mode` (`tmdb` default, `inherit`) | `internal/api` `TestRequestedShowTakesTMDB` (three cases; "requested" fails without the change) |
+
+- **Not seen live** for a show created this way; the deployed shows of 2026-12-06 were changed by hand.
+- **Weaknesses.** A requested anime that joins a show already published (a new season) leaves the show's mode alone, and Silo keeps such a request "queued" unless the show is `tmdb` already. A monitor made by a person that a request later finds (`exists`) keeps its empty origin, so its new show follows the presentation.
+
 ### Artwork, added on 2026-12-05
 
 | Change | Tests |
