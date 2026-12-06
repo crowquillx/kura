@@ -111,17 +111,21 @@ SELECT * FROM acquisitions WHERE info_hash = ? ORDER BY id;
 SELECT * FROM acquisitions WHERE info_hash = ? AND state NOT IN ('failed', 'retired', 'permanently_removed');
 
 -- name: CasAcquisitionState :execrows
-UPDATE acquisitions SET state = sqlc.arg(to_state), resume_state = sqlc.arg(resume_state), last_error = sqlc.arg(last_error), updated_at = sqlc.arg(now)
+-- A transition that is not a failure starts the error count again: the
+-- count bounds the errors of one step, not of the acquisition's life.
+UPDATE acquisitions SET state = sqlc.arg(to_state), resume_state = sqlc.arg(resume_state), last_error = sqlc.arg(last_error),
+    errors = CASE WHEN sqlc.arg(last_error) = '' THEN 0 ELSE errors END, gone_at = '', updated_at = sqlc.arg(now)
 WHERE id = sqlc.arg(id) AND state = sqlc.arg(from_state);
 
 -- name: SetAcquisitionCandidate :exec
-UPDATE acquisitions SET candidate_index = ?, uncached_tried = ?, info_hash = ?, title = ?, score = ?, backend_id = ?, job_id = ?, updated_at = ? WHERE id = ?;
+-- Another candidate: its errors are its own.
+UPDATE acquisitions SET candidate_index = ?, uncached_tried = ?, info_hash = ?, title = ?, score = ?, backend_id = ?, job_id = ?, errors = 0, updated_at = ? WHERE id = ?;
 
 -- name: SetAcquisitionJob :exec
 -- A new job (or none): the progress, the stall clock and the completion
 -- time start again.
 UPDATE acquisitions SET backend_id = ?, job_id = ?, uncached_tried = ?, progress = -1, progress_at = sqlc.arg(updated_at), complete_at = '',
-    updated_at = sqlc.arg(updated_at) WHERE id = sqlc.arg(id);
+    gone_at = '', updated_at = sqlc.arg(updated_at) WHERE id = sqlc.arg(id);
 
 -- name: SetAcquisitionProgress :exec
 UPDATE acquisitions SET progress = ?, progress_at = ? WHERE id = ?;
@@ -158,7 +162,7 @@ UPDATE acquisitions SET missing_checks = ?, updated_at = ? WHERE id = ?;
 
 -- name: ResetAcquisition :exec
 UPDATE acquisitions SET candidate_index = 0, uncached_tried = 0, job_id = '', import_step = '', missing_checks = 0, errors = 0, last_error = '',
-    progress = -1, progress_at = '', complete_at = '', last_resort = 0, updated_at = ? WHERE id = ?;
+    progress = -1, progress_at = '', complete_at = '', last_resort = 0, gone_at = '', updated_at = ? WHERE id = ?;
 
 -- name: SetAcquisitionNZB :exec
 -- The file list of the NZB the current candidate is submitted with ('[]'
@@ -167,6 +171,12 @@ UPDATE acquisitions SET nzb_files = ?, nzb_obfuscated = ? WHERE id = ?;
 
 -- name: SetAcquisitionLastResort :exec
 UPDATE acquisitions SET last_resort = ? WHERE id = ?;
+
+-- name: SetAcquisitionGoneAt :exec
+UPDATE acquisitions SET gone_at = ? WHERE id = ?;
+
+-- name: SetAcquisitionOwnership :exec
+UPDATE acquisitions SET ownership = ? WHERE id = ?;
 
 -- name: NoteAcquisitionError :one
 UPDATE acquisitions SET errors = errors + 1, last_error = ?, updated_at = ? WHERE id = ?

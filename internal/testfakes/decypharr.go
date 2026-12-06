@@ -37,7 +37,10 @@ type fakeContent struct {
 	name   string
 	cached bool
 	fail   bool
-	files  []FakeFile
+	// lastError, when set, makes the entry end in state error with this
+	// text in the REST queue listing's last_error.
+	lastError string
+	files     []FakeFile
 	// parts, when set, are the seasons Decypharr splits the pack into.
 	parts []FakePart
 }
@@ -56,7 +59,9 @@ type fakeEntry struct {
 	name     string
 	category string
 	state    string // downloading, pausedUP, error
-	files    []FakeFile
+	// lastError is what GET /api/torrents reports as last_error.
+	lastError string
+	files     []FakeFile
 	// linked is true once the symlink folder exists.
 	linked bool
 	// split marks a pack split into season parts: it gets no folder.
@@ -83,7 +88,15 @@ type fakeEntry struct {
 //     the pack's entry is complete and gets no folder (skip_multi_season
 //     off, as a running Decypharr did on 2026-12-05);
 //   - a qBittorrent or SABnzbd delete never touches the provider; only
-//     DELETE /api/torrents/...?removeFromDebrid=true does.
+//     DELETE /api/torrents/...?removeFromDebrid=true does, and it answers
+//     500 when there is no queue entry for the hash (Queue.Delete fails
+//     first, as a running Decypharr did on 2026-12-05);
+//     DELETE /api/browse/torrents/{hash} deletes the library entry and the
+//     provider torrent, and answers 500 when there is no library entry;
+//   - GET /api/torrents?search= lists queue entries with last_error;
+//   - a torrent add answers 502 provider_error for what the provider does
+//     not have, and a SABnzbd add that added nothing answers 500 with
+//     status false and an error that quotes the URL.
 type Decypharr struct {
 	Server *httptest.Server
 	Token  string
@@ -107,6 +120,18 @@ type Decypharr struct {
 	// ListStatus, when not 0, is the status torrents/info answers to a
 	// listing (a request without hashes) instead of the list.
 	ListStatus int
+	// AddStatus, when not 0, is the status torrents/add answers, with an
+	// empty body, instead of doing anything (a proxy, a wrong base URL).
+	AddStatus int
+	// DownStatus, when not 0, is the status every authorized request is
+	// answered with, as by a proxy in front of a Decypharr that is down.
+	DownStatus int
+	// Starting makes every listing empty, as Decypharr's is for a moment
+	// after it starts, before it has loaded its queue.
+	Starting bool
+	// UsenetAsync keeps an added NZB downloading until Finish, as a real
+	// download does; without it the add completes at once.
+	UsenetAsync bool
 
 	tree Tree
 	mu   sync.Mutex
@@ -193,6 +218,29 @@ func SeasonPartID(infoHash string, season int) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// TorrentFails makes an add of the info hash end in state error, with the
+// text Decypharr would report as last_error.
+func (d *Decypharr) TorrentFails(infoHash, name, lastError string) {
+	d.mu.Lock()
+	d.content[strings.ToLower(infoHash)] = &fakeContent{name: name, cached: true, lastError: lastError}
+	d.mu.Unlock()
+}
+
+// AddAs adds a torrent as another manager would, in its own category: the
+// entry and its symlink folder are under that category.
+func (d *Decypharr) AddAs(infoHash, category string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	hash := strings.ToLower(infoHash)
+	c := d.content[hash]
+	if c == nil || d.queue[hash] != nil {
+		return
+	}
+	e := &fakeEntry{id: hash, name: c.name, category: category, state: "downloading", files: c.files}
+	d.queue[hash] = e
+	d.complete(e)
+}
+
 // NZB tells the fake what an NZB URL holds. fail makes its processing end
 // in a failed history entry.
 func (d *Decypharr) NZB(url, name string, fail bool, files ...FakeFile) {
@@ -205,7 +253,11 @@ func (d *Decypharr) NZB(url, name string, fail bool, files ...FakeFile) {
 func (d *Decypharr) Finish(id string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if e := d.queue[strings.ToLower(id)]; e != nil && e.state == "downloading" {
+	e := d.queue[id] // an nzo_id keeps its case
+	if e == nil {
+		e = d.queue[strings.ToLower(id)]
+	}
+	if e != nil && e.state == "downloading" {
 		d.complete(e)
 	}
 }
@@ -306,6 +358,10 @@ func (d *Decypharr) linkDir(e *fakeEntry) string {
 // complete puts the entry's files on the mount and, unless held, builds
 // the symlink folder.
 func (d *Decypharr) complete(e *fakeEntry) {
+	if c := d.content[e.id]; c != nil && c.lastError != "" {
+		e.state, e.lastError = "error", c.lastError
+		return
+	}
 	e.state = "pausedUP"
 	d.library[e.id] = true
 	for _, f := range e.files {
@@ -423,6 +479,10 @@ func (d *Decypharr) serve(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseMultipartForm(8 << 20)
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.DownStatus != 0 {
+		w.WriteHeader(d.DownStatus)
+		return
+	}
 	switch {
 	case strings.HasPrefix(p, "/api/repair/health/") && strings.HasSuffix(p, "/check") && r.Method == http.MethodPost:
 		d.checkEntry(w, strings.TrimSuffix(strings.TrimPrefix(p, "/api/repair/health/"), "/check"))
@@ -466,18 +526,46 @@ func (d *Decypharr) serve(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(p, "/api/torrents/") && r.Method == http.MethodDelete:
 		parts := strings.Split(strings.TrimPrefix(p, "/api/torrents/"), "/")
 		id := strings.ToLower(parts[len(parts)-1])
-		if e := d.queue[id]; e != nil {
-			d.unlink(e)
-			if r.URL.Query().Get("removeFromDebrid") == "true" {
-				d.dropLibrary(id)
-				d.DebridRemoves = append(d.DebridRemoves, id)
-			}
-			delete(d.queue, id)
-		} else if r.URL.Query().Get("removeFromDebrid") == "true" && d.library[id] {
+		e := d.queue[id]
+		if e == nil {
+			// Queue.Delete reads the queue entry first and fails without it.
+			http.Error(w, "Failed to delete entry from queue", http.StatusInternalServerError)
+			return
+		}
+		d.unlink(e)
+		if r.URL.Query().Get("removeFromDebrid") == "true" {
+			// The library entry, or, for a job that never finished, the
+			// provider torrent the queue entry names.
 			d.dropLibrary(id)
 			d.DebridRemoves = append(d.DebridRemoves, id)
 		}
-		jsonOut(w, 200, map[string]any{"status": "ok"})
+		delete(d.queue, id)
+		w.WriteHeader(http.StatusOK)
+	case strings.HasPrefix(p, "/api/browse/torrents/") && r.Method == http.MethodDelete:
+		id := strings.ToLower(strings.TrimPrefix(p, "/api/browse/torrents/"))
+		if !d.library[id] {
+			http.Error(w, "Failed to delete entry", http.StatusInternalServerError)
+			return
+		}
+		d.dropLibrary(id)
+		d.DebridRemoves = append(d.DebridRemoves, id)
+		jsonOut(w, 200, map[string]any{"success": true, "message": "Item deleted successfully"})
+	case p == "/api/torrents" && r.Method == http.MethodGet:
+		search := strings.ToLower(r.URL.Query().Get("search"))
+		out := []map[string]any{}
+		ids := make([]string, 0, len(d.queue))
+		for id := range d.queue {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		for _, id := range ids {
+			e := d.queue[id]
+			if d.Starting || (search != "" && !strings.Contains(strings.ToLower(e.name+" "+e.id), search)) {
+				continue
+			}
+			out = append(out, map[string]any{"info_hash": e.id, "name": e.name, "category": e.category, "state": e.state, "last_error": e.lastError})
+		}
+		jsonOut(w, 200, map[string]any{"torrents": out, "total": len(out), "page": 1, "limit": 20})
 	case p == "/sabnzbd/api":
 		d.sab(w, r)
 	default:
@@ -486,6 +574,10 @@ func (d *Decypharr) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 func (d *Decypharr) qbitAdd(w http.ResponseWriter, r *http.Request) {
+	if d.AddStatus != 0 {
+		w.WriteHeader(d.AddStatus)
+		return
+	}
 	category := r.Form.Get("category")
 	if category == "" {
 		jsonOut(w, 400, map[string]any{"error": "arr is required"})
@@ -553,6 +645,10 @@ func (d *Decypharr) qbitInfo(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(d.ListStatus)
 		return
 	}
+	if d.Starting {
+		jsonOut(w, 200, []any{})
+		return
+	}
 	want := map[string]bool{}
 	for _, h := range r.Form["hashes"] {
 		want[strings.ToLower(h)] = true // "a|b" stays one value and matches nothing
@@ -617,7 +713,7 @@ func (d *Decypharr) sab(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, id := range ids {
 			e := d.queue[id]
-			if !e.usenet || (len(filter) > 0 && !filter[id]) {
+			if d.Starting || !e.usenet || (len(filter) > 0 && !filter[id]) {
 				continue
 			}
 			for _, s := range states {
@@ -670,14 +766,21 @@ func (d *Decypharr) sab(w http.ResponseWriter, r *http.Request) {
 			// Nothing deduplicates NZBs: the same URL twice is two entries.
 			e := &fakeEntry{id: fmt.Sprintf("SABnzbd_nzo_%04d", d.seq), usenet: true, name: c.name, category: category, state: "downloading", files: c.files}
 			d.queue[e.id] = e
-			if c.fail {
+			switch {
+			case c.fail:
 				e.state = "error"
-			} else {
+			case !d.UsenetAsync:
 				d.complete(e)
 			}
 			ids = append(ids, e.id)
 		}
-		jsonOut(w, 200, map[string]any{"status": len(ids) > 0, "nzo_ids": ids})
+		if len(ids) == 0 {
+			// writeError: HTTP 500, status false, and an error that quotes
+			// the URL it could not add, indexer key and all.
+			jsonOut(w, 500, map[string]any{"status": false, "error": "Failed to add " + q.Get("name") + ": failed to download NZB from URL"})
+			return
+		}
+		jsonOut(w, 200, map[string]any{"status": true, "nzo_ids": ids})
 	case "queue":
 		if q.Get("name") == "delete" {
 			del()

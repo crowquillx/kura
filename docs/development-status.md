@@ -703,6 +703,31 @@ A 112-file pack grabbed on the owner's installation stayed "Waiting for files" f
   - `CheckManifest` compares the files of all parts with the pack's own manifest; whether Decypharr's `torrents/files` for a split pack lists every file was not checked.
   - ~~The repair-health path keys on the pack's info hash~~: fixed the same day. `brokenIndex.entriesOf` reads the report's entries under the pack's hash and under every season-part ID, so a broken file Decypharr reports under a part's ID makes the acquisition `temporarily_unavailable`, and the entry check asks about the part (`TestSeasonSplitPack`, which fails without it). Whether Decypharr's report names a part by its own ID was not seen live; the fake assumes it, as it stores the part as an entry of its own.
 
+### Decypharr integration hardened, 2026-12-05
+
+A review of the Decypharr integration after the split-pack fix, against Decypharr v2.7.2's source and what the running Decypharr on the owner's installation did, found eleven weaknesses. Eight are fixed; three are recorded below. The Decypharr fake now does what the running one did where the first fake was kinder.
+
+| Weakness | Change | Tests |
+|---|---|---|
+| An add of a hash another manager (Sonarr, Radarr, a person) holds in its own category is answered "already there"; Kura recorded the job as its own, so a stall, a removal or a re-grab could cancel or delete it | `heldElsewhere` asks for the hash before a torrent add; an entry in another category is read, never added, and the acquisition is `external`; `locate` looks under that category | `internal/app` `TestHeldInAnotherCategory` |
+| The error count ran over an acquisition's life and counted backend outages: a Decypharr restart or a long outage failed every acquisition it held with `too_many_errors` | A transition that is not a failure and a new candidate reset `errors`; `ErrUnavailable` and `ErrBusy` are not counted while the backend holds the job, and are shown as the reason | `TestOutageWaits`; `TestErrorsAreBounded` (the count still bounds errors of one step) |
+| A `502 provider_error` (and a SABnzbd add that added nothing, HTTP 500 with `status: false` on Decypharr) was retried until `too_many_errors` failed the acquisition with candidates untried | `ErrRefused`; after `RefusedAttempts` (3) the release is blocklisted for `acquire.not_cached_block_hours` and the next candidate tried | `TestRefusedMovesOn`; `internal/acquire` `TestDecypharrTorrent`, `TestDecypharrUsenet` |
+| A failed entry stayed in Kura's category; a retry or a later grab of the same hash was answered "already there" and failed at once. The reason (`last_error`, only in the REST listing) was never read | `forgetStale` forgets a failed entry of the hash in Kura's category, audited; `qbit.Status` reads `last_error` through `cleanBackendText` | `TestFailedEntryIsForgotten`; `TestBackendText` |
+| One "job not found" gave the job up: Decypharr lists nothing just after a start, and `sab.Status` asked the history before the queue, so a job moving between them looked gone | `gone_at` (migration `0026`); `job_gone` only after 10 minutes of such answers; `sab.Status` asks the queue first | `TestGoneNeedsConfirmation`; `TestDecypharrUsenet` (a download in the queue, then in the history) |
+| Any 404 on an add was a cache miss on Decypharr, and a 2xx other than 200 or a redirect gave an empty job ID | Only the code `torrent_not_cached` is a cache miss; any status but 200 is an error | `TestDecypharrTorrent` (404, 502, 202 and 302 without a code) |
+| Files that stopped resolving between the poll and the import waited for ever with no reason | `importWait`: the reason is shown; `unresolvable` after the resolve deadline, without a blocklist entry | `TestImportWaitsWithReason` |
+| A removal after a cancel answered 500 and left the content (seen live on acquisition 8): the cancel deleted the queue entry, and the queue delete route fails without one | `Remove` uses `DELETE /api/browse/torrents/{hash}` when the queue entry is gone; a person's removal of an unfinished job no longer cancels it first when the removal will delete the content | `TestRemoveWithoutQueueEntry`; `TestRemoveInFlightAndFailed` (now without a cancel) |
+
+- **Not validated live.** Every change was tested against the fake only. The 500 of the queue delete route was seen live; the library route, the `last_error` field and the SABnzbd add's 500 were read in v2.7.2's source and not called on a running Decypharr. Whether `DELETE /api/browse/torrents/{hash}` removes the provider torrent of a job that never finished is unknown; Kura no longer relies on it for that case.
+- **Weaknesses left.**
+  - `folder_naming` (`original_no_ext` on the owner's installation) names Decypharr's mount folder after the torrent's original name. Two torrents with the same name share a folder, and a Kura symlink can end up pointing at the other torrent's file of the same name. Not detected. Decypharr's own symlink folder name has the same collision (`<category>/<name>`).
+  - A backend marked `uncached` that answers "not cached" or refuses the release fails the acquisition (`uncached_backend_refused`) instead of trying the next candidate. Kept, because it means the instance is misconfigured, and a person should see it.
+  - A SABnzbd `addurl` sends the indexer's download URL, key and all, in the query string of the request to Decypharr, and Kura's own API key for it is in every query string (`apikey=`). Decypharr may log both. Kura uploads the NZB it fetched instead whenever it can (`addfile`), which leaves only the backend key.
+  - A release another manager has only in Decypharr's library (its queue entry deleted, its links kept by that manager) is not seen by `heldElsewhere`: Kura adds it, Decypharr asks the provider, and the entry is Kura's from then on. A removal by Kura would then delete content the other manager's links use. Decypharr's library listing (`/api/browse/__all__`) could tell, but its names are not hashes; not done.
+  - A stalled job is still cancelled with `torrents/delete`, which leaves the provider torrent on the account (ADR 0013: removal is off by default). With `acquire.remove_replaced` off this is deliberate; on a debrid account that counts active torrents it uses a slot until the provider drops it.
+  - `heldElsewhere` costs one more `torrents/info` (and, for a completed entry, the season-part query) per torrent add.
+  - The grace for a job the backend does not list (10 minutes) and the number of refusals (3) are not settings.
+
 ### Artwork, added on 2026-12-05
 
 | Change | Tests |
@@ -934,6 +959,7 @@ The list under "Acquisition engine added on 2026-11-30" is the list. The ones mo
 - The health pass stats every file of every imported acquisition once an hour on the mount.
 - `acquisition_sweep` writes one job row a minute while an acquisition is active; retention removes them after `retention.jobs_days`.
 - Usenet grabs fetch their NZB first (since 2026-12-03); an indexer that redirects its downloads is never checked for obfuscated packs. See "Obfuscated usenet packs, added on 2026-12-03".
+- The Decypharr weaknesses left after the review of 2026-12-05 (folder-name collisions, keys in query strings, a release another manager has only in Decypharr's library) are listed under "Decypharr integration hardened, 2026-12-05".
 
 ### `internal/mediaserver`
 

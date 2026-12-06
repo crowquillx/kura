@@ -933,6 +933,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.setAcquisitionEpisodesInFlightStmt, err = db.PrepareContext(ctx, setAcquisitionEpisodesInFlight); err != nil {
 		return nil, fmt.Errorf("error preparing query SetAcquisitionEpisodesInFlight: %w", err)
 	}
+	if q.setAcquisitionGoneAtStmt, err = db.PrepareContext(ctx, setAcquisitionGoneAt); err != nil {
+		return nil, fmt.Errorf("error preparing query SetAcquisitionGoneAt: %w", err)
+	}
 	if q.setAcquisitionImportStepStmt, err = db.PrepareContext(ctx, setAcquisitionImportStep); err != nil {
 		return nil, fmt.Errorf("error preparing query SetAcquisitionImportStep: %w", err)
 	}
@@ -947,6 +950,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.setAcquisitionNZBStmt, err = db.PrepareContext(ctx, setAcquisitionNZB); err != nil {
 		return nil, fmt.Errorf("error preparing query SetAcquisitionNZB: %w", err)
+	}
+	if q.setAcquisitionOwnershipStmt, err = db.PrepareContext(ctx, setAcquisitionOwnership); err != nil {
+		return nil, fmt.Errorf("error preparing query SetAcquisitionOwnership: %w", err)
 	}
 	if q.setAcquisitionProgressStmt, err = db.PrepareContext(ctx, setAcquisitionProgress); err != nil {
 		return nil, fmt.Errorf("error preparing query SetAcquisitionProgress: %w", err)
@@ -2690,6 +2696,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing setAcquisitionEpisodesInFlightStmt: %w", cerr)
 		}
 	}
+	if q.setAcquisitionGoneAtStmt != nil {
+		if cerr := q.setAcquisitionGoneAtStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setAcquisitionGoneAtStmt: %w", cerr)
+		}
+	}
 	if q.setAcquisitionImportStepStmt != nil {
 		if cerr := q.setAcquisitionImportStepStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing setAcquisitionImportStepStmt: %w", cerr)
@@ -2713,6 +2724,11 @@ func (q *Queries) Close() error {
 	if q.setAcquisitionNZBStmt != nil {
 		if cerr := q.setAcquisitionNZBStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing setAcquisitionNZBStmt: %w", cerr)
+		}
+	}
+	if q.setAcquisitionOwnershipStmt != nil {
+		if cerr := q.setAcquisitionOwnershipStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setAcquisitionOwnershipStmt: %w", cerr)
 		}
 	}
 	if q.setAcquisitionProgressStmt != nil {
@@ -3427,11 +3443,13 @@ type Queries struct {
 	setAcquisitionCompleteAtStmt           *sql.Stmt
 	setAcquisitionContentStmt              *sql.Stmt
 	setAcquisitionEpisodesInFlightStmt     *sql.Stmt
+	setAcquisitionGoneAtStmt               *sql.Stmt
 	setAcquisitionImportStepStmt           *sql.Stmt
 	setAcquisitionJobStmt                  *sql.Stmt
 	setAcquisitionLastResortStmt           *sql.Stmt
 	setAcquisitionMissingChecksStmt        *sql.Stmt
 	setAcquisitionNZBStmt                  *sql.Stmt
+	setAcquisitionOwnershipStmt            *sql.Stmt
 	setAcquisitionProgressStmt             *sql.Stmt
 	setAcquisitionWaitReasonStmt           *sql.Stmt
 	setAniDBFileLookupFoundStmt            *sql.Stmt
@@ -3815,11 +3833,13 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		setAcquisitionCompleteAtStmt:           q.setAcquisitionCompleteAtStmt,
 		setAcquisitionContentStmt:              q.setAcquisitionContentStmt,
 		setAcquisitionEpisodesInFlightStmt:     q.setAcquisitionEpisodesInFlightStmt,
+		setAcquisitionGoneAtStmt:               q.setAcquisitionGoneAtStmt,
 		setAcquisitionImportStepStmt:           q.setAcquisitionImportStepStmt,
 		setAcquisitionJobStmt:                  q.setAcquisitionJobStmt,
 		setAcquisitionLastResortStmt:           q.setAcquisitionLastResortStmt,
 		setAcquisitionMissingChecksStmt:        q.setAcquisitionMissingChecksStmt,
 		setAcquisitionNZBStmt:                  q.setAcquisitionNZBStmt,
+		setAcquisitionOwnershipStmt:            q.setAcquisitionOwnershipStmt,
 		setAcquisitionProgressStmt:             q.setAcquisitionProgressStmt,
 		setAcquisitionWaitReasonStmt:           q.setAcquisitionWaitReasonStmt,
 		setAniDBFileLookupFoundStmt:            q.setAniDBFileLookupFoundStmt,

@@ -161,9 +161,11 @@ func TestRemoveKeepsWhatIsStillUsed(t *testing.T) {
 	r.assertMountUntouched()
 }
 
-// TestRemoveInFlightAndFailed: an acquisition that hangs at its backend is
-// cancelled there and ends; its episodes are free for another grab at once.
-// A failed one ends too and can no longer be retried.
+// TestRemoveInFlightAndFailed: an acquisition that hangs at its backend
+// ends, and its job with it: the removal deletes the queue entry together
+// with the provider torrent, without a cancel first, which would delete the
+// queue entry that names the torrent. Its episodes are free for another
+// grab at once. A failed one ends too and can no longer be retried.
 func TestRemoveInFlightAndFailed(t *testing.T) {
 	r := newAcqRig(t)
 	ctx := r.ctx
@@ -178,10 +180,10 @@ func TestRemoveInFlightAndFailed(t *testing.T) {
 	}
 	res, err := r.a.RemoveAcquisition(ctx, id, acquire.RemoveOptions{Reason: "stuck"})
 	r.must(err)
-	if !res.Cancelled || res.AssetsRetired != 0 || res.Content != acquire.ContentRemoved || r.dec.QueueLen() != 0 {
-		t.Fatalf("result %+v, queue %d", res, r.dec.QueueLen())
+	if res.Cancelled || res.AssetsRetired != 0 || res.Content != acquire.ContentRemoved || r.dec.QueueLen() != 0 || len(r.dec.DebridRemoves) != 1 {
+		t.Fatalf("result %+v, queue %d, provider removals %v", res, r.dec.QueueLen(), r.dec.DebridRemoves)
 	}
-	if got := r.auditOf(id); !reflect.DeepEqual(got, []string{"cancel:requested", "cancel:ok", "remove:requested", "remove:ok"}) {
+	if got := r.auditOf(id); !reflect.DeepEqual(got, []string{"remove:requested", "remove:ok"}) {
 		t.Fatalf("audit %v", got)
 	}
 	a, _ = r.a.Store.Q().GetAcquisition(ctx, id)

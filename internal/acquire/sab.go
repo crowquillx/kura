@@ -73,18 +73,27 @@ func (b *sab) call(ctx context.Context, c *netguard.Client, method string, q url
 		}
 		return req, nil
 	})
-	if e := classify(res, err); e != nil {
-		return e
-	}
-	// SABnzbd reports a refused key in the body with HTTP 200 or 403.
+	// SABnzbd reports a refused key in the body with HTTP 200 or 403, and
+	// Decypharr an add that added nothing with status false and HTTP 500
+	// (writeError in pkg/server/sabnzbd/handlers.go, v2.7.2). The error
+	// text is never kept: Decypharr's quotes the NZB URL, indexer key and
+	// all.
 	var probe struct {
 		Status *bool  `json:"status"`
 		Error  string `json:"error"`
 	}
-	if json.Unmarshal(res.Body, &probe) == nil && probe.Status != nil && !*probe.Status {
-		if strings.Contains(strings.ToLower(probe.Error), "api key") {
-			return fmt.Errorf("%w: %s", ErrAuth, "the API key was refused")
-		}
+	refused := len(res.Body) > 0 && json.Unmarshal(res.Body, &probe) == nil && probe.Status != nil && !*probe.Status
+	add := q.Get("mode") == "addurl" || q.Get("mode") == "addfile"
+	switch {
+	case refused && strings.Contains(strings.ToLower(probe.Error), "api key"):
+		return fmt.Errorf("%w: %s", ErrAuth, "the API key was refused")
+	case refused && add && (res.Status == http.StatusOK || res.Status == http.StatusInternalServerError):
+		return fmt.Errorf("%w: the backend added nothing (HTTP %d)", ErrRefused, res.Status)
+	}
+	if e := classify(res, err); e != nil {
+		return e
+	}
+	if refused {
 		return fmt.Errorf("%w: the backend refused the request", ErrUnavailable)
 	}
 	if dst == nil {
@@ -227,16 +236,11 @@ func (b *sab) history(ctx context.Context, ids string) ([]sabSlot, error) {
 	return out.History.Slots, err
 }
 
+// Status asks the queue first and the history second. A job moves from
+// the queue to the history, never back, so in this order a job that moves
+// between the two requests is found in the history; in the other order it
+// would be in neither and look gone.
 func (b *sab) Status(ctx context.Context, id JobID) (Status, error) {
-	hist, err := b.history(ctx, string(id))
-	if err != nil {
-		return Status{}, err
-	}
-	for _, s := range hist {
-		if s.ID == string(id) {
-			return s.status(true), nil
-		}
-	}
 	queue, err := b.queue(ctx, string(id))
 	if err != nil {
 		return Status{}, err
@@ -244,6 +248,15 @@ func (b *sab) Status(ctx context.Context, id JobID) (Status, error) {
 	for _, s := range queue {
 		if s.ID == string(id) {
 			return s.status(false), nil
+		}
+	}
+	hist, err := b.history(ctx, string(id))
+	if err != nil {
+		return Status{}, err
+	}
+	for _, s := range hist {
+		if s.ID == string(id) {
+			return s.status(true), nil
 		}
 	}
 	return Status{ID: id, State: StateGone}, nil
@@ -311,10 +324,20 @@ func (b *sab) Forget(ctx context.Context, id JobID) error {
 	return b.call(ctx, b.http, http.MethodPost, url.Values{"mode": {"history"}, "name": {"delete"}, "value": {string(id)}}, nil, nil)
 }
 
-// Remove deletes the content: Decypharr's REST route with
-// removeFromDebrid=true, or a history delete with del_files=1 elsewhere.
+// Remove deletes the content: on Decypharr the REST queue route with
+// removeFromDebrid=true, or the library route once the queue entry is gone
+// (an NZB's library entry is keyed by its nzo_id, which Decypharr uses as
+// its info hash; see qbit.Remove); a history delete with del_files=1
+// elsewhere.
 func (b *sab) Remove(ctx context.Context, id JobID, category string) error {
 	if b.decypharr {
+		st, err := b.Status(ctx, id)
+		if err != nil {
+			return err
+		}
+		if st.State == StateGone {
+			return decypharrRemoveLibrary(ctx, b.http, b.cfg, id)
+		}
 		return decypharrRemove(ctx, b.http, b.cfg, id, category)
 	}
 	return b.call(ctx, b.http, http.MethodPost, url.Values{"mode": {"history"}, "name": {"delete"}, "value": {string(id)}, "del_files": {"1"}}, nil, nil)

@@ -42,6 +42,7 @@ type Acquisition struct {
 	NzbObfuscated  int64
 	LastResort     int64
 	ContentDirs    string
+	GoneAt         string
 }
 
 type AcquisitionEpisode struct {

@@ -200,20 +200,41 @@ func (b *qbit) Submit(ctx context.Context, p Payload, category string) (JobID, e
 	}
 	var de decypharrError
 	_ = json.Unmarshal(res.Body, &de)
+	// Only the code says what a refusal means. A 404 without it is a
+	// wrong base URL or a proxy, not a cache miss, and a 502 without it is
+	// a proxy in front of a backend that is down. The codes are the
+	// backend's own words and hold no part of the release.
 	switch {
 	case res.Status == http.StatusOK:
 		if !b.decypharr && strings.HasPrefix(strings.TrimSpace(string(res.Body)), "Fails") {
 			return "", fmt.Errorf("%w: the client refused the torrent", ErrInvalidRelease)
 		}
 		return JobID(hash), nil
-	case res.Status == http.StatusNotFound && (de.Code == "torrent_not_cached" || b.decypharr):
+	case res.Status == http.StatusNotFound && de.Code == "torrent_not_cached":
 		return "", ErrNotCached
 	case res.Status == http.StatusUnavailableForLegalReasons:
-		return "", fmt.Errorf("%w: %s", ErrBlocked, de.Code)
+		return "", fmt.Errorf("%w: %s", ErrBlocked, safeCode(de.Code))
 	case res.Status == http.StatusBadRequest:
-		return "", fmt.Errorf("%w: %s", ErrInvalidRelease, de.Code)
+		return "", fmt.Errorf("%w: %s", ErrInvalidRelease, safeCode(de.Code))
+	case res.Status == http.StatusBadGateway && de.Code == "provider_error":
+		return "", fmt.Errorf("%w: %s", ErrRefused, de.Code)
+	case res.Status == http.StatusNotFound:
+		return "", fmt.Errorf("%w: the add answered HTTP 404 without a code; check the base URL", ErrUnavailable)
 	}
-	return "", classify(res, err)
+	if e := classify(res, err); e != nil {
+		return "", e
+	}
+	// A 2xx other than 200, or a redirect: not an answer to an add.
+	return "", fmt.Errorf("%w: the add answered HTTP %d", ErrUnavailable, res.Status)
+}
+
+// safeCode keeps an error code that is one word, which is all a backend's
+// code ever is; anything else is not repeated.
+func safeCode(code string) string {
+	if code == "" || len(code) > 40 || strings.IndexFunc(code, func(r rune) bool { return !(r == '_' || r == '-' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9') }) >= 0 {
+		return "no code"
+	}
+	return code
 }
 
 type qbitTorrent struct {
@@ -279,13 +300,62 @@ func (b *qbit) Status(ctx context.Context, id JobID) (Status, error) {
 	for _, t := range list {
 		if strings.EqualFold(t.Hash, string(id)) {
 			st := b.status(t)
-			if b.decypharr && st.State == StateComplete {
+			switch {
+			case b.decypharr && st.State == StateComplete:
 				return b.withParts(ctx, st)
+			case b.decypharr && st.State == StateFailed:
+				if why := b.lastError(ctx, id); why != "" {
+					st.Error = why
+				}
 			}
 			return st, nil
 		}
 	}
 	return Status{ID: id, State: StateGone}, nil
+}
+
+// lastError reads why Decypharr failed an entry: the qBittorrent route
+// says only "error", and the text is in the REST queue listing
+// (research, section 1, torrents/info). "" when it cannot be read.
+func (b *qbit) lastError(ctx context.Context, id JobID) string {
+	q := url.Values{"search": {string(id)}, "limit": {"10"}}
+	res, err := b.call(ctx, b.http, http.MethodGet, "/api/torrents?"+q.Encode(), nil)
+	if classify(res, err) != nil {
+		return ""
+	}
+	var page struct {
+		Torrents []struct {
+			InfoHash  string `json:"info_hash"`
+			LastError string `json:"last_error"`
+		} `json:"torrents"`
+	}
+	if json.Unmarshal(res.Body, &page) != nil {
+		return ""
+	}
+	for _, t := range page.Torrents {
+		if strings.EqualFold(t.InfoHash, string(id)) {
+			return cleanBackendText(t.LastError)
+		}
+	}
+	return ""
+}
+
+// cleanBackendText makes a backend's free text safe to keep and show: one
+// line, at most 300 bytes, and no word that could be a link, a magnet or a
+// path with a query (a provider's error may quote the URL it called).
+func cleanBackendText(s string) string {
+	words := strings.Fields(s)
+	for i, w := range words {
+		lw := strings.ToLower(w)
+		if strings.Contains(lw, "://") || strings.HasPrefix(lw, "magnet:") || strings.Contains(lw, "apikey") || strings.Contains(lw, "token") || strings.Contains(w, "?") {
+			words[i] = "[redacted]"
+		}
+	}
+	out := strings.Join(words, " ")
+	if len(out) > 300 {
+		out = out[:300]
+	}
+	return out
 }
 
 // maxSeasonPart is the highest season Decypharr reads from a file name
@@ -414,12 +484,23 @@ func (b *qbit) Cancel(ctx context.Context, id JobID) error { return b.delete(ctx
 // plain qBittorrent the files are the content, so deleteFiles is false.
 func (b *qbit) Forget(ctx context.Context, id JobID) error { return b.delete(ctx, id, b.decypharr) }
 
-// Remove deletes the content. On Decypharr only the REST route with
-// removeFromDebrid=true does that; it is an API call, never a filesystem
-// operation in the mount.
+// Remove deletes the content. On Decypharr that is an API call, never a
+// filesystem operation in the mount: the REST queue route with
+// removeFromDebrid=true while the queue entry exists, and the library
+// route by info hash once it does not. The queue route answers 500 for a
+// hash with no queue entry (Queue.Delete fails before anything is
+// removed), which is what a cancel leaves (research, section 2; seen on a
+// running Decypharr on 2026-12-05).
 func (b *qbit) Remove(ctx context.Context, id JobID, category string) error {
 	if !b.decypharr {
 		return b.delete(ctx, id, true)
+	}
+	st, err := b.Status(ctx, id)
+	if err != nil {
+		return err
+	}
+	if st.State == StateGone {
+		return decypharrRemoveLibrary(ctx, b.http, b.cfg, id)
 	}
 	if err := decypharrRemove(ctx, b.http, b.cfg, id, category); err != nil {
 		return err
@@ -434,7 +515,25 @@ func decypharrRemove(ctx context.Context, c *netguard.Client, cfg Config, id Job
 	if category == "" {
 		category = cfg.Category
 	}
-	target := cfg.BaseURL + "/api/torrents/" + url.PathEscape(category) + "/" + url.PathEscape(string(id)) + "?removeFromDebrid=true"
+	return decypharrDelete(ctx, c, cfg, "/api/torrents/"+url.PathEscape(category)+"/"+url.PathEscape(string(id))+"?removeFromDebrid=true")
+}
+
+// decypharrRemoveLibrary calls DELETE /api/browse/torrents/{hash}, which
+// deletes the library entry of an info hash and its provider torrents
+// (Manager.DeleteEntry with removePlacements, pkg/server/api_browse.go,
+// v2.7.2). It answers 500 when there is no library entry, as when the job
+// never finished: then nothing of it is left to remove, as far as the API
+// can tell.
+func decypharrRemoveLibrary(ctx context.Context, c *netguard.Client, cfg Config, id JobID) error {
+	err := decypharrDelete(ctx, c, cfg, "/api/browse/torrents/"+url.PathEscape(string(id)))
+	if errors.Is(err, ErrBusy) {
+		return fmt.Errorf("%w: the backend holds no queue entry for the job and deleted no library entry by its hash", ErrNotFound)
+	}
+	return err
+}
+
+func decypharrDelete(ctx context.Context, c *netguard.Client, cfg Config, route string) error {
+	target := cfg.BaseURL + route
 	res, err := c.Do(ctx, func(ctx context.Context) (*http.Request, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodDelete, target, nil)
 		if err != nil {

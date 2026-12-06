@@ -26,6 +26,9 @@ const (
 	// backend reported complete while its files did not appear on the
 	// mount within Settings.ResolveTimeout.
 	CauseUnresolvable = "unresolvable"
+	// CauseRefusedByProvider is the cause of leaving a candidate that the
+	// backend's provider refused Settings.RefusedAttempts times in a row.
+	CauseRefusedByProvider = "refused_by_provider"
 )
 
 // RemoveOptions say what a removal does besides ending the acquisition.
@@ -243,7 +246,7 @@ func (e *Engine) Remove(ctx context.Context, id int64, opt RemoveOptions) (Remov
 		}
 		res.Blocklisted = true
 	}
-	if InFlight(a.State) || (a.State == StAuthFailure && InFlight(a.ResumeState)) {
+	if (InFlight(a.State) || (a.State == StAuthFailure && InFlight(a.ResumeState))) && !e.removalEndsJob(ctx, a, removable) {
 		if res.Cancelled, err = e.cancelAtBackend(ctx, a, reason); err != nil {
 			return res, err
 		}
@@ -299,6 +302,31 @@ func (e *Engine) Remove(ctx context.Context, id int64, opt RemoveOptions) (Remov
 	}
 	e.contentOutcome(ctx, a, &res)
 	return res, nil
+}
+
+// removalEndsJob reports whether the removal that follows will end an
+// unfinished job by itself, so that it must not be cancelled first. On
+// Decypharr a cancel deletes the queue entry, and the queue entry is what
+// names the provider torrents of a job that has not finished: removed
+// first, the torrent stayed on the provider account (seen on a running
+// Decypharr on 2026-12-05, where the removal after a cancel answered 500).
+// It holds when the content will be removed: a managed job, a backend that
+// can remove content, and nothing that uses the release.
+func (e *Engine) removalEndsJob(ctx context.Context, a db.Acquisition, removable bool) bool {
+	if !removable {
+		return false
+	}
+	b, _, err := e.Backend(ctx, a.BackendID.Int64)
+	if err != nil || !b.Capabilities().RemoveContent {
+		return false
+	}
+	if ref, _, err := e.referenced(ctx, a); err != nil || ref {
+		return false
+	}
+	if used, _, err := e.stillUsed(ctx, a); err != nil || used {
+		return false
+	}
+	return true
 }
 
 // contentOutcome fills in what the audit says became of the content.

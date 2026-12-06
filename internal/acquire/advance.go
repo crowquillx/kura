@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"path"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/crowquillx/kura/internal/domain"
@@ -233,56 +234,88 @@ func adopt(ctx context.Context, b Backend, category string, c Candidate) (JobID,
 	return "", false
 }
 
-// forgetStale drops the backend's old entry of a release Kura is about to
-// add again because its files went missing. Decypharr keeps the queue entry
-// and its symlink folder, whose links now dangle, and answers an add of the
-// same hash with "already there"; the add would then adopt the stale entry
-// and never resolve. Forget removes the queue entry and Decypharr's own
-// symlink folder and leaves the content at the provider alone, so the add
-// asks the provider again. It is done only for the entry of a managed
-// acquisition of Kura's that ended permanently_removed, on the same
-// backend, and only while the backend lists the entry in Kura's category: a
-// backend holds one entry per hash, and an entry in another manager's
-// category is not Kura's to touch. Every call is audited.
+// forgetStale drops the backend's entry of a release Kura is about to add
+// again when that entry cannot serve the new add. Decypharr keeps one entry
+// per hash and answers an add of a hash it holds with "already there", so
+// the add would adopt the old entry:
+//
+//   - an entry whose files went missing (an earlier managed acquisition of
+//     Kura's ended permanently_removed): its queue entry and symlink folder
+//     stay, the links dangle, and the adoption would never resolve;
+//   - an entry that failed (state error): the new acquisition would fail
+//     at once with the old error.
+//
+// Forget removes the queue entry and Decypharr's own symlink folder and
+// leaves the content at the provider alone, so the add asks the provider
+// again. It is done only while the backend lists the entry in Kura's
+// category, which only Kura adds to: an entry in another manager's
+// category is not Kura's to touch (see heldElsewhere). Every call is
+// audited, against the acquisition whose job the entry was, or the new one
+// when none is recorded.
 func (e *Engine) forgetStale(ctx context.Context, a db.Acquisition, b Backend, cfg Config, hash string) error {
 	olds, err := e.Store.Q().ListAcquisitionsByHash(ctx, hash)
 	if err != nil {
 		return err
 	}
-	var listed map[JobID]bool
-	for _, o := range olds {
-		if o.ID == a.ID || o.State != StPermanentlyRemoved || o.Ownership != Managed || !o.BackendID.Valid || o.BackendID.Int64 != cfg.ID || o.JobID == "" {
+	var removed *db.Acquisition
+	owner := a
+	for i, o := range olds {
+		if o.ID == a.ID || o.Ownership != Managed || !o.BackendID.Valid || o.BackendID.Int64 != cfg.ID || !strings.EqualFold(o.JobID, hash) {
 			continue
 		}
-		if listed == nil {
-			jobs, err := b.List(ctx, cfg.Category)
-			if err != nil {
-				return nil // not known: the add decides, and the resolve deadline ends a stale adoption
-			}
-			listed = map[JobID]bool{}
-			for _, j := range jobs {
-				if j.State != StateGone {
-					listed[j.ID] = true
-				}
-			}
+		owner = olds[i]
+		if o.State == StPermanentlyRemoved {
+			removed = &olds[i]
 		}
-		if !listed[JobID(o.JobID)] {
-			continue
-		}
-		reason := fmt.Sprintf("acquisition %d adds the same release again after its files went missing", a.ID)
-		if err := e.audit(ctx, e.Store.Q(), o, cfg.Name, "forget", reason, "requested", ""); err != nil {
-			return err
-		}
-		outcome, errText := "ok", ""
-		if ferr := b.Forget(ctx, JobID(o.JobID)); ferr != nil {
-			outcome, errText = "error", ferr.Error()
-		}
-		if err := e.audit(ctx, e.Store.Q(), o, cfg.Name, "forget", reason, outcome, errText); err != nil {
-			return err
-		}
-		delete(listed, JobID(o.JobID))
 	}
-	return nil
+	jobs, err := b.List(ctx, cfg.Category)
+	if err != nil {
+		return nil // not known: the add decides, and the resolve deadline ends a stale adoption
+	}
+	var entry *Status
+	for i, j := range jobs {
+		if strings.EqualFold(string(j.ID), hash) && j.State != StateGone {
+			entry = &jobs[i]
+		}
+	}
+	var reason string
+	switch {
+	case entry == nil:
+		return nil
+	case removed != nil:
+		owner = *removed
+		reason = fmt.Sprintf("acquisition %d adds the same release again after its files went missing", a.ID)
+	case entry.State == StateFailed:
+		reason = fmt.Sprintf("acquisition %d adds the same release again, and the backend's entry of it failed", a.ID)
+		if entry.Error != "" {
+			reason += ": " + entry.Error
+		}
+	default:
+		return nil
+	}
+	if err := e.audit(ctx, e.Store.Q(), owner, cfg.Name, "forget", reason, "requested", ""); err != nil {
+		return err
+	}
+	outcome, errText := "ok", ""
+	if ferr := b.Forget(ctx, entry.ID); ferr != nil {
+		outcome, errText = "error", ferr.Error()
+	}
+	return e.audit(ctx, e.Store.Q(), owner, cfg.Name, "forget", reason, outcome, errText)
+}
+
+// heldElsewhere reports the category another manager holds a torrent in at
+// the backend. A backend keeps one entry per info hash, so an add of a hash
+// that Sonarr, Radarr or a person already added is answered "already
+// there" and leaves the entry in their category. Kura then reads that
+// entry and never cancels, forgets or removes it: the acquisition is
+// external. "" when the hash is not there, is in Kura's category, or the
+// backend could not say.
+func heldElsewhere(ctx context.Context, b Backend, cfg Config, hash string) string {
+	st, err := b.Status(ctx, JobID(hash))
+	if err != nil || st.State == StateGone || st.Category == "" || st.Category == cfg.Category {
+		return ""
+	}
+	return st.Category
 }
 
 // submitTo sends a candidate to one backend and records the job.
@@ -318,12 +351,18 @@ func (e *Engine) submitTo(ctx context.Context, a db.Acquisition, c Candidate, ro
 			p.NZB = data
 		}
 	}
+	var job JobID
+	found, elsewhere := false, ""
 	if c.Protocol == release.Torrent && c.InfoHash != "" {
-		if err := e.forgetStale(ctx, a, b, cfg, c.InfoHash); err != nil {
+		if elsewhere = heldElsewhere(ctx, b, cfg, c.InfoHash); elsewhere != "" {
+			job, found = JobID(release.NormalizeInfoHash(c.InfoHash)), true
+		} else if err := e.forgetStale(ctx, a, b, cfg, c.InfoHash); err != nil {
 			return err
 		}
 	}
-	job, found := adopt(ctx, b, cfg.Category, c)
+	if !found {
+		job, found = adopt(ctx, b, cfg.Category, c)
+	}
 	if !found {
 		if job, err = b.Submit(ctx, p, cfg.Category); err != nil {
 			return err
@@ -342,12 +381,20 @@ func (e *Engine) submitTo(ctx context.Context, a db.Acquisition, c Candidate, ro
 		if err := q.SetAcquisitionNZB(ctx, db.SetAcquisitionNZBParams{NzbFiles: nzbFiles, NzbObfuscated: nzbObfuscated, ID: a.ID}); err != nil {
 			return err
 		}
+		if elsewhere != "" {
+			if err := q.SetAcquisitionOwnership(ctx, db.SetAcquisitionOwnershipParams{Ownership: External, ID: a.ID}); err != nil {
+				return err
+			}
+		}
 		reason := "backend " + row.Name
 		if uncached {
 			reason += ", as a download: the cache did not hold it"
 		}
 		if cause == CauseLastResort {
 			reason += ", as a last resort: its video files have scrambled names, and every other candidate failed"
+		}
+		if elsewhere != "" {
+			reason += ", where another manager holds it in category " + elsewhere + "; Kura only reads it"
 		}
 		// The candidate that was submitted is the one the index names now
 		// (the uncached fallback may have gone back to the best one).
@@ -359,6 +406,9 @@ func (e *Engine) submitTo(ctx context.Context, a db.Acquisition, c Candidate, ro
 			return err
 		}
 		detail := map[string]any{"backend": row.Name, "adopted": found, "uncached": uncached, "candidate": c.Title}
+		if elsewhere != "" {
+			detail["held_in_category"] = elsewhere
+		}
 		if c.Protocol == release.Usenet {
 			// How the backend got the release: the NZB Kura fetched, or the
 			// link (a fetch that failed, a link a person handed over).
@@ -473,8 +523,31 @@ func (e *Engine) stepSubmit(ctx context.Context, a db.Acquisition) error {
 		return ferr
 	case errors.Is(err, ErrAuth):
 		return e.move(ctx, &a, StAuthFailure, "backend_auth", map[string]any{"backend": row.Name})
+	case errors.Is(err, ErrRefused):
+		return e.refused(ctx, a, cands, c, row.Name, err)
 	}
 	return err
+}
+
+// refused handles a provider's refusal of a candidate. The refusal says
+// "retryable": it is retried, with the job's backoff, until it has been
+// refused Settings.RefusedAttempts times; then the candidate is kept off
+// the plans as long as a cache miss and the next one is tried. Before
+// this, the refusals counted towards MaxErrors and failed the whole
+// acquisition with candidates left untried.
+func (e *Engine) refused(ctx context.Context, a db.Acquisition, cands []Candidate, c Candidate, backend string, err error) error {
+	n := int(a.Errors) + 1 // NoteError counts this one
+	if n < e.Settings.RefusedAttempts {
+		return err
+	}
+	if terr := e.Store.Tx(ctx, func(q *db.Queries) error {
+		return e.block(ctx, q, c, a.ID, CauseRefusedByProvider, "backend "+backend, e.Settings.NotCachedBlock)
+	}); terr != nil {
+		return terr
+	}
+	ferr := e.failOrNext(ctx, a, cands, CauseRefusedByProvider, map[string]any{"backend": backend, "candidate": c.Title, "error": err.Error(), "attempts": n})
+	e.afterFailure(ctx, a.ID)
+	return ferr
 }
 
 // stepNotCached decides what follows a cache miss: the uncached backend,
@@ -541,6 +614,8 @@ func (e *Engine) stepNotCached(ctx context.Context, a db.Acquisition) error {
 		ferr := e.move(ctx, &a, StFailed, "uncached_backend_refused", map[string]any{"backend": uncached[0].Name, "error": err.Error()})
 		e.afterFailure(ctx, a.ID)
 		return ferr
+	case errors.Is(err, ErrRefused):
+		return e.refused(ctx, a, cands, c, uncached[0].Name, err)
 	}
 	return err
 }
@@ -557,9 +632,17 @@ func (e *Engine) locate(ctx context.Context, cfg Config, st Status) (string, boo
 		return "", false
 	}
 	var tries []string
-	if cfg.Kind == KindManual {
+	switch {
+	case cfg.Kind == KindManual:
 		tries = []string{st.ContentHint}
-	} else {
+	case st.Category != "" && st.Category != cfg.Category:
+		// Another manager's entry (heldElsewhere): its folder is under its
+		// own category, next to Kura's.
+		tries = []string{path.Join(cfg.DownloadDir, st.Category, name)}
+		if path.Base(cfg.DownloadDir) == cfg.Category {
+			tries = append(tries, path.Join(path.Dir(cfg.DownloadDir), st.Category, name))
+		}
+	default:
 		tries = []string{path.Join(cfg.DownloadDir, cfg.Category, name), path.Join(cfg.DownloadDir, name)}
 	}
 	for _, p := range tries {
@@ -642,6 +725,11 @@ func (e *Engine) stepPoll(ctx context.Context, a db.Acquisition) (waiting bool, 
 	if e.Observed != nil {
 		e.Observed(a.ID, st)
 	}
+	if st.State != StateGone && a.GoneAt != "" {
+		if err := e.Store.Q().SetAcquisitionGoneAt(ctx, db.SetAcquisitionGoneAtParams{GoneAt: "", ID: a.ID}); err != nil {
+			return false, err
+		}
+	}
 	cands := e.decodeCandidates(a.Candidates)
 	var cur Candidate
 	if int(a.CandidateIndex) < len(cands) {
@@ -682,7 +770,27 @@ func (e *Engine) stepPoll(ctx context.Context, a db.Acquisition) (waiting bool, 
 	case StateFailed:
 		return false, giveUp("backend_failed", st.Error, e.Settings.FailedBlock)
 	case StateGone:
-		return false, giveUp("job_gone", "the backend no longer knows the job", 0)
+		// One answer is not enough: Decypharr lists nothing while it
+		// starts, and a job can be between a SABnzbd queue and its
+		// history. The job is given up when the backend has not known it
+		// for Settings.GoneGrace.
+		now := e.Store.Clock()
+		since := a.GoneAt
+		if since == "" {
+			since = store.FormatTime(now)
+			if err := e.Store.Q().SetAcquisitionGoneAt(ctx, db.SetAcquisitionGoneAtParams{GoneAt: since, ID: a.ID}); err != nil {
+				return false, err
+			}
+		}
+		at, perr := store.ParseTime(since)
+		if perr == nil && e.Settings.GoneGrace > 0 && now.Sub(at) < e.Settings.GoneGrace {
+			why := "the backend does not list the job; waiting to see whether it comes back"
+			if err := e.Store.Q().SetAcquisitionWaitReason(ctx, db.SetAcquisitionWaitReasonParams{Reason: why, ID: a.ID}); err != nil {
+				return false, err
+			}
+			return true, nil
+		}
+		return false, giveUp("job_gone", fmt.Sprintf("the backend has not listed the job for %s", now.Sub(at).Round(time.Second)), 0)
 	}
 	// Complete.
 	if err := e.hook("complete_seen"); err != nil {
@@ -780,7 +888,7 @@ func (e *Engine) stepImport(ctx context.Context, a db.Acquisition) (waiting bool
 		}
 		targets, err := resolveFolders(ctx, e.FS, contentDirs(a), e.mapTarget(ctx))
 		if errors.Is(err, ErrNotReady) {
-			return true, nil
+			return e.importWait(ctx, a, err)
 		}
 		if err != nil {
 			return false, err
@@ -873,6 +981,26 @@ func (e *Engine) stepImport(ctx context.Context, a db.Acquisition) (waiting bool
 		return false, e.hook("settled")
 	}
 	return false, nil
+}
+
+// importWait keeps an available acquisition whose files stopped resolving
+// between the poll and the import waiting, with the reason where a person
+// sees it, until the resolve deadline counted from the completion: then it
+// fails with cause unresolvable, and a person can retry it. The candidate
+// is not blocklisted: its files did resolve once, so the mount is the
+// likelier cause.
+func (e *Engine) importWait(ctx context.Context, a db.Acquisition, cause error) (bool, error) {
+	why := fmt.Sprintf("its files no longer resolve on the mount (%v); check the mount", cause)
+	if err := e.Store.Q().SetAcquisitionWaitReason(ctx, db.SetAcquisitionWaitReasonParams{Reason: why, ID: a.ID}); err != nil {
+		return false, err
+	}
+	at, perr := store.ParseTime(a.CompleteAt)
+	if e.Settings.ResolveTimeout <= 0 || perr != nil || e.Store.Clock().Sub(at) < e.Settings.ResolveTimeout {
+		return true, nil
+	}
+	err := e.move(ctx, &a, StFailed, CauseUnresolvable, map[string]any{"error": why})
+	e.afterFailure(ctx, a.ID)
+	return false, err
 }
 
 // manifestFor gathers the manifest evidence for the files of an
@@ -1223,7 +1351,7 @@ func (e *Engine) runRemovals(ctx context.Context) error {
 			case explicit && errors.Is(rerr, ErrNotFound):
 				// Cancelled a moment ago, or deleted there by hand: gone
 				// is what was asked for.
-				errText = "the backend no longer holds the job"
+				errText = "the backend no longer holds the job: " + rerr.Error()
 			case rerr != nil:
 				outcome, errText = "error", rerr.Error()
 			}
@@ -1396,6 +1524,19 @@ func (e *Engine) NoteError(ctx context.Context, id int64, cause error) error {
 	text := cause.Error()
 	if len(text) > 500 {
 		text = text[:500]
+	}
+	if errors.Is(cause, ErrUnavailable) || errors.Is(cause, ErrBusy) {
+		// A backend that holds the job and cannot be reached, or is busy,
+		// says nothing about the job: an outage must not fail every
+		// acquisition it holds. The error is shown, and not counted.
+		a, err := e.Store.Q().GetAcquisition(ctx, id)
+		if err != nil {
+			return err
+		}
+		switch a.State {
+		case StSubmitted, StProcessing, StAvailable:
+			return e.Store.Q().SetAcquisitionWaitReason(ctx, db.SetAcquisitionWaitReasonParams{Reason: text, ID: id})
+		}
 	}
 	n, err := e.Store.Q().NoteAcquisitionError(ctx, db.NoteAcquisitionErrorParams{LastError: text, UpdatedAt: e.Store.Now(), ID: id})
 	if err != nil || int(n) < e.Settings.MaxErrors {

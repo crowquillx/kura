@@ -136,14 +136,18 @@ type File struct {
 
 // Typed errors. Adapters map wire responses to these.
 var (
-	ErrNotCached      = errors.New("backend: not cached")         // Decypharr 404 torrent_not_cached
-	ErrBlocked        = errors.New("backend: blocked")            // 451, permanent
-	ErrInvalidRelease = errors.New("backend: invalid release")    // 400, permanent
-	ErrBusy           = errors.New("backend: provider busy")      // 502 and the like; retry later
-	ErrNotFound       = errors.New("backend: job not found")      //
-	ErrUnsupported    = errors.New("backend: unsupported")        //
-	ErrAuth           = errors.New("backend: credential refused") // 401, 403
-	ErrUnavailable    = errors.New("backend: unavailable")        // no usable answer
+	ErrNotCached      = errors.New("backend: not cached")      // Decypharr 404 torrent_not_cached
+	ErrBlocked        = errors.New("backend: blocked")         // 451, permanent
+	ErrInvalidRelease = errors.New("backend: invalid release") // 400, permanent
+	ErrBusy           = errors.New("backend: provider busy")   // 502 and the like; retry later
+	// ErrRefused: the backend asked its provider and the provider refused
+	// this release for now (Decypharr 502 provider_error, a SABnzbd add
+	// that added nothing). A few more tries, then the next candidate.
+	ErrRefused     = errors.New("backend: the provider refused the release")
+	ErrNotFound    = errors.New("backend: job not found")      //
+	ErrUnsupported = errors.New("backend: unsupported")        //
+	ErrAuth        = errors.New("backend: credential refused") // 401, 403
+	ErrUnavailable = errors.New("backend: unavailable")        // no usable answer
 )
 
 // Backend is the job-level interface of a download backend.

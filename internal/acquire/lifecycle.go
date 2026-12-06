@@ -132,8 +132,16 @@ type Settings struct {
 	PollInterval time.Duration
 	Polls        int
 	// MaxErrors is how many Advance runs of one acquisition may end in an
-	// error before it fails for good (default 30).
+	// error since its last transition before it fails for good (default
+	// 30). A backend that cannot be reached, or answers that it is busy,
+	// while it holds the job is not counted: the job waits for it.
 	MaxErrors int
+	// RefusedAttempts is how many times a provider may refuse one
+	// candidate (ErrRefused) before the next candidate is tried (default 3).
+	RefusedAttempts int
+	// GoneGrace is how long a backend must keep answering that it does not
+	// know a job before the job is given up (default 10 min).
+	GoneGrace time.Duration
 	// OwnedElsewhere is the policy for an anime a reference library holds:
 	// allow, warn or refuse. Empty means refuse.
 	OwnedElsewhere string
@@ -192,6 +200,12 @@ func (s *Settings) defaults() {
 	}
 	if s.MaxErrors <= 0 {
 		s.MaxErrors = 30
+	}
+	if s.RefusedAttempts <= 0 {
+		s.RefusedAttempts = 3
+	}
+	if s.GoneGrace == 0 {
+		s.GoneGrace = 10 * time.Minute
 	}
 	if s.OwnedElsewhere == "" {
 		s.OwnedElsewhere = OwnedRefuse

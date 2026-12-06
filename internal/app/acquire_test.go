@@ -1039,7 +1039,9 @@ func TestErrorsAreBounded(t *testing.T) {
 	ctx := r.ctx
 	r.a.SetAcquireHook(nil, func(s *acquire.Settings) { s.PollInterval, s.Polls, s.MaxErrors = time.Millisecond, 2, 3 })
 	ep3 := []domain.EpisodeRef{{AID: testfakes.AIDShiro, Kind: domain.KindRegular, Number: 3}}
-	// The provider knows nothing about this hash: every add is a 502.
+	// Something in front of the backend answers every add with a 502 and
+	// no code: an error of the step, counted, while nothing holds the job.
+	r.dec.AddStatus = 502
 	id, err := r.engine().Grab(ctx, acquire.GrabInput{AID: testfakes.AIDShiro, ProfileID: r.profile, Claims: ep3, Cause: "test",
 		Candidates: []acquire.Candidate{{Key: "z", Title: "unknown to the provider", Protocol: "torrent", InfoHash: h40('7'), Magnet: "magnet:?xt=urn:btih:" + h40('7'), Coverage: ep3}}})
 	r.must(err)

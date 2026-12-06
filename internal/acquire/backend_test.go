@@ -73,9 +73,22 @@ func TestDecypharrTorrent(t *testing.T) {
 	if _, err := b.Submit(ctx, Payload{Protocol: ProtoTorrent, InfoHash: blocked, Magnet: magnet(blocked)}, "kura"); !errors.Is(err, ErrBlocked) {
 		t.Fatalf("blocked add: %v", err)
 	}
-	if _, err := b.Submit(ctx, Payload{Protocol: ProtoTorrent, InfoHash: hash('d'), Magnet: magnet(hash('d'))}, "kura"); !errors.Is(err, ErrBusy) {
-		t.Fatalf("a 502 is retryable: %v", err)
+	// A provider_error is the provider refusing this release for now; a
+	// status without Decypharr's code is the route, not the release.
+	if _, err := b.Submit(ctx, Payload{Protocol: ProtoTorrent, InfoHash: hash('d'), Magnet: magnet(hash('d'))}, "kura"); !errors.Is(err, ErrRefused) {
+		t.Fatalf("a provider_error is a refusal: %v", err)
 	}
+	for _, c := range []struct {
+		status int
+		want   error
+	}{{404, ErrUnavailable}, {502, ErrBusy}, {202, ErrUnavailable}, {302, ErrUnavailable}} {
+		r.fake.AddStatus = c.status
+		job, err := b.Submit(ctx, Payload{Protocol: ProtoTorrent, InfoHash: hash('a'), Magnet: magnet(hash('a'))}, "kura")
+		if !errors.Is(err, c.want) || errors.Is(err, ErrNotCached) || job != "" {
+			t.Errorf("add answered %d without a code: job %q, %v; want %v", c.status, job, err, c.want)
+		}
+	}
+	r.fake.AddStatus = 0
 	// A category is mandatory; Kura refuses before the backend has to.
 	if _, err := b.Submit(ctx, Payload{Protocol: ProtoTorrent, InfoHash: hash('a'), Magnet: magnet(hash('a'))}, ""); !errors.Is(err, ErrInvalidRelease) {
 		t.Fatalf("add without a category: %v", err)
@@ -224,6 +237,26 @@ func TestDecypharrUsenet(t *testing.T) {
 	wrong := backend(t, r, KindDecypharrUsenet, "wrong-token-wrong-token")
 	if _, err := wrong.Ping(ctx); !errors.Is(err, ErrAuth) {
 		t.Fatalf("a wrong key: %v", err)
+	}
+	// An add that added nothing is a refusal of the release: HTTP 500 with
+	// status false, and an error that quotes the URL with its indexer key,
+	// which Kura does not repeat.
+	unknown := "https://indexer.example/nzb/3?apikey=indexer-secret"
+	if _, err := b.Submit(ctx, Payload{Protocol: ProtoUsenet, URL: unknown, Title: "Unknown"}, "kura"); !errors.Is(err, ErrRefused) || strings.Contains(err.Error(), "indexer") {
+		t.Fatalf("an add that added nothing: %v", err)
+	}
+	// A real download is in the queue first and in the history after.
+	r.fake.UsenetAsync = true
+	slow, err := b.Submit(ctx, Payload{Protocol: ProtoUsenet, URL: good, Title: "Kura.no.Shiro.S01E03.1080p.WEB-DL-VARYG"}, "kura")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st, err := b.Status(ctx, slow); err != nil || st.State != StateDownloading {
+		t.Fatalf("downloading: %+v %v", st, err)
+	}
+	r.fake.Finish(string(slow))
+	if st, err := b.Status(ctx, slow); err != nil || st.State != StateComplete {
+		t.Fatalf("finished: %+v %v", st, err)
 	}
 	// An error must not carry the request URL: it holds the API key.
 	dead, _ := New(Config{Kind: KindSABnzbd, Name: "dead", BaseURL: "http://127.0.0.1:1", Secret: "sab-secret-key", Category: "kura", DownloadDir: "/d"}, true)
@@ -428,6 +461,29 @@ func TestEntryHealth(t *testing.T) {
 // TestSeasonPartID: Decypharr's ID for one season of a split pack is the
 // MD5 of "<hash>-<season>", the season unpadded, the hash in lower case.
 // The expected values were computed with md5sum.
+// TestBackendText: a backend's free text is kept only without anything
+// that could be a link, a magnet or a key, and a code only when it is one
+// word.
+func TestBackendText(t *testing.T) {
+	for in, want := range map[string]string{
+		"provider: torrent is dead":                         "provider: torrent is dead",
+		"GET https://api.example/v4/x?apikey=secret failed": "GET [redacted] failed",
+		"bad magnet:?xt=urn:btih:abc":                       "bad [redacted]",
+		"line one\nline two":                                "line one line two",
+		"token=abc rejected":                                "[redacted] rejected",
+		strings.Repeat("x", 400):                            strings.Repeat("x", 300),
+	} {
+		if got := cleanBackendText(in); got != want {
+			t.Errorf("cleanBackendText(%q) = %q, want %q", in, got, want)
+		}
+	}
+	for in, want := range map[string]string{"torrent_blocked": "torrent_blocked", "": "no code", "a b": "no code", "https://x": "no code"} {
+		if got := safeCode(in); got != want {
+			t.Errorf("safeCode(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestSeasonPartID(t *testing.T) {
 	hash := strings.Repeat("c", 40)
 	for _, tc := range []struct {
