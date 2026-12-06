@@ -70,7 +70,10 @@ The order is the `rules` table in `rules.go`. Earlier rules win.
 | `language_roles` | last: decides for every language tag whether it is audio or subtitles (`AudioLanguages`, `SubtitleLanguages`, `OriginalAudio`). It reads only tokens the earlier rules classified, never a title or leading-group word. The rules are in `langs.go` and in [docs/quality.md](../../docs/quality.md#languages-a-name-states) |
 
 A rule that finds a second episode numbering after the first adds it to
-`AltEpisodes` instead of replacing the first.
+`AltEpisodes` instead of replacing the first. `episode_dash` also takes a
+dashed number of two or more digits that sits right before a dashed
+`SxxEyy` as an alternate (`Title - 049 - S02E24`), so it does not end up in
+the title; `Title - 2 - S01E05` keeps its `2` in the title.
 
 Two facts about the whole name are set outside the rule table. `Script` names
 the first script other than Latin, kana and Han that the name has a word of

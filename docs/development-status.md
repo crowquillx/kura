@@ -662,6 +662,16 @@ What, and the rules: [identification.md](identification.md#assigning-a-downloads
   - The dialog lists at most 500 other episodes of the anime and only regular and special ones.
   - The publish counter that proves one publish per submission (`Server.assignPublishes`) is a test seam; the job itself is deduplicated by key, so the jobs table cannot show it.
 
+### Absolute number before `SxxEyy`, fixed on 2026-12-05
+
+The 112 files of the split pack above were imported and all went to review as `unknown_anime`: their names (`[Group] Title - 049 - S02E24 [...]`) put the absolute number before `SxxEyy`, and the parser read the title as "Title - 049". It already read the opposite order (`S01E03 - 003 - Title`) as an alternate numbering.
+
+| Change | Tests |
+|---|---|
+| `ruleEpisodeDash`: with an `SxxEyy` primary outside brackets and set off by a dash, a dashed number (or range) of two or more digits directly before it is an alternate episode (`AltEpisodes`), not the end of the title; a one-digit number stays in the title | `internal/parse` corpus: five new cases, among them `Title - 2 - S01E05` (title kept) and `Title - 049 S02E24` (no dash before `SxxEyy`, title kept) |
+
+- Checked with the private datasets and the AniDB title the owner's installation holds (fr official "Yu Yu Hakusho"): the six sample names from S01E01 to S04E18 identify as the right AniDB episodes, `auto`/`inferred` at 0.80 with the search context. The release identification still reads only the `SxxEyy`; the alternate absolute number is not used as a second reading of a release name (it is for a library link).
+
 ### Split multi-season packs, fixed on 2026-12-05
 
 A 112-file pack grabbed on the owner's installation stayed "Waiting for files" for over an hour although Decypharr reported it complete. Decypharr runs there without `skip_multi_season` (the setup guide recommends it), so it split the pack into four per-season entries, each with its own symlink folder, and gave the pack's own `content_path` no folder. Kura looked only for that folder, and would have given the release up as `unresolvable` after `acquire.resolve_timeout_hours` (6) and tried the next candidate. The queue only said "Waiting for files" because the reason was kept nowhere until the give-up.

@@ -1181,8 +1181,19 @@ func (p *parser) ruleEpisodeDash() {
 	}
 	if p.primary >= 0 {
 		// "S01E03 - 003 - Title": a second numbering right after the first.
+		// "Title - 049 - S02E24": one right before it, set off by dashes on
+		// both sides and at least two digits wide, so it is not the end of
+		// the title ("Title - 2 - S01E05" keeps its 2).
 		for _, c := range cands {
-			if c == p.epTail+1 && p.toks[p.primary].group < 0 {
+			pt := p.toks[p.primary]
+			if pt.group >= 0 {
+				continue
+			}
+			end, _ := p.rangeEnd(c)
+			switch {
+			case c == p.epTail+1:
+				take(c, "episode_alt_dash")
+			case c < p.primary && end+1 == p.primary && isDashSep(pt.pre) && parseNum(p.toks[c].norm).width >= 2:
 				take(c, "episode_alt_dash")
 			}
 		}
