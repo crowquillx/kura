@@ -715,6 +715,7 @@ Silo's requests did not reach Kura: the owner's Silo had one request integration
 | `SeasonSearch` | `TestSonarrCompatRequestFlow` |
 
 - **Not validated against a running Silo.** The shapes are from the plugin's source. The queue of one series is tested only empty.
+- **Seen live on 2026-12-06** (below): requests reach Kura and are fulfilled, but Silo never marks a season request complete while the show's NFO carries no TMDB ID (ID mode `none`, the default): it accepts the plugin's completion only when its own library holds the series under the request's TMDB ID. Setting the shows' ID mode to `tmdb` would let it; not done, as it changes what Silo matches the shows by.
 - **Weaknesses.** A request is "completed" when Kura's per-season `statistics` count a file for every episode; the count is every regular episode the datasets place in the season, aired or not, so for an airing anime the request stays "downloading" until the season ends. A request for a TVDB season the datasets do not place fails with `400` (`unmapped`), which Silo shows as a failed request.
 
 ### Decypharr integration hardened, 2026-12-05
