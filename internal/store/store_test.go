@@ -561,3 +561,36 @@ func TestEnqueueMerge(t *testing.T) {
 		t.Fatalf("the second job did not become runnable: %+v", l2)
 	}
 }
+
+// TestEnqueueFollowRunning: a request for a job that reads its state when it
+// starts is merged into a queued job, and queued as one follow-up while the
+// job runs, because the running job may already have read the state the
+// request is about. Without the option it is merged into the running job.
+func TestEnqueueFollowRunning(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	follow := EnqueueOptions{FollowRunning: true}
+	first, created, err := s.EnqueueWith(ctx, "publish", "publish:1", nil, follow)
+	if err != nil || !created {
+		t.Fatalf("first: %v %v", created, err)
+	}
+	if id, created, _ := s.EnqueueWith(ctx, "publish", "publish:1", nil, follow); created || id != first {
+		t.Fatalf("a queued job takes the request: %d %v", id, created)
+	}
+	if l, err := s.LeaseJob(ctx, "publish", "w", time.Minute); err != nil || l == nil || l.JobID != first {
+		t.Fatalf("lease: %+v %v", l, err)
+	}
+	if id, created, _ := s.EnqueueWith(ctx, "publish", "publish:1", nil, EnqueueOptions{}); created || id != first {
+		t.Fatalf("without the option the running job takes it: %d %v", id, created)
+	}
+	next, created, err := s.EnqueueWith(ctx, "publish", "publish:1", nil, follow)
+	if err != nil || !created || next == first {
+		t.Fatalf("a request while the job runs queues a follow-up: %d %v %v", next, created, err)
+	}
+	if j, _ := s.Q().GetJob(ctx, next); j.DedupeKey != "publish:1"+FollowUpSuffix || j.State != "queued" {
+		t.Fatalf("follow-up: %+v", j)
+	}
+	if id, created, _ := s.EnqueueWith(ctx, "publish", "publish:1", nil, follow); created || id != next {
+		t.Fatalf("one follow-up collects every later request: %d %v", id, created)
+	}
+}

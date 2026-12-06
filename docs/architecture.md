@@ -115,7 +115,7 @@ The `jobs` table exists in the first migration (`internal/store/migrations/0001_
 Design, from the lessons in `research/acquisition-and-storage.md`, section 10:
 
 - **The database is the queue.** The `jobs` table holds every job. No in-memory queue is authoritative.
-- **Idempotent enqueue.** `dedupe_key` is unique among `queued` and `running` jobs. Enqueuing the same work twice is a no-op. The key for an acquisition is `(backend, info hash or NZB content hash)`.
+- **Idempotent enqueue.** `dedupe_key` is unique among `queued` and `running` jobs. Enqueuing the same work twice is a no-op, except for a publish requested while one runs: that queues one follow-up publish (`publish:<id>:follow-up`), since the running one may have planned before the change. The key for an acquisition is `(backend, info hash or NZB content hash)`.
 - **Fenced leases.** A claim sets `lease_owner` and `lease_until` and increments `lease_epoch`. A heartbeat extends the lease. A completion write must present the epoch it was given, so a worker that lost its lease matches no row and cannot record a result. A separate pass reclaims expired leases.
 - **Small steps.** Each state transition is one job, so a crash loses at most one step. Jobs are safe to run twice.
 - **Retries** use `attempts`, `max_attempts` and `run_after`, with exponential backoff and a visible terminal state (`failed`). Nothing retries forever.

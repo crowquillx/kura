@@ -72,9 +72,13 @@ func (a *App) EnqueueScan(ctx context.Context, root db.StorageRoot) (int64, bool
 	return a.enqueue(ctx, KindScanRoot, importer.DedupeKey(root.ID), scanPayload{RootID: root.ID, Root: root.Name}, store.EnqueueOptions{})
 }
 
-// EnqueuePublish queues a publish of one presentation.
+// EnqueuePublish queues a publish of one presentation. A request made while
+// a publish of it runs queues one more after it: the running one planned
+// from the state before the change that asked for this one. Two publishes
+// of one presentation never overlap (pubLocks).
 func (a *App) EnqueuePublish(ctx context.Context, presentationID int64, force bool) (int64, bool, error) {
-	return a.enqueue(ctx, KindPublish, fmt.Sprintf("%s:%d", KindPublish, presentationID), publishPayload{PresentationID: presentationID, Force: force}, store.EnqueueOptions{})
+	return a.enqueue(ctx, KindPublish, fmt.Sprintf("%s:%d", KindPublish, presentationID), publishPayload{PresentationID: presentationID, Force: force},
+		store.EnqueueOptions{FollowRunning: true})
 }
 
 // EnqueueDatasetsUpdate queues a download of the named datasets, or of all

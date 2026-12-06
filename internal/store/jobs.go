@@ -329,7 +329,17 @@ func (s *Store) FailJob(ctx context.Context, l *Lease, cause error, retryIn time
 type EnqueueOptions struct {
 	MaxAttempts int64
 	Delay       time.Duration
+	// FollowRunning is for a job that reads the state it works on when it
+	// starts, such as a publish. A request made while such a job runs is a
+	// request about a change the running job may not see, so it is queued
+	// as one follow-up job under the key plus FollowUpSuffix instead of
+	// being merged into the running one. The kind's handler must serialise
+	// two jobs of one subject itself.
+	FollowRunning bool
 }
+
+// FollowUpSuffix ends the dedupe key of a follow-up job (FollowRunning).
+const FollowUpSuffix = ":follow-up"
 
 // EnqueueWith is Enqueue with a retry budget and a start delay.
 func (s *Store) EnqueueWith(ctx context.Context, kind, dedupeKey string, payload any, o EnqueueOptions) (id int64, created bool, err error) {
@@ -341,7 +351,12 @@ func (s *Store) EnqueueWith(ctx context.Context, kind, dedupeKey string, payload
 		o.MaxAttempts = 3
 	}
 	err = s.Tx(ctx, func(q *db.Queries) error {
-		j, err := q.GetActiveJobByDedupeKey(ctx, dedupeKey)
+		key := dedupeKey
+		j, err := q.GetActiveJobByDedupeKey(ctx, key)
+		if err == nil && o.FollowRunning && j.State == "running" {
+			key = dedupeKey + FollowUpSuffix
+			j, err = q.GetActiveJobByDedupeKey(ctx, key)
+		}
 		if err == nil {
 			id = j.ID
 			return nil
@@ -350,7 +365,7 @@ func (s *Store) EnqueueWith(ctx context.Context, kind, dedupeKey string, payload
 			return err
 		}
 		now := s.Clock()
-		id, err = q.InsertJob(ctx, db.InsertJobParams{Kind: kind, DedupeKey: dedupeKey, Payload: string(b), MaxAttempts: o.MaxAttempts,
+		id, err = q.InsertJob(ctx, db.InsertJobParams{Kind: kind, DedupeKey: key, Payload: string(b), MaxAttempts: o.MaxAttempts,
 			RunAfter: FormatTime(now.Add(o.Delay)), CreatedAt: FormatTime(now), UpdatedAt: FormatTime(now)})
 		created = err == nil
 		return err

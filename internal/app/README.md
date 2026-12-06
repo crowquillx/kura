@@ -23,7 +23,7 @@ out, _ := rt.Publish(ctx, pres, app.PublishOptions{DryRun: true})
 |---|---|---|---|
 | `scan_root` | `scan_root:<root id>` (`importer.DedupeKey`; the command line's `import` queues the same kind under the same key) | `importer.Engine.Run` with the job's heartbeat | When the run changed something: a `scan.completed` event, and a publish of every presentation if `publish.auto` is true |
 | `identify_rerun` | `identify_rerun` for everything; `identify_rerun:folder:<hash>` for one release folder; `identify_rerun:assets:<hash>` for a set of assets (`RerunDedupeKey`) | `Engine.ReidentifyScope` | A publish of every presentation if something changed and `publish.auto` is true |
-| `publish` | `publish:<presentation id>` | `Publish` | The changed directories are stored as a `notify_media_server` job |
+| `publish` | `publish:<presentation id>`; a request while one runs queues one follow-up, `publish:<presentation id>:follow-up` (`store.EnqueueOptions.FollowRunning`), because the running one planned from the state before the change | `Publish`, one at a time per presentation | The changed directories are stored as a `notify_media_server` job |
 | `datasets_update` | `datasets_update` | `Manager.Update` for each source | On activation: `Reload` and an `identify_rerun` |
 | `notify_media_server` | `notify_media_server:<presentation id>` (and `…:2` while the first is running) | One scan request per directory | — |
 | `prune` | `prune` | Retention: see below | — |

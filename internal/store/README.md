@@ -31,7 +31,7 @@ st.Tx(ctx, func(q *db.Queries) error { … }) // one write transaction
 
 `PruneJobs` deletes finished jobs older than a cutoff, except the newest job of each key it is told to keep; `io_counters` rows of a deleted job keep their numbers and lose the reference.
 
-`EnqueueWith` adds a retry budget and a start delay. `RequeueExpired` queues every running job whose lease has expired (a worker calls it at start-up). `FailJobPermanent` fails a job whatever attempts remain. `CancelJob` cancels a queued or running job; a running job's worker then fails its next fenced write. `RetryJob` queues a failed or cancelled job again with a fresh budget, unless an active job holds its dedupe key.
+`EnqueueWith` adds a retry budget, a start delay and `FollowRunning`: for a job that reads its state when it starts, a call while the job runs queues one follow-up job under the key plus `FollowUpSuffix` instead of returning the running job, whose view may predate the change the call is about. The kind's handler serialises the two. `RequeueExpired` queues every running job whose lease has expired (a worker calls it at start-up). `FailJobPermanent` fails a job whatever attempts remain. `CancelJob` cancels a queued or running job; a running job's worker then fails its next fenced write. `RetryJob` queues a failed or cancelled job again with a fresh budget, unless an active job holds its dedupe key.
 
 ## Accounts
 
