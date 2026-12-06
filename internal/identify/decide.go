@@ -148,8 +148,11 @@ func (d *identifier) decide() Result {
 	// provider series. When the two land in different anime, the title
 	// names the franchise and the season names another anime of it: the
 	// name contradicts itself, and neither the title nor what else is known
-	// about the anime may pick the reading that ignores the season.
-	seasonSplit := d.seasonSplit(resolved, left)
+	// about the anime may pick the reading that ignores the season. What
+	// else is known may pick the reading that follows it: a catalogue that
+	// files this exact file under that anime, or a search made for it.
+	followers := d.seasonFollowers(resolved, left)
+	seasonSplit := followers != nil
 	if len(left) > 1 && len(d.titleAIDs) > 0 && !seasonSplit {
 		var byTitle []string
 		for _, k := range left {
@@ -190,12 +193,14 @@ func (d *identifier) decide() Result {
 			}
 		}
 	}
-	if len(left) > 1 && !seasonSplit {
+	if len(left) > 1 {
 		// Third tie-breaker: what else is known about the anime. The search
 		// that found the release, and a catalogue file list that holds this
 		// exact file, each name an anime. They break a tie between anime
 		// only: every reading inside the named anime stays, so two readings
-		// in one anime are still ambiguous_episode.
+		// in one anime are still ambiguous_episode. On a season split a hint
+		// counts only when it keeps the readings that follow the stated
+		// season and nothing else.
 		for _, hint := range d.animeHints() {
 			var in []string
 			for _, k := range left {
@@ -205,6 +210,14 @@ func (d *identifier) decide() Result {
 				}
 				if all {
 					in = append(in, k)
+				}
+			}
+			if seasonSplit {
+				for _, k := range in {
+					if !followers[k] {
+						in = nil
+						break
+					}
 				}
 			}
 			if len(in) > 0 && len(in) < len(left) {
@@ -913,14 +926,16 @@ func withAniDBFile(names Result, x *ExternalMatch) Result {
 	return res
 }
 
-// seasonSplit reports whether the release numbering states a season beside
-// a number that is not SxxEyy, and the candidates left differ in whether
-// they follow it: some come from the provider's season reading, some only
-// from reading the number inside an anime.
-func (d *identifier) seasonSplit(resolved []*Evidence, left []string) bool {
+// seasonFollowers returns the candidates that follow a stated season when
+// the release numbering states a season beside a number that is not SxxEyy
+// and the candidates left differ in whether they follow it: some come from
+// the provider's season reading, some only from reading the number inside
+// an anime. It returns nil when there is no such split.
+func (d *identifier) seasonFollowers(resolved []*Evidence, left []string) map[string]bool {
 	if len(left) < 2 {
-		return false
+		return nil
 	}
+	followers := map[string]bool{}
 	seasonal, other := false, false
 	for _, k := range left {
 		follows, read := false, false
@@ -940,9 +955,13 @@ func (d *identifier) seasonSplit(resolved []*Evidence, left []string) bool {
 		case !read:
 		case follows:
 			seasonal = true
+			followers[k] = true
 		default:
 			other = true
 		}
 	}
-	return seasonal && other
+	if !seasonal || !other {
+		return nil
+	}
+	return followers
 }

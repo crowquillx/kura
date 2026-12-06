@@ -103,3 +103,43 @@ func TestRuleKeepsToItsSeason(t *testing.T) {
 		})
 	}
 }
+
+// TestStatedSeasonHints: on a season split, a hint may pick the reading that
+// follows the stated season (a catalogue that files this exact file under
+// that anime, or a search made for it), never the one that ignores it.
+func TestStatedSeasonHints(t *testing.T) {
+	ix, titles := seasonFixture()
+	const name = "[G] Saga S2 [BD][1080p]/[G] Saga S2 - 02 [BD][1080p].mkv"
+	const size = 3_000_000_000
+	seadex := func(aids ...int) []ManifestEntry {
+		return []ManifestEntry{{Provider: "seadex", Name: "[G] Saga S2 - 02 [BD][1080p].mkv", Size: size, AIDs: aids, Note: "best"}}
+	}
+	cases := []struct {
+		name     string
+		context  int
+		manifest []ManifestEntry
+		status   string
+		reason   string
+		refs     []domain.EpisodeRef
+	}{
+		{name: "a search for the season's anime picks it", context: 11, status: StatusAuto, refs: refs(11, "R", 2)},
+		{name: "a catalogue filing the file under the season's anime picks it", manifest: seadex(11), status: StatusAuto, refs: refs(11, "R", 2)},
+		{name: "a search for the title's anime does not", context: 10, status: StatusReview, reason: ReasonAmbiguousAnime},
+		{name: "a catalogue filing it under the title's anime does not", manifest: seadex(10), status: StatusReview, reason: ReasonAmbiguousAnime},
+		{name: "a catalogue naming both does not", manifest: seadex(10, 11), status: StatusReview, reason: ReasonAmbiguousAnime},
+		{name: "the catalogue against the search: the season's reading", context: 10, manifest: seadex(11), status: StatusAuto, refs: refs(11, "R", 2)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			in := input(name)
+			in.Size, in.Manifest = size, tc.manifest
+			if tc.context > 0 {
+				in.Context = &Context{AID: tc.context}
+			}
+			res := Identify(in, ix, titles, Options{})
+			if res.Status != tc.status || res.Reason != tc.reason || (tc.refs != nil && !reflect.DeepEqual(res.Refs, tc.refs)) {
+				t.Fatalf("%s/%s %v: %s", res.Status, res.Reason, res.Refs, res.Summary)
+			}
+		})
+	}
+}

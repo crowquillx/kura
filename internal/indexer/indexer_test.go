@@ -3,6 +3,7 @@ package indexer
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -382,6 +383,52 @@ func TestDownload(t *testing.T) {
 		}
 		if strings.Contains(err.Error(), key) || strings.Contains(err.Error(), "apikey") || strings.Contains(err.Error(), "download?") {
 			t.Errorf("%s: the error names the link: %v", name, err)
+		}
+	}
+}
+
+type stubTitles []domain.Title
+
+func (s stubTitles) Titles(int) []domain.Title { return s }
+
+// TestPlanSeasonTitle: an AniDB title that ends in its season ("Season 2")
+// is also searched the way release groups write it, "S2" and "S02", right
+// after the titles; the season batch form is not added to the AniDB title.
+func TestPlanSeasonTitle(t *testing.T) {
+	ix, _ := testfakes.Index()
+	ts := stubTitles{{Type: "main", Value: "Kura no Shiro Season 2"}}
+	var wanted []domain.EpisodeRef
+	for n := 1; n <= 4; n++ {
+		wanted = append(wanted, domain.EpisodeRef{AID: testfakes.AIDShiro, Kind: domain.KindRegular, Number: n})
+	}
+	var got []string
+	for _, q := range Plan(testfakes.AIDShiro, ts, wanted, ix, PlanOptions{MaxQueries: 6}) {
+		got = append(got, q.Text)
+	}
+	want := []string{"Kura no Shiro Season 2", "Kura no Shiro S2", "Kura no Shiro S02", "Kura no Shiro Season 2 Batch", "Kura no Shiro Season 2 BD", "Kura no Shiro Season 2 01"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got  %q\nwant %q", got, want)
+	}
+}
+
+func TestSeasonStem(t *testing.T) {
+	for title, want := range map[string]string{
+		"Vinland Saga Season 2":     "Vinland Saga|2",
+		"Mob Psycho 100 2nd Season": "Mob Psycho 100|2",
+		"Kaguya sama S3":            "Kaguya sama|3",
+		"Vinland Saga":              "",
+		"Saga Season 1":             "", // season 1 is the title itself
+		"Mob Psycho 100":            "", // a number that is not a season
+		"Season 2":                  "", // nothing before the season
+		"Hunter x Hunter 2011":      "",
+	} {
+		stem, n, ok := SeasonStem(title)
+		got := ""
+		if ok {
+			got = fmt.Sprintf("%s|%d", stem, n)
+		}
+		if got != want {
+			t.Errorf("%q: got %q, want %q", title, got, want)
 		}
 	}
 }

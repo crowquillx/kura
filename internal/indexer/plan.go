@@ -3,6 +3,7 @@ package indexer
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -86,6 +87,31 @@ const (
 )
 
 var trailingYear = regexp.MustCompile(`\s+(?:19|20)\d\d$`)
+
+// seasonSuffix is a season named at the end of a title: "Season 2",
+// "2nd Season", "S2". AniDB names many sequels so ("Vinland Saga Season
+// 2"); release groups write "Vinland Saga S2" or "S02", and an index that
+// matches every word finds neither by the AniDB title.
+var seasonSuffix = regexp.MustCompile(`(?i)^(.*\S)\s+(?:season\s+(\d{1,2})|(\d{1,2})(?:st|nd|rd|th)\s+season|s(\d{1,2}))$`)
+
+// SeasonStem splits a search title that ends in a season: the title before
+// it and the season number. ok is false for any other title, and for
+// season 1 or a stem shorter than two characters.
+func SeasonStem(title string) (stem string, season int, ok bool) {
+	m := seasonSuffix.FindStringSubmatch(title)
+	if m == nil {
+		return "", 0, false
+	}
+	for _, g := range m[2:] {
+		if n, err := strconv.Atoi(g); err == nil {
+			season = n
+		}
+	}
+	if season < 2 || len(m[1]) < 2 {
+		return "", 0, false
+	}
+	return m[1], season, true
+}
 
 // QueryTitle turns a title into search text: punctuation becomes spaces and
 // a trailing year, which AniDB adds to tell remakes apart and release names
@@ -206,8 +232,18 @@ func Plan(aid int, titles TitleSource, wanted []domain.EpisodeRef, ix *mapping.I
 				Query{Text: main + " OVA", Type: "search", Why: "special"})
 		}
 	}
+	// A title that ends in its season is searched the way releases write
+	// it, right after the titles: "Stem S2" and "Stem S02".
+	if stem, n, ok := SeasonStem(main); ok {
+		forms := []Query{{Text: fmt.Sprintf("%s S%d", stem, n), Type: "search", Why: "season_title"},
+			{Text: fmt.Sprintf("%s S%02d", stem, n), Type: "search", Why: "season_title"}}
+		batch = append(batch[:len(names):len(names)], forms...)
+		if season == 0 {
+			season = n
+		}
+	}
 	batch = append(batch, Query{Text: main + " Batch", Type: "search", Why: "batch"}, Query{Text: main + " BD", Type: "search", Why: "batch"})
-	if season > 0 {
+	if _, _, ok := SeasonStem(main); season > 0 && !ok {
 		batch = append(batch, Query{Text: fmt.Sprintf("%s S%02d", main, season), Type: "search", Why: "batch"})
 	}
 	var ordered []Query

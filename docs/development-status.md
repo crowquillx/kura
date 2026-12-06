@@ -742,6 +742,18 @@ A review of the Decypharr integration after the split-pack fix, against Decyphar
   - `heldElsewhere` costs one more `torrents/info` (and, for a completed entry, the season-part query) per torrent add.
   - The grace for a job the backend does not list (10 minutes) and the number of refusals (3) are not settings.
 
+### First Silo requests, and sequels named "Season 2", 2026-12-06
+
+The owner requested Vinland Saga (seasons 1 and 2), Dororo, Grimgar and Berserk (1997) in Silo. Each request reached Kura through the "Anime" route and became a monitor (`origin` `sonarr_compat`) within a second; season 1 of Vinland Saga was grabbed (the SeaDex best), cached at Decypharr, imported with all 28 files identified, and published within 45 seconds. Season 2 (aid 16426) found 2 candidates and none acceptable.
+
+| Cause | Change | Tests |
+|---|---|---|
+| The planner searched only the AniDB title, "Vinland Saga Season 2"; releases are named "Vinland Saga S2" or "S02", and the index matches every word. SeaDex's best, `[Foxtrot] Vinland Saga S2 [BD 1080p FLAC]`, was never returned | `indexer.SeasonStem`; a main title ending in its season is also searched as `Stem S2` and `Stem S02` after the titles | `internal/indexer` `TestPlanSeasonTitle`, `TestSeasonStem` |
+| `S2 - 01` under the title "Vinland Saga" resolved to `ambiguous_anime` even in a search for season 2's anime (755 results of the season 1 search), and a grabbed SeaDex pack would have sent every file to review: `seasonSplit` (2026-12-05) stopped the search context and the catalogue as well as the titles | `seasonFollowers`: on a split, a hint (manifest, search context) may keep only the readings that follow the stated season | `internal/identify` `TestStatedSeasonHints` (six cases; the two that settle fail without the change), `TestStatedSeasonAgainstTitle` unchanged |
+
+- **Not validated live** until the next search of the season 2 monitor runs on the deployed build; recorded below when it has.
+- **Weaknesses left.** A sequel whose AniDB title names it otherwise ("Arslan Senki (2015): Fuujin Ranbu") is searched only by that title. A release named "Title S2 - 01" grabbed for the first season's anime (a franchise batch) still goes to review, as before.
+
 ### Match rules keep to a stated season, fixed on 2026-12-06
 
 On the owner's installation, confirming the first season 2 file of the WBDP Arslan pack with "Remember for this release folder" stored an `assign_anime` rule for the whole folder. The pack names its files `[WBDP] S1 - 01 …` and `[WBDP] S2 - 01 …` side by side, so the rerun put season 1 episodes 1–8 and both OP/ED pairs into *Fuujin Ranbu*, and episodes 9–25 into review (`unmapped_numbering`). Deleting the rule restored them; the season 2 files went back to review.

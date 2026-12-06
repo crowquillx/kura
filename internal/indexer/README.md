@@ -26,7 +26,7 @@ Searches indexers, normalises what they return, plans the queries for an anime a
 - Titles come from a `TitleSource`. `IndexTitles` serves the dataset titles: the main title, then official English and romanised titles, then synonyms, at most two. A richer source plugs in there.
 - `QueryTitle` turns punctuation into spaces and drops a trailing year.
 - Per wanted episode: the AniDB-relative number, the series-absolute number when `ToProvider(ref, "tvdb", "absolute")` gives a different one, and `SxxEyy` from `ToProvider(ref, "tvdb", "aired")`.
-- Batch forms: the bare title, `Title Batch`, `Title BD`, `Title Sxx`.
+- Batch forms: the bare title, `Title Batch`, `Title BD`, `Title Sxx`. A main title that ends in its season (`Vinland Saga Season 2`, `2nd Season`, `S2`; `SeasonStem`) is also searched as `Stem S2` and `Stem S02`, right after the titles, and gets no `Title Sxx`: release groups write the season so, and an index that matches every word does not find their releases by the AniDB title.
 - Up to two wanted episodes: the bare title, the episode queries, then the batch forms. More: the batch forms first.
 - `PlanOptions.Only` keeps the batch forms alone (`OnlyBatch`: the titles and their batch forms) or the episode queries alone (`OnlyEpisodes`). The engine's pack-first search of a finished anime sends the first, then the second for what no pack covers.
 
