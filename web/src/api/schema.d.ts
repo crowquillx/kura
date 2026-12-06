@@ -8951,6 +8951,92 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v3/queue/details": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The acquisitions under way as a bare list of queue records, optionally of one series.
+         * @description The records of `/api/v3/queue`, unpaged. Silo's request plugin reads a request's progress from it.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    seriesId?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Sonarr's shape, with Kura's own account under `kura` where there is one. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SonarrAny"];
+                    };
+                };
+                400: components["responses"]["Error"];
+                401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v3/config/downloadclient": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Sonarr's download-client settings, of which only autoRedownloadFailed means anything: always true.
+         * @description Kura goes on to the next candidate after a failed download, as Sonarr does with "Redownload Failed" on.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Sonarr's shape. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SonarrAny"];
+                    };
+                };
+                401: components["responses"]["Error"];
+                403: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v3/command": {
         parameters: {
             query?: never;
@@ -8961,8 +9047,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Run SeriesSearch, MissingEpisodeSearch or EpisodeSearch; accept RefreshMonitoredDownloads, RefreshSeries and RescanSeries.
-         * @description A search queues a monitor search of every enabled monitor among the anime named; EpisodeSearch searches the whole anime of each episode.
+         * Run SeriesSearch, MissingEpisodeSearch, SeasonSearch or EpisodeSearch; accept RefreshMonitoredDownloads, RefreshSeries and RescanSeries.
+         * @description A search queues a monitor search of every enabled monitor among the anime named; SeasonSearch searches the anime the datasets place in that season, and EpisodeSearch the whole anime of each episode.
          */
         post: {
             parameters: {

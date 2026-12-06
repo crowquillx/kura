@@ -12,6 +12,16 @@ Kura answers a small part of Sonarr's `/api/v3`, so that a request manager can s
 
 Only a key with the scope `sonarr_compat` is taken, in the `X-Api-Key` header or the `apikey` query parameter (Seerr uses the parameter). A key without that scope is refused with `403`, a session cookie with `401`, and a `sonarr_compat` key is refused everywhere outside `/api/v3`. A key in a query string can end up in a reverse proxy's access log; Kura's own log never holds a query string.
 
+## Setting it up in Silo
+
+Silo's own "Sonarr & Radarr Requests" plugin (`silo.requests.arr`) can send requests to Kura directly, without a Seerr in between (since 2026-12-05, [ADR 0030](adr/0030-sonarr-facade-says-sonarr.md)).
+
+1. In Kura, create an API key with the scope `sonarr_compat`, as above.
+2. In Silo, under the request settings, add a connection of that plugin: Kura's URL as Silo's container reaches it, and the key. Silo detects "Sonarr 4.0.0.0". Pick a Kura quality profile and any root folder (a label, below). The plugin's monitor policy, series type, season folder and tag settings are accepted and ignored.
+3. Point the series route for anime (the rule `anime`) at the new connection. Requests that are not anime keep their own route.
+
+A request names a TVDB series and, usually, seasons; Kura monitors the AniDB anime of those seasons and searches them (below). Silo asks `GET /api/v3/queue/details?seriesId=` for progress and `GET /api/v3/series/{id}` for completion: a request is complete when the requested seasons' `statistics` count a file for every episode, so a season of an airing anime stays "downloading" until its last episode is in. **Not validated against a running Silo**: written from the plugin's source (v0.1.13, AGPL-3.0, read for request shapes only) and tested against Kura's own test client.
+
 ## What a series is
 
 A facade series is **one TVDB series**, and its `id` is the TVDB ID. Kura stores nothing to tie the two: the mapping datasets do (Anime-Lists, Animap).
@@ -41,7 +51,7 @@ The answer is the series, with `kura.request.anime` (per anime: `created`, `enab
 
 | Route | What Kura answers |
 |---|---|
-| `GET /system/status` | `appName: "Kura"`, `version: "4.0.0.0"` (so a client treats it as Sonarr v4), `kuraVersion` |
+| `GET /system/status` | `appName: "Sonarr"` (Silo's plugin takes nothing else; ADR 0030), `instanceName: "Kura"`, `version: "4.0.0.0"` (so a client treats it as Sonarr v4), `kuraVersion` |
 | `GET /qualityprofile` | Kura's quality profiles, `id` and `name` |
 | `GET /languageprofile` | One profile, `Any`. Seerr asks only a v3 |
 | `GET /rootfolder` | One folder per presentation, `path` `/kura/<presentation>`: a label, not a path on any disk |
@@ -52,9 +62,11 @@ The answer is the series, with `kura.request.anime` (per anime: `created`, `enab
 | `GET /episode?seriesId=` | The regular episodes the datasets place in the series, in TVDB numbering, with `hasFile` and `kura.aid`, `kura.kind`, `kura.number`. An episode ID is `aid × 1,000,000 + kind × 100,000 + number` |
 | `PUT /episode/monitor` | Accepted, does nothing: a Kura monitor covers an anime |
 | `GET /queue` | Acquisitions under way: release title, a Sonarr status, protocol, the backend's name, the first episode |
-| `POST /command` | `SeriesSearch` and `MissingEpisodeSearch` (`seriesId`) search every enabled monitor of the series' anime; `EpisodeSearch` (`episodeIds`) searches the whole anime of each episode; `RefreshMonitoredDownloads`, `RefreshSeries`, `RescanSeries` are accepted and do nothing |
+| `GET /queue/details` (`?seriesId=`) | The same records as a bare list, of one series when asked |
+| `GET /config/downloadclient` | `autoRedownloadFailed: true`: Kura tries the next candidate after a failed download |
+| `POST /command` | `SeriesSearch` and `MissingEpisodeSearch` (`seriesId`) search every enabled monitor of the series' anime; `SeasonSearch` (`seriesId`, `seasonNumber`) those of the anime the datasets place in that season; `EpisodeSearch` (`episodeIds`) searches the whole anime of each episode; `RefreshMonitoredDownloads`, `RefreshSeries`, `RescanSeries` are accepted and do nothing |
 
-Paths under `/api/v3` are matched without regard to case. Errors are Kura's error object, with `details.propertyName` and `details.errorMessage` as Sonarr names them.
+Paths under `/api/v3` are matched without regard to case. Anything under `/api/v5/` answers 404: a client tells Sonarr v4 from v5 that way. Errors are Kura's error object, with `details.propertyName` and `details.errorMessage` as Sonarr names them.
 
 ## What never leaves Kura through it
 
@@ -67,4 +79,4 @@ No path on a disk (a root folder is a label and a series has no `path`), no down
 - Episode titles and air dates are empty; specials are not listed as episodes (an anime's monitor covers them).
 - The queue has no progress: Kura does not read a backend's progress figures.
 - Per-episode monitoring, series types, language profiles, root folders and tags have no Kura meaning and are ignored.
-- A client that checks `appName == "Sonarr"` refuses Kura.
+- Kura says it is Sonarr (`appName`); `instanceName` and `kuraVersion` say it is Kura.

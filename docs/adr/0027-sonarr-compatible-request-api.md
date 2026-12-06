@@ -18,7 +18,7 @@ Seerr's Sonarr client (`server/api/servarr/sonarr.ts` and `base.ts` of its publi
 6. **Authentication is an API key with the scope `sonarr_compat`,** in the `X-Api-Key` header or the `apikey` query parameter, which Seerr uses. A key without that scope, and a session cookie, are refused on these routes, and such a key is refused on every other route. The query parameter is read on these routes only, and the access log never holds a query string.
 7. **No provider ID enters the library.** The TVDB ID appears in this API's answers and in `monitors.origin_ref`, and nowhere else: not in a path, not in an NFO. ADR 0022's modes are untouched.
 8. **What leaves Kura is named fields.** A root folder is a presentation, named `/kura/<presentation>`, which is a label and not a path; a series has no path. The queue holds the release title, the state, the protocol and the backend's name; never a magnet, a download URL, a mount path or a secret.
-9. **The facade says it is Kura.** `system/status` answers `appName: "Kura"` and `version: "4.0.0.0"`, the version a client needs to treat it as Sonarr v4. A client that insists on `appName == "Sonarr"` will refuse it.
+9. **The facade says it is Kura.** *Replaced by [0030](0030-sonarr-facade-says-sonarr.md): it now answers `appName: "Sonarr"`, because Silo's request plugin refuses anything else.* `system/status` answers `appName: "Kura"` and `version: "4.0.0.0"`, the version a client needs to treat it as Sonarr v4. A client that insists on `appName == "Sonarr"` will refuse it.
 
 ## Consequences
 

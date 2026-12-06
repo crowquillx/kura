@@ -703,6 +703,20 @@ A 112-file pack grabbed on the owner's installation stayed "Waiting for files" f
   - `CheckManifest` compares the files of all parts with the pack's own manifest; whether Decypharr's `torrents/files` for a split pack lists every file was not checked.
   - ~~The repair-health path keys on the pack's info hash~~: fixed the same day. `brokenIndex.entriesOf` reads the report's entries under the pack's hash and under every season-part ID, so a broken file Decypharr reports under a part's ID makes the acquisition `temporarily_unavailable`, and the entry check asks about the part (`TestSeasonSplitPack`, which fails without it). Whether Decypharr's report names a part by its own ID was not seen live; the fake assumes it, as it stores the part as an entry of its own.
 
+### Requests from Silo, added on 2026-12-05
+
+Silo's requests did not reach Kura: the owner's Silo had one request integration, Seerr, and its "Anime" route pointed at it. Kura's own `request_router.v1` plugin is Phase 3. Silo's official Sonarr plugin (`silo.requests.arr` v0.1.13, installed there) can reach Kura's Sonarr-compatible API instead, once Kura answers what it asks (ADR 0030).
+
+| Change | Tests |
+|---|---|
+| `system/status` says `appName: "Sonarr"`, `instanceName: "Kura"`; the plugin refuses any other app name | `internal/api` `TestSonarrCompatAuth` |
+| `/api/v5/` answers 404 (it served the web interface with 200); the plugin reads `/api/v5/settings/metadata` to tell v4 from v5 | `TestSonarrCompatAuth` |
+| `GET /api/v3/queue/details?seriesId=`; `GET /api/v3/config/downloadclient` (`autoRedownloadFailed: true`) | `TestSonarrCompatRequestFlow`, `TestSonarrCompatAuth` |
+| `SeasonSearch` | `TestSonarrCompatRequestFlow` |
+
+- **Not validated against a running Silo.** The shapes are from the plugin's source. The queue of one series is tested only empty.
+- **Weaknesses.** A request is "completed" when Kura's per-season `statistics` count a file for every episode; the count is every regular episode the datasets place in the season, aired or not, so for an airing anime the request stays "downloading" until the season ends. A request for a TVDB season the datasets do not place fails with `400` (`unmapped`), which Silo shows as a failed request.
+
 ### Decypharr integration hardened, 2026-12-05
 
 A review of the Decypharr integration after the split-pack fix, against Decypharr v2.7.2's source and what the running Decypharr on the owner's installation did, found eleven weaknesses. Eight are fixed; three are recorded below. The Decypharr fake now does what the running one did where the first fake was kinder.

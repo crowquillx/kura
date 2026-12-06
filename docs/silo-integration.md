@@ -368,6 +368,8 @@ The plugin only reports and receives watch state. It handles no file.
 
 This depends on the acquisition engine and is Phase 3 or later.
 
+Until then, Silo's own Sonarr request plugin (`silo.requests.arr`) routes requests to Kura's Sonarr-compatible API, and a routing rule sends `is_anime` series requests there (since 2026-12-05; [sonarr-compat.md](sonarr-compat.md#setting-it-up-in-silo), ADR 0030). It has the same limits as the plugin above would: TMDB-led requests, which Silo turns into a TVDB ID, and completion judged by Kura's episode counts. **Not validated against a running Silo.**
+
 ## Test plan against a real Silo
 
 To be run against a disposable Silo instance with a throwaway library, never against a production server. Playback tests use a dedicated test account, not an administrator account.

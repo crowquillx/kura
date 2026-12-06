@@ -205,6 +205,14 @@ func New(cfg Config) *Server {
 			return &Error{Status: http.StatusNotFound, Code: "not_found", Message: "Kura's Sonarr-compatible API has no such route or method"}
 		})
 	})
+	// Sonarr v5's API, which Kura does not have. A client tells Sonarr v4
+	// from v5 by asking it (Silo's request plugin reads
+	// /api/v5/settings/metadata) and needs a 404, not the web interface.
+	s.mux.HandleFunc("/api/v5/", func(w http.ResponseWriter, r *http.Request) {
+		s.observe(w, r, "unmatched", func(w http.ResponseWriter, r *http.Request) error {
+			return &Error{Status: http.StatusNotFound, Code: "not_found", Message: "Kura answers Sonarr's v3 API only"}
+		})
+	})
 	s.mux.HandleFunc(Prefix+"/", func(w http.ResponseWriter, r *http.Request) {
 		s.observe(w, r, "unmatched", func(w http.ResponseWriter, r *http.Request) error {
 			return &Error{Status: http.StatusNotFound, Code: "not_found", Message: "no such API route or method"}

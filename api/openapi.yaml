@@ -5856,14 +5856,69 @@ paths:
           $ref: "#/components/responses/Error"
         "404":
           $ref: "#/components/responses/Error"
+  /api/v3/queue/details:
+    servers:
+      - url: /
+    get:
+      tags: [sonarr-compat]
+      summary: "The acquisitions under way as a bare list of queue records, optionally of one series."
+      description: |
+        The records of `/api/v3/queue`, unpaged. Silo's request plugin reads a request's progress from it.
+      security:
+        - apiKey: []
+        - apiKeyQuery: []
+      parameters:
+        - name: seriesId
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        "200":
+          description: Sonarr's shape, with Kura's own account under `kura` where there is one.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SonarrAny"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+  /api/v3/config/downloadclient:
+    servers:
+      - url: /
+    get:
+      tags: [sonarr-compat]
+      summary: "Sonarr's download-client settings, of which only autoRedownloadFailed means anything: always true."
+      description: |
+        Kura goes on to the next candidate after a failed download, as Sonarr does with "Redownload Failed" on.
+      security:
+        - apiKey: []
+        - apiKeyQuery: []
+      responses:
+        "200":
+          description: Sonarr's shape.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SonarrAny"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
   /api/v3/command:
     servers:
       - url: /
     post:
       tags: [sonarr-compat]
-      summary: "Run SeriesSearch, MissingEpisodeSearch or EpisodeSearch; accept RefreshMonitoredDownloads, RefreshSeries and RescanSeries."
+      summary: "Run SeriesSearch, MissingEpisodeSearch, SeasonSearch or EpisodeSearch; accept RefreshMonitoredDownloads, RefreshSeries and RescanSeries."
       description: |
-        A search queues a monitor search of every enabled monitor among the anime named; EpisodeSearch searches the whole anime of each episode.
+        A search queues a monitor search of every enabled monitor among the anime named; SeasonSearch searches the anime the datasets place in that season, and EpisodeSearch the whole anime of each episode.
       security:
         - apiKey: []
         - apiKeyQuery: []

@@ -33,6 +33,7 @@ One record per significant decision: context, decision, consequences. A record i
 | [0027](0027-sonarr-compatible-request-api.md) | A Sonarr-compatible `/api/v3` for request managers: a series is a TVDB series, a request becomes one monitor per AniDB anime; only keys with the scope `sonarr_compat` | Accepted |
 | [0028](0028-obfuscated-usenet-releases.md) | Obfuscated usenet releases: a single file takes the grab's episode; the NZB is fetched and an obfuscated pack avoided (`search.obfuscated_packs`); scrambled files borrow a catalogue name by exact size; a pack is assigned in one step by a person. No content reads | Accepted |
 | [0029](0029-tmdb-season-posters.md) | TMDB supplies season and specials posters, nothing else, with the operator's own key (sealed), off without one; a TMDB season shared between AniDB anime is not used; replies kept 30 days and deleted after 180 | Accepted |
+| [0030](0030-sonarr-facade-says-sonarr.md) | The Sonarr-compatible API answers `appName: "Sonarr"` (Silo's request plugin refuses anything else), 404 under `/api/v5/`, `queue/details`, `config/downloadclient` and `SeasonSearch`; replaces point 9 of 0027 | Accepted |
 
 ## Writing a new record
 

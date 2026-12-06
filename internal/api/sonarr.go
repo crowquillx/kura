@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -56,6 +57,8 @@ func (s *Server) sonarrRoutes() []Route {
 		r(get, "/episode", s.handleSonarrEpisodes),
 		r(put, "/episode/monitor", s.handleSonarrEpisodeMonitor),
 		r(get, "/queue", s.handleSonarrQueue),
+		r(get, "/queue/details", s.handleSonarrQueueDetails),
+		r(get, "/config/downloadclient", s.handleSonarrDownloadClientConfig),
 		r(post, "/command", s.handleSonarrCommand),
 	}
 }
@@ -96,7 +99,9 @@ func (s *Server) sonarrData(ctx context.Context) (*datasets.Loaded, error) {
 }
 
 func (s *Server) handleSonarrStatus(w http.ResponseWriter, _ *http.Request) error {
-	return writeJSON(w, http.StatusOK, M{"appName": "Kura", "instanceName": "Kura", "version": sonarrVersion, "kuraVersion": s.cfg.Version,
+	// appName is "Sonarr": Silo's Sonarr and Radarr request plugin refuses
+	// any other (ADR 0030). instanceName and kuraVersion say it is Kura.
+	return writeJSON(w, http.StatusOK, M{"appName": "Sonarr", "instanceName": "Kura", "version": sonarrVersion, "kuraVersion": s.cfg.Version,
 		"urlBase": "", "authentication": "apikey", "isProduction": true, "startTime": s.started.UTC().Format("2006-01-02T15:04:05Z")})
 }
 
@@ -827,22 +832,6 @@ func queueStatus(state string) (status, tracked string) {
 // holds the release title, the state, the protocol and the backend's name:
 // never a magnet, a download URL, a path or a secret.
 func (s *Server) handleSonarrQueue(w http.ResponseWriter, r *http.Request) error {
-	ctx := r.Context()
-	data, err := s.sonarrData(ctx)
-	if err != nil {
-		return err
-	}
-	q := s.app.Store.Q()
-	rows, err := q.ListActiveAcquisitions(ctx)
-	if err != nil {
-		return err
-	}
-	backends := map[int64]string{}
-	if bs, err := q.ListBackends(ctx); err == nil {
-		for _, b := range bs {
-			backends[b.ID] = b.Name
-		}
-	}
 	pageSize, _, err := queryInt(r, "pageSize", 1, 1000)
 	if err != nil {
 		return err
@@ -850,10 +839,67 @@ func (s *Server) handleSonarrQueue(w http.ResponseWriter, r *http.Request) error
 	if pageSize == 0 {
 		pageSize = 1000
 	}
+	records, err := s.sonarrQueue(r.Context(), 0, pageSize)
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusOK, M{"page": 1, "pageSize": pageSize, "sortKey": "timeleft", "sortDirection": "ascending",
+		"totalRecords": len(records), "records": records})
+}
+
+// handleSonarrQueueDetails answers Sonarr's unpaged queue, optionally of
+// one series (?seriesId=): the records of /queue as a bare list. Silo's
+// request plugin reads a request's progress from it.
+func (s *Server) handleSonarrQueueDetails(w http.ResponseWriter, r *http.Request) error {
+	series := 0
+	if v := r.URL.Query().Get("seriesId"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n <= 0 {
+			return sonarrError(http.StatusBadRequest, "SeriesId", "seriesId must be a positive number", nil)
+		}
+		series = n
+	}
+	records, err := s.sonarrQueue(r.Context(), series, 0)
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusOK, records)
+}
+
+// handleSonarrDownloadClientConfig answers the one setting of Sonarr's
+// download-client configuration a request manager reads: whether a failed
+// download is followed by a search for another release. Kura always goes
+// on to the next candidate, so it is true.
+func (s *Server) handleSonarrDownloadClientConfig(w http.ResponseWriter, _ *http.Request) error {
+	return writeJSON(w, http.StatusOK, M{"id": 1, "enableCompletedDownloadHandling": true, "autoRedownloadFailed": true,
+		"autoRedownloadFailedFromInteractiveSearch": true, "downloadClientWorkingFolders": ""})
+}
+
+// sonarrQueue lists the acquisitions under way as Sonarr queue records,
+// of one TVDB series when series is set, at most limit of them (0: all).
+func (s *Server) sonarrQueue(ctx context.Context, seriesID, limit int) ([]M, error) {
+	data, err := s.sonarrData(ctx)
+	if err != nil {
+		return nil, err
+	}
+	q := s.app.Store.Q()
+	rows, err := q.ListActiveAcquisitions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	backends := map[int64]string{}
+	if bs, err := q.ListBackends(ctx); err == nil {
+		for _, b := range bs {
+			backends[b.ID] = b.Name
+		}
+	}
 	records := []M{}
 	for _, a := range rows {
 		series := app.TVDBSeriesOf(data.Index, int(a.AnidbAid))
-		if len(series) == 0 || len(records) >= pageSize {
+		if seriesID > 0 {
+			series = slices.DeleteFunc(series, func(id int) bool { return id != seriesID })
+		}
+		if len(series) == 0 || (limit > 0 && len(records) >= limit) {
 			continue
 		}
 		status, tracked := queueStatus(a.State)
@@ -875,8 +921,7 @@ func (s *Server) handleSonarrQueue(w http.ResponseWriter, r *http.Request) error
 		}
 		records = append(records, rec)
 	}
-	return writeJSON(w, http.StatusOK, M{"page": 1, "pageSize": pageSize, "sortKey": "timeleft", "sortDirection": "ascending",
-		"totalRecords": len(records), "records": records})
+	return records, nil
 }
 
 // handleSonarrCommand runs the commands a request manager sends: a search
@@ -886,10 +931,11 @@ func (s *Server) handleSonarrQueue(w http.ResponseWriter, r *http.Request) error
 func (s *Server) handleSonarrCommand(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	var in struct {
-		Name       string  `json:"name"`
-		SeriesID   int     `json:"seriesId"`
-		SeriesIDs  []int   `json:"seriesIds"`
-		EpisodeIDs []int64 `json:"episodeIds"`
+		Name         string  `json:"name"`
+		SeriesID     int     `json:"seriesId"`
+		SeriesIDs    []int   `json:"seriesIds"`
+		SeasonNumber *int    `json:"seasonNumber"`
+		EpisodeIDs   []int64 `json:"episodeIds"`
 	}
 	if err := decodeLenient(r, &in); err != nil {
 		return err
@@ -911,6 +957,16 @@ func (s *Server) handleSonarrCommand(w http.ResponseWriter, r *http.Request) err
 		for _, id := range ids {
 			aids = append(aids, app.SeriesOfTVDB(data.Index, id).AIDs...)
 		}
+	case "seasonsearch":
+		// The anime the datasets place in that season of the series.
+		data, err := s.sonarrData(ctx)
+		if err != nil {
+			return err
+		}
+		if in.SeriesID <= 0 || in.SeasonNumber == nil {
+			return sonarrError(http.StatusBadRequest, "SeasonNumber", "seriesId and seasonNumber are required", nil)
+		}
+		aids, _ = app.SeriesOfTVDB(data.Index, in.SeriesID).Resolve([]int{*in.SeasonNumber})
 	case "episodesearch":
 		seen := map[int]bool{}
 		for _, id := range in.EpisodeIDs {
@@ -923,7 +979,7 @@ func (s *Server) handleSonarrCommand(w http.ResponseWriter, r *http.Request) err
 		}
 	case "refreshmonitoreddownloads", "refreshseries", "rescanseries":
 	default:
-		return sonarrError(http.StatusBadRequest, "Name", "Kura runs SeriesSearch, MissingEpisodeSearch and EpisodeSearch; it accepts RefreshMonitoredDownloads, RefreshSeries and RescanSeries", nil)
+		return sonarrError(http.StatusBadRequest, "Name", "Kura runs SeriesSearch, MissingEpisodeSearch, SeasonSearch and EpisodeSearch; it accepts RefreshMonitoredDownloads, RefreshSeries and RescanSeries", nil)
 	}
 	var jobs []int64
 	for _, aid := range aids {

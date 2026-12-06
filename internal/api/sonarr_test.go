@@ -78,8 +78,18 @@ func TestSonarrCompatAuth(t *testing.T) {
 		t.Errorf("a key without the scope: %d %s", r.Status, r.Raw)
 	}
 	st := h.want(h.sonarr("GET", "/api/v3/system/status", key, nil), 200)
-	if st.Body["appName"] != "Kura" || st.Body["version"] != "4.0.0.0" {
+	// Silo's request plugin takes only a server that says it is Sonarr
+	// (ADR 0030); the instance name says it is Kura.
+	if st.Body["appName"] != "Sonarr" || st.Body["instanceName"] != "Kura" || st.Body["version"] != "4.0.0.0" {
 		t.Errorf("status: %s", st.Raw)
+	}
+	// Sonarr v5's API is not there: a 404, not the web interface, which is
+	// how a client tells v4 from v5.
+	if r := h.sonarr("GET", "/api/v5/settings/metadata", key, nil); r.Status != 404 || !strings.HasPrefix(strings.TrimSpace(string(r.Raw)), "{") {
+		t.Errorf("v5 metadata settings: %d %s", r.Status, r.Raw)
+	}
+	if c := h.want(h.sonarr("GET", "/api/v3/config/downloadclient", key, nil), 200); c.Body["autoRedownloadFailed"] != true {
+		t.Errorf("download client config: %s", c.Raw)
 	}
 	if r := h.doWith(bare, "GET", "/api/v3/system/status?apikey="+key, nil); r.Status != 200 {
 		t.Errorf("the key in the query: %d %s", r.Status, r.Raw)
@@ -215,12 +225,29 @@ func TestSonarrCompatRequestFlow(t *testing.T) {
 		t.Errorf("command: %s", cmd.Raw)
 	}
 	h.want(h.sonarr("POST", "/api/v3/command", key, M{"name": "EpisodeSearch", "episodeIds": []any{eps[7]["id"]}}), 201)
+	// SeasonSearch searches the anime of that season: season 2's is
+	// monitored, season 1's is not.
+	for season, want := range map[int]int{1: 0, 2: 1} {
+		cmd := h.want(h.sonarr("POST", "/api/v3/command", key, M{"name": "SeasonSearch", "seriesId": 990001, "seasonNumber": season}), 201)
+		if jobs := cmd.Body["kura"].(map[string]any)["jobs"].([]any); len(jobs) != want {
+			t.Errorf("SeasonSearch of season %d: %s", season, cmd.Raw)
+		}
+	}
+	if r := h.sonarr("POST", "/api/v3/command", key, M{"name": "SeasonSearch", "seriesId": 990001}); r.Status != 400 {
+		t.Errorf("SeasonSearch without a season: %d", r.Status)
+	}
 	h.want(h.sonarr("POST", "/api/v3/command", key, M{"name": "RefreshMonitoredDownloads"}), 201)
 	if r := h.sonarr("POST", "/api/v3/command", key, M{"name": "Backup"}); r.Status != 400 {
 		t.Errorf("an unknown command: %d", r.Status)
 	}
 	if q := h.want(h.sonarr("GET", "/api/v3/queue?includeEpisode=true", key, nil), 200); q.Body["totalRecords"] != float64(0) {
 		t.Errorf("queue: %s", q.Raw)
+	}
+	if q := h.want(h.sonarr("GET", "/api/v3/queue/details?seriesId=990001", key, nil), 200).list(t); len(q) != 0 {
+		t.Errorf("queue details: %v", q)
+	}
+	if r := h.sonarr("GET", "/api/v3/queue/details?seriesId=x", key, nil); r.Status != 400 {
+		t.Errorf("queue details of a bad series: %d", r.Status)
 	}
 
 	// Unmonitoring season 2 switches off the monitor this API made; asking
