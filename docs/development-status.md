@@ -686,10 +686,10 @@ A 112-file pack grabbed on the owner's installation stayed "Waiting for files" f
 
 - **Seen live, not validated live.** The ID formula comes from Decypharr's source (`generateSeasonHash`, MIT) and matched the four part IDs on the running Decypharr; the parts' `content_path`, `save_path` and states were read from its `torrents/info`. The fixed engine was tested against the fake only; the stuck acquisition on the owner's installation resolves after the next nightly image is deployed, if it is not given up first.
 - **Weaknesses left.**
-  - Each poll of a completed Decypharr pack sends a second `torrents/info` with 100 hashes in its query string.
+  - Each poll of a completed Decypharr torrent sends a second `torrents/info` with 100 IDs in its query string (about 4 KB). Only the polls between "complete" and "available" do, usually one or two per torrent; a split pack's folders took 20 seconds to appear on the running Decypharr.
   - A part Decypharr has not created yet is not known: if the parts appeared one by one and the first were complete before the rest existed, the pack would resolve with only some of its files (the missing episodes would be wanted again). Decypharr's source makes the parts in one pass (`convertToMultiSeason`), unverified; on the running Decypharr the four parts' sizes added up to the pack's exactly.
   - `CheckManifest` compares the files of all parts with the pack's own manifest; whether Decypharr's `torrents/files` for a split pack lists every file was not checked.
-  - The repair-health path (`broken.go`) keys on the pack's info hash; a broken report for a part's synthetic ID would not be matched.
+  - ~~The repair-health path keys on the pack's info hash~~: fixed the same day. `brokenIndex.entriesOf` reads the report's entries under the pack's hash and under every season-part ID, so a broken file Decypharr reports under a part's ID makes the acquisition `temporarily_unavailable`, and the entry check asks about the part (`TestSeasonSplitPack`, which fails without it). Whether Decypharr's report names a part by its own ID was not seen live; the fake assumes it, as it stores the part as an entry of its own.
 
 ### Artwork, added on 2026-12-05
 

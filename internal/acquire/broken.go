@@ -246,7 +246,7 @@ func (ix *brokenIndex) brokenFor(backendID int64, infoHash string, names []strin
 	if ix == nil || infoHash == "" {
 		return nil, false
 	}
-	entries := ix.byHash[backendID][strings.ToLower(infoHash)]
+	entries, ids := ix.entriesOf(backendID, infoHash)
 	if len(entries) == 0 {
 		return nil, false
 	}
@@ -257,7 +257,7 @@ func (ix *brokenIndex) brokenFor(backendID int64, infoHash string, names []strin
 	named := false
 	for _, e := range entries {
 		for _, f := range e.Files {
-			if f.InfoHash != "" && f.InfoHash != strings.ToLower(infoHash) {
+			if f.InfoHash != "" && !ids[f.InfoHash] {
 				continue
 			}
 			named = true
@@ -270,6 +270,40 @@ func (ix *brokenIndex) brokenFor(backendID int64, infoHash string, names []strin
 		return nil, true // the entry is broken, no file is singled out
 	}
 	return files, len(files) > 0
+}
+
+// entriesOf returns the report's entries for an acquisition's info hash:
+// the entry of the torrent itself, and those of the season parts Decypharr
+// may have split it into, which carry their own IDs (seasonPartID). ids
+// holds every ID that belongs to the acquisition. A part ID is an MD5 and
+// never equals a 40-character info hash, so the parts of one torrent are
+// never taken for another's.
+func (ix *brokenIndex) entriesOf(backendID int64, infoHash string) (entries []BrokenEntry, ids map[string]bool) {
+	m := ix.byHash[backendID]
+	if len(m) == 0 {
+		return nil, nil
+	}
+	hash := strings.ToLower(infoHash)
+	ids = map[string]bool{hash: true}
+	for _, id := range seasonPartIDs(JobID(hash)) {
+		ids[id] = true
+	}
+	seen := map[string]bool{}
+	add := func(id string) {
+		for _, e := range m[id] {
+			// An entry is listed under every hash it names; take it once.
+			key := e.Name + "\x00" + strings.Join(e.InfoHashes, ",")
+			if !seen[key] {
+				seen[key] = true
+				entries = append(entries, e)
+			}
+		}
+	}
+	add(hash)
+	for _, id := range seasonPartIDs(JobID(hash)) {
+		add(id)
+	}
+	return entries, ids
 }
 
 // pollBroken asks every given backend that reports health, once.

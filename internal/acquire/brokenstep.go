@@ -21,12 +21,14 @@ const (
 	BrokenReplace   = "replace"   // still broken: the episodes are wanted again
 )
 
-// entryName returns the name the report gives the entry of an info hash.
+// entryName returns the name the report gives the entry of an info hash,
+// or of the first of its season parts the report names.
 func (ix *brokenIndex) entryName(backendID int64, infoHash string) string {
 	if ix == nil {
 		return ""
 	}
-	for _, e := range ix.byHash[backendID][strings.ToLower(infoHash)] {
+	entries, _ := ix.entriesOf(backendID, infoHash)
+	for _, e := range entries {
 		if e.Name != "" {
 			return e.Name
 		}

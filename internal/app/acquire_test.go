@@ -1171,6 +1171,18 @@ func TestSeasonSplitPack(t *testing.T) {
 	}
 	r.assertMountUntouched()
 
+	// Decypharr's repair report names a broken file under the ID of the
+	// season part that holds it, not the pack's: it still counts.
+	r.dec.SetBroken(testfakes.SeasonPartID(h40('c'), 2), base(2))
+	rep, err := r.engine().Reconcile(ctx)
+	r.must(err)
+	a, err = r.a.Store.Q().GetAcquisition(ctx, id)
+	r.must(err)
+	hist := r.history(id)
+	if rep.BackendBroken != 1 || a.State != acquire.StTempUnavailable || !strings.HasSuffix(hist[len(hist)-1], ":"+acquire.CauseBackendBroken) {
+		t.Fatalf("a broken file of a season part: %+v, %s, %v", rep, a.State, hist)
+	}
+
 	// Forgetting the pack drops the parts' entries and folders with it.
 	b, _, err := r.engine().Backend(ctx, a.BackendID.Int64)
 	r.must(err)
