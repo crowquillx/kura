@@ -196,6 +196,12 @@ func (a *App) libraryInputsFor(ctx context.Context, pres db.Presentation, images
 		}
 		if data != nil {
 			an.TMDBSeries = data.Index.TMDBSeries(an.AID)
+			if an.TMDBSeries != "" {
+				if s, season, ok := data.Index.TMDBSeasonExact(an.AID, an.Last[domain.KindRegular]); ok && s == an.TMDBSeries {
+					an.TMDBSeason = season
+				}
+				an.TMDBSeasons, an.TMDBPlaced = data.Index.TMDBSeriesSeasons(an.TMDBSeries, an.AID)
+			}
 		}
 		if owned != nil {
 			if o := owned.Of(an.AID); o != nil {
@@ -257,6 +263,9 @@ func (a *App) Publish(ctx context.Context, pres db.Presentation, opts PublishOpt
 		// gets no synthetic ID it would not use.
 		requested, err := a.requestedShowIDModes(ctx, pres, in, lrep)
 		if err != nil {
+			return out, err
+		}
+		if err := a.tmdbLayoutWarnings(ctx, pres, in, lrep); err != nil {
 			return out, err
 		}
 		assigned, err := a.assignShowIDs(ctx, pres)

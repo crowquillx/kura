@@ -214,6 +214,11 @@ type compatEpisode struct {
 	ref            domain.EpisodeRef
 	season, number int
 	hasFile        bool
+	// statsOnly marks an episode counted under a season of the TMDB layout
+	// that the TVDB layout lacks (TVDBSeries.TMDBOnlySeasons): it counts in
+	// that season's statistics and is not listed, where the same AniDB
+	// episode already is under its TVDB number.
+	statsOnly bool
 }
 
 // episodeID encodes an AniDB episode as a facade episode ID, so that no
@@ -258,7 +263,7 @@ func (st seriesState) wholeAIDs() []int {
 }
 
 func (s *Server) seriesState(ctx context.Context, data *datasets.Loaded, tvdbID int, withEpisodes bool) (seriesState, error) {
-	st := seriesState{series: app.SeriesOfTVDB(data.Index, tvdbID), monitors: map[int]db.Monitor{}, titles: map[int]string{}}
+	st := seriesState{series: app.SeriesOfRequest(data.Index, tvdbID), monitors: map[int]db.Monitor{}, titles: map[int]string{}}
 	q := s.app.Store.Q()
 	for _, aid := range st.series.AIDs {
 		st.titles[aid] = app.DatasetTitle(data, aid)
@@ -277,6 +282,10 @@ func (s *Server) seriesState(ctx context.Context, data *datasets.Loaded, tvdbID 
 		whole[aid] = true
 	}
 	ext := strconv.Itoa(tvdbID)
+	tmdbOnly := map[int]bool{}
+	for _, se := range st.series.TMDBOnlySeasons() {
+		tmdbOnly[se.Number] = true
+	}
 	for _, aid := range st.series.AIDs {
 		have := map[domain.EpisodeRef]bool{}
 		rows, err := q.ListPublishableEpisodesOfAID(ctx, sql.NullInt64{Int64: int64(aid), Valid: true})
@@ -303,6 +312,15 @@ func (s *Server) seriesState(ctx context.Context, data *datasets.Loaded, tvdbID 
 			if e.number > 0 {
 				st.episodes = append(st.episodes, e)
 			}
+			if len(tmdbOnly) == 0 {
+				continue
+			}
+			for _, t := range data.Index.ToProvider(ref, "tmdb", mapping.OrderingAired) {
+				if t.Segment.ExternalID == st.series.TMDBID && t.Segment.ObjKind == mapping.ObjSeries && len(t.Episodes) > 0 && tmdbOnly[t.Episodes[0].Season] {
+					st.episodes = append(st.episodes, compatEpisode{ref: ref, hasFile: have[ref], season: t.Episodes[0].Season, number: t.Episodes[0].Number, statsOnly: true})
+					break
+				}
+			}
 		}
 	}
 	sort.Slice(st.episodes, func(i, j int) bool {
@@ -325,6 +343,11 @@ func (st seriesState) seasonAIDs() map[int][]int {
 	}
 	if whole := st.wholeAIDs(); len(whole) > 0 {
 		out[1] = whole
+	}
+	// TMDB's seasons that TVDB lacks are listed too: request managers send
+	// TMDB's numbers, and a request for one is resolved by them.
+	for _, se := range st.series.TMDBOnlySeasons() {
+		out[se.Number] = se.AIDs
 	}
 	return out
 }
@@ -728,8 +751,7 @@ func (s *Server) handleSonarrUpdateSeries(w http.ResponseWriter, r *http.Request
 	keep := map[int]bool{}
 	if in.Monitored == nil || *in.Monitored {
 		if len(on) > 0 {
-			aids, _ := st.series.Resolve(on)
-			for _, aid := range aids {
+			for _, aid := range st.series.Holders(on) {
 				keep[aid] = true
 			}
 		} else if len(st.series.Seasons) == 0 {
@@ -795,6 +817,9 @@ func (s *Server) handleSonarrEpisodes(w http.ResponseWriter, r *http.Request) er
 	}
 	out := make([]M, 0, len(st.episodes))
 	for _, e := range st.episodes {
+		if e.statsOnly {
+			continue
+		}
 		m, ok := st.monitors[e.ref.AID]
 		out = append(out, M{"id": episodeID(e.ref), "seriesId": n, "tvdbId": 0, "episodeFileId": 0, "seasonNumber": e.season, "episodeNumber": e.number,
 			"absoluteEpisodeNumber": e.ref.Number, "title": "", "airDate": "", "airDateUtc": "", "overview": "", "hasFile": e.hasFile,
@@ -966,7 +991,7 @@ func (s *Server) handleSonarrCommand(w http.ResponseWriter, r *http.Request) err
 		if in.SeriesID <= 0 || in.SeasonNumber == nil {
 			return sonarrError(http.StatusBadRequest, "SeasonNumber", "seriesId and seasonNumber are required", nil)
 		}
-		aids, _ = app.SeriesOfTVDB(data.Index, in.SeriesID).Resolve([]int{*in.SeasonNumber})
+		aids, _ = app.SeriesOfRequest(data.Index, in.SeriesID).Resolve([]int{*in.SeasonNumber})
 	case "episodesearch":
 		seen := map[int]bool{}
 		for _, id := range in.EpisodeIDs {

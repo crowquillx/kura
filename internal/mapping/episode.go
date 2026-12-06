@@ -293,3 +293,56 @@ func (ix *Index) TMDBSeason(aid int) (series string, season int, shared, ok bool
 	}
 	return series, season, shared, true
 }
+
+// TMDBSeasonExact returns the TMDB series and season that hold every
+// regular episode 1..last of an anime under its AniDB number, with no
+// other anime's regular episodes in that season. A media server that
+// numbers the anime's files by TMDB then puts each file on the episode it
+// is. ok is false when any episode is placed elsewhere, twice, under
+// another number, not at all, or when last is below 1.
+func (ix *Index) TMDBSeasonExact(aid, last int) (series string, season int, ok bool) {
+	series, season, shared, ok := ix.TMDBSeason(aid)
+	if !ok || shared || last < 1 || last > 5000 {
+		return "", 0, false
+	}
+	for n := 1; n <= last; n++ {
+		placed := false
+		for _, t := range ix.ToProvider(domain.EpisodeRef{AID: aid, Kind: domain.KindRegular, Number: n}, "tmdb", OrderingAired) {
+			if t.State == StateAbsent || t.Segment.ObjKind != ObjSeries {
+				continue
+			}
+			if t.Segment.ExternalID != series || len(t.Episodes) != 1 || t.Episodes[0].Season != season || t.Episodes[0].Number != n {
+				return "", 0, false
+			}
+			placed = true
+		}
+		if !placed {
+			return "", 0, false
+		}
+	}
+	return series, season, true
+}
+
+// TMDBSeriesSeasons lists the seasons above 0 of a TMDB series in which the
+// datasets place regular episodes of any anime (aired order), sorted, and
+// whether they place a regular episode of aid in one of those seasons.
+// Season 0 is left out: an anime TMDB files among the specials has no
+// numbered season there that a file could land on.
+func (ix *Index) TMDBSeriesSeasons(series string, aid int) (seasons []int, placesAID bool) {
+	seen := map[int]bool{}
+	for _, p := range ix.SeriesPlacements("tmdb", series) {
+		if p.Kind != domain.KindRegular || p.Ordering != OrderingAired {
+			continue
+		}
+		if p.Season < 1 {
+			continue
+		}
+		placesAID = placesAID || p.AID == aid
+		if !seen[p.Season] {
+			seen[p.Season] = true
+			seasons = append(seasons, p.Season)
+		}
+	}
+	sort.Ints(seasons)
+	return seasons, placesAID
+}

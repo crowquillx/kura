@@ -2,6 +2,7 @@ package mapping
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/crowquillx/kura/internal/domain"
@@ -144,6 +145,56 @@ func TestTMDBSeason(t *testing.T) {
 		series, season, shared, ok := ix.TMDBSeason(aid)
 		if got := (want{series, season, shared, ok}); got != w {
 			t.Errorf("TMDBSeason(%d) = %+v, want %+v", aid, got, w)
+		}
+	}
+}
+
+func TestTMDBSeasonExact(t *testing.T) {
+	ix := resolveFixture()
+	type want struct {
+		series string
+		season int
+		ok     bool
+	}
+	for _, tc := range []struct {
+		aid, last int
+		want      want
+	}{
+		{100, 12, want{"500", 2, true}},
+		{100, 13, want{}}, // episode 13 is placed nowhere
+		{100, 0, want{}},
+		{300, 3, want{}}, // three episodes in one, shared with anime 301
+		{400, 12, want{"503", 1, true}},
+		{200, 2, want{}}, // season 0, one episode over four
+		{500, 1, want{}}, // a film
+		{600, 1, want{}}, // filed in two places
+		{700, 1, want{}}, // an absolute numbering only
+		{999, 1, want{}},
+	} {
+		series, season, ok := ix.TMDBSeasonExact(tc.aid, tc.last)
+		if got := (want{series, season, ok}); got != tc.want {
+			t.Errorf("TMDBSeasonExact(%d, %d) = %+v, want %+v", tc.aid, tc.last, got, tc.want)
+		}
+	}
+}
+
+func TestTMDBSeriesSeasons(t *testing.T) {
+	ix := resolveFixture()
+	for _, tc := range []struct {
+		series  string
+		aid     int
+		seasons []int
+		places  bool
+	}{
+		{"500", 100, []int{2}, true},
+		{"500", 400, []int{2}, false},
+		{"502", 301, []int{1}, true},
+		{"501", 200, nil, false}, // season 0 only
+		{"505", 700, nil, false}, // absolute only
+	} {
+		seasons, places := ix.TMDBSeriesSeasons(tc.series, tc.aid)
+		if !slices.Equal(seasons, tc.seasons) || places != tc.places {
+			t.Errorf("TMDBSeriesSeasons(%s, %d) = %v %v, want %v %v", tc.series, tc.aid, seasons, places, tc.seasons, tc.places)
 		}
 	}
 }

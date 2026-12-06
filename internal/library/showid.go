@@ -152,3 +152,45 @@ func DecodeSeasonZero(number int) (season int, kind domain.EpKind, n int, ok boo
 	}
 	return block + 1, kind, n, true
 }
+
+// TMDBLayoutProblem says why a show in mode tmdb would have its files put
+// on the wrong episodes by a media server that numbers the show by TMDB,
+// and is "" when it would not. members are the show's anime and seasons
+// their stored season numbers, in the same order, first member first. A
+// member is in order when TMDB's season of the same number is exactly that
+// anime (Anime.TMDBSeason), or when TMDB places none of it in a numbered
+// season and has no season of that number, so its files land on episodes
+// of their own. Season 00 is not compared: its numbers are Kura's own
+// (SeasonZeroNumber). The problems of TMDBShowID come first.
+func TMDBLayoutProblem(members []*Anime, seasons []int) string {
+	series, problem := TMDBShowID(members)
+	if problem != "" {
+		return problem
+	}
+	if len(seasons) != len(members) {
+		return "the show's seasons are not known"
+	}
+	tmdbHas := map[int]bool{}
+	for _, n := range members[0].TMDBSeasons {
+		tmdbHas[n] = true
+	}
+	for i, m := range members {
+		n := seasons[i]
+		if m.TMDBSeries == series && m.TMDBSeason == n {
+			continue
+		}
+		placed := m.TMDBSeries == series && m.TMDBPlaced
+		if !placed && !tmdbHas[n] {
+			continue
+		}
+		switch {
+		case placed && m.TMDBSeason > 0:
+			return fmt.Sprintf("season %d (AniDB anime %d) is TMDB season %d", n, m.AID, m.TMDBSeason)
+		case placed:
+			return fmt.Sprintf("TMDB does not number season %d (AniDB anime %d) as one season of its own with the same episode numbers", n, m.AID)
+		default:
+			return fmt.Sprintf("TMDB's season %d is not season %d (AniDB anime %d) of this show", n, n, m.AID)
+		}
+	}
+	return ""
+}

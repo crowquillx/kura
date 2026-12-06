@@ -847,6 +847,8 @@ export interface PresentationShow {
   /** What mode tmdb writes; empty when the mode cannot be used for the show. */
   tmdb_id: string;
   tmdb_problem: string;
+  /** Why a server numbering the show by TMDB would put files on the wrong episodes; empty when the seasons are TMDB's. */
+  tmdb_layout_problem?: string;
   /** The provider ID the show's tvshow.nfo carries under the effective mode. */
   nfo_id: { type: "imdb" | "tmdb"; value: string } | null;
   show_id_error: string;

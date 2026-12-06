@@ -9726,6 +9726,8 @@ export interface components {
             tmdb_id?: string;
             /** @description Why mode `tmdb` cannot be used for the show; empty when it can. */
             tmdb_problem?: string;
+            /** @description Why a media server that numbers the show by TMDB, as it does in mode `tmdb`, would put some of its files on the wrong episodes (a split cour, one anime over several TMDB seasons, a season TMDB numbers otherwise); empty when the show's seasons are TMDB's, and when `tmdb_problem` is set. A new show a request asked for takes mode `tmdb` only when this is empty. */
+            tmdb_layout_problem?: string;
             /** @description The provider ID the show's `tvshow.nfo` carries under the effective mode. */
             nfo_id?: {
                 /** @enum {string} */

@@ -188,3 +188,41 @@ func TestShowIDModes(t *testing.T) {
 		t.Error("a new show in mode tmdb has no ID")
 	}
 }
+
+func TestTMDBLayoutProblem(t *testing.T) {
+	// A franchise of TMDB series 10 with TMDB seasons 1 and 2.
+	member := func(aid int, series string, season int, placed bool) *Anime {
+		return &Anime{AID: aid, TMDBSeries: series, TMDBSeason: season, TMDBPlaced: placed, TMDBSeasons: []int{1, 2}}
+	}
+	s1, s2 := member(1, "10", 1, true), member(2, "10", 2, true)
+	film := member(3, "", 0, false)           // a film TMDB files as a movie
+	filmInSeries := member(4, "10", 0, false) // in season 0 of the series only
+	splitA := member(5, "10", 0, true)        // half of TMDB's season 1
+	otherSeries := member(6, "20", 1, true)   // a sequel TMDB files as its own series
+	longShow := member(7, "10", 0, true)      // over several TMDB seasons
+	for _, tc := range []struct {
+		name    string
+		members []*Anime
+		seasons []int
+		ok      bool
+		has     string
+	}{
+		{"seasons as TMDB's", []*Anime{s1, s2}, []int{1, 2}, true, ""},
+		{"a season TMDB does not have yet", []*Anime{s1, s2, film}, []int{1, 2, 3}, true, ""},
+		{"a film where TMDB has a season of that number", []*Anime{s1, film, s2}, []int{1, 2, 3}, false, "TMDB's season 2 is not season 2"},
+		{"season 0 only, a number TMDB lacks", []*Anime{s1, s2, filmInSeries}, []int{1, 2, 3}, true, ""},
+		{"swapped seasons", []*Anime{s2, s1}, []int{1, 2}, false, "season 1 (AniDB anime 2) is TMDB season 2"},
+		{"a split cour", []*Anime{splitA}, []int{1}, false, "as one season of its own"},
+		{"one anime over several seasons", []*Anime{longShow}, []int{1}, false, "as one season of its own"},
+		{"another TMDB series at a season TMDB has", []*Anime{s1, otherSeries}, []int{1, 2}, false, "TMDB's season 2"},
+		{"no TMDB series", []*Anime{film}, []int{1}, false, "no TMDB series"},
+		{"counts differ", []*Anime{s1, s2}, []int{1}, false, "not known"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := TMDBLayoutProblem(tc.members, tc.seasons)
+			if (got == "") != tc.ok || !strings.Contains(got, tc.has) {
+				t.Fatalf("TMDBLayoutProblem = %q, want ok=%v containing %q", got, tc.ok, tc.has)
+			}
+		})
+	}
+}

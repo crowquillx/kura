@@ -26,7 +26,7 @@ A request names a TVDB series and, usually, seasons; Kura monitors the AniDB ani
 
 A facade series is **one TVDB series**, and its `id` is the TVDB ID. Kura stores nothing to tie the two: the mapping datasets do (Anime-Lists, Animap).
 
-- Its **seasons** are the TVDB seasons in which the datasets place regular episodes of an AniDB anime. Season 2 of a TVDB series is usually a sequel, which AniDB counts as its own anime, so a TVDB series is in most cases a franchise or part of one. A season can hold several anime (a split cour), and one anime can span several seasons (a long show).
+- Its **seasons** are the TVDB seasons in which the datasets place regular episodes of an AniDB anime, and the seasons of its TMDB series that TVDB has no season of the same number for, counted from TMDB's placements (their episodes are counted in the season's `statistics` and not listed by `/api/v3/episode`). Season 2 of a TVDB series is usually a sequel, which AniDB counts as its own anime, so a TVDB series is in most cases a franchise or part of one. A season can hold several anime (a split cour), and one anime can span several seasons (a long show).
 - A series without any such season (a long show the datasets place only in absolute order) is shown with a single season 1, which stands for its one anime.
 - A series is **in the library**, and has an `id`, when Kura holds a monitor for one of its anime, whoever made it.
 - `kura` in every series lists its anime with their monitors (`aid`, `title`, `monitor_id`, `mode`, `enabled`, `origin`). Clients ignore it.
@@ -38,11 +38,12 @@ A facade series is **one TVDB series**, and its `id` is the TVDB ID. Kura stores
 1. The monitored seasons are mapped to AniDB anime (`app.TVDBSeries.Resolve`):
    - a season the datasets place is all the anime placed there;
    - a season they do not place is reported as `unmapped`, except in a series with no aired season at all, where it is that series' one anime; if there are several, it is `ambiguous` and nothing is picked;
-   - a season over which the datasets disagree is mapped by the winning dataset and reported as `conflict`.
+   - a season over which the datasets disagree is mapped by the winning dataset and reported as `conflict`;
+   - request managers send TMDB's season numbers as if they were TVDB's (Seerr does, and so does Silo's plugin, which passes Silo's TMDB numbers on unchanged), so each number is also read in the layout of the one TMDB series the series' anime are tied to ([ADR 0031](adr/0031-requested-shows-carry-tmdb.md)). Where both name the same anime, or TMDB has no such season, TVDB's reading stands; where TVDB has no such season, TMDB's anime are taken (`tmdb_season`); where they name different anime, nothing is picked for that season (`ambiguous`) and a person adds the monitor.
 2. Each anime gets a monitor in the mode of `sonarr_compat.mode` (`all` by default, or `missing`), with the Kura quality profile `qualityProfileId`. A monitor that already exists is left as it is. The monitor is marked as made by this API (`origin` `sonarr_compat`, `origin_ref` `tvdb:<id>`).
 3. An anime a reference library holds, itself or through its franchise, is refused while `acquire.owned_elsewhere` is `refuse` (ADR 0016).
 4. `searchForMissingEpisodes` queues a search of each new monitor.
-5. When a publish first stores the show of such an anime in a franchise presentation, the show takes show ID mode `tmdb` (setting `sonarr_compat.show_id_mode`, ADR 0031), so its `tvshow.nfo` names the TMDB series the request named.
+5. When a publish first stores the show of such an anime in a franchise presentation, the show takes show ID mode `tmdb` (setting `sonarr_compat.show_id_mode`, ADR 0031), so its `tvshow.nfo` names the TMDB series the request named, but only when the show's seasons are TMDB's: each season N is TMDB's season N, holding the same episodes under the same numbers. Silo numbers a TMDB-matched show by TMDB and shows a file as the episode of TMDB's season and number in its name, so for a split cour, one anime over several TMDB seasons, or a season TMDB numbers otherwise, the show keeps no TMDB ID and the request stays "queued" in Silo. A show reports why under `tmdb_layout_problem`.
 
 The answer is the series, with `kura.request.anime` (per anime: `created`, `enabled`, `exists`, `owned_elsewhere` or `unknown`) and `kura.request.problems`. When no season maps to an anime the answer is `400`; when nothing could be monitored, `409`. Seerr reports both as a failed request.
 
@@ -75,7 +76,7 @@ No path on a disk (a root folder is a label and a series has no `path`), no down
 
 ## Limits
 
-- As good as the datasets' TVDB placements. A new season TVDB has and the datasets have not placed yet is `unmapped` until a dataset update.
+- As good as the datasets' TVDB and TMDB placements. A new season TVDB has and the datasets have not placed yet is `unmapped` until a dataset update.
 - No series metadata beyond a title and a year: no overview, images, network or air dates. Seerr has its own from TMDB.
 - Episode titles and air dates are empty; specials are not listed as episodes (an anime's monitor covers them).
 - The queue has no progress: Kura does not read a backend's progress figures.

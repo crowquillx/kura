@@ -75,6 +75,11 @@ type ShowView struct {
 	// TMDBProblem says why.
 	TMDBID      string `json:"tmdb_id"`
 	TMDBProblem string `json:"tmdb_problem"`
+	// TMDBLayoutProblem says why a media server that numbers the show by
+	// TMDB, as it does in mode tmdb, would put some of its files on the
+	// wrong episodes (library.TMDBLayoutProblem); "" when the show's
+	// seasons are TMDB's, and when TMDBProblem is set.
+	TMDBLayoutProblem string `json:"tmdb_layout_problem"`
 	// NFOID is the provider ID the show's tvshow.nfo carries under the
 	// effective mode, nil when it carries none; ShowIDError says why a
 	// mode other than none gives none.
@@ -140,16 +145,24 @@ func (st *layoutState) members(showID int64) ([]*library.Anime, []db.Presentatio
 
 // bySeason returns the anime of a show that still exist, by season number.
 func (st *layoutState) bySeason(showID int64) []*library.Anime {
+	out, _ := st.bySeasonNumbered(showID)
+	return out
+}
+
+// bySeasonNumbered is bySeason with each member's stored season number.
+func (st *layoutState) bySeasonNumbered(showID int64) ([]*library.Anime, []int) {
 	_, rows := st.members(showID)
 	rows = append([]db.PresentationSeason(nil), rows...)
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].Season < rows[j].Season })
 	var out []*library.Anime
+	var seasons []int
 	for _, r := range rows {
 		if an := st.anime[r.AnimeID]; an != nil {
 			out = append(out, an)
+			seasons = append(seasons, int(r.Season))
 		}
 	}
-	return out
+	return out, seasons
 }
 
 func (st *layoutState) view(sh db.PresentationShow) ShowView {
@@ -168,7 +181,11 @@ func (st *layoutState) view(sh db.PresentationShow) ShowView {
 		v.EffectiveShowIDMode = library.ShowIDNone
 	}
 	// The members by season number: the first is the one mode tmdb reads.
-	v.TMDBID, v.TMDBProblem = library.TMDBShowID(st.bySeason(sh.ID))
+	members, seasons := st.bySeasonNumbered(sh.ID)
+	v.TMDBID, v.TMDBProblem = library.TMDBShowID(members)
+	if v.TMDBProblem == "" {
+		v.TMDBLayoutProblem = library.TMDBLayoutProblem(members, seasons)
+	}
 	switch v.EffectiveShowIDMode {
 	case library.ShowIDSyntheticIMDb:
 		if sh.SyntheticImdb != "" {

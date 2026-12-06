@@ -50,6 +50,16 @@ type Anime struct {
 	// TMDBSeries is the TMDB series the datasets tie the anime to, "" when
 	// they name none. Only show ID mode "tmdb" reads it.
 	TMDBSeries string
+	// TMDBSeason is the season of TMDBSeries that holds every regular
+	// episode of the anime under its AniDB number and nothing else
+	// (mapping.Index.TMDBSeasonExact); 0 when none does. TMDBPlaced is
+	// true when the datasets place a regular episode of the anime in a
+	// numbered season of TMDBSeries at all, and TMDBSeasons lists the
+	// numbered seasons of TMDBSeries they place regular episodes in. Mode
+	// tmdb reads them (TMDBLayoutProblem).
+	TMDBSeason  int
+	TMDBPlaced  bool
+	TMDBSeasons []int
 	// OwnedBy names the reference library that holds the anime or a member
 	// of its franchise, "" when none does. Only show ID mode "tmdb" reads
 	// it.

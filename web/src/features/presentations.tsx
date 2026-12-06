@@ -706,6 +706,9 @@ function ShowIdControl({ presentation, show, onDone }: { presentation: Presentat
           </span>
         ) : null}
         {show.tmdb_problem && show.effective_show_id_mode !== "tmdb" ? <span className="block text-faint">TMDB series ID: {show.tmdb_problem}</span> : null}
+        {show.tmdb_layout_problem ? (
+          <span className={show.effective_show_id_mode === "tmdb" ? "block text-warn" : "block text-faint"}>TMDB numbers this show otherwise: {show.tmdb_layout_problem}</span>
+        ) : null}
       </p>
     </div>
   );

@@ -401,23 +401,35 @@ func TestTMDBShowIDRefusedForAnOwnedFranchise(t *testing.T) {
 
 // TestRequestedShowTakesTMDB: a new show that holds an anime a request
 // through the Sonarr-compatible API asked for is stored in mode tmdb by the
-// publish that creates it, so its first tvshow.nfo carries the TMDB series.
-// With sonarr_compat.show_id_mode inherit, or a monitor a person made, it
-// follows the presentation.
+// publish that creates it, so its first tvshow.nfo carries the TMDB series,
+// but only when its seasons are TMDB's (ADR 0031). Bakemonogatari's twelve
+// episodes are TMDB's season 1; Naruto's 220 are one Kura season that TMDB
+// numbers in absolute order, where Silo would show files as the wrong
+// episodes. With sonarr_compat.show_id_mode inherit, or a monitor a person
+// made, the show follows the presentation.
 func TestRequestedShowTakesTMDB(t *testing.T) {
+	const bake = "anime/Bakemonogatari (2009) [tvdbid-102261]"
 	for _, tc := range []struct {
 		name    string
+		aid     int
 		origin  string
 		setting string
 		want    string // the show's own mode after the first publish
+		tmdb    string // the TMDB ID its tvshow.nfo carries in mode tmdb
 	}{
-		{"requested", "sonarr_compat", "", "tmdb"},
-		{"a person's monitor", "", "", ""},
-		{"setting inherit", "sonarr_compat", "inherit", ""},
+		{"requested", 6327, "sonarr_compat", "", "tmdb", "46195"},
+		{"requested, seasons not TMDB's", 239, "sonarr_compat", "", "", ""},
+		{"a person's monitor", 6327, "", "", "", ""},
+		{"setting inherit", 6327, "sonarr_compat", "inherit", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t, harnessOptions{})
-			h.seed()
+			if tc.aid == 239 {
+				h.seed()
+			} else {
+				h.link(bake+"/Season 01/Bakemonogatari - S01E01.mkv", mountRoot+"/__all__/Bake/Bakemonogatari.01.mkv", 2001)
+				h.link(bake+"/Season 01/Bakemonogatari - S01E02.mkv", mountRoot+"/__all__/Bake/Bakemonogatari.02.mkv", 2002)
+			}
 			h.setupAndLogin()
 			libID, _ := h.addRoots()
 			pubRoot := filepath.Join(t.TempDir(), "published")
@@ -430,7 +442,7 @@ func TestRequestedShowTakesTMDB(t *testing.T) {
 			}
 			def := h.want(h.do("GET", "/quality-profiles/default", nil), 200)
 			profile := h.want(h.do("POST", "/quality-profiles", M{"name": "Anime", "document": def.Body["document"]}), 201).Body["id"]
-			mon := h.want(h.do("POST", "/monitors", M{"aid": 239, "mode": "all", "profile_id": profile}), 201)
+			mon := h.want(h.do("POST", "/monitors", M{"aid": tc.aid, "mode": "all", "profile_id": profile}), 201)
 			if tc.origin != "" {
 				h.must(h.rt.Store.Q().SetMonitorOrigin(h.ctx, db.SetMonitorOriginParams{Origin: tc.origin, ID: int64(mon.Body["id"].(float64))}))
 			}
@@ -447,8 +459,11 @@ func TestRequestedShowTakesTMDB(t *testing.T) {
 			if show["show_id_mode"] != tc.want {
 				t.Fatalf("show mode %q, want %q: %v", show["show_id_mode"], tc.want, show)
 			}
+			if layout, _ := show["tmdb_layout_problem"].(string); (layout == "") != (tc.aid != 239) {
+				t.Fatalf("tmdb_layout_problem %q for AniDB anime %d", layout, tc.aid)
+			}
 			if tc.want == "tmdb" {
-				if !strings.Contains(nfo, `<uniqueid type="tmdb" default="true">46260</uniqueid>`) || strings.Contains(nfo, "imdb") || show["synthetic_imdb_id"] != "" {
+				if !strings.Contains(nfo, `<uniqueid type="tmdb" default="true">`+tc.tmdb+`</uniqueid>`) || strings.Contains(nfo, "imdb") || show["synthetic_imdb_id"] != "" {
 					t.Fatalf("the first tvshow.nfo: %s (show %v)", nfo, show)
 				}
 			} else if m := syntheticID.FindStringSubmatch(nfo); m == nil || m[1] != show["synthetic_imdb_id"] {

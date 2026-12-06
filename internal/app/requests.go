@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/crowquillx/kura/internal/datasets"
 	"github.com/crowquillx/kura/internal/domain"
@@ -54,6 +56,14 @@ type TVDBSeries struct {
 	Linked   []int `json:"linked"`
 	// AIDs is every anime of the series, sorted.
 	AIDs []int `json:"aids"`
+	// TMDB is the layout of the one TMDB series the datasets tie the
+	// series' anime to, read the same way, and TMDBID that series; nil and
+	// "" when they name none or several, place nothing in it by season, or
+	// the series was read with SeriesOfTVDB. Request managers that think in
+	// TMDB (Seerr, Silo) send its season numbers as if they were TVDB's
+	// (ADR 0031); SeriesOfRequest fills it.
+	TMDB   *TVDBSeries `json:"-"`
+	TMDBID string      `json:"-"`
 }
 
 // Known reports whether the datasets tie any AniDB anime to the series.
@@ -70,11 +80,41 @@ func (s TVDBSeries) SeasonNumbers() []int {
 
 // SeriesOfTVDB reads a TVDB series out of the mapping index. It is pure.
 func SeriesOfTVDB(ix *mapping.Index, tvdbID int) TVDBSeries {
-	out := TVDBSeries{TVDBID: tvdbID, Seasons: []TVDBSeason{}, Absolute: []int{}, Linked: []int{}, AIDs: []int{}}
-	id := strconv.Itoa(tvdbID)
+	out := seriesOf(ix, "tvdb", strconv.Itoa(tvdbID))
+	out.TVDBID = tvdbID
+	return out
+}
+
+// SeriesOfRequest is SeriesOfTVDB with the layout of the series' TMDB
+// series, when its anime share one, for Resolve to read season numbers in
+// as well. It is for request managers (the Sonarr-compatible API), which
+// send TMDB's numbers; a real Sonarr's are TVDB's, and the Sonarr import
+// reads them with SeriesOfTVDB. It is pure.
+func SeriesOfRequest(ix *mapping.Index, tvdbID int) TVDBSeries {
+	out := SeriesOfTVDB(ix, tvdbID)
+	tmdb := map[string]bool{}
+	for _, aid := range out.AIDs {
+		if id := ix.TMDBSeries(aid); id != "" {
+			tmdb[id] = true
+		}
+	}
+	if len(tmdb) == 1 {
+		for id := range tmdb {
+			if t := seriesOf(ix, "tmdb", id); len(t.Seasons) > 0 {
+				out.TMDB, out.TMDBID = &t, id
+			}
+		}
+	}
+	return out
+}
+
+// seriesOf reads the seasons of one series of a provider ("tvdb" or
+// "tmdb") out of the mapping index.
+func seriesOf(ix *mapping.Index, provider, id string) TVDBSeries {
+	out := TVDBSeries{Seasons: []TVDBSeason{}, Absolute: []int{}, Linked: []int{}, AIDs: []int{}}
 	seasons := map[int]*TVDBSeason{}
 	aired, absolute, all := map[int]bool{}, map[int]bool{}, map[int]bool{}
-	for _, p := range ix.SeriesPlacements("tvdb", id) {
+	for _, p := range ix.SeriesPlacements(provider, id) {
 		all[p.AID] = true
 		if p.Ordering == mapping.OrderingAbsolute {
 			absolute[p.AID] = true
@@ -97,7 +137,7 @@ func SeriesOfTVDB(ix *mapping.Index, tvdbID int) TVDBSeries {
 		se.OpenEnded = se.OpenEnded || p.OpenEnded
 		se.Conflict = se.Conflict || p.Confidence == mapping.ConfConflict
 	}
-	for _, aid := range ix.AnimeByExternalKind("tvdb", mapping.ObjSeries, id) {
+	for _, aid := range ix.AnimeByExternalKind(provider, mapping.ObjSeries, id) {
 		all[aid] = true
 	}
 	for aid := range all {
@@ -126,19 +166,71 @@ func SeriesOfTVDB(ix *mapping.Index, tvdbID int) TVDBSeries {
 type SeasonProblem struct {
 	Season int `json:"season"`
 	// Code is "unmapped" (no anime), "ambiguous" (several anime could hold
-	// it and nothing says which; nothing was picked) or "conflict" (mapped,
-	// but the datasets disagree about part of it).
+	// it and nothing says which, or TVDB's and TMDB's seasons of that
+	// number hold different anime; nothing was picked), "conflict" (mapped,
+	// but the datasets disagree about part of it) or "tmdb_season" (TVDB
+	// has no such season and TMDB's was taken).
 	Code    string `json:"code"`
 	Message string `json:"message"`
 }
 
-// Resolve maps requested TVDB seasons to AniDB anime. A season placed in
+// season returns the season of that number, or nil.
+func (s TVDBSeries) season(n int) *TVDBSeason {
+	for i := range s.Seasons {
+		if s.Seasons[i].Number == n {
+			return &s.Seasons[i]
+		}
+	}
+	return nil
+}
+
+// whole lists the anime a series without aired seasons is made of.
+func (s TVDBSeries) whole() []int {
+	whole := append(append([]int{}, s.Absolute...), s.Linked...)
+	sort.Ints(whole)
+	return whole
+}
+
+// tvdbReading is the anime TVDB's season n holds: the anime placed there,
+// or, in a series with no aired season at all, its one anime. ok is false
+// when there is none; problem says why.
+func (s TVDBSeries) tvdbReading(n int) (aids []int, conflict bool, problem *SeasonProblem) {
+	whole := s.whole()
+	switch se := s.season(n); {
+	case se != nil:
+		return se.AIDs, se.Conflict, nil
+	case len(s.Seasons) == 0 && len(whole) == 1:
+		return whole, false, nil
+	case len(s.Seasons) == 0 && len(whole) > 1:
+		return nil, false, &SeasonProblem{Season: n, Code: "ambiguous",
+			Message: fmt.Sprintf("TVDB season %d is not placed by the datasets, and %d AniDB anime of this series could hold it; none was picked", n, len(whole))}
+	default:
+		return nil, false, &SeasonProblem{Season: n, Code: "unmapped",
+			Message: fmt.Sprintf("the mapping datasets place no AniDB anime's regular episodes in TVDB season %d", n)}
+	}
+}
+
+// tmdbReading is the anime TMDB's season n holds, nil when the series has
+// no TMDB layout or TMDB no such season.
+func (s TVDBSeries) tmdbReading(n int) *TVDBSeason {
+	if s.TMDB == nil {
+		return nil
+	}
+	return s.TMDB.season(n)
+}
+
+// Resolve maps requested seasons to AniDB anime. A season placed in
 // several anime maps to all of them: together they are the season. A
 // season the datasets do not place maps to the one anime the series is
 // otherwise made of (in absolute order, or linked without placement) when
-// there is exactly one and the series has no aired season at all;
-// otherwise it is reported and nothing is guessed. Seasons nil means every
-// season of the series.
+// there is exactly one and the series has no aired season at all.
+//
+// A request manager may send TMDB's season numbers as TVDB's, so a number
+// is also read in the layout of the series' TMDB series. When both
+// readings name the same anime, or TMDB has no such season, TVDB's is
+// taken; when TVDB has no such season, TMDB's; when they name different
+// anime, nothing is picked and the season is reported as ambiguous.
+// Seasons nil means every season of the series.
 func (s TVDBSeries) Resolve(seasons []int) (aids []int, problems []SeasonProblem) {
 	if seasons == nil {
 		seasons = s.SeasonNumbers()
@@ -148,32 +240,29 @@ func (s TVDBSeries) Resolve(seasons []int) (aids []int, problems []SeasonProblem
 	}
 	got := map[int]bool{}
 	problems = []SeasonProblem{}
-	whole := append(append([]int{}, s.Absolute...), s.Linked...)
-	sort.Ints(whole)
 	for _, n := range seasons {
-		var found *TVDBSeason
-		for i := range s.Seasons {
-			if s.Seasons[i].Number == n {
-				found = &s.Seasons[i]
-			}
-		}
+		tv, conflict, problem := s.tvdbReading(n)
+		tm := s.tmdbReading(n)
 		switch {
-		case found != nil:
-			for _, aid := range found.AIDs {
-				got[aid] = true
-			}
-			if found.Conflict {
-				problems = append(problems, SeasonProblem{Season: n, Code: "conflict",
-					Message: fmt.Sprintf("the mapping datasets disagree about part of TVDB season %d; the anime of the winning dataset were taken (see the mapping conflicts)", n)})
-			}
-		case len(s.Seasons) == 0 && len(whole) == 1:
-			got[whole[0]] = true
-		case len(s.Seasons) == 0 && len(whole) > 1:
+		case problem == nil && (tm == nil || slices.Equal(tv, tm.AIDs)):
+		case problem == nil:
 			problems = append(problems, SeasonProblem{Season: n, Code: "ambiguous",
-				Message: fmt.Sprintf("TVDB season %d is not placed by the datasets, and %d AniDB anime of this series could hold it; none was picked", n, len(whole))})
+				Message: fmt.Sprintf("TVDB season %d holds AniDB anime %s and TMDB season %d holds %s; the request does not say which numbering it uses, so none was picked", n, aidList(tv), n, aidList(tm.AIDs))})
+			continue
+		case tm != nil:
+			tv, conflict = tm.AIDs, tm.Conflict
+			problems = append(problems, SeasonProblem{Season: n, Code: "tmdb_season",
+				Message: fmt.Sprintf("TVDB has no season %d; TMDB's season %d was taken (AniDB anime %s)", n, n, aidList(tv))})
 		default:
-			problems = append(problems, SeasonProblem{Season: n, Code: "unmapped",
-				Message: fmt.Sprintf("the mapping datasets place no AniDB anime's regular episodes in TVDB season %d", n)})
+			problems = append(problems, *problem)
+			continue
+		}
+		for _, aid := range tv {
+			got[aid] = true
+		}
+		if conflict {
+			problems = append(problems, SeasonProblem{Season: n, Code: "conflict",
+				Message: fmt.Sprintf("the mapping datasets disagree about part of season %d; the anime of the winning dataset were taken (see the mapping conflicts)", n)})
 		}
 	}
 	for aid := range got {
@@ -181,6 +270,57 @@ func (s TVDBSeries) Resolve(seasons []int) (aids []int, problems []SeasonProblem
 	}
 	sort.Ints(aids)
 	return aids, problems
+}
+
+// Holders lists every anime that either reading places in one of the
+// seasons, whether Resolve would pick it or not. A change of the monitored
+// seasons keeps these monitors: a season that is ambiguous now may be the
+// one an earlier request was resolved by.
+func (s TVDBSeries) Holders(seasons []int) []int {
+	got := map[int]bool{}
+	for _, n := range seasons {
+		tv, _, _ := s.tvdbReading(n)
+		for _, aid := range tv {
+			got[aid] = true
+		}
+		if tm := s.tmdbReading(n); tm != nil {
+			for _, aid := range tm.AIDs {
+				got[aid] = true
+			}
+		}
+	}
+	out := make([]int, 0, len(got))
+	for aid := range got {
+		out = append(out, aid)
+	}
+	sort.Ints(out)
+	return out
+}
+
+// TMDBOnlySeasons are the seasons of the series' TMDB layout that the
+// TVDB layout has no season of the same number for (a series without
+// aired seasons is shown as season 1); a request for one is resolved by
+// TMDB's anime, or by the series' one anime (Resolve).
+func (s TVDBSeries) TMDBOnlySeasons() []TVDBSeason {
+	if s.TMDB == nil {
+		return nil
+	}
+	var out []TVDBSeason
+	for _, se := range s.TMDB.Seasons {
+		if se.Number < 1 || s.season(se.Number) != nil || (len(s.Seasons) == 0 && se.Number == 1) {
+			continue
+		}
+		out = append(out, se)
+	}
+	return out
+}
+
+func aidList(aids []int) string {
+	parts := make([]string, len(aids))
+	for i, aid := range aids {
+		parts[i] = strconv.Itoa(aid)
+	}
+	return strings.Join(parts, ", ")
 }
 
 // TVDBSeriesOf lists the TVDB series an AniDB anime belongs to, by the

@@ -23,7 +23,7 @@ func init() {
 		SettingDef{Key: SettingSonarrCompatMode, Type: "enum", Default: monitor.ModeAll, Options: []string{monitor.ModeAll, monitor.ModeMissing},
 			Description: "The mode of a monitor a request through the Sonarr-compatible API (/api/v3, used by Seerr) creates. all: every regular and special episode, with upgrades. missing: the regular episodes the library lacks, no upgrades."},
 		SettingDef{Key: SettingSonarrCompatShowIDMode, Type: "enum", Default: library.ShowIDTMDB, Options: []string{library.ShowIDTMDB, ShowIDInherit},
-			Description: "The show ID mode a publish gives a new show that holds an anime a request through the Sonarr-compatible API asked for. tmdb: its tvshow.nfo carries the TMDB series, so a media server that checks requests by TMDB ID (Silo) sees the request fulfilled; refused, and left to follow the presentation, for a franchise a reference library holds or one the datasets tie to no TMDB series. inherit: the show follows the presentation. A show that exists already is never changed."},
+			Description: "The show ID mode a publish gives a new show that holds an anime a request through the Sonarr-compatible API asked for. tmdb: its tvshow.nfo carries the TMDB series, so a media server that checks requests by TMDB ID (Silo) sees the request fulfilled; refused, and left to follow the presentation, for a franchise a reference library holds or one the datasets tie to no TMDB series. Also left to follow the presentation when its seasons are not TMDB's (a split cour, one anime over several TMDB seasons, a season TMDB numbers otherwise), where a server numbering by TMDB would show files as the wrong episodes. inherit: the show follows the presentation. A show that exists already is never changed."},
 	)
 }
 
@@ -41,7 +41,10 @@ func (a *App) SonarrCompatMode(ctx context.Context) string {
 // returns how many it changed. It runs before the show's first tvshow.nfo
 // is written: a media server that matched a show by one ID keeps it when
 // the NFO later names another. A show whose mode a person set, or for which
-// TMDBShowID finds a problem, keeps following the presentation.
+// TMDBLayoutProblem finds a problem (no TMDB series, a reference library's
+// franchise, or seasons TMDB numbers otherwise), keeps following the
+// presentation: there a media server would put files on the wrong
+// episodes.
 func (a *App) requestedShowIDModes(ctx context.Context, pres db.Presentation, in library.Inputs, rep library.Report) (int, error) {
 	if pres.Mode != library.ModeFranchise || len(rep.NewShows) == 0 {
 		return 0, nil
@@ -89,17 +92,19 @@ func (a *App) requestedShowIDModes(ctx context.Context, pres db.Presentation, in
 		ss := seasons[ns.Ref]
 		sort.Slice(ss, func(i, j int) bool { return ss[i].Season < ss[j].Season })
 		var members []*library.Anime
+		var numbers []int
 		asked := false
 		for _, s := range ss {
 			if an := anime[s.AnimeID]; an != nil {
 				members = append(members, an)
+				numbers = append(numbers, s.Season)
 				asked = asked || (an.AID != 0 && requested[an.AID])
 			}
 		}
 		if !asked {
 			continue
 		}
-		if _, problem := library.TMDBShowID(members); problem != "" {
+		if problem := library.TMDBLayoutProblem(members, numbers); problem != "" {
 			a.Log.Info("publish: a requested show keeps the presentation's show ID mode", "show", sh.FolderName, "reason", problem)
 			continue
 		}
@@ -116,4 +121,69 @@ func (a *App) requestedShowIDModes(ctx context.Context, pres db.Presentation, in
 		changed++
 	}
 	return changed, nil
+}
+
+// tmdbLayoutWarnings reports each stored show in mode tmdb that a publish
+// has just given a new season that TMDB numbers otherwise: a media server
+// that matched the show by TMDB would put that season's files on the wrong
+// episodes. It changes nothing; a person decides (ADR 0031).
+func (a *App) tmdbLayoutWarnings(ctx context.Context, pres db.Presentation, in library.Inputs, rep library.Report) error {
+	if pres.Mode != library.ModeFranchise {
+		return nil
+	}
+	joined := map[int64]bool{}
+	for _, s := range rep.NewSeasons {
+		if s.ShowID != 0 {
+			joined[s.ShowID] = true
+		}
+	}
+	if len(joined) == 0 {
+		return nil
+	}
+	anime := map[int64]*library.Anime{}
+	for i := range in.Anime {
+		anime[in.Anime[i].ID] = &in.Anime[i]
+	}
+	q := a.Store.Q()
+	ids := make([]int64, 0, len(joined))
+	for id := range joined {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	for _, id := range ids {
+		sh, err := q.GetPresentationShow(ctx, db.GetPresentationShowParams{ID: id, PresentationID: pres.ID})
+		if err != nil {
+			return fmt.Errorf("show %d: %w", id, err)
+		}
+		mode := sh.ShowIDMode
+		if mode == "" {
+			mode = pres.ShowIDMode
+		}
+		if mode != library.ShowIDTMDB {
+			continue
+		}
+		rows, err := q.ListSeasonsOfShow(ctx, id)
+		if err != nil {
+			return err
+		}
+		sort.SliceStable(rows, func(i, j int) bool { return rows[i].Season < rows[j].Season })
+		var members []*library.Anime
+		var numbers []int
+		for _, r := range rows {
+			if an := anime[r.AnimeID]; an != nil {
+				members = append(members, an)
+				numbers = append(numbers, int(r.Season))
+			}
+		}
+		problem := library.TMDBLayoutProblem(members, numbers)
+		if problem == "" {
+			continue
+		}
+		a.Log.Warn("publish: a show in show ID mode tmdb gained a season TMDB numbers otherwise", "show", sh.FolderName, "problem", problem)
+		if err := a.Store.Emit(ctx, q, "presentation.show_tmdb_layout_mismatch", map[string]any{"presentation": pres.Name, "show_id": id,
+			"show": sh.FolderName, "problem": problem}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
