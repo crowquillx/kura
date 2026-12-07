@@ -1198,6 +1198,10 @@ type metadataPayload struct {
 	// with its metadata when the sources answer in time, and without it
 	// when they do not.
 	Publish bool `json:"publish,omitempty"`
+	// PublishPresentation queues a publish of that presentation when the
+	// run ends: a publish that held back new anime until their relations
+	// are known sets it (followDeferred).
+	PublishPresentation int64 `json:"publish_presentation,omitempty"`
 	// Reidentify are assets to identify again when the run ends: the files
 	// of a tie between anime whose candidates this run fetched titles for.
 	Reidentify []int64 `json:"reidentify,omitempty"`
@@ -1249,6 +1253,13 @@ func (a *App) runMetadataRefresh(ctx context.Context, j worker.Job) (res any, er
 		// The publish follows whatever happens here.
 		defer func() {
 			if perr := a.AutoPublish(context.WithoutCancel(ctx)); perr != nil && err == nil {
+				err = perr
+			}
+		}()
+	}
+	if p.PublishPresentation > 0 {
+		defer func() {
+			if _, _, perr := a.EnqueuePublish(context.WithoutCancel(ctx), p.PublishPresentation, false); perr != nil && err == nil {
 				err = perr
 			}
 		}()

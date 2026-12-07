@@ -43,6 +43,14 @@ type SeasonView struct {
 	Manual          bool   `json:"manual"`
 	// Position is the anime's place in the order of first airing.
 	Position int `json:"chronological_position"`
+	// FranchiseShowID is the stored show that holds the first-released
+	// anime of this anime's franchise, when that is another show: the
+	// anime was given a show of its own before its relations were known,
+	// and a stored show is never moved by a plan. 0 when the anime is in
+	// its franchise's show, has no franchise, or was placed by a person.
+	// FranchiseShow is that show's folder.
+	FranchiseShowID int64  `json:"franchise_show_id,omitempty"`
+	FranchiseShow   string `json:"franchise_show,omitempty"`
 }
 
 // ShowView is one stored show of a franchise presentation.
@@ -103,6 +111,8 @@ type layoutState struct {
 	showIDMode string
 	// seasonOrder is the presentation's season order mode.
 	seasonOrder string
+	// homes caches franchiseHomes.
+	homes map[int]db.PresentationShow
 }
 
 func (a *App) loadLayout(ctx context.Context, pres db.Presentation) (*layoutState, error) {
@@ -165,6 +175,31 @@ func (st *layoutState) bySeasonNumbered(showID int64) ([]*library.Anime, []int) 
 	return out, seasons
 }
 
+// franchiseHomes returns, by franchise group, the stored show that holds
+// the group's first-released anime.
+func (st *layoutState) franchiseHomes() map[int]db.PresentationShow {
+	if st.homes != nil {
+		return st.homes
+	}
+	shows := map[int64]db.PresentationShow{}
+	for _, sh := range st.shows {
+		shows[sh.ID] = sh
+	}
+	first := map[int]*library.Anime{}
+	st.homes = map[int]db.PresentationShow{}
+	for _, r := range st.seasons {
+		an := st.anime[r.AnimeID]
+		if an == nil || an.Group == 0 {
+			continue
+		}
+		if f := first[an.Group]; f == nil || library.Before(an, f) {
+			first[an.Group] = an
+			st.homes[an.Group] = shows[r.ShowID]
+		}
+	}
+	return st.homes
+}
+
 func (st *layoutState) view(sh db.PresentationShow) ShowView {
 	v := ShowView{ID: sh.ID, Folder: sh.FolderName, Title: sh.Title, Year: int(sh.Year), Seasons: []SeasonView{},
 		SeasonOrder: sh.SeasonOrder, ReorderedAt: sh.ReorderedAt}
@@ -208,6 +243,9 @@ func (st *layoutState) view(sh db.PresentationShow) ShowView {
 	for _, r := range rows {
 		sv := SeasonView{AnimeID: r.AnimeID, Season: int(r.Season), Title: r.Title, CurrentTitle: r.Title, Manual: r.Manual != 0, Position: pos[r.AnimeID]}
 		if an := st.anime[r.AnimeID]; an != nil {
+			if home, ok := st.franchiseHomes()[an.Group]; ok && an.Group != 0 && !sv.Manual && home.ID != 0 && home.ID != sh.ID {
+				sv.FranchiseShowID, sv.FranchiseShow = home.ID, home.FolderName
+			}
 			sv.AID, sv.SeasonTitle, sv.CurrentTitle = an.AID, library.MemberTitle(an), library.FileTitle(library.MemberTitle(an))
 			sv.StartDate, sv.StartDateSource = library.ReleaseDate(an)
 			if sv.CurrentTitle != sv.Title {

@@ -16,6 +16,7 @@ export const SETTING_TITLES: Record<string, string> = {
   "library.missing_grace_hours": "Hours a missing file keeps its link",
   "scan.interval_minutes": "Library scan interval (minutes)",
   "publish.auto": "Publish automatically after a change",
+  "publish.new_show_wait_minutes": "Wait for relations before a new show (minutes)",
 
   "search.air_search": "Search when an episode airs",
   "monitor.air_delay_hours": "Wait after an episode airs (hours)",

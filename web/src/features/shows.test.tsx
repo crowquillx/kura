@@ -351,6 +351,36 @@ describe("ShowsView", () => {
     expect(real(calls)[2]).toEqual({ method: "POST", path: "/presentations/3/shows/7/place", body: { anime_id: 3, title: "Naruto Shippuden", season: 2 } });
   });
 
+  it("flags a season whose franchise is in another show and moves it there in one step, behind the dry run", async () => {
+    const STRAY: PresentationShow = {
+      id: 9,
+      folder_name: "Bleach Movie (2006) [anidb-4644]",
+      title: "Bleach Movie",
+      year: 2006,
+      current_folder_name: "Bleach Movie (2006) [anidb-4644]",
+      out_of_order: false,
+      title_changed: false,
+      ...NO_ID,
+      seasons: [season(41, 4644, 1, "Bleach Movie", 1, { franchise_show_id: 8, franchise_show: BLEACH.folder_name })],
+    };
+    const calls = server({ shows: [NARUTO, BLEACH, STRAY], preview: () => previewOf({ ...BLEACH, seasons: [...BLEACH.seasons, { ...STRAY.seasons[0]!, season: 2 }] }, { before: BLEACH }) });
+    const user = userEvent.setup();
+    wrap(<ShowsView presentation={PRESENTATION} />);
+    expect((await screen.findAllByTestId("season-franchise-show"))[0]).toHaveTextContent("Its franchise is in Bleach (2004) [anidb-2369]");
+    // Only the flagged season offers the move.
+    expect(screen.getAllByRole("button", { name: /^Move .* to / })).toHaveLength(screen.getAllByTestId("season-franchise-show").length);
+    await user.click(screen.getAllByRole("button", { name: "Move Bleach Movie to Bleach (2004) [anidb-2369]" })[0] as HTMLElement);
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByRole("radio", { name: "Move it into another show" })).toBeChecked();
+    expect(within(dialog).getByLabelText("Show")).toHaveValue("8");
+    expect(within(dialog).getByLabelText("Season number")).toHaveValue("");
+    await waitFor(() => expect(dry(calls).at(-1)).toEqual({ method: "POST", path: "/presentations/3/shows/8/place", body: { anime_id: 41, dry_run: true } }));
+    const confirm = within(dialog).getByRole("button", { name: "Place anime" });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    await user.click(confirm);
+    await waitFor(() => expect(real(calls)).toEqual([{ method: "POST", path: "/presentations/3/shows/8/place", body: { anime_id: 41 } }]));
+  });
+
   it("keeps the dialog open, explains a taken season from the dry run, and sends nothing", async () => {
     const calls = server({ preview: (_path, b) => (b.season === 1 ? { status: 409, code: "season_taken", message: "season 1 of the show is taken" } : previewOf(NARUTO)) });
     const user = userEvent.setup();

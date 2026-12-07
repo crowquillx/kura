@@ -34,6 +34,14 @@ type Anime struct {
 	Year          int
 	// FolderName is the stored folder name, empty until first publish.
 	FolderName string
+	// AddedAt is when the anime row was made (anime.created_at).
+	AddedAt string
+	// Pending is true while the anime's relations are not known yet: no
+	// metadata refresh has read it. A plan in mode "franchise" starts no
+	// new show whose members are all pending; they wait for a later
+	// publish, as their relations may put them into a stored show. The
+	// application sets it only for a while after AddedAt.
+	Pending bool
 	// Last is the highest known episode number per kind (datasets and the
 	// episodes table); it fixes the zero padding.
 	Last map[domain.EpKind]int
@@ -143,6 +151,13 @@ type Note struct {
 	What    string `json:"what"`
 }
 
+// DeferredAnime is an anime a plan did not place yet (Report.Deferred).
+type DeferredAnime struct {
+	AnimeID int64  `json:"anime_id"`
+	AID     int    `json:"aid"`
+	Title   string `json:"title"`
+}
+
 // Report explains a plan.
 type Report struct {
 	Shows    int `json:"shows"`
@@ -177,6 +192,10 @@ type Report struct {
 	// (StoreLayout), and are then never assigned again.
 	NewShows   []NewShow   `json:"new_shows,omitempty"`
 	NewSeasons []NewSeason `json:"new_seasons,omitempty"`
+	// Deferred lists the anime this plan did not place, because they would
+	// have started a new show while their relations are not known
+	// (Anime.Pending). Their links wait for a later publish.
+	Deferred []DeferredAnime `json:"deferred_new_shows,omitempty"`
 	// OutOfOrder lists the seasons of every show whose season numbers do
 	// not follow the order of release and that this plan does not
 	// renumber: the presentation's season order is frozen, or a mount the

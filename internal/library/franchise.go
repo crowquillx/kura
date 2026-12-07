@@ -325,6 +325,14 @@ func planFranchise(in Inputs, ids []int64, animeByID map[int64]*Anime, sels map[
 		if len(fresh) == 0 {
 			continue
 		}
+		if target == nil && allPending(members) {
+			// Nothing tells yet whether these belong to a stored show:
+			// a show, once stored, is never moved by a plan, so it waits.
+			for _, m := range members {
+				rep.Deferred = append(rep.Deferred, DeferredAnime{AnimeID: m.ID, AID: m.AID, Title: MemberTitle(m)})
+			}
+			continue
+		}
 		if target == nil {
 			title, year := ShowNaming(members)
 			folder := RootSegment(title, year)
@@ -605,4 +613,14 @@ func orderHeld(sh *fshow, animeByID map[int64]*Anime, sels map[int64]selection, 
 		}
 	}
 	return ""
+}
+
+// allPending reports whether every member's relations are unknown.
+func allPending(members []*Anime) bool {
+	for _, m := range members {
+		if !m.Pending {
+			return false
+		}
+	}
+	return len(members) > 0
 }

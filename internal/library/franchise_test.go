@@ -5,6 +5,7 @@ import (
 	"encoding/xml"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -590,5 +591,59 @@ func TestSeasonPostersFromTMDB(t *testing.T) {
 	// Naruto's two season folders; Shippuden has no TMDB poster.
 	if len(seasonPosters) != 2 {
 		t.Errorf("anidb season posters: %v", seasonPosters)
+	}
+}
+
+// TestPendingAnimeWaitsForAShow: a franchise none of whose anime has its
+// relations read yet does not start a show (ADR 0032); its anime are
+// reported instead. An anime that joins a stored show, or a group with one
+// anime that is known, is placed as before.
+func TestPendingAnimeWaitsForAShow(t *testing.T) {
+	items := []Item{ep(1, 1, "R", 1), ep(5, 2, "R", 500), ep(8, 3, "R", 7), ep(10, 4, "R", 1)}
+	pending := func(ids ...int64) []Anime {
+		all := narutoFranchise()
+		for i := range all {
+			all[i].Pending = slices.Contains(ids, all[i].ID)
+		}
+		return all
+	}
+
+	// Every Naruto anime pending: no Naruto show, InuYasha placed.
+	des, rep := Plan(Inputs{Now: now, Mode: ModeFranchise, Anime: pending(1, 2, 3), Items: items})
+	if len(rep.NewShows) != 1 || rep.NewShows[0].Title != "InuYasha" || len(rep.NewSeasons) != 1 {
+		t.Errorf("all pending: new shows %+v, seasons %+v", rep.NewShows, rep.NewSeasons)
+	}
+	var deferred []int
+	for _, d := range rep.Deferred {
+		deferred = append(deferred, d.AID)
+	}
+	slices.Sort(deferred)
+	if !slices.Equal(deferred, []int{239, 4880, 12661}) {
+		t.Errorf("deferred %v", deferred)
+	}
+	for p := range paths(des) {
+		if strings.HasPrefix(p, "Naruto") {
+			t.Errorf("a pending anime was published: %q", p)
+		}
+	}
+
+	// One anime of the franchise known: the show is made, all are placed.
+	_, rep = Plan(Inputs{Now: now, Mode: ModeFranchise, Anime: pending(2, 3), Items: items})
+	if len(rep.Deferred) != 0 || len(rep.NewShows) != 2 || len(rep.NewSeasons) != 4 {
+		t.Errorf("one known: deferred %+v, new shows %+v", rep.Deferred, rep.NewShows)
+	}
+
+	// A pending anime whose franchise has a stored show joins it.
+	layout := Layout{Shows: []StoredShow{{ID: 1, Folder: "Naruto (2002)", Title: "Naruto", Year: 2002}},
+		Seasons: []StoredSeason{{AnimeID: 1, ShowID: 1, Season: 1, Title: "Naruto"}}}
+	_, rep = Plan(Inputs{Now: now, Mode: ModeFranchise, Anime: pending(1, 2, 3), Layout: layout, Items: items})
+	if len(rep.Deferred) != 0 || len(rep.NewSeasons) != 3 {
+		t.Errorf("stored show: deferred %+v, new seasons %+v", rep.Deferred, rep.NewSeasons)
+	}
+
+	// A pending anime alone (no group) waits too.
+	_, rep = Plan(Inputs{Now: now, Mode: ModeFranchise, Anime: pending(4), Items: items[3:]})
+	if len(rep.Deferred) != 1 || rep.Deferred[0].AID != 144 || len(rep.NewShows) != 0 {
+		t.Errorf("alone: deferred %+v, new shows %+v", rep.Deferred, rep.NewShows)
 	}
 }

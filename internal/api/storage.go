@@ -669,6 +669,8 @@ func (s *Server) handlePlan(w http.ResponseWriter, r *http.Request) error {
 		"reordered_shows": orEmpty(lib.Reordered), "order_held": orEmpty(lib.OrderHeld),
 		// Shows whose show ID mode gives their tvshow.nfo no ID, and why.
 		"show_id_errors": orEmpty(lib.ShowIDErrors),
+		// New anime held back until their relations are known.
+		"deferred_new_shows": orEmpty(lib.Deferred),
 	})
 }
 

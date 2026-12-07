@@ -188,6 +188,9 @@ func (a *App) libraryInputsFor(ctx context.Context, pres db.Presentation, images
 	} else if len(entries) > 0 {
 		owned = library.NewOwnershipIndex(groups, entries)
 	}
+	if err := a.markPending(ctx, &in, ext); err != nil {
+		return in, err
+	}
 	for i := range in.Anime {
 		an := &in.Anime[i]
 		an.Group = groups[an.AID]
@@ -266,6 +269,9 @@ func (a *App) Publish(ctx context.Context, pres db.Presentation, opts PublishOpt
 			return out, err
 		}
 		if err := a.tmdbLayoutWarnings(ctx, pres, in, lrep); err != nil {
+			return out, err
+		}
+		if err := a.followDeferred(ctx, pres, lrep.Deferred); err != nil {
 			return out, err
 		}
 		assigned, err := a.assignShowIDs(ctx, pres)

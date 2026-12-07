@@ -821,6 +821,9 @@ export interface PresentationShowSeason {
   start_date_source?: string;
   manual: boolean;
   chronological_position: number;
+  /** The stored show holding the first-released anime of this anime's franchise, when that is another show; absent otherwise. */
+  franchise_show_id?: number;
+  franchise_show?: string;
 }
 
 /** A stored show of a franchise presentation, as the renumber and rename actions answer it. */
@@ -962,6 +965,8 @@ export interface Plan {
   reordered_shows?: PlanShowReorder[];
   /** Shows out of release order this plan holds back, and why. */
   order_held?: PlanOrderHeld[];
+  /** New anime not placed yet: their relations are unknown (ADR 0032). */
+  deferred_new_shows?: { anime_id: number; aid: number; title: string }[];
 }
 
 export interface Enqueued {

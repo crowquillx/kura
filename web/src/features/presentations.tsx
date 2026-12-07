@@ -221,6 +221,7 @@ export function PlanPreview({ plan, onLayoutChanged }: { plan: Plan; onLayoutCha
   const titleChanges = byShow(plan.title_changes);
   const reordered = plan.reordered_shows ?? [];
   const held = plan.order_held ?? [];
+  const deferred = plan.deferred_new_shows ?? [];
   const pid = plan.presentation.id;
   const counts = Object.entries(plan.op_counts).sort((a, b) => b[1] - a[1]);
   const overGate = plan.remove_fraction > REMOVE_GATE;
@@ -385,6 +386,22 @@ export function PlanPreview({ plan, onLayoutChanged }: { plan: Plan; onLayoutCha
                     </li>
                   ))}
                 </ul>
+              </li>
+            ))}
+          </ul>
+        </Section>
+      ) : null}
+
+      {deferred.length > 0 ? (
+        <Section title="New shows waiting for relations" total={deferred.length} shown={deferred.length}>
+          <p className="text-xs text-muted">
+            These anime would start shows of their own, but no metadata source has read their relations yet, so they may belong in a show that exists. They are not published until their metadata is read or the wait in the settings has passed; a publish queues both.
+          </p>
+          <ul className="flex flex-col gap-1 text-xs" data-testid="plan-deferred">
+            {deferred.map((d) => (
+              <li key={d.anime_id} className="flex flex-wrap items-baseline gap-x-3">
+                <span className="min-w-0 wrap-anywhere">{d.title}</span>
+                <span className="ml-auto text-faint tnum">{d.aid ? `AniDB ${d.aid}` : "provisional"}</span>
               </li>
             ))}
           </ul>
@@ -868,7 +885,7 @@ type ShowDialog =
   | { kind: "release"; show: PresentationShow }
   | { kind: "rename-metadata"; show: PresentationShow }
   | { kind: "rename"; show: PresentationShow }
-  | { kind: "place"; show: PresentationShow; season: PresentationShowSeason };
+  | { kind: "place"; show: PresentationShow; season: PresentationShowSeason; suggestShow?: number };
 
 const LAYOUT_ERRORS: Record<string, string> = {
   season_taken: "That show already has a season with this number.",
@@ -1024,9 +1041,11 @@ function ShowActionDialog({ presentation, shows, dialog, onClose, onDone }: { pr
   const { show } = dialog;
   const [title, setTitle] = useState(dialog.kind === "place" ? dialog.season.title : show.title);
   const [year, setYear] = useState(show.year ? String(show.year) : "");
-  const [target, setTarget] = useState<"season" | "show" | "own">("season");
-  const [targetShow, setTargetShow] = useState("");
-  const [season, setSeason] = useState(dialog.kind === "place" ? String(dialog.season.season) : "");
+  // "Move to <franchise show>" opens the dialog on that show, with the season number left to the server.
+  const suggested = dialog.kind === "place" ? dialog.suggestShow : undefined;
+  const [target, setTarget] = useState<"season" | "show" | "own">(suggested ? "show" : "season");
+  const [targetShow, setTargetShow] = useState(suggested ? String(suggested) : "");
+  const [season, setSeason] = useState(dialog.kind === "place" && !suggested ? String(dialog.season.season) : "");
   // The reorder dialog starts from the stored order, by season number.
   const [order, setOrder] = useState(() => [...show.seasons].sort((a, b) => a.season - b.season).map((s) => s.anime_id));
   const others = shows.filter((s) => s.id !== show.id);
@@ -1396,6 +1415,11 @@ export function ShowsView({ presentation, onBack }: { presentation: Presentation
                             {s.manual ? <Badge tone="accent" className="ml-2" title="Placed by a person">manual</Badge> : null}
                             {s.current_title && s.current_title !== s.title ? <span className="mt-0.5 block text-xs text-faint wrap-anywhere">metadata now: {s.current_title}</span> : null}
                             <span className="mt-0.5 block text-xs text-faint tnum">{s.aid ? `AniDB ${s.aid}` : "provisional"}</span>
+                            {s.franchise_show_id ? (
+                              <span className="mt-0.5 block text-xs text-warn wrap-anywhere" data-testid="season-franchise-show">
+                                Its franchise is in {s.franchise_show}
+                              </span>
+                            ) : null}
                             </div>
                           </div>
                         </td>
@@ -1413,7 +1437,12 @@ export function ShowsView({ presentation, onBack }: { presentation: Presentation
                           </span>
                         </td>
                         <td data-label="">
-                          <div className="flex justify-end">
+                          <div className="flex flex-wrap justify-end gap-1">
+                            {s.franchise_show_id ? (
+                              <Button size="sm" variant="secondary" onClick={() => setDialog({ kind: "place", show, season: s, suggestShow: s.franchise_show_id })} aria-label={`Move ${s.title} to ${s.franchise_show}`}>
+                                Move to {s.franchise_show}…
+                              </Button>
+                            ) : null}
                             <Button size="sm" variant="ghost" onClick={() => setDialog({ kind: "place", show, season: s })} aria-label={`Place ${s.title}`}>
                               Place…
                             </Button>

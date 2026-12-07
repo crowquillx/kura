@@ -180,7 +180,9 @@ Limits: the session is per process; a lookup whose files were all decided by a p
 
 `PublishMetadata` works in both modes: in mode `franchise` the folders it may write into are the shows the given anime are placed in. It applies `write_file` operations only, and a still, like an episode's `.nfo`, only beside a link that is already published.
 
-Not done: the per-minute AniList limit is per process; stills are held in memory for a plan; nothing proposes joining two published shows when relations arrive late.
+**New shows wait for relations** (`pending.go`, [ADR 0032](../../docs/adr/0032-new-shows-wait-for-relations.md)): `markPending` marks an anime pending while it has no `metadata_state` row (or, with AniList and ani.zip off and AniDB's HTTP API configured, no `anidb_anime` row) and arrived less than `publish.new_show_wait_minutes` ago; the planner then starts no show for a group of pending anime. `followDeferred` emits `publish.new_show_deferred`, queues a metadata refresh of them that publishes the presentation when it ends (`metadataPayload.PublishPresentation`), and a publish at the end of the wait. `PresentationShows` flags a season in a show that does not hold its franchise's first-released anime (`SeasonView.FranchiseShowID`, not for a season a person placed); the Shows page offers the move. `TestNewShowWaitsForRelations`, `TestWaitEndsAndTheShowIsFlagged`, `TestNoWait`.
+
+Not done: the per-minute AniList limit is per process; stills are held in memory for a plan.
 
 ## Show IDs (added 2026-12-01, ADR 0022)
 

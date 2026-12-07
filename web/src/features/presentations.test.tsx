@@ -211,6 +211,11 @@ describe("PlanPreview layout", () => {
     expect(screen.queryByRole("button", { name: "Renumber this show" })).not.toBeInTheDocument();
   });
 
+  it("lists the new anime that wait for their relations", () => {
+    render(<PlanPreview plan={{ ...layout, deferred_new_shows: [{ anime_id: 40, aid: 4644, title: "Bleach Movie" }] }} />);
+    expect(screen.getByTestId("plan-deferred")).toHaveTextContent("Bleach MovieAniDB 4644");
+  });
+
   it("lists the shows a plan puts into release order, and the ones it holds back", () => {
     render(
       <PlanPreview

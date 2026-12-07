@@ -71,6 +71,7 @@ var eventKindText = map[string]string{
 	"presentation.show_renamed":              "A stored show was renamed.",
 	"presentation.show_renumbered":           "The seasons of a stored show were renumbered.",
 	"presentation.updated":                   "A presentation was changed.",
+	"publish.new_show_deferred":              "A publish held back new anime whose relations are not known yet, so that they do not start a show of their own; their metadata is fetched and a publish follows.",
 	"publish.applied":                        "A publish changed the symlink library.",
 	"publish.rebuilt":                        "The library was rebuilt from the database.",
 	"publish.recovered":                      "An interrupted publish was recovered at start-up.",

@@ -156,7 +156,7 @@ func Load(ctx context.Context, st *store.Store, last func(aid int) map[domain.Ep
 	}
 	for _, a := range anime {
 		row := Anime{ID: a.ID, AID: int(a.AnidbAid.Int64), Title: a.MainTitle, OriginalTitle: original[a.ID],
-			Year: int(a.Year.Int64), FolderName: a.FolderName.String, Last: map[domain.EpKind]int{}}
+			Year: int(a.Year.Int64), FolderName: a.FolderName.String, AddedAt: a.CreatedAt, Last: map[domain.EpKind]int{}}
 		if a.AnidbAid.Valid {
 			row.Meta = meta[row.AID]
 		}

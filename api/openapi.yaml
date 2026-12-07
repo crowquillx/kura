@@ -7219,6 +7219,12 @@ components:
               chronological_position:
                 type: integer
                 description: The anime's place in the order of release, from 1.
+              franchise_show_id:
+                type: integer
+                description: The stored show that holds the first-released anime of this anime's franchise, when that is another show (the anime got a show of its own before its relations were known, and a plan never moves a stored show); absent when the anime is in its franchise's show, has no franchise, or was placed by a person. `POST /presentations/{id}/shows/{show_id}/place` moves it.
+              franchise_show:
+                type: string
+                description: The folder of `franchise_show_id`.
     PlanNewShow:
       type: object
       properties:
@@ -7419,6 +7425,22 @@ components:
             renames.
           items:
             $ref: "#/components/schemas/PlanTitleChange"
+        deferred_new_shows:
+          type: array
+          description: |
+            Mode `franchise`. Anime this plan does not place yet: they would
+            start a show of their own while no metadata source has read their
+            relations (`publish.new_show_wait_minutes`, ADR 0032). A publish
+            queues their metadata and a publish after it.
+          items:
+            type: object
+            properties:
+              anime_id:
+                type: integer
+              aid:
+                type: integer
+              title:
+                type: string
         show_id_errors:
           type: array
           description: |

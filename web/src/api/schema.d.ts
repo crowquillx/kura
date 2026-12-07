@@ -9755,6 +9755,10 @@ export interface components {
                 manual?: boolean;
                 /** @description The anime's place in the order of release, from 1. */
                 chronological_position?: number;
+                /** @description The stored show that holds the first-released anime of this anime's franchise, when that is another show (the anime got a show of its own before its relations were known, and a plan never moves a stored show); absent when the anime is in its franchise's show, has no franchise, or was placed by a person. `POST /presentations/{id}/shows/{show_id}/place` moves it. */
+                franchise_show_id?: number;
+                /** @description The folder of `franchise_show_id`. */
+                franchise_show?: string;
             }[];
         };
         PlanNewShow: {
@@ -9864,6 +9868,17 @@ export interface components {
              *     renames.
              */
             title_changes?: components["schemas"]["PlanTitleChange"][];
+            /**
+             * @description Mode `franchise`. Anime this plan does not place yet: they would
+             *     start a show of their own while no metadata source has read their
+             *     relations (`publish.new_show_wait_minutes`, ADR 0032). A publish
+             *     queues their metadata and a publish after it.
+             */
+            deferred_new_shows?: {
+                anime_id?: number;
+                aid?: number;
+                title?: string;
+            }[];
             /**
              * @description Mode `franchise`. Shows whose show ID mode gives their
              *     `tvshow.nfo` no provider ID, and why: mode `tmdb` refused because
