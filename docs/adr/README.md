@@ -6,7 +6,7 @@ One record per significant decision: context, decision, consequences. A record i
 |---|---|---|
 | [0001](0001-language-and-storage-stack.md) | Go, SQLite, embedded React interface, modular monolith | Accepted |
 | [0002](0002-anidb-coordinates-as-identity.md) | AniDB coordinates as canonical identity | Accepted |
-| [0003](0003-datasets-at-run-time-in-memory-index.md) | Datasets downloaded at run time, indexed in memory | Accepted |
+| [0003](0003-datasets-at-run-time-in-memory-index.md) | Datasets downloaded at run time, indexed in memory | Accepted; the authority for AniDB↔TVDB episodes amended by 0033 |
 | [0004](0004-own-deterministic-parser.md) | Own deterministic release-name parser | Accepted |
 | [0005](0005-metadata-only-filesystem-interface.md) | Metadata-only filesystem interface | Accepted |
 | [0006](0006-kura-owned-symlink-library.md) | Kura-owned symlink library with stable link names | Accepted; "one show folder per AniDB anime" revised by 0015; "no provider ID in any NFO" amended by 0022 |
@@ -36,6 +36,7 @@ One record per significant decision: context, decision, consequences. A record i
 | [0030](0030-sonarr-facade-says-sonarr.md) | The Sonarr-compatible API answers `appName: "Sonarr"` (Silo's request plugin refuses anything else), 404 under `/api/v5/`, `queue/details`, `config/downloadclient` and `SeasonSearch`; replaces point 9 of 0027 | Accepted |
 | [0031](0031-requested-shows-carry-tmdb.md) | A new show that holds an anime a Sonarr-compatible request asked for takes show ID mode `tmdb` before its first `tvshow.nfo` (`sonarr_compat.show_id_mode`, default `tmdb`), so Silo can see the request fulfilled; 0022's refusals stand, and an existing show is never changed | Accepted |
 | [0032](0032-new-shows-wait-for-relations.md) | In mode `franchise` a publish does not start a new show for anime whose relations no source has read yet, for up to `publish.new_show_wait_minutes` (default 60), and queues their metadata; the Shows page flags a season whose franchise lives in another show and offers the move | Accepted |
+| [0033](0033-animap-primary-mapping-source.md) | Animap ranks first on every edge it covers (TVDB episodes, movies, AniList entries); a stated placement beats an inherited default; Animap's reading rule for unnamed episodes is applied; an Animap download must match its `.sha256` sidecar; amends 0003 | Accepted |
 
 ## Writing a new record
 

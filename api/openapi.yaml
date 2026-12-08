@@ -1863,6 +1863,13 @@ paths:
     get:
       tags: [mapping]
       summary: Ranges on which the datasets disagree.
+      description: |
+        The winner is the dataset ranked first for the edge: Animap for TVDB
+        episodes, movies and AniList entries, Anime-Lists for TMDB TV
+        episodes and absolute numbering, which Animap does not carry. A
+        stated placement beats one that rests only on an inherited default,
+        and an Anime-Lists "-0" gives way to a placement (ADR 0033). A
+        mapping override outranks every dataset.
       parameters:
         - name: aid
           in: query
@@ -2830,6 +2837,10 @@ paths:
     post:
       tags: [system]
       summary: Queue a download of the mapping datasets.
+      description: |
+        Every named source is tried, Animap first. Animap's download must
+        match the SHA-256 in its published `animap.json.sha256`, or it is
+        rejected; a source that fails keeps its last good import.
       requestBody:
         required: false
         content:
@@ -2842,7 +2853,7 @@ paths:
                   type: array
                   items:
                     type: string
-                    enum: [anime-lists, animap]
+                    enum: [animap, anime-lists]
       responses:
         "202":
           $ref: "#/components/responses/Enqueued"

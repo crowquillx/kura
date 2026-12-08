@@ -325,6 +325,10 @@ func (a *App) runDatasets(ctx context.Context, j worker.Job) (any, error) {
 	m := a.Datasets()
 	var results []datasets.Result
 	activated := false
+	// One source failing (a download, a refused checksum sidecar) does not
+	// keep the others from updating; the job fails afterwards, and the
+	// failed source keeps its last good import.
+	var failed []error
 	for _, n := range names {
 		r, err := m.Update(ctx, n)
 		if err != nil {
@@ -332,7 +336,11 @@ func (a *App) runDatasets(ctx context.Context, j worker.Job) (any, error) {
 			if errors.Is(err, datasets.ErrUnknownSource) {
 				return nil, worker.Permanent(err)
 			}
-			return nil, err
+			if ctx.Err() != nil {
+				return nil, err
+			}
+			failed = append(failed, err)
+			continue
 		}
 		a.CountOutbound("datasets", r.Outcome)
 		results = append(results, r)
@@ -357,6 +365,9 @@ func (a *App) runDatasets(ctx context.Context, j worker.Job) (any, error) {
 		if _, _, err := a.EnqueueIdentifyRerun(ctx); err != nil {
 			return nil, err
 		}
+	}
+	if len(failed) > 0 {
+		return nil, errors.Join(failed...)
 	}
 	return results, nil
 }

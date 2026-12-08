@@ -53,8 +53,8 @@ export function DatasetStatus() {
         />
       ) : (
         <p className="text-sm text-muted">
-          Kura identifies files against the Anime-Lists and Animap mapping datasets. Nothing can be identified until
-          they are downloaded. The download needs outbound network access from the server.
+          Kura identifies files against the Animap and Anime-Lists mapping datasets, Animap first. Nothing can be
+          identified until they are downloaded. The download needs outbound network access from the server.
         </p>
       )}
     </div>

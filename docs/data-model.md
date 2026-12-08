@@ -191,7 +191,7 @@ More cases (Koyomimonogatari, Owarimonogatari, Kizumonogatari, Attack on Titan F
 | `conflict` | Sources differ. The winner by rank is kept; each differing row is listed beside it. |
 | `derived` | Computed by `FromAbsolute`. Never stored. |
 
-For AniDB↔TVDB episodes, Anime-Lists is rank 1 and Animap rank 2. The full table is in the `internal/mapping` README. One exception to rank: a placement beats a bare absence.
+For AniDB↔TVDB episodes, movies and AniList entries, Animap is rank 1 and Anime-Lists rank 2; for TMDB TV episodes and absolute numbering, which Animap does not carry, Anime-Lists is rank 1 (ADR 0033). The full table is in the `internal/mapping` README. Before rank comes strength: a stated placement or absence beats a placement resting only on an inherited default, and an Anime-Lists `-0`, or an Animap absence read from AniDB's episode list past the last episode, gives way to any placement.
 
 Note that this `verified` is a mapping confidence. It is not the identification tier of the same name.
 

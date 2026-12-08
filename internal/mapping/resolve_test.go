@@ -2,6 +2,7 @@ package mapping
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/crowquillx/kura/internal/domain"
@@ -17,73 +18,87 @@ func TestMergeConfidence(t *testing.T) {
 	eff, _ := fixtureIndex(t)
 
 	// Both sources state the season rows: agreed. Only Anime-Lists has the
-	// absolute row, and it rests on defaulttvdbseason="a": default.
+	// absolute row, and it rests on defaulttvdbseason="a": default. Animap
+	// holds AniDB's episode list for Naruto, so every number it names in no
+	// run lands nowhere: the specials and trailers within last, and every
+	// number past last, of every kind.
 	wantLines(t, "Naruto tvdb", effectiveSegments(eff, 239, "tvdb"),
 		"239 R 1- -> tvdb series 78857 absolute 1- 1:1 default [default anime-lists]",
-		"239 R 1-35 -> tvdb series 78857 aired s1 1-35 1:1 mapped [agreed anime-lists+animap]",
-		"239 R 36-83 -> tvdb series 78857 aired s2 1-48 1:1 mapped [agreed anime-lists+animap]",
-		"239 R 84-131 -> tvdb series 78857 aired s3 1-48 1:1 mapped [agreed anime-lists+animap]",
-		"239 R 132-179 -> tvdb series 78857 aired s4 1-48 1:1 mapped [agreed anime-lists+animap]",
-		"239 R 180-220 -> tvdb series 78857 aired s5 1-41 1:1 mapped [agreed anime-lists+animap]",
+		"239 R 1-35 -> tvdb series 78857 aired s1 1-35 1:1 mapped [agreed animap+anime-lists]",
+		"239 R 36-83 -> tvdb series 78857 aired s2 1-48 1:1 mapped [agreed animap+anime-lists]",
+		"239 R 84-131 -> tvdb series 78857 aired s3 1-48 1:1 mapped [agreed animap+anime-lists]",
+		"239 R 132-179 -> tvdb series 78857 aired s4 1-48 1:1 mapped [agreed animap+anime-lists]",
+		"239 R 180-220 -> tvdb series 78857 aired s5 1-41 1:1 mapped [agreed animap+anime-lists]",
+		"239 R 221- -> tvdb series 78857 absent [single animap]",
+		"239 S 1-2 -> tvdb series 78857 absent [single animap]",
+		"239 S 3- -> tvdb series 78857 absent [single animap]",
 		"239 C 1-30 -> tvdb series 78857 absent [single animap]",
+		"239 C 31- -> tvdb series 78857 absent [single animap]",
+		"239 T 1-2 -> tvdb series 78857 absent [single animap]",
+		"239 T 3- -> tvdb series 78857 absent [single animap]",
+		"239 P 1- -> tvdb series 78857 absent [single animap]",
+		"239 O 1- -> tvdb series 78857 absent [single animap]",
 	)
 	// The Anime-Lists default is split by what Animap says about each
 	// episode: stated outright (agreed, state raised to mapped), itself a
 	// default (default), or nothing (the open tail). TVDB episode IDs are
 	// borrowed from Animap.
 	wantLines(t, "Bakemonogatari tvdb", effectiveSegments(eff, 6327, "tvdb"),
-		"6327 R 1-1 -> tvdb series 102261 aired s1 1-1 1:1 mapped [agreed anime-lists+animap]",
-		"6327 R 2-2 -> tvdb series 102261 aired s1 2-2 1:1 default [default anime-lists+animap]",
-		"6327 R 3-12 -> tvdb series 102261 aired s1 3-12 1:1 mapped [agreed anime-lists+animap]",
+		"6327 R 1-1 -> tvdb series 102261 aired s1 1-1 1:1 mapped [agreed animap+anime-lists]",
+		"6327 R 2-2 -> tvdb series 102261 aired s1 2-2 1:1 default [default animap+anime-lists]",
+		"6327 R 3-12 -> tvdb series 102261 aired s1 3-12 1:1 mapped [agreed animap+anime-lists]",
 		"6327 R 13- -> tvdb series 102261 aired s1 13- 1:1 default [default anime-lists]",
-		"6327 S 1-3 -> tvdb series 102261 aired s1 13-15 1:1 mapped ids=1124541,1327321,2409291 [agreed anime-lists+animap]",
-		"6327 S 4-4 -> tvdb series 102261 aired s0 1-1 1:1 mapped ids=3406651 [agreed anime-lists+animap]",
+		"6327 S 1-3 -> tvdb series 102261 aired s1 13-15 1:1 mapped ids=1124541,1327321,2409291 [agreed animap+anime-lists]",
+		"6327 S 4-4 -> tvdb series 102261 aired s0 1-1 1:1 mapped ids=3406651 [agreed animap+anime-lists]",
 		"6327 S 5-6 -> tvdb series 102261 absent [single animap]",
 	)
 	wantLines(t, "Koyomimonogatari tvdb", effectiveSegments(eff, 11827, "tvdb"),
-		"11827 R 1-12 -> tvdb series 102261 aired s0 21-32 1:1 mapped ids=5442151,5474009,5483454,5484971,5484972,5484973,5484974,5484976,5484977,5484978,5484979,5484980 [agreed anime-lists+animap]",
+		"11827 R 1-12 -> tvdb series 102261 aired s0 21-32 1:1 mapped ids=5442151,5474009,5483454,5484971,5484972,5484973,5484974,5484976,5484977,5484978,5484979,5484980 [agreed animap+anime-lists]",
 		"11827 R 13- -> tvdb series 102261 aired s0 33- 1:1 default [default anime-lists]",
 		"11827 C 1-1 -> tvdb series 102261 absent [single animap]",
 	)
 	wantLines(t, "Nekomonogatari tvdb", effectiveSegments(eff, 9453, "tvdb"),
-		"9453 R 1-1 -> tvdb series 102261 aired s0 3-6 1:4 mapped ids=4450835,4450836,4450837,4450838 [agreed anime-lists+animap]",
-		"9453 R 2-5 -> tvdb series 102261 aired s0 3-6 1:1 mapped ids=4450835,4450836,4450837,4450838 [agreed anime-lists+animap]",
+		"9453 R 1-1 -> tvdb series 102261 aired s0 3-6 1:4 mapped ids=4450835,4450836,4450837,4450838 [agreed animap+anime-lists]",
+		"9453 R 2-5 -> tvdb series 102261 aired s0 3-6 1:1 mapped ids=4450835,4450836,4450837,4450838 [agreed animap+anime-lists]",
 		"9453 R 6- -> tvdb series 102261 aired s0 6- 1:1 default [default anime-lists]",
 		"9453 S 1-3 -> tvdb series 102261 absent [single animap]",
 	)
 	wantLines(t, "UBW second cour tvdb", effectiveSegments(eff, 10760, "tvdb"),
-		"10760 R 1-13 -> tvdb series 278626 aired s1 13-25 1:1 mapped [agreed anime-lists+animap]",
+		"10760 R 1-13 -> tvdb series 278626 aired s1 13-25 1:1 mapped [agreed animap+anime-lists]",
 		"10760 R 14- -> tvdb series 278626 aired s1 26- 1:1 default [default anime-lists]",
-		"10760 S 1-1 -> tvdb series 278626 aired s0 2-2 1:1 mapped ids=5305883 [agreed anime-lists+animap]",
+		"10760 S 1-1 -> tvdb series 278626 aired s0 2-2 1:1 mapped ids=5305883 [agreed animap+anime-lists]",
 	)
 	// Both sources rest on the default: still default.
 	wantLines(t, "Boruto tvdb", effectiveSegments(eff, 12661, "tvdb"),
-		"12661 R 1-293 -> tvdb series 321285 aired s1 1-293 1:1 default [default anime-lists+animap]",
+		"12661 R 1-293 -> tvdb series 321285 aired s1 1-293 1:1 default [default animap+anime-lists]",
 		"12661 R 294- -> tvdb series 321285 aired s1 294- 1:1 default [default anime-lists]",
 	)
 	// Two absences agree.
 	wantLines(t, "Pia Carrot tvdb", effectiveSegments(eff, 249, "tvdb"),
-		"249 R 1-3 -> tvdb series 349691 aired s1 1-3 1:1 mapped ids=6743472,6743488,6743516 [agreed anime-lists+animap]",
+		"249 R 1-3 -> tvdb series 349691 aired s1 1-3 1:1 mapped ids=6743472,6743488,6743516 [agreed animap+anime-lists]",
 		"249 R 4- -> tvdb series 349691 aired s1 4- 1:1 default [default anime-lists]",
-		"249 S 1-3 -> tvdb series 349691 absent [agreed anime-lists+animap]",
+		"249 S 1-3 -> tvdb series 349691 absent [agreed animap+anime-lists]",
 	)
-	// Anime-Lists cancels regular 1-2 with "-0"; Animap places them. The
-	// placement wins and the pair is a conflict. The other-episode rows come
-	// from Anime-Lists alone and stand next to it.
+	// Anime-Lists cancels regular 1-2 with "-0"; Animap places them. Animap
+	// ranks first, and its placement would beat the "-0" anyway; the pair is
+	// a conflict. Both place the other-episode rows; Animap also says where
+	// other 1 and 4 land: nowhere.
 	wantLines(t, "Owarimonogatari 2017 tvdb", effectiveSegments(eff, 13033, "tvdb"),
 		"13033 R 1-1 -> tvdb series 102261 aired s5 1-4 1:4 mapped ids=6253102,6277681,6253103,6277689 [conflict animap]",
 		"13033 R 2-2 -> tvdb series 102261 aired s5 5-7 1:3 mapped ids=6277745,6277744,6253482 [conflict animap]",
 		"13033 R 3- -> tvdb series 102261 aired s5 3- 1:1 default [default anime-lists]",
 		"13033 S 1-2 -> tvdb series 102261 absent [single anime-lists]",
-		"13033 O 2-3 -> tvdb series 102261 aired s5 1-2 1:1 mapped [single anime-lists]",
-		"13033 O 5-9 -> tvdb series 102261 aired s5 3-7 1:1 mapped [single anime-lists]",
+		"13033 O 1-1 -> tvdb series 102261 absent [single animap]",
+		"13033 O 2-3 -> tvdb series 102261 aired s5 1-2 1:1 mapped [agreed animap+anime-lists]",
+		"13033 O 4-4 -> tvdb series 102261 absent [single animap]",
+		"13033 O 5-9 -> tvdb series 102261 aired s5 3-7 1:1 mapped [agreed animap+anime-lists]",
 	)
 	// Anime-Lists reads the three IDs positionally; Animap lists all three
-	// for every episode. Rank 1 wins, flagged.
+	// for every episode. Animap ranks first and wins, flagged.
 	wantLines(t, "Kizumonogatari tmdb", effectiveSegments(eff, 8357, "tmdb"),
-		"8357 R 1-1 -> tmdb movie 357786 entry 1-1 1:1 mapped [conflict anime-lists]",
-		"8357 R 2-2 -> tmdb movie 362584 entry 1-1 1:1 mapped [conflict anime-lists]",
-		"8357 R 3-3 -> tmdb movie 362585 entry 1-1 1:1 mapped [conflict anime-lists]",
+		"8357 R 1-3 -> tmdb movie 357786 entry 1-1 1:1 mapped [conflict animap]",
+		"8357 R 1-3 -> tmdb movie 362584 entry 1-1 1:1 mapped [conflict animap]",
+		"8357 R 1-3 -> tmdb movie 362585 entry 1-1 1:1 mapped [conflict animap]",
 	)
 
 	var got []string
@@ -94,12 +109,14 @@ func TestMergeConfidence(t *testing.T) {
 		}
 	}
 	wantLines(t, "conflicts", got,
-		"8357 R 1-1 -> tmdb movie 357786 entry 1-1 1:1 mapped [anime-lists] vs 8357 R 1-1 -> tmdb movie 362584 entry 1-1 1:1 mapped [animap]",
-		"8357 R 1-1 -> tmdb movie 357786 entry 1-1 1:1 mapped [anime-lists] vs 8357 R 1-1 -> tmdb movie 362585 entry 1-1 1:1 mapped [animap]",
-		"8357 R 2-2 -> tmdb movie 362584 entry 1-1 1:1 mapped [anime-lists] vs 8357 R 2-2 -> tmdb movie 357786 entry 1-1 1:1 mapped [animap]",
-		"8357 R 2-2 -> tmdb movie 362584 entry 1-1 1:1 mapped [anime-lists] vs 8357 R 2-2 -> tmdb movie 362585 entry 1-1 1:1 mapped [animap]",
-		"8357 R 3-3 -> tmdb movie 362585 entry 1-1 1:1 mapped [anime-lists] vs 8357 R 3-3 -> tmdb movie 357786 entry 1-1 1:1 mapped [animap]",
-		"8357 R 3-3 -> tmdb movie 362585 entry 1-1 1:1 mapped [anime-lists] vs 8357 R 3-3 -> tmdb movie 362584 entry 1-1 1:1 mapped [animap]",
+		// Anime-Lists names one of the movies Animap lists: each movie it
+		// lacks is recorded against the one it names.
+		"8357 R 1-1 -> tmdb movie 362584 entry 1-1 1:1 mapped [animap] vs 8357 R 1-1 -> tmdb movie 357786 entry 1-1 1:1 mapped [anime-lists]",
+		"8357 R 1-1 -> tmdb movie 362585 entry 1-1 1:1 mapped [animap] vs 8357 R 1-1 -> tmdb movie 357786 entry 1-1 1:1 mapped [anime-lists]",
+		"8357 R 2-2 -> tmdb movie 357786 entry 1-1 1:1 mapped [animap] vs 8357 R 2-2 -> tmdb movie 362584 entry 1-1 1:1 mapped [anime-lists]",
+		"8357 R 2-2 -> tmdb movie 362585 entry 1-1 1:1 mapped [animap] vs 8357 R 2-2 -> tmdb movie 362584 entry 1-1 1:1 mapped [anime-lists]",
+		"8357 R 3-3 -> tmdb movie 357786 entry 1-1 1:1 mapped [animap] vs 8357 R 3-3 -> tmdb movie 362585 entry 1-1 1:1 mapped [anime-lists]",
+		"8357 R 3-3 -> tmdb movie 362584 entry 1-1 1:1 mapped [animap] vs 8357 R 3-3 -> tmdb movie 362585 entry 1-1 1:1 mapped [anime-lists]",
 		"13033 R 1-1 -> tvdb series 102261 aired s5 1-4 1:4 mapped ids=6253102,6277681,6253103,6277689 [animap] vs 13033 R 1-1 -> tvdb series 102261 absent [anime-lists]",
 		"13033 R 2-2 -> tvdb series 102261 aired s5 5-7 1:3 mapped ids=6277745,6277744,6253482 [animap] vs 13033 R 2-2 -> tvdb series 102261 absent [anime-lists]",
 	)
@@ -119,20 +136,20 @@ func TestMergeAuthority(t *testing.T) {
 	al, am := parseFixtures(t)
 
 	// A disagreement between two placements, and the rank deciding it.
-	edit := func(d *Dataset, season int) *Dataset {
+	edit := func(d *Dataset, aid, season int) *Dataset {
 		c := *d
 		c.Segments = append([]domain.Segment(nil), d.Segments...)
 		for i := range c.Segments {
-			if s := &c.Segments[i]; s.AID == 10760 && s.Kind == "R" && s.Provider == "tvdb" {
+			if s := &c.Segments[i]; s.AID == aid && s.Kind == "R" && s.Provider == "tvdb" && s.Season == 1 {
 				s.Season = season
 			}
 		}
 		return &c
 	}
-	am2 := edit(am, 2)
+	am2 := edit(am, 10760, 2)
 	eff := Merge(al, am2)
 	wantLines(t, "default ranks", effectiveSegments(eff, 10760, "tvdb")[:2],
-		"10760 R 1-13 -> tvdb series 278626 aired s1 13-25 1:1 default [conflict anime-lists]",
+		"10760 R 1-13 -> tvdb series 278626 aired s2 13-25 1:1 mapped [conflict animap]",
 		"10760 R 14- -> tvdb series 278626 aired s1 26- 1:1 default [default anime-lists]",
 	)
 	var c *Conflict
@@ -141,21 +158,56 @@ func TestMergeAuthority(t *testing.T) {
 			c = &eff.Conflicts[i]
 		}
 	}
-	if c == nil || c.Winner.Source != SourceAnimeLists || c.Loser.Source != SourceAnimap ||
-		c.SrcStart != 1 || c.SrcEnd != 13 || c.Loser.Season != 2 || c.Winner.TgtEnd != 25 {
+	if c == nil || c.Winner.Source != SourceAnimap || c.Loser.Source != SourceAnimeLists ||
+		c.SrcStart != 1 || c.SrcEnd != 13 || c.Winner.Season != 2 || c.Loser.Season != 1 || c.Loser.TgtEnd != 25 {
 		t.Fatalf("conflict = %+v", c)
 	}
 	// The order of the arguments does not matter; the table does.
-	if got := effectiveSegments(Merge(am2, al), 10760, "tvdb")[0]; got != "10760 R 1-13 -> tvdb series 278626 aired s1 13-25 1:1 default [conflict anime-lists]" {
+	if got := effectiveSegments(Merge(am2, al), 10760, "tvdb")[0]; got != "10760 R 1-13 -> tvdb series 278626 aired s2 13-25 1:1 mapped [conflict animap]" {
 		t.Errorf("argument order changed the winner: %s", got)
 	}
 
+	// Animap is first on every edge it covers; Anime-Lists keeps the edges
+	// Animap has no data for.
+	def := DefaultAuthority()
+	for _, edge := range []string{EdgeEntry, EdgeTVDBEp, EdgeMovie} {
+		if def[edge][0] != SourceAnimap {
+			t.Errorf("%s ranks %v", edge, def[edge])
+		}
+	}
+	if def[EdgeTMDBEp][0] != SourceAnimeLists || def[EdgeAbsolute][0] != SourceAnimeLists {
+		t.Errorf("tmdb and absolute rank %v and %v", def[EdgeTMDBEp], def[EdgeAbsolute])
+	}
+
+	// With Anime-Lists first, its stated rows win a disagreement, but its
+	// default still gives way to Animap's stated placement: a stated
+	// placement beats one that rests only on a default, whatever the rank.
 	auth := DefaultAuthority()
-	auth[EdgeTVDBEp] = []string{SourceAnimap, SourceAnimeLists}
-	eff = MergeWith(Options{Authority: auth}, al, am2)
-	wantLines(t, "animap first", effectiveSegments(eff, 10760, "tvdb")[:2],
+	auth[EdgeTVDBEp] = []string{SourceAnimeLists, SourceAnimap}
+	am3 := edit(am2, 9977, 3)
+	eff = MergeWith(Options{Authority: auth}, al, am3)
+	wantLines(t, "anime-lists first, stated", effectiveSegments(eff, 9977, "tvdb")[1:2],
+		"9977 R 2-13 -> tvdb series 278626 aired s1 1-12 1:1 mapped [conflict anime-lists]",
+	)
+	wantLines(t, "anime-lists first, default", effectiveSegments(eff, 10760, "tvdb")[:2],
 		"10760 R 1-13 -> tvdb series 278626 aired s2 13-25 1:1 mapped [conflict animap]",
 		"10760 R 14- -> tvdb series 278626 aired s1 26- 1:1 default [default anime-lists]",
+	)
+	// And under the default table Animap's stated rows win the same
+	// disagreement, while an Animap default gives way to an Anime-Lists
+	// stated row.
+	eff = Merge(al, am3)
+	wantLines(t, "animap first, stated", effectiveSegments(eff, 9977, "tvdb")[1:2],
+		"9977 R 2-13 -> tvdb series 278626 aired s3 1-12 1:1 mapped [conflict animap]",
+	)
+	amDefault := &Dataset{Source: SourceAnimap, Segments: []domain.Segment{{
+		AID: 9977, Kind: "R", SrcStart: 2, SrcEnd: 13, Provider: "tvdb", ObjKind: ObjSeries, ExternalID: "278626",
+		Ordering: OrderingAired, Season: 4, HasSeason: true, TgtStart: 1, TgtEnd: 12, SrcPerStep: 1, TgtPerStep: 1,
+		State: StateDefault, Source: SourceAnimap,
+	}}}
+	eff = Merge(al, amDefault)
+	wantLines(t, "animap default", effectiveSegments(eff, 9977, "tvdb")[1:2],
+		"9977 R 2-13 -> tvdb series 278626 aired s1 1-12 1:1 mapped [conflict anime-lists]",
 	)
 
 	// One dataset alone: single or default, never agreed.
@@ -202,23 +254,31 @@ func TestOverrides(t *testing.T) {
 	wantLines(t, "replace", effectiveSegments(eff, 239, "tvdb"),
 		"239 R 1-99 -> tvdb series 78857 absolute 1-99 1:1 default [default anime-lists]",
 		"239 R 111- -> tvdb series 78857 absolute 111- 1:1 default [default anime-lists]",
-		"239 R 1-35 -> tvdb series 78857 aired s1 1-35 1:1 mapped [agreed anime-lists+animap]",
-		"239 R 36-83 -> tvdb series 78857 aired s2 1-48 1:1 mapped [agreed anime-lists+animap]",
-		"239 R 84-99 -> tvdb series 78857 aired s3 1-16 1:1 mapped [agreed anime-lists+animap]",
+		"239 R 1-35 -> tvdb series 78857 aired s1 1-35 1:1 mapped [agreed animap+anime-lists]",
+		"239 R 36-83 -> tvdb series 78857 aired s2 1-48 1:1 mapped [agreed animap+anime-lists]",
+		"239 R 84-99 -> tvdb series 78857 aired s3 1-16 1:1 mapped [agreed animap+anime-lists]",
 		"239 R 100-110 -> tvdb series 78857 aired s9 1-11 1:1 mapped [verified user]",
-		"239 R 111-131 -> tvdb series 78857 aired s3 28-48 1:1 mapped [agreed anime-lists+animap]",
-		"239 R 132-179 -> tvdb series 78857 aired s4 1-48 1:1 mapped [agreed anime-lists+animap]",
-		"239 R 180-220 -> tvdb series 78857 aired s5 1-41 1:1 mapped [agreed anime-lists+animap]",
+		"239 R 111-131 -> tvdb series 78857 aired s3 28-48 1:1 mapped [agreed animap+anime-lists]",
+		"239 R 132-179 -> tvdb series 78857 aired s4 1-48 1:1 mapped [agreed animap+anime-lists]",
+		"239 R 180-220 -> tvdb series 78857 aired s5 1-41 1:1 mapped [agreed animap+anime-lists]",
+		"239 R 221- -> tvdb series 78857 absent [single animap]",
+		"239 S 1-2 -> tvdb series 78857 absent [single animap]",
+		"239 S 3- -> tvdb series 78857 absent [single animap]",
 		"239 C 1-30 -> tvdb series 78857 absent [single animap]",
+		"239 C 31- -> tvdb series 78857 absent [single animap]",
+		"239 T 1-2 -> tvdb series 78857 absent [single animap]",
+		"239 T 3- -> tvdb series 78857 absent [single animap]",
+		"239 P 1- -> tvdb series 78857 absent [single animap]",
+		"239 O 1- -> tvdb series 78857 absent [single animap]",
 	)
 	wantLines(t, "add", effectiveSegments(eff, 11827, "tmdb"),
 		"11827 R 1- -> tmdb series 46195 aired s0 21- 1:1 default [default anime-lists]",
 		"11827 R 1-12 -> tmdb series 46195 aired s0 22-33 1:1 mapped [verified me]",
 	)
 	wantLines(t, "suppress kind", effectiveSegments(eff, 6327, "tvdb"),
-		"6327 R 1-1 -> tvdb series 102261 aired s1 1-1 1:1 mapped [agreed anime-lists+animap]",
-		"6327 R 2-2 -> tvdb series 102261 aired s1 2-2 1:1 default [default anime-lists+animap]",
-		"6327 R 3-12 -> tvdb series 102261 aired s1 3-12 1:1 mapped [agreed anime-lists+animap]",
+		"6327 R 1-1 -> tvdb series 102261 aired s1 1-1 1:1 mapped [agreed animap+anime-lists]",
+		"6327 R 2-2 -> tvdb series 102261 aired s1 2-2 1:1 default [default animap+anime-lists]",
+		"6327 R 3-12 -> tvdb series 102261 aired s1 3-12 1:1 mapped [agreed animap+anime-lists]",
 		"6327 R 13- -> tvdb series 102261 aired s1 13- 1:1 default [default anime-lists]",
 	)
 	wantLines(t, "suppress inside a 3:1 segment drops it whole", effectiveSegments(eff, 422, "tvdb"),
@@ -256,7 +316,11 @@ func TestToProvider(t *testing.T) {
 		}},
 		{"Naruto 103, aired", ref(239, "R", 103), "tvdb", OrderingAired, []string{"tvdb 78857 aired s3e20 [mapped agreed]"}},
 		{"Naruto 220, last episode", ref(239, "R", 220), "tvdb", OrderingAired, []string{"tvdb 78857 aired s5e41 [mapped agreed]"}},
-		{"Naruto 221, absolute only", ref(239, "R", 221), "tvdb", "", []string{"tvdb 78857 absolute 221 [default default]"}},
+		// AniDB lists no regular 221: aired, it lands nowhere.
+		{"Naruto 221, absolute only", ref(239, "R", 221), "tvdb", "", []string{
+			"tvdb 78857 absolute 221 [default default]",
+			"tvdb 78857 [absent single]",
+		}},
 		{"Shippuden 222 on TVDB", ref(4880, "R", 222), "tvdb", OrderingAired, []string{"tvdb 79824 aired s10e26 [mapped single]"}},
 		{"Shippuden 222 on TMDB", ref(4880, "R", 222), "tmdb", OrderingAired, []string{"tmdb 31910 aired s11e1 [mapped single]"}},
 		{"Shippuden special is absent", ref(4880, "S", 1), "tvdb", "", []string{"tvdb 79824 [absent single]"}},
@@ -294,7 +358,9 @@ func TestToProvider(t *testing.T) {
 		{"negative offset leaves episode 1 out", ref(1497, "R", 1), "tvdb", "", nil},
 		{"negative offset, episode 2", ref(1497, "R", 2), "tvdb", "", []string{"tvdb 81341 aired s0e1 [default default]"}},
 		{"unknown anime", ref(1, "R", 1), "", "", nil},
-		{"kind without rows", ref(239, "P", 1), "", "", nil},
+		{"kind without rows", ref(249, "P", 1), "", "", nil},
+		{"kind AniDB does not list", ref(239, "P", 1), "", "", []string{"tvdb 78857 [absent single]"}},
+		{"unnamed within last", ref(13033, "O", 4), "tvdb", "", []string{"tvdb 102261 [absent single]"}},
 		{"episode zero", ref(239, "R", 0), "", "", nil},
 	} {
 		wantLines(t, c.name, targetStrings(ix.ToProvider(c.ref, c.provider, c.ordering)), c.want...)
@@ -314,7 +380,7 @@ func TestToProvider(t *testing.T) {
 	if !reflect.DeepEqual(got[0].Episodes, wantEps) {
 		t.Errorf("episodes = %+v", got[0].Episodes)
 	}
-	if s := got[0].Segment; s.SrcPerStep != 1 || s.TgtPerStep != 4 || s.Source != SourceAnimeLists || s.TgtStart != 3 || s.TgtEnd != 6 {
+	if s := got[0].Segment; s.SrcPerStep != 1 || s.TgtPerStep != 4 || s.Source != SourceAnimap || s.TgtStart != 3 || s.TgtEnd != 6 {
 		t.Errorf("segment = %+v", s)
 	}
 }
@@ -360,11 +426,11 @@ func TestFromProvider(t *testing.T) {
 		// Two readings of one TVDB episode, in two AniDB episode types.
 		{"Owarimonogatari S05E02", "tvdb", "102261", 5, 2, []string{
 			"13033 R1 part 2/4 [mapped conflict]",
-			"13033 O3 part 1/1 [mapped single]",
+			"13033 O3 part 1/1 [mapped agreed]",
 		}},
 		{"Owarimonogatari S05E07", "tvdb", "102261", 5, 7, []string{
 			"13033 R2 part 3/3 [mapped conflict]",
-			"13033 O9 part 1/1 [mapped single]",
+			"13033 O9 part 1/1 [mapped agreed]",
 		}},
 		{"UBW S00E01 is the prologue", "tvdb", "278626", 0, 1, []string{"9977 R1 part 1/1 [mapped agreed]"}},
 		{"UBW S00E02 is the second cour's special", "tvdb", "278626", 0, 2, []string{"10760 S1 part 1/1 [mapped agreed]"}},
@@ -537,5 +603,76 @@ func TestRoundTripFixtures(t *testing.T) {
 	}
 	if n < 400 {
 		t.Errorf("only %d episodes checked", n)
+	}
+}
+
+// TestMergeAnimapAbsences checks how Animap's absences meet Anime-Lists'
+// placements now that Animap ranks first: a stated absence, or an episode
+// within last that no run names, beats a placement and is a conflict; an
+// absence read from AniDB's episode list past last gives way to any
+// placement without a conflict, and still answers where nothing else does.
+func TestMergeAnimapAbsences(t *testing.T) {
+	al, err := ParseAnimeLists(strings.NewReader(`<anime-list>
+  <anime anidbid="900100" tvdbid="999100" defaulttvdbseason="1" episodeoffset="">
+    <name>Synthetic</name>
+    <mapping-list>
+      <mapping anidbseason="0" tvdbseason="0">;1-5;2-6;3-7;</mapping>
+    </mapping-list>
+  </anime>
+</anime-list>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	am, err := ParseAnimap(strings.NewReader(`{"version": 2, "anime": [
+  {"anidb_id": 900100, "tvdb_id": 999100, "last": {"regular": 4, "special": 2}, "episodes_listed": true,
+   "episodes": [
+     {"kind": "regular", "start": 1, "end": 4, "anidb_episode_ids": [1, 2, 3, 4], "tvdb": [{"season": 1, "episode": 1}]},
+     {"kind": "special", "start": 1, "end": 1, "anidb_episode_ids": [11], "tvdb": []}
+   ]}
+]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	eff := Merge(al, am)
+	wantLines(t, "segments", effectiveSegments(eff, 900100, "tvdb"),
+		// Regular 1-4 agree; past last.regular Animap's list absence gives
+		// way to Anime-Lists' open default, with no conflict.
+		"900100 R 1-4 -> tvdb series 999100 aired s1 1-4 1:1 mapped [agreed animap+anime-lists]",
+		"900100 R 5- -> tvdb series 999100 aired s1 5- 1:1 default [default anime-lists]",
+		// Special 1 is stated to land nowhere and special 2 is within last
+		// and named by no run: Animap wins both. Special 3 is past last on
+		// a listed row: Anime-Lists' placement wins it.
+		"900100 S 1-1 -> tvdb series 999100 absent [conflict animap]",
+		"900100 S 2-2 -> tvdb series 999100 absent [conflict animap]",
+		"900100 S 3-3 -> tvdb series 999100 aired s0 7-7 1:1 mapped [single anime-lists]",
+		// Past every placement only Animap speaks: AniDB lists no special 4.
+		"900100 S 4- -> tvdb series 999100 absent [single animap]",
+		"900100 C 1- -> tvdb series 999100 absent [single animap]",
+		"900100 T 1- -> tvdb series 999100 absent [single animap]",
+		"900100 P 1- -> tvdb series 999100 absent [single animap]",
+		"900100 O 1- -> tvdb series 999100 absent [single animap]",
+	)
+	var got []string
+	for _, c := range eff.Conflicts {
+		got = append(got, segString(&c.Winner)+" ["+c.Winner.Source+"] vs "+segString(&c.Loser)+" ["+c.Loser.Source+"]")
+	}
+	wantLines(t, "conflicts", got,
+		"900100 S 1-1 -> tvdb series 999100 absent [animap] vs 900100 S 1-1 -> tvdb series 999100 aired s0 5-5 1:1 mapped [anime-lists]",
+		"900100 S 2-2 -> tvdb series 999100 absent [animap] vs 900100 S 2-2 -> tvdb series 999100 aired s0 6-6 1:1 mapped [anime-lists]",
+	)
+
+	ix := NewIndex(eff)
+	for _, c := range []struct {
+		ref   domain.EpisodeRef
+		state string
+	}{
+		{ref(900100, "R", 5), StateDefault},
+		{ref(900100, "S", 2), StateAbsent},
+		{ref(900100, "S", 3), StateMapped},
+		{ref(900100, "S", 4), StateAbsent},
+	} {
+		if r := ix.ResolveEpisode(c.ref, "tvdb"); r.State != c.state {
+			t.Errorf("%s: state %s, want %s", c.ref.Label(), r.State, c.state)
+		}
 	}
 }

@@ -299,6 +299,10 @@ func TestParseAnimap(t *testing.T) {
 	wantLines(t, "Owarimonogatari 2017", datasetSegments(am, 13033, ""),
 		"13033 R 1-1 -> tvdb series 102261 aired s5 1-4 1:4 mapped ids=6253102,6277681,6253103,6277689",
 		"13033 R 2-2 -> tvdb series 102261 aired s5 5-7 1:3 mapped ids=6277745,6277744,6253482",
+		"13033 O 1-1 -> tvdb series 102261 absent",
+		"13033 O 2-3 -> tvdb series 102261 aired s5 1-2 1:1 mapped",
+		"13033 O 4-4 -> tvdb series 102261 absent",
+		"13033 O 5-9 -> tvdb series 102261 aired s5 3-7 1:1 mapped",
 	)
 	// default: true, and a missing tvdb key (special 5-6 has "tvdb": []).
 	wantLines(t, "Bakemonogatari", datasetSegments(am, 6327, ""),
@@ -404,4 +408,72 @@ func TestParseAnimapErrors(t *testing.T) {
 	if err != nil || len(ds.Anime) != 1 || len(ds.Warnings) != 1 {
 		t.Errorf("missing version: err=%v ds=%+v", err, ds)
 	}
+}
+
+// TestParseAnimapReadingRule checks animap's rule for episodes no run names
+// (docs/schema.md, "Reading an episode"): from 1 to the kind's last they
+// land nowhere on the row's series; past last they land nowhere only on a
+// row with episodes_listed, as numbers AniDB did not list when the file was
+// built; past last without the list the file says nothing. On a row with no
+// tvdb_id a run without a tvdb member is not on TheTVDB.
+func TestParseAnimapReadingRule(t *testing.T) {
+	in := `{"version": 2, "anime": [
+	  {"anidb_id": 1, "tvdb_id": 100, "last": {"regular": 6, "special": 2},
+	   "episodes": [
+	     {"kind": "regular", "start": 1, "end": 2, "tvdb": [{"season": 1, "episode": 1}]},
+	     {"kind": "regular", "start": 4, "end": 4},
+	     {"kind": "special", "start": 2, "end": 2, "tvdb": []}
+	   ]},
+	  {"anidb_id": 2, "tvdb_id": 200, "last": {"regular": 3}, "episodes_listed": true,
+	   "episodes": [
+	     {"kind": "regular", "start": 1, "end": 1, "anidb_episode_ids": [11], "tvdb": [{"season": 1, "episode": 1}]},
+	     {"kind": "regular", "start": 3, "end": 3, "anidb_episode_ids": [13], "tvdb": [{"season": 1, "episode": 2}]},
+	     {"kind": "regular", "start": 5, "end": 5, "anidb_episode_ids": [15]}
+	   ]},
+	  {"anidb_id": 3, "type": "MOVIE", "last": {"regular": 2},
+	   "episodes": [
+	     {"kind": "regular", "start": 1, "end": 1, "tmdb_movies": [9]},
+	     {"kind": "regular", "start": 2, "end": 2, "tvdb": [{"series": 300, "season": 0, "episode": 4}]}
+	   ]}
+	]}`
+	am, err := ParseAnimap(strings.NewReader(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Regular 3, 5 and 6 and special 1 are within last and named by no
+	// run; regular 4 is named without a tvdb member, so it stays unknown,
+	// and so does everything past last.
+	wantLines(t, "no episodes_listed", datasetSegments(am, 1, "tvdb"),
+		"1 R 1-2 -> tvdb series 100 aired s1 1-2 1:1 mapped",
+		"1 R 3-3 -> tvdb series 100 absent",
+		"1 R 5-6 -> tvdb series 100 absent",
+		"1 S 1-1 -> tvdb series 100 absent",
+		"1 S 2-2 -> tvdb series 100 absent",
+	)
+	// With the list, the gap at 2 lands nowhere, regular 5 (listed past
+	// last, no landing stated) is unknown, and every other number past last,
+	// of every kind, is one AniDB did not list.
+	wantLines(t, "episodes_listed", datasetSegments(am, 2, "tvdb"),
+		"2 R 1-1 -> tvdb series 200 aired s1 1-1 1:1 mapped",
+		"2 R 2-2 -> tvdb series 200 absent",
+		"2 R 3-3 -> tvdb series 200 aired s1 2-2 1:1 mapped",
+		"2 R 4-4 -> tvdb series 200 absent",
+		"2 R 6- -> tvdb series 200 absent",
+		"2 S 1- -> tvdb series 200 absent",
+		"2 C 1- -> tvdb series 200 absent",
+		"2 T 1- -> tvdb series 200 absent",
+		"2 P 1- -> tvdb series 200 absent",
+		"2 O 1- -> tvdb series 200 absent",
+	)
+	for _, s := range am.Segments {
+		unlisted := s.AID == 2 && s.State == StateAbsent && (s.SrcStart > 3 || s.Kind != domain.KindRegular)
+		if unlisted != (s.Note == NoteAnimapUnlisted) {
+			t.Errorf("note %q on %s", s.Note, segString(&s))
+		}
+	}
+	// No tvdb_id: the movie run without a tvdb member is not on TheTVDB.
+	wantLines(t, "no tvdb_id", datasetSegments(am, 3, "tvdb"),
+		"3 R 1-1 -> tvdb series  absent",
+		"3 R 2-2 -> tvdb series 300 aired s0 4-4 1:1 mapped",
+	)
 }

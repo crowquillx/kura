@@ -1,6 +1,6 @@
 # 0003. Mapping datasets at run time, with an in-memory index
 
-Date: 2026-11-30. Status: Accepted.
+Date: 2026-11-30. Status: Accepted; the authority for AniDB↔TVDB episodes amended by [0033](0033-animap-primary-mapping-source.md): Animap ranks first.
 
 ## Context
 
@@ -14,7 +14,7 @@ The research proposed storing segments, cross-references and an effective table 
 - Each downloaded file is stored raw under its SHA-256 and recorded in `dataset_imports` with source, upstream reference, size, fetch time, row counts and status. One import per source is active.
 - At start-up the active files are parsed and merged into an in-memory index. Mapping rows are not stored in SQL.
 - SQL stores only import metadata and user overrides (`mapping_overrides`), keyed by AniDB coordinates.
-- Authority for AniDB↔TVDB episodes: Anime-Lists rank 1, Animap rank 2. The full table is in the `mapping` package.
+- Authority for AniDB↔TVDB episodes: Anime-Lists rank 1, Animap rank 2. The full table is in the `mapping` package. *Amended by 0033: Animap rank 1, Anime-Lists rank 2.*
 - Conflicts between sources are kept and surfaced. They are never hidden behind the winner.
 
 This replaces the SQL tables proposed in the research.

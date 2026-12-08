@@ -327,7 +327,7 @@ Every outbound request Kura can make, by destination. All go through `internal/n
 
 | Destination | What for | Default | Switch |
 |---|---|---|---|
-| The dataset sources (`raw.githubusercontent.com` for Anime-Lists, `github.com` release downloads for Animap) | Mapping datasets, daily | On | `datasets.update_interval_hours` = 0 |
+| The dataset sources (`github.com` release downloads for Animap and its `.sha256` sidecar, `raw.githubusercontent.com` for Anime-Lists) | Mapping datasets, daily, with `If-None-Match` | On | `datasets.update_interval_hours` = 0 |
 | `graphql.anilist.co` | Show metadata and franchise relations. AniList's official public GraphQL API; no account. At most 20 requests a minute, up to 50 anime per request, everything cached in SQL | **On** | `metadata.anilist.enabled` |
 | `api.ani.zip` | Episode titles, air dates, overviews, stills. **An unofficial, undocumented community service with no published terms**; it can change or stop without notice. At most one request a second; a reply is cached for a week (a day for an airing anime) and never asked for twice within twelve hours | **On** | `metadata.anizip.enabled` |
 | `files.ani.zip` | AniDB file records by ED2K hash, asked before AniDB's UDP API ([anidb.md](anidb.md#anizip-comes-first)). **Unofficial; its one known client calls it "semi-private"; no published terms; never run against by Kura's client.** Sends the ED2K hash of a release. At most one request a second and `metadata.anizip.files_daily_budget` (500) a day. Nothing is sent until a file has an ED2K, which needs the external index | **On** | `metadata.anizip.file_lookups`, or `metadata.anizip.enabled` for both ani.zip hosts |

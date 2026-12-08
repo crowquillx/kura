@@ -52,7 +52,7 @@ Kura is a modular monolith: one Go binary, one SQLite database in WAL mode, an e
 
 ## Data flow: import to media server (Phases 1 and 2)
 
-1. **Datasets.** `datasets` downloads Anime-Lists and Animap, stores each raw file under its SHA-256, and writes a `dataset_imports` row. At start-up the active files are parsed by `mapping` and merged into one in-memory index. (Exists; ADR 0003.)
+1. **Datasets.** `datasets` downloads Animap and Anime-Lists, checks Animap against its published SHA-256, stores each raw file under its SHA-256, and writes a `dataset_imports` row. At start-up the active files are parsed by `mapping` and merged into one in-memory index, Animap ranked first. A scheduled job checks for new files every `datasets.update_interval_hours` (24). (Exists; ADRs 0003, 0033.)
 2. **Import.** `importer` walks a library root through `fsmeta.FS`. For each entry it records the path, size and, for a symlink, the target from `Readlink`. It does not open anything. (Exists.)
 3. **Parse.** `parse.ParsePath` reads the library-relative path. Where the entry is a symlink, the target's file name is parsed too, because it carries the release's own numbering. (Parser exists.)
 4. **Identify.** `identify` turns parses, ID tags, mapping lookups and sizes into evidence, and evidence into a claim with a tier. Agreement between independent positional evidence is required for automatic application. See [identification.md](identification.md). (Exists.)

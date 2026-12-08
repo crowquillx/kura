@@ -56,7 +56,7 @@ Nothing has been validated against a running Silo server. See [docs/development-
 nix develop            # or: nix shell nixpkgs#go
 make build             # writes bin/kura
 
-bin/kura datasets update        # download Anime-Lists and Animap, record their hashes
+bin/kura datasets update        # download Animap and Anime-Lists, record their hashes
 bin/kura import …               # read an existing library with metadata calls only
 bin/kura publish --dry-run      # show the symlink plan without changing anything
 ```
@@ -78,7 +78,7 @@ make vet
 | `Dockerfile`, `compose.yaml` | Container image and an example deployment. See [docs/deployment.md](docs/deployment.md). |
 | `internal/domain/` | Shared types: `EpisodeRef`, `Segment`, `Tier`. No dependencies. |
 | `internal/parse/` | Deterministic release-name parser and its golden corpus. |
-| `internal/mapping/` | Anime-Lists and Animap parsers, merge with authority ranks, resolver. |
+| `internal/mapping/` | Animap and Anime-Lists parsers, merge with authority ranks (Animap first), resolver. |
 | `internal/fsmeta/` | Metadata-only filesystem interface, path mapping, mount probe, source lint. |
 | `internal/publish/` | Plans and applies the symlink library with a crash-safe journal. |
 | `internal/store/`, `datasets/`, `identify/`, `importer/`, `library/` | In progress. See the status document. |

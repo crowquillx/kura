@@ -67,7 +67,7 @@ var taskCatalogue = []struct {
 	kind string
 	info taskInfo
 }{
-	{KindDatasetsUpdate, taskInfo{"Dataset update", "Downloads the mapping datasets (Anime-Lists, Animap) and activates them when they parse.", "Off: datasets.update_interval_hours is 0."}},
+	{KindDatasetsUpdate, taskInfo{"Dataset update", "Downloads the mapping datasets (Animap, then Anime-Lists) and activates them when they parse; Animap must match its published checksum.", "Off: datasets.update_interval_hours is 0."}},
 	{KindScanRoot, taskInfo{"Library scan", "Lists a library root and identifies what its links point at. Reads names, sizes and link targets only.", "Off: scan.interval_minutes is 0, or no dataset is loaded."}},
 	{KindScanReference, taskInfo{"Reference listing", "Lists a reference library's folders so that Kura knows which anime it already holds. Nothing in it is opened or followed.", "Off: scan.interval_minutes is 0."}},
 	{KindRSSSync, taskInfo{"RSS sync", "Reads the newest releases of every indexer with RSS on and grabs what a monitor wants.", "Runs while an enabled indexer has RSS on, something is monitored, a dataset is loaded and rss.interval_minutes is above 0."}},

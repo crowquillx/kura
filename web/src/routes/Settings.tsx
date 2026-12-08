@@ -457,7 +457,7 @@ export function SettingsPage() {
         ) : section === "datasets" ? (
           <div className="flex flex-col gap-4">
             <Card>
-              <CardHeader title="Mapping datasets" description="Anime-Lists and Animap: how AniDB episodes line up with other providers." />
+              <CardHeader title="Mapping datasets" description="Animap, the primary source, and Anime-Lists: how AniDB episodes line up with other providers. Checked for new files every day by default." />
               <div className="p-4">
                 <DatasetStatus />
               </div>

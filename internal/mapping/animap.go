@@ -15,12 +15,14 @@ import (
 const AnimapVersion = 2
 
 type amAnime struct {
-	AniDBID  int            `json:"anidb_id"`
-	Type     string         `json:"type"`
-	TVDBID   int            `json:"tvdb_id"`
-	MALIDs   []int          `json:"mal_ids"`
-	Last     map[string]int `json:"last"`
-	Episodes []amRun        `json:"episodes"`
+	AniDBID int            `json:"anidb_id"`
+	Type    string         `json:"type"`
+	TVDBID  int            `json:"tvdb_id"`
+	MALIDs  []int          `json:"mal_ids"`
+	Last    map[string]int `json:"last"`
+	// Listed is episodes_listed: the runs name every episode AniDB lists.
+	Listed   bool    `json:"episodes_listed"`
+	Episodes []amRun `json:"episodes"`
 }
 
 type amRun struct {
@@ -68,6 +70,15 @@ var amKinds = map[string]domain.EpKind{
 	"parody":    domain.KindParody,
 	"other":     domain.KindOther,
 }
+
+// NoteAnimapUnlisted marks an absence animap reads from AniDB's episode
+// list rather than from a placement: a number past the kind's last on a row
+// with episodes_listed, which AniDB did not list when the file was built.
+// The list may have grown since, so Merge lets any placement beat it.
+const NoteAnimapUnlisted = "animap: AniDB listed no such episode when the file was built"
+
+// noteAnimapUnnamed marks an episode within the kind's last that no run names.
+const noteAnimapUnnamed = "animap: no run names the episode"
 
 var amTypes = map[string]string{
 	"TV": "TV", "MOVIE": "Movie", "OVA": "OVA", "ONA": "ONA", "SPECIAL": "Special", "UNKNOWN": "",
@@ -238,6 +249,7 @@ func (p *amParser) anime(raw json.RawMessage) error {
 
 	var tvdbSegs []domain.Segment
 	var movieSegs []domain.Segment
+	named := map[domain.EpKind][][2]int{} // the runs of each kind
 	for ri := range a.Episodes {
 		run := &a.Episodes[ri]
 		kind, ok := amKinds[run.Kind]
@@ -250,6 +262,7 @@ func (p *amParser) anime(raw json.RawMessage) error {
 			continue
 		}
 		n := run.End - run.Start + 1
+		named[kind] = append(named[kind], [2]int{run.Start, run.End})
 		if len(run.EIDs) > 0 {
 			eids := run.EIDs
 			if len(eids) != n {
@@ -272,8 +285,14 @@ func (p *amParser) anime(raw json.RawMessage) error {
 			AID: a.AniDBID, Kind: kind, SrcStart: run.Start, SrcEnd: run.End,
 			SrcPerStep: 1, TgtPerStep: 1, Source: SourceAnimap,
 		}
-		if run.TVDB != nil {
+		switch {
+		case run.TVDB != nil:
 			tvdbSegs = append(tvdbSegs, p.tvdbRun(&a, run, base, n)...)
+		case a.TVDBID <= 0:
+			// No tvdb member on a row with no tvdb_id: not on TheTVDB.
+			s := base
+			s.Provider, s.ObjKind, s.Ordering, s.State = "tvdb", ObjSeries, OrderingAired, StateAbsent
+			tvdbSegs = append(tvdbSegs, s)
 		}
 		seen := map[int]bool{}
 		for _, id := range run.TMDBMovies {
@@ -289,6 +308,7 @@ func (p *amParser) anime(raw json.RawMessage) error {
 		}
 	}
 	ds.Segments = append(ds.Segments, amCollapse(tvdbSegs)...)
+	ds.Segments = append(ds.Segments, amUnnamed(&a, rec.Last, named)...)
 	// Runs that share a movie become one segment per movie.
 	sort.SliceStable(movieSegs, func(i, j int) bool {
 		x, y := &movieSegs[i], &movieSegs[j]
@@ -398,6 +418,68 @@ func (p *amParser) tvdbRun(a *amAnime, run *amRun, base domain.Segment, n int) [
 		}
 		out = append(out, s)
 		i = j
+	}
+	return out
+}
+
+// amUnnamed applies animap's rule for the episodes no run names
+// (docs/schema.md, "Reading an episode"). From 1 to the kind's last such an
+// episode lands nowhere on the row's series, or is not on TheTVDB when the
+// row has no tvdb_id. Past last it lands nowhere only on a row with
+// episodes_listed, as a number AniDB did not list; those absences carry
+// NoteAnimapUnlisted and the last of them is open. Past last on a row
+// without the list the file places nothing, and no segment is made.
+func amUnnamed(a *amAnime, last map[domain.EpKind]int, named map[domain.EpKind][][2]int) []domain.Segment {
+	if len(last) == 0 && !a.Listed {
+		return nil
+	}
+	var out []domain.Segment
+	add := func(kind domain.EpKind, from, to int, note string) {
+		s := domain.Segment{
+			AID: a.AniDBID, Kind: kind, SrcStart: from, SrcEnd: to, SrcPerStep: 1, TgtPerStep: 1,
+			Provider: "tvdb", ObjKind: ObjSeries, Ordering: OrderingAired, State: StateAbsent,
+			Source: SourceAnimap, Note: note,
+		}
+		if a.TVDBID > 0 {
+			s.ExternalID = strconv.Itoa(a.TVDBID)
+		}
+		out = append(out, s)
+	}
+	for _, kind := range kindOrder {
+		runs := named[kind]
+		sort.Slice(runs, func(i, j int) bool { return runs[i][0] < runs[j][0] })
+		n := last[kind]
+		// gap emits the unnamed numbers from..to (to 0: open), split at last.
+		gap := func(from, to int) {
+			if to != 0 && to < from {
+				return
+			}
+			if from <= n {
+				end := n
+				if to != 0 && to < n {
+					end = to
+				}
+				add(kind, from, end, noteAnimapUnnamed)
+				from = end + 1
+			}
+			if a.Listed && (to == 0 || from <= to) {
+				add(kind, from, to, NoteAnimapUnlisted)
+			}
+		}
+		next := 1
+		for _, r := range runs {
+			if r[0] > next {
+				gap(next, r[0]-1)
+			}
+			if r[1]+1 > next {
+				next = r[1] + 1
+			}
+		}
+		if a.Listed {
+			gap(next, 0)
+		} else if next <= n {
+			gap(next, n)
+		}
 	}
 	return out
 }
