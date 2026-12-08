@@ -1,8 +1,10 @@
 # Development status
 
-Last updated: 2026-12-05 (artwork: TMDB season posters, series logos, stills of episodes added later).
+Last updated: 2026-12-08 (Animap as the primary mapping source).
 
 This file is the hand-over between sessions. It is updated in the same commit as any behaviour change. If you are starting cold, read [AGENTS.md](../AGENTS.md), then this file, then go to "Next steps for a cold start" at the bottom.
+
+**Summary of the Animap session of 2026-12-08.** Kura downloaded and parsed Animap beside Anime-Lists but ranked Anime-Lists first, so where they disagreed (about 2,000 ranges) Kura used Anime-Lists' hand-edited answer over Animap's checked one. Now Animap ranks first on every edge it has data for (TVDB episodes, movies, AniList entries), a stated placement beats an inherited default, Animap's reading rule for episodes its file does not name is applied, and an Animap download must match its `.sha256` sidecar. [ADR 0033](adr/0033-animap-primary-mapping-source.md). Details under "Animap as the primary mapping source, added on 2026-12-08".
 
 **Summary of the artwork session of 2026-12-05.** The owner saw in Silo that every episode of a show showed the same image, that no show had a logo, and that a single-anime show had the same poster for the show, its season and its specials. Stills were queued only for episodes the library held at the anime's last metadata refresh, and a new file starts no refresh: a publish that adds links now queues the images of those anime. ani.zip's `Clearlogo` is now published as `clearlogo.<ext>`. TMDB became an optional source of season and specials posters, with the operator's own key, sealed, off without one ([ADR 0029](adr/0029-tmdb-season-posters.md), new package `internal/tmdb`, migration `0024`, `GET`/`PUT /settings/tmdb`, a card under Settings → Metadata). **Not tested against a running Silo, and the TMDB client never ran against TMDB.** Details under "Artwork, added on 2026-12-05".
 
@@ -772,6 +774,24 @@ On the owner's installation, confirming the first season 2 file of the WBDP Arsl
 - **A publish request merged into a running publish was lost.** `Store.EnqueueWith` returned the active job of a key, queued or running. A running publish had already planned, so the change behind the request waited for the next publish. `EnqueueOptions.FollowRunning` (used by `EnqueuePublish` only) queues one follow-up job, `publish:<id>:follow-up`, instead; `pubLocks` keeps the two apart. Test: `internal/store` `TestEnqueueFollowRunning`. Other kinds keep merging into a running job; a scan or rerun asked for while one runs may miss a change the same way, not seen so far.
 - **Weaknesses left.** A rule made before the change covers every file of its folder. A pack folder whose file names state no season but whose subfolders do (`Season 1/01.mkv`) is not affected: there each season is its own release folder. A rule remembered from a file that states season 2 still covers a file in the folder that states no season at all, which in a pack of named seasons is usually an extra.
 
+### Animap as the primary mapping source, added on 2026-12-08
+
+[ADR 0033](adr/0033-animap-primary-mapping-source.md), amending 0003.
+
+| Change | Tests |
+|---|---|
+| `mapping.DefaultAuthority`: Animap first on `anidb-tvdb-ep`, `anidb-movie` and `anidb-entry`; Anime-Lists keeps `anidb-tmdb-ep` and `absolute`. Within a range a stated placement or absence beats a default-only placement, which beats a yielding absence (Anime-Lists `-0`, an Animap list absence past `last`); then rank | `internal/mapping` `TestMergeAuthority` (default table, stated beats default either way round, a table with Anime-Lists first), `TestMergeConfidence` and the resolver tests updated to the new winners |
+| A disagreeing source whose every row repeats a winning row (Anime-Lists naming one of the movies Animap lists) gets a conflict per winning row it lacks; before, the range was marked `conflict` with no conflict row | `TestMergeConfidence` (Kizumonogatari) |
+| `ParseAnimap` applies Animap's reading rule: an unnamed episode within the kind's `last` is absent; past `last` on a row with `episodes_listed` it is absent with `NoteAnimapUnlisted` (open-ended at the end), and gives way to any placement without a conflict; a run without `tvdb` on a row without `tvdb_id` is absent. Before, all of these were unknown | `TestParseAnimapReadingRule` (written first and failing on the old parser), `TestMergeAnimapAbsences`, `TestToProvider` |
+| `datasets.Source.SHA256Sidecar` (Animap): `<URL>.sha256` is fetched after a `200`; a mismatching download is recorded as rejected and not stored; an unusable sidecar is `ErrSidecar` and imports nothing | `internal/datasets` `TestUpdateChecksumSidecar` (match, mismatch, 404, garbage, short, oversized, new release, 304 without sidecar, import from a file) |
+| Animap first in `datasets.Sources` (merge order); `datasets_update` and `kura datasets update` try every source before failing | Existing job and command tests; run by hand against the live sources (below) |
+| Interface text: Mapping → Conflicts, Settings → Mapping datasets, the dataset status card; OpenAPI descriptions of `/mapping/conflicts` and `/datasets/update` | `web` typecheck and unit tests |
+
+- **Scheduled updates already existed** and were checked: `datasets.update_interval_hours`, default 24, 0 disables; the scheduler evaluates it at start-up and every 30 seconds, and starts an update when the newest `datasets_update` job is at least that old. Each update sends `If-None-Match`, and a failure keeps the last good import. Nothing was added.
+- **On the real files** (Animap v2026.12.07, Anime-Lists of the same day): 2,148 conflicts (2,020 TVDB, 128 TMDB movies); Animap wins 1,937 TVDB and all 128 movie ranges, Anime-Lists 83 (its stated row against an Animap default). The old table gave Anime-Lists 1,784 TVDB and all 128 movie ranges. Per AniDB episode, against the old code: 688 TVDB ranges (9,536 episodes) now land elsewhere, 150 ranges (426 episodes) now land nowhere, 42 movie ranges (83 episodes) name Animap's list of movies, and 8,689 ranges within the compared numbers changed from unknown to absent. Examples: One Piece (69) regular 590 was S16E12, now S00E39; Kimi ga Nozomu Eien: Next Season (5470) regular 1-2 were S02E01-02, now S00E11-12; The Animatrix (517) regular 1 was S01E01, now S01E09; Koyomimonogatari (11827) is unchanged (both say S00E21-32), now with Animap as the first source.
+- **Live run** (2026-12-08, by hand, temporary data directory): `kura datasets update` activated Animap (sidecar matched) and Anime-Lists; a second run answered `not_modified` for both.
+- **Weaknesses.** The merged index holds 184,000 segments instead of 87,000 and about 95 MB of heap instead of 62 MB, nearly all of it open-ended "AniDB lists no such episode" absences per kind. A film TMDB lists in parts now resolves as ambiguous at TMDB (Kizumonogatari and 41 other ranges). A stepped Anime-Lists row (`3:1`, `1:4`) is still never split, so where Animap wins part of it the whole row stays beside Animap's (Lupin Sansei: Goodbye Partner, regular 1, is listed twice at S00E46). The release behind Animap's `latest` can change between the file and its sidecar; that update is then rejected and the next one fetches both again. The sigstore signature is not checked. An installation that upgrades keeps its identifications until the next activated import queues the identify rerun.
+
 ### New shows wait for relations, added on 2026-12-07
 
 On 2026-12-06 the Yu Yu Hakusho film (AniDB 753) was imported and published before any source had read its relations, so it became a show of its own; the refresh that tied it to the series came later, and a stored show is never moved. It was moved by hand on the owner's installation (`PUT /presentations/{id}/seasons/{anime_id}` into the series' show as season 2); Silo kept its old item for the film with the file missing. [ADR 0032](adr/0032-new-shows-wait-for-relations.md).
@@ -948,7 +968,7 @@ Statuses below marked "not re-checked" were not examined in the 2026-11-30 serve
 4. A committed synthetic fixture for the library-versus-release disagreement: **done** (the `S01E03` link to file 103 in the importer, command-line and API tests).
 5. Restart-recovery test on the SQLite-backed journal: **done** for one crash point (`internal/api` `TestRestartRecovery`: a crash between a link's journal begin and its commit, then a restart). Not done: a crash at every step boundary on the SQLite journal, and any crash during an import.
 6. A mapping override and a manual identification survive a dataset refresh: manual identifications survive a re-identification (tested); the override case is **not re-checked**.
-7. Reject a bad dataset import and keep the last good one: implemented in `internal/datasets`; **not re-checked**.
+7. Reject a bad dataset import and keep the last good one: **done**, re-checked on 2026-12-08 (`TestImportFileActivateRejectLoad`, `TestUpdateOverHTTPS`, `TestUpdateChecksumSidecar`), and run once against the live sources.
 8. Review queue: list by reason, show evidence, confirm, reject, ignore, bulk confirm and save a match rule are **done through the API**, and so are listing and deleting match rules and re-running identification for a scope. The command line has list and confirm only.
 9. Sidecar writing beyond `tvshow.nfo`, and a source for the metadata: **done on fakes** since 2026-11-30 (`season.nfo`, episode `.nfo`, an optional poster, from AniDB's HTTP API). It needs an operator-registered AniDB client and has not been run against AniDB or checked in a running Silo.
 10. CI: build, vet, test, race, the content-read lint. **Written, not run**: `.github/workflows/ci.yml`, and the same steps locally in `scripts/check.sh`.
@@ -996,7 +1016,7 @@ The README lists no open defects. Structural limits:
 - The offline database, Fribb, AniBridge and ani.zip have no parser. `Merge` already ranks them by name.
 - `pin` overrides, shadow hashes and override review states are not modelled.
 - `TgtEnd = 0` means open, so a closed run that ends at provider episode 0 cannot be told from an open one.
-- The two datasets disagree on 2,051 ranges in the 2026-11-30 files. Each is a place where identification is penalised or sent to review.
+- The two datasets disagree on 2,051 ranges in the 2026-11-30 files and on 2,148 in the 2026-12-07 files. Each is a place where identification is penalised or sent to review. Since 2026-12-08 Animap wins all but 83 of them (ADR 0033).
 
 ### `internal/fsmeta`
 

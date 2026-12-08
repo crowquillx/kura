@@ -7,7 +7,7 @@ The design it implements is in `docs/research/mappings-and-parsing.md`, section 
 ```go
 al, _ := mapping.ParseAnimeLists(xmlReader)
 am, _ := mapping.ParseAnimap(jsonReader)
-eff := mapping.Merge(al, am)          // or MergeWith(Options{Authority, Overrides}, ...)
+eff := mapping.Merge(am, al)          // or MergeWith(Options{Authority, Overrides}, ...)
 ix := mapping.NewIndex(eff)
 
 ix.ToProvider(domain.EpisodeRef{AID: 239, Kind: "R", Number: 103}, "tvdb", "aired") // S03E20
@@ -15,7 +15,7 @@ ix.FromProvider("tvdb", "78857", 3, 20)                                         
 ix.FromAbsolute("tvdb", "78857", 103)                                             // aid 239 R103
 ```
 
-Parsing both real files, merging and indexing takes about 0.8 s and about 150 MB of live heap on the 2026-11-30 downloads.
+Parsing both real files, merging and indexing takes about 0.8 s and about 150 MB of live heap on the 2026-11-30 downloads. On the 2026-12-07 downloads, with Animap's reading rule applied, the merged index holds 184,000 segments (87,000 without the rule) and keeps about 95 MB of heap (62 MB without it).
 
 ## Formats handled
 
@@ -59,7 +59,11 @@ The `anime` and `entries` arrays are decoded one element at a time. A top-level 
 | consecutive single-episode runs with the same target | one `n:1` segment |
 | target `series` | the segment's `ExternalID`, instead of the anime's `tvdb_id` |
 | `"tvdb": []` | `State="absent"` |
-| no `tvdb` key | no segment: unknown |
+| no `tvdb` key, row with a `tvdb_id` | no segment: unknown |
+| no `tvdb` key, row without a `tvdb_id` | `State="absent"` with no `ExternalID`: not on TheTVDB |
+| an episode no run names, from 1 to the kind's `last` | `State="absent"` on the row's series (none without a `tvdb_id`), note "no run names the episode" |
+| an episode no run names, past `last`, row with `episodes_listed` | `State="absent"` with `Note=NoteAnimapUnlisted`: AniDB did not list it when the file was built. The last such segment of each kind is open; a kind with no `last` is absent from 1 |
+| an episode no run names, past `last`, row without `episodes_listed` | no segment: the file does not place it |
 | `tmdb_movies` | one `tmdb` `movie` segment per movie, runs joined |
 | entry `parts` | `anilist` (and `mal`, when the entry has exactly one MAL ID) segments with `Ordering="entry"`. The first part is numbered from 1 inside the entry; later parts and `combined` parts get `TgtStart=0`, meaning "in this entry, position unknown" |
 
@@ -86,17 +90,23 @@ Worked examples, as produced from the real files:
 
 `Merge` groups segments by (anime, kind, provider, object kind, absolute or not), cuts each group at every segment boundary, and compares what each source says per resulting range. Two sources agree when they give the same set of provider coordinates for every episode of the range; the shape of the rows does not matter.
 
-The winner is the best-ranked source. Ranks come from `Authority`, by edge kind; `DefaultAuthority()` is the table in research section 6.4:
+The winner is the best-ranked of the strongest sources. Ranks come from `Authority`, by edge kind. `DefaultAuthority()` puts Animap first on every edge it covers and keeps the order of research section 6.4 behind it (ADR 0033):
 
 | Edge | Rank order |
 |---|---|
-| `anidb-tvdb-ep` | anime-lists, animap, anibridge |
-| `anidb-tmdb-ep` | anime-lists, anibridge |
-| `anidb-movie` | anime-lists, animap, anibridge |
-| `anidb-entry` | aod, animap, anibridge |
-| `absolute` | anime-lists |
+| `anidb-tvdb-ep` | animap, anime-lists, anibridge |
+| `anidb-tmdb-ep` | anime-lists, anibridge (Animap has no TMDB TV placements) |
+| `anidb-movie` | animap, anime-lists, anibridge |
+| `anidb-entry` | animap, aod, anibridge |
+| `absolute` | anime-lists (Animap has no absolute numbering) |
 
-A source not listed for an edge ranks after the listed ones, in argument order. One exception to rank: a placement beats a bare absence. Anime-Lists writes `-0` to cancel its own default, which is weaker than another source naming an episode (Owarimonogatari 2017 regular 1 and 2). The pair is still recorded as a conflict.
+A source not listed for an edge ranks after the listed ones, in argument order. Strength comes before rank, per range:
+
+1. A stated placement or a stated absence.
+2. A placement that rests only on an inherited default (Anime-Lists' `defaulttvdbseason`, Animap's `default: true`). Animap's default is Anime-Lists' default carried over, so an Anime-Lists row that states another place wins (`TestMergeAuthority`).
+3. An absence that yields: Anime-Lists' `-0`, which cancels its own default and is weaker than another source naming an episode (Owarimonogatari 2017 regular 1 and 2), and an Animap absence read from AniDB's episode list past `last` (`NoteAnimapUnlisted`), which may be older than an episode AniDB lists now.
+
+A losing row is recorded as a conflict, except an Animap list absence beside a placement: it says nothing about where an episode lands, so it neither agrees nor conflicts. When every row of a disagreeing source repeats one of the winner's (Anime-Lists names one of the movies Animap lists), each winning row it lacks is recorded against it.
 
 | Confidence | When |
 |---|---|
@@ -111,7 +121,7 @@ Linear rows are split where the answer changes, so one Anime-Lists default can c
 
 Overrides are applied last. `replace` and `suppress` remove the effective segments in scope (AID and provider, optionally a kind and an episode range), cutting linear rows at the scope's edges and dropping stepped rows that overlap it; `replace` and `add` then insert their segments with confidence `verified`.
 
-On the 2026-11-30 files the two datasets disagree on 2,051 ranges: 1,923 on TVDB episodes and 128 on TMDB movies.
+On the 2026-11-30 files the two datasets disagree on 2,051 ranges: 1,923 on TVDB episodes and 128 on TMDB movies. On the 2026-12-07 files they disagree on 2,148: 2,020 on TVDB episodes, of which Animap wins 1,937 and Anime-Lists 83 (a stated row against an Animap default), and 128 on TMDB movies, all won by Animap. Under the old table Anime-Lists won 1,784 of the TVDB ranges and all 128 movie ranges.
 
 ## The resolver
 
@@ -144,7 +154,8 @@ It never picks between two places. `Index.TMDBSeries(aid)` returns the TMDB seri
 
 - No default is emitted for AniDB specials without a row. Consumers such as HAMA assume "special N is S00EN"; Animap does emit such defaults, so they appear when Animap is merged.
 - TMDB TV placements are mostly copies of the TVDB ones and are marked `default`. Nothing checks them against TMDB.
-- Reading several `tmdbid`/`imdbid` values by position is a convention, not something the file states. It conflicts with Animap, which lists every movie for every run.
+- Reading several `tmdbid`/`imdbid` values by position is a convention, not something the file states. It conflicts with Animap, which lists every TMDB record of a work for every run, and Animap wins: such an episode names several movies, and `ResolveEpisode` answers `ambiguous` (Kizumonogatari).
+- Animap's absence of a TMDB movie (a run without `tmdb_movies`) is not turned into an absent segment; only TheTVDB gets the reading rule.
 - `<before>` (where a special sits in watch order) is not read.
 - Anime-Lists has no episode counts, so its defaults are open ended; the tail rule above needs `Last` from Animap.
 - Derived absolute numbers count provider episodes per season from mapped segments only. A season with unmapped episodes, a gap in season numbers, or a series spread over several AniDB entries with unknown lengths yields no answer. Franchise-wide numbering across separate series (Boruto 1 as 721) is not attempted.
@@ -160,3 +171,4 @@ It never picks between two places. `Index.TMDBSeries(aid)` returns the TMDB seri
 - `testdata/anime-lists.xml` and `testdata/animap.json` are hand-written fixtures in the two formats, with deliberately broken rows.
 - `real_test.go` runs when `local/anime-list-master.xml` and `local/animap.json` exist at the repository root, or in the directory named by `KURA_LOCAL_DATA`. It logs counts, warnings, timings and ten conflicts, and checks real lookups and the round-trip property.
 - `go test -fuzz FuzzParseAnimeLists` and `-fuzz FuzzParseAnimap` parse arbitrary bytes, then merge, index and resolve whatever parsed.
+- `TestParseAnimapReadingRule` covers the reading rule for unnamed episodes; `TestMergeAnimapAbsences` how those absences meet Anime-Lists' placements; `TestMergeAuthority` the default table and the strength order.

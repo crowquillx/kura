@@ -29,16 +29,54 @@ const (
 // datasets were passed to Merge.
 type Authority map[string][]string
 
-// DefaultAuthority returns the table in docs/research/mappings-and-parsing.md
-// section 6.4.
+// DefaultAuthority returns the rank table: Animap first on every edge it
+// covers, then the order of docs/research/mappings-and-parsing.md section
+// 6.4. Animap is checked against AniDB's episode lists, TheTVDB's official
+// order and TMDB before each release, and carries no TMDB TV placements or
+// absolute numbering, so those two edges keep Anime-Lists first (ADR 0033).
 func DefaultAuthority() Authority {
 	return Authority{
-		EdgeEntry:    {SourceAOD, SourceAnimap, SourceAniBridge},
-		EdgeTVDBEp:   {SourceAnimeLists, SourceAnimap, SourceAniBridge},
+		EdgeEntry:    {SourceAnimap, SourceAOD, SourceAniBridge},
+		EdgeTVDBEp:   {SourceAnimap, SourceAnimeLists, SourceAniBridge},
 		EdgeTMDBEp:   {SourceAnimeLists, SourceAniBridge},
-		EdgeMovie:    {SourceAnimeLists, SourceAnimap, SourceAniBridge},
+		EdgeMovie:    {SourceAnimap, SourceAnimeLists, SourceAniBridge},
 		EdgeAbsolute: {SourceAnimeLists},
 	}
+}
+
+// yieldingAbsence reports whether an absence gives way to another source's
+// placement whatever the ranks. Anime-Lists writes "-0" to cancel its own
+// default, which is weaker evidence than another source naming an episode,
+// and an Animap absence read from AniDB's episode list past the kind's last
+// (NoteAnimapUnlisted) may be older than an episode AniDB lists now. Animap's
+// other absences are stated placements and rank like any placement.
+func yieldingAbsence(s *domain.Segment) bool {
+	return s.State == StateAbsent && (s.Source != SourceAnimap || s.Note == NoteAnimapUnlisted)
+}
+
+// strength orders what one source says about an interval: 2 for a stated
+// placement or absence, 1 for a placement that rests only on a default, 0
+// for an absence that yields.
+func (m *merger) strength(list []int) int {
+	switch {
+	case yieldingAbsence(m.segs[list[0]]):
+		return 0
+	case m.allDefault(list):
+		return 1
+	}
+	return 2
+}
+
+// unlisted reports whether every row is an Animap absence read from AniDB's
+// episode list. Such rows say nothing about a placement another source
+// states, so they neither agree nor conflict with one.
+func (m *merger) unlisted(list []int) bool {
+	for _, i := range list {
+		if s := m.segs[i]; s.State != StateAbsent || s.Source != SourceAnimap || s.Note != NoteAnimapUnlisted {
+			return false
+		}
+	}
+	return true
 }
 
 // EdgeKind returns the authority class of a segment.
@@ -313,27 +351,31 @@ func (m *merger) group(idx []int) {
 			}
 		}
 		sort.Slice(sources, func(x, y int) bool { return m.rank(edge, sources[x]) < m.rank(edge, sources[y]) })
-		// The best-ranked source wins, except that a placement beats a bare
-		// "not there": Anime-Lists writes "-0" to cancel its own default,
-		// which is weaker evidence than another source naming an episode.
-		winner := sources[0]
+		// The best-ranked of the strongest sources wins: a stated placement
+		// or a stated absence beats a placement that rests only on an
+		// inherited default, which beats an absence that yields
+		// (yieldingAbsence). Animap marks a target carried over from
+		// Anime-Lists' default as such, and a stated placement elsewhere is
+		// better evidence than that.
+		winner, best := sources[0], -1
 		for _, di := range sources {
-			if m.segs[bySource[di][0]].State != StateAbsent {
-				winner = di
-				break
+			if st := m.strength(bySource[di]); st > best {
+				winner, best = di, st
 			}
 		}
+		placed := m.segs[bySource[winner][0]].State != StateAbsent
 		perEpisode := stepped || a == b
 		wsig := m.signature(bySource[winner], a, b, perEpisode)
 		allDefault := m.allDefault(bySource[winner])
 		conf := ""
 		agreeing := []int{winner}
 		for _, di := range sources {
-			if di == winner {
+			if di == winner || (placed && m.unlisted(bySource[di])) {
 				continue
 			}
 			if m.signature(bySource[di], a, b, perEpisode) != wsig {
 				conf = ConfConflict
+				recorded := len(conflicts)
 				for _, li := range bySource[di] {
 					wi := bySource[winner][0]
 					// A losing row that repeats one of the winner's rows is
@@ -353,6 +395,29 @@ func (m *merger) group(idx []int) {
 						continue
 					}
 					conflicts = append(conflicts, conflictRun{wi, li, a, b})
+				}
+				if len(conflicts) == recorded {
+					// Every losing row repeats one of the winner's: the loser
+					// says less, as when Anime-Lists names one of the movies
+					// Animap lists. Record each winning row it lacks.
+					li := bySource[di][0]
+					for _, wi := range bySource[winner] {
+						wsig1 := m.signature([]int{wi}, a, b, perEpisode)
+						missing := true
+						for _, x := range bySource[di] {
+							if m.signature([]int{x}, a, b, perEpisode) == wsig1 {
+								missing = false
+							}
+						}
+						if !missing {
+							continue
+						}
+						if n := len(conflicts); n > 0 && conflicts[n-1].winner == wi && conflicts[n-1].loser == li && conflicts[n-1].b+1 == a {
+							conflicts[n-1].b = b
+							continue
+						}
+						conflicts = append(conflicts, conflictRun{wi, li, a, b})
+					}
 				}
 				continue
 			}

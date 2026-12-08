@@ -42,13 +42,21 @@ type Source struct {
 	Name  string
 	URL   string
 	Parse func(io.Reader) (*mapping.Dataset, error)
+	// SHA256Sidecar says the file is published with "<URL>.sha256", a
+	// sha256sum line, beside it. A download that does not match it is
+	// rejected.
+	SHA256Sidecar bool
 }
 
-// Sources lists the datasets Kura knows, in merge order.
+// Sources lists the datasets Kura knows, in merge order: Animap, the
+// primary source (ADR 0033), first.
 var Sources = []Source{
+	{Name: "animap", URL: "https://github.com/cplieger/animap/releases/latest/download/animap.json", Parse: mapping.ParseAnimap, SHA256Sidecar: true},
 	{Name: "anime-lists", URL: "https://raw.githubusercontent.com/Anime-Lists/anime-lists/master/anime-list-master.xml", Parse: mapping.ParseAnimeLists},
-	{Name: "animap", URL: "https://github.com/cplieger/animap/releases/latest/download/animap.json", Parse: mapping.ParseAnimap},
 }
+
+// MaxSidecarSize caps a checksum sidecar download.
+const MaxSidecarSize = 4 << 10
 
 // countedRows are the Dataset.Stats keys the 90% rule compares.
 var countedRows = []string{"anime", "episodes", "links", "segments"}
@@ -58,6 +66,9 @@ var (
 	ErrNotHTTPS      = errors.New("datasets: only https URLs are fetched")
 	ErrTooLarge      = fmt.Errorf("datasets: file is larger than %d bytes", MaxSize)
 	ErrNoActive      = errors.New("datasets: no active import; run `kura datasets update` or `kura datasets import-file`")
+	// ErrSidecar is a checksum sidecar that could not be fetched or read.
+	// Nothing is imported, and the active import stays.
+	ErrSidecar = errors.New("datasets: checksum sidecar unusable")
 )
 
 // Outcome values of a Result.
@@ -167,7 +178,47 @@ func (m *Manager) Update(ctx context.Context, source string) (Result, error) {
 	if resp.ContentLength > MaxSize {
 		return Result{}, ErrTooLarge
 	}
-	return m.ingest(ctx, src, raw, resp.Header.Get("ETag"), resp.Body)
+	want := ""
+	if src.SHA256Sidecar {
+		if want, err = fetchSidecar(ctx, &c, raw+".sha256"); err != nil {
+			return Result{}, fmt.Errorf("datasets: fetch %s checksum: %w", source, err)
+		}
+	}
+	return m.ingest(ctx, src, raw, resp.Header.Get("ETag"), want, resp.Body)
+}
+
+// fetchSidecar reads the SHA-256 a "<file>.sha256" sidecar states: the
+// first field of a sha256sum line, 64 hexadecimal digits.
+func fetchSidecar(ctx context.Context, c *http.Client, raw string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "kura")
+	resp, err := c.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("%w: HTTP %s", ErrSidecar, resp.Status)
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, MaxSidecarSize+1)) //kura:allow-content-io reads the checksum sidecar of a dataset download, not media
+	if err != nil {
+		return "", err
+	}
+	if len(b) > MaxSidecarSize {
+		return "", fmt.Errorf("%w: larger than %d bytes", ErrSidecar, MaxSidecarSize)
+	}
+	fields := strings.Fields(string(b))
+	if len(fields) == 0 || len(fields[0]) != sha256.Size*2 {
+		return "", fmt.Errorf("%w: no SHA-256 in it", ErrSidecar)
+	}
+	sum := strings.ToLower(fields[0])
+	if _, err := hex.DecodeString(sum); err != nil {
+		return "", fmt.Errorf("%w: no SHA-256 in it", ErrSidecar)
+	}
+	return sum, nil
 }
 
 // ImportFile imports a dataset from a local file, for offline use.
@@ -185,12 +236,13 @@ func (m *Manager) ImportFile(ctx context.Context, source, path string) (Result, 
 	if err != nil {
 		abs = path
 	}
-	return m.ingest(ctx, src, "file://"+abs, "", f)
+	return m.ingest(ctx, src, "file://"+abs, "", "", f)
 }
 
 // ingest stores the bytes under their checksum, validates them and activates
-// or rejects the import.
-func (m *Manager) ingest(ctx context.Context, src Source, ref, etag string, r io.Reader) (Result, error) {
+// or rejects the import. A non-empty want is the SHA-256 the publisher
+// states for the file; bytes with another checksum are rejected and not kept.
+func (m *Manager) ingest(ctx context.Context, src Source, ref, etag, want string, r io.Reader) (Result, error) {
 	res := Result{Source: src.Name}
 	dir := filepath.Join(m.Dir, src.Name)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -222,6 +274,12 @@ func (m *Manager) ingest(ctx context.Context, src Source, ref, etag string, r io
 	active, err := q.GetActiveDatasetImport(ctx, src.Name)
 	hasActive := err == nil
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return res, err
+	}
+	if want != "" && want != res.SHA256 {
+		// A changed or truncated download: record the refusal, keep the
+		// active import, and do not store the bytes.
+		err := m.record(ctx, src, ref, etag, &res, "checksum "+res.SHA256+" does not match the published "+want)
 		return res, err
 	}
 	if hasActive && active.Sha256 == res.SHA256 {
@@ -264,14 +322,21 @@ func (m *Manager) ingest(ctx context.Context, src Source, ref, etag string, r io
 			}
 		}
 	}
+	err = m.record(ctx, src, ref, etag, &res, reason)
+	return res, err
+}
+
+// record inserts the import row and activates it, or rejects it with the
+// reason, in one transaction, and emits the matching event.
+func (m *Manager) record(ctx context.Context, src Source, ref, etag string, res *Result, reason string) error {
 	counts, _ := json.Marshal(res.Counts)
 	if res.Counts == nil {
 		counts = []byte("{}")
 	}
-	err = m.Store.Tx(ctx, func(q *db.Queries) error {
+	return m.Store.Tx(ctx, func(q *db.Queries) error {
 		now := m.Store.Now()
 		id, err := q.InsertDatasetImport(ctx, db.InsertDatasetImportParams{
-			Source: src.Name, UpstreamRef: ref, Etag: etag, Sha256: res.SHA256, Size: n,
+			Source: src.Name, UpstreamRef: ref, Etag: etag, Sha256: res.SHA256, Size: res.Size,
 			FetchedAt: now, RowCounts: string(counts), Status: "staged",
 		})
 		if err != nil {
@@ -294,7 +359,6 @@ func (m *Manager) ingest(ctx context.Context, src Source, ref, etag string, r io
 		}
 		return m.Store.Emit(ctx, q, "dataset.activated", res)
 	})
-	return res, err
 }
 
 // parseFile parses a stored dataset file and checks its checksum on the way.

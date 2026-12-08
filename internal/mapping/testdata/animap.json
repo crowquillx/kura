@@ -95,7 +95,11 @@
                  {"season": 5, "episode": 3, "episode_ids": [6253103]}, {"season": 5, "episode": 4, "episode_ids": [6277689]}]},
        {"kind": "regular", "start": 2, "end": 2, "anidb_episode_ids": [188747],
         "tvdb": [{"season": 5, "episode": 5, "episode_ids": [6277745]}, {"season": 5, "episode": 6, "episode_ids": [6277744]},
-                 {"season": 5, "episode": 7, "episode_ids": [6253482]}]}
+                 {"season": 5, "episode": 7, "episode_ids": [6253482]}]},
+       {"kind": "other", "start": 1, "end": 1, "tvdb": []},
+       {"kind": "other", "start": 2, "end": 3, "tvdb": [{"season": 5, "episode": 1}]},
+       {"kind": "other", "start": 4, "end": 4, "tvdb": []},
+       {"kind": "other", "start": 5, "end": 9, "tvdb": [{"season": 5, "episode": 3}]}
      ]},
     {"anidb_id": 900010, "type": "TV", "tvdb_id": 999010, "last": {"regular": 24},
      "episodes": [

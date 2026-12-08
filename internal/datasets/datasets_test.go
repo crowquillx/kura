@@ -2,6 +2,8 @@ package datasets
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -209,5 +211,101 @@ func TestUpdateOverHTTPS(t *testing.T) {
 	}
 	if got := statuses(t, m); got != "anime-lists:active" {
 		t.Fatalf("statuses after failures: %s", got)
+	}
+}
+
+func TestUpdateChecksumSidecar(t *testing.T) {
+	ctx := context.Background()
+	m := manager(t)
+	good := fixture(t, "animap.json")
+	sum := func(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
+	var body atomic.Value // []byte served as animap.json
+	var sidecar atomic.Value
+	body.Store(good)
+	sidecar.Store(sum(good) + "  animap.json\n")
+	var sidecarStatus atomic.Int32
+	sidecarStatus.Store(http.StatusOK)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/animap.json":
+			b := body.Load().([]byte)
+			w.Header().Set("ETag", `"`+sum(b)[:8]+`"`)
+			if r.Header.Get("If-None-Match") == `"`+sum(b)[:8]+`"` {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+			_, _ = w.Write(b)
+		case "/animap.json.sha256":
+			w.WriteHeader(int(sidecarStatus.Load()))
+			_, _ = w.Write([]byte(sidecar.Load().(string)))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	m.Client = srv.Client()
+	m.URLs = map[string]string{"animap": srv.URL + "/animap.json"}
+
+	res, err := m.Update(ctx, "animap")
+	if err != nil || res.Outcome != OutcomeActivated || res.SHA256 != sum(good) {
+		t.Fatalf("matching sidecar: %+v %v", res, err)
+	}
+
+	// A file that does not match the published checksum is rejected, is
+	// not kept, and the active import stays.
+	bad := append(append([]byte(nil), good...), ' ')
+	body.Store(bad)
+	res, err = m.Update(ctx, "animap")
+	if err != nil || res.Outcome != OutcomeRejected || !strings.Contains(res.Reason, "does not match the published "+sum(good)) {
+		t.Fatalf("mismatch: %+v %v", res, err)
+	}
+	if _, err := os.Stat(filepath.Join(m.Dir, "animap", sum(bad))); !os.IsNotExist(err) {
+		t.Errorf("mismatching file was stored: %v", err)
+	}
+	if got := statuses(t, m); got != "animap:active animap:rejected" {
+		t.Fatalf("statuses after mismatch: %s", got)
+	}
+
+	// A missing or unreadable sidecar imports nothing.
+	for _, c := range []struct {
+		name   string
+		status int
+		text   string
+	}{
+		{"404", http.StatusNotFound, sum(bad)},
+		{"garbage", http.StatusOK, "not a checksum\n"},
+		{"short", http.StatusOK, "abc123  animap.json\n"},
+		{"huge", http.StatusOK, strings.Repeat("a", MaxSidecarSize+1)},
+	} {
+		sidecarStatus.Store(int32(c.status))
+		sidecar.Store(c.text)
+		if res, err := m.Update(ctx, "animap"); !errors.Is(err, ErrSidecar) {
+			t.Errorf("%s sidecar: %+v %v", c.name, res, err)
+		}
+	}
+	sidecarStatus.Store(http.StatusOK)
+	if got := statuses(t, m); got != "animap:active animap:rejected" {
+		t.Fatalf("statuses after sidecar failures: %s", got)
+	}
+
+	// The publisher's new file and checksum are taken, in upper case too.
+	body.Store(bad)
+	sidecar.Store(strings.ToUpper(sum(bad)) + " *animap.json")
+	res, err = m.Update(ctx, "animap")
+	if err != nil || res.Outcome != OutcomeActivated {
+		t.Fatalf("new release: %+v %v", res, err)
+	}
+	// An unchanged release is answered 304 without reading the sidecar.
+	sidecarStatus.Store(http.StatusNotFound)
+	if res, err := m.Update(ctx, "animap"); err != nil || res.Outcome != OutcomeNotModified {
+		t.Fatalf("not modified: %+v %v", res, err)
+	}
+	// A local file has no sidecar to check.
+	path := filepath.Join(t.TempDir(), "animap.json")
+	if err := os.WriteFile(path, good, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := m.ImportFile(ctx, "animap", path); err != nil || res.Outcome != OutcomeActivated {
+		t.Fatalf("import-file: %+v %v", res, err)
 	}
 }

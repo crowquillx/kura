@@ -32,7 +32,7 @@ Must be usable on its own beside an existing Sonarr-managed acquisition stack.
 
 Acceptance criteria:
 
-- [ ] `kura datasets update` downloads Anime-Lists and Animap, stores the raw files by SHA-256, records a `dataset_imports` row, and keeps the last good import when a download fails or is rejected.
+- [x] `kura datasets update` downloads Anime-Lists and Animap, stores the raw files by SHA-256, records a `dataset_imports` row, and keeps the last good import when a download fails or is rejected. (Since 2026-12-08 Animap is the primary source and must match its published SHA-256; a scheduled update runs daily. Run once against the live sources.)
 - [ ] `kura import` reads an existing remote-mounted library using only `ReadDir`, `Lstat`, `Stat` and `Readlink`. An instrumented test proves zero content opens and zero bytes read.
 - [ ] Every imported file has a claim with evidence and a tier, or is in the review queue with the competing readings. (Since 2026-12-01 a release-folder consensus settles the file whose only link is wrong, and stored AniList, ani.zip and AniDB titles break ties between anime.)
 - [ ] A disagreement between the library's numbering and the release's own numbering puts the file in review.

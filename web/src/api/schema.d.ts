@@ -2556,7 +2556,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Ranges on which the datasets disagree. */
+        /**
+         * Ranges on which the datasets disagree.
+         * @description The winner is the dataset ranked first for the edge: Animap for TVDB
+         *     episodes, movies and AniList entries, Anime-Lists for TMDB TV
+         *     episodes and absolute numbering, which Animap does not carry. A
+         *     stated placement beats one that rests only on an inherited default,
+         *     and an Anime-Lists "-0" gives way to a placement (ADR 0033). A
+         *     mapping override outranks every dataset.
+         */
         get: {
             parameters: {
                 query?: {
@@ -3956,7 +3964,12 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Queue a download of the mapping datasets. */
+        /**
+         * Queue a download of the mapping datasets.
+         * @description Every named source is tried, Animap first. Animap's download must
+         *     match the SHA-256 in its published `animap.json.sha256`, or it is
+         *     rejected; a source that fails keeps its last good import.
+         */
         post: {
             parameters: {
                 query?: never;
@@ -3967,7 +3980,7 @@ export interface paths {
             requestBody?: {
                 content: {
                     "application/json": {
-                        sources?: ("anime-lists" | "animap")[];
+                        sources?: ("animap" | "anime-lists")[];
                     };
                 };
             };

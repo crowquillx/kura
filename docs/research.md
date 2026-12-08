@@ -53,7 +53,7 @@ Decisive evidence:
 
 Caveats:
 
-- The two datasets disagree on 2,051 ranges in the 2026-11-30 files: 1,923 on TVDB episodes and 128 on TMDB movies. (`internal/mapping/README.md`)
+- The two datasets disagree on 2,051 ranges in the 2026-11-30 files: 1,923 on TVDB episodes and 128 on TMDB movies; on 2,148 in the 2026-12-07 files. (`internal/mapping/README.md`)
 - No source is trustworthy alone for AniDB↔TMDB TV episodes. (Mappings, section 1)
 - Anime-Lists has no licence and no episode IDs. Animap and the offline-database continuation are each a few months old with one maintainer. (Mappings, sections 2.2, 2.4, 2.6)
 - Courmap was offline. Franchise-wide absolute numbering across separate AniDB entries is in no dataset. (Mappings, section 2.6 and question 13)
@@ -113,6 +113,7 @@ The reports recommend designs. The lead's decisions are final. These are the dif
 | Store segments, cross-references and an effective table in SQL. (Mappings, section 6.2) | Raw files plus an in-memory index. SQL holds import metadata and overrides only. (ADR 0003) |
 | "Verify required attributes by probe" before an upgrade switches. (Prior art, "Recommendations for Kura") | Verification in the default mode is manifest and `Lstat` size only. Attributes stay `declared` or `parsed` unless the user opts into analysis. |
 | Consult `files.ani.zip` first when enabled, UDP as the authority. (AniDB, "Order of operations") | Planned order was the index by info hash, then AniDB UDP `FILE`, then heuristics, with the mirror out of the path. **Changed on 2026-12-01 by ADR 0023:** the mirror is asked first and AniDB only for what it lacks, which is the research's order without "UDP as the authority" for a hit. |
+| Anime-Lists rank 1 for AniDB↔TVDB episodes and movies, the offline database rank 1 for entries, Animap second. (Mappings, section 6.4) | Followed until 2026-12-08. **Changed by ADR 0033:** Animap, now built from a maintained database checked against AniDB, TheTVDB and TMDB before each release, ranks first on every edge it covers; Anime-Lists keeps TMDB TV episodes and absolute numbering. A stated placement beats an inherited default. |
 
 ## Corrections between reports
 

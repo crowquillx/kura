@@ -320,7 +320,7 @@ function Conflicts({ aid }: { aid: number | undefined }) {
         <Button type="submit">Filter</Button>
         {q.data ? <span className="pb-2 text-sm text-muted tnum">{num(q.data.total)} conflicts</span> : null}
       </form>
-      <p className="text-xs text-faint">Ranges on which the datasets disagree. Anime-Lists outranks Animap; an override outranks both.</p>
+      <p className="text-xs text-faint">Ranges on which the datasets disagree. Animap outranks Anime-Lists, except on TMDB TV episodes and absolute numbering, which Animap does not have; an override outranks both.</p>
       {q.isPending ? (
         <Loading />
       ) : q.isError ? (

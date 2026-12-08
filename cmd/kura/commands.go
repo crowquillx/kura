@@ -39,6 +39,7 @@ func (a *env) cmdDatasets(args []string) error {
 		return err
 	}
 	var results []datasets.Result
+	var failed []error
 	switch args[0] {
 	case "update":
 		names := fs.Args()
@@ -47,10 +48,16 @@ func (a *env) cmdDatasets(args []string) error {
 				names = append(names, s.Name)
 			}
 		}
+		// Every source is tried; one that fails keeps its last good import
+		// and is reported after the others.
 		for _, n := range names {
 			r, err := m.Update(a.ctx, n)
 			if err != nil {
-				return err
+				if errors.Is(err, datasets.ErrUnknownSource) || a.ctx.Err() != nil {
+					return err
+				}
+				failed = append(failed, err)
+				continue
 			}
 			results = append(results, r)
 		}
@@ -81,7 +88,10 @@ func (a *env) cmdDatasets(args []string) error {
 		return fmt.Errorf("unknown datasets subcommand %q", args[0])
 	}
 	if *asJSON {
-		return a.printJSON(results)
+		if err := a.printJSON(results); err != nil {
+			return err
+		}
+		return errors.Join(failed...)
 	}
 	rejected := false
 	for _, r := range results {
@@ -100,9 +110,9 @@ func (a *env) cmdDatasets(args []string) error {
 		rejected = rejected || r.Outcome == datasets.OutcomeRejected
 	}
 	if rejected {
-		return errors.New("a dataset was rejected; the previous import stays active")
+		failed = append(failed, errors.New("a dataset was rejected; the previous import stays active"))
 	}
-	return nil
+	return errors.Join(failed...)
 }
 
 type mapFlag []fsmeta.Mapping

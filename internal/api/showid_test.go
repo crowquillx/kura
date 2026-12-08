@@ -137,7 +137,7 @@ func TestResolveEpisodeRoute(t *testing.T) {
 	}
 	series, _ := tvdb["series"].(map[string]any)
 	if tvdb["provider"] != "tvdb" || tvdb["state"] != "mapped" || tvdb["confidence"] != "agreed" || tvdb["shape"] != "one_to_one" ||
-		series["external_id"] != "78857" || series["season"] != float64(2) || series["number"] != float64(1) || fmt.Sprint(tvdb["sources"]) != "[anime-lists animap]" {
+		series["external_id"] != "78857" || series["season"] != float64(2) || series["number"] != float64(1) || fmt.Sprint(tvdb["sources"]) != "[animap anime-lists]" {
 		t.Errorf("tvdb: %v", tvdb)
 	}
 	// One AniDB episode over four TVDB episodes, and an episode that shares
