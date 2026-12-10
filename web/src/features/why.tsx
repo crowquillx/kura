@@ -1,10 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { assetQuery } from "../api/queries";
 import type { Candidate, Evidence, EpisodeRef, Identification, ParsedName } from "../api/types";
+import { anidbFileUrl } from "../lib/anidb";
 import { bytes, dateTime, epLabel, episodeText } from "../lib/format";
 import { confidenceText, evidenceKindName, identificationSentence, originName, TIER_WORDS, viaText } from "../lib/identification";
 import { reasonInfo } from "../lib/reasons";
 import { Dialog } from "../ui/Dialog";
+import { ExternalLink } from "../ui/ExternalLink";
 import { Badge, Button, DefList, ErrorState, Loading, StateBadge } from "../ui/primitives";
 import { ReasonBadge, ReasonLine } from "../ui/Reason";
 import { Term } from "../ui/Term";
@@ -79,7 +81,7 @@ function AniDBFileDetail({ d }: { d: Record<string, unknown> }) {
         {typeof d.group === "string" && d.group ? <Badge>{d.group}</Badge> : null}
       </p>
       <p className="text-xs text-faint wrap-anywhere tnum">
-        AniDB file {n(d.fid)}
+        {n(d.fid) > 0 ? <ExternalLink href={anidbFileUrl(n(d.fid))}>AniDB file {n(d.fid)}</ExternalLink> : "AniDB file"}
         {typeof d.size === "number" ? ` · ${bytes(d.size)} exactly` : ""}
         {typeof d.ed2k === "string" && d.ed2k ? ` · ed2k ${d.ed2k}` : ""}
         {coverage.length > 0 ? ` · covers ${coverage.map((c) => `${c.percent_start ?? c.PercentStart ?? 0}–${c.percent_end ?? c.PercentEnd ?? 100}%`).join(", ")} (AniDB's percentages)` : ""}

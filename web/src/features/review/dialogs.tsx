@@ -3,8 +3,10 @@ import { useEffect, useMemo, useState } from "react";
 import { api, ApiError } from "../../api/client";
 import { candidatesQuery, qk } from "../../api/queries";
 import { type BulkInput, type BulkResult, type CandidateAnime, type ConfirmBody, type EpisodeKind, type IdentificationListItem, PROVISIONAL_TYPES, type ProvisionalType } from "../../api/types";
+import { anidbAnimeUrl } from "../../lib/anidb";
 import { basename, cx, epLabel, KIND_NAMES, KIND_ORDER, num } from "../../lib/format";
 import { Dialog } from "../../ui/Dialog";
+import { ExternalLink } from "../../ui/ExternalLink";
 import { IconSearch, IconX } from "../../ui/icons";
 import { Badge, Button, Checkbox, ErrorState, Field, Input, Loading, Select, StateBadge, Textarea } from "../../ui/primitives";
 import { Term } from "../../ui/Term";
@@ -178,6 +180,7 @@ export function ManualAssignDialog({ item, busy, onClose, onConfirm }: ManualAss
     const present = new Set(anime.episodes.map((e) => e.kind as string));
     return KIND_ORDER.filter((k) => present.has(k));
   }, [anime]);
+  const titleOf = (k: string, n: number) => anime?.episodes.find((e) => e.kind === k && e.number === n)?.title;
   const isPicked = (k: string, n: number) => picked.some((p) => p.kind === k && p.number === n);
 
   function toggle(k: string, n: number, label: string) {
@@ -275,6 +278,9 @@ export function ManualAssignDialog({ item, busy, onClose, onConfirm }: ManualAss
           <section aria-label="Episodes" className="flex flex-col gap-2">
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="text-sm font-semibold">Episodes of {anime.title}</h3>
+              <ExternalLink href={anidbAnimeUrl(anime.aid)} className="text-xs">
+                AniDB
+              </ExternalLink>
               {kinds.length > 1 ? (
                 <Select aria-label="Episode kind" className="ml-auto w-auto" value={kind} onChange={(e) => setKind(e.target.value)}>
                   {kinds.map((k) => (
@@ -299,7 +305,7 @@ export function ManualAssignDialog({ item, busy, onClose, onConfirm }: ManualAss
                           type="button"
                           aria-pressed={on}
                           aria-label={`Episode ${e.label}${e.in_library ? ", already in the library" : ""}`}
-                          title={e.in_library ? "A file is already identified as this episode" : undefined}
+                          title={[e.title, e.in_library ? "A file is already identified as this episode" : ""].filter(Boolean).join(" · ") || undefined}
                           onClick={() => toggle(e.kind, e.number, e.label)}
                           className={cx(
                             "relative h-7 min-w-9 rounded-sm border px-1.5 text-xs tnum",
@@ -336,7 +342,10 @@ export function ManualAssignDialog({ item, busy, onClose, onConfirm }: ManualAss
             <ul className="flex flex-col gap-1.5">
               {picked.map((p, i) => (
                 <li key={`${p.kind}${p.number}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-line px-2.5 py-1.5 text-sm">
-                  <span className="font-medium tnum">Episode {p.label}</span>
+                  <span className="font-medium tnum">
+                    Episode {p.label}
+                    {titleOf(p.kind, p.number) ? <span className="font-normal text-muted"> · {titleOf(p.kind, p.number)}</span> : null}
+                  </span>
                   <Checkbox label="only part of it" checked={p.split} onChange={(e) => patch(i, { split: e.target.checked })} />
                   {p.split ? (
                     <span className="flex items-center gap-1.5 text-xs text-muted">

@@ -349,7 +349,7 @@ func (a *env) cmdMetadata(args []string) error {
 		force := fs.Bool("force", false, "ask again for anything older than 12 hours")
 		thumbs := fs.Int("thumbs", -1, "download at most this many episode stills now; -1 for all that are waiting")
 		asJSON := fs.Bool("json", false, "print JSON")
-		ties := fs.Bool("ties", false, "refresh the candidates of open ties between anime (review reason ambiguous_anime) instead, then identify those files again with the titles that came back")
+		ties := fs.Bool("ties", false, "refresh the candidates of open reviews instead, then identify the files that tie between anime again with the titles that came back")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}

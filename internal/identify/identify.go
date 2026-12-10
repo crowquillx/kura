@@ -1005,10 +1005,10 @@ func (d *identifier) library() {
 	}
 }
 
-// kindOf maps the parser's EpisodeKind to the AniDB kind it steers towards.
+// KindOf maps the parser's EpisodeKind to the AniDB kind it steers towards.
 // alsoRegular is true for kinds that are regular episodes of an anime whose
 // own type is not TV (an OVA's episode 2, a movie's episode 1).
-func kindOf(k string) (kind domain.EpKind, alsoRegular, ok bool) {
+func KindOf(k string) (kind domain.EpKind, alsoRegular, ok bool) {
 	switch k {
 	case "NCOP", "NCED", "OP", "ED":
 		return domain.KindCredit, false, true
@@ -1049,7 +1049,7 @@ func (d *identifier) release() {
 	if origin == originLibrary {
 		originKey = "link:" + d.in.Sources[0].Path
 	}
-	if kind, alsoRegular, ok := kindOf(p.EpisodeKind); ok {
+	if kind, alsoRegular, ok := KindOf(p.EpisodeKind); ok {
 		n := p.KindIndex
 		if n == 0 && len(p.Episodes) > 0 && !p.Episodes[0].IsRange() {
 			n = p.Episodes[0].Start

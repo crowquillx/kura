@@ -12,11 +12,13 @@ import { AnimeHistory } from "../features/history";
 import { SOURCE_NAMES } from "../features/quality/logic";
 import { ReidentifyDialog } from "../features/reidentify";
 import { WhyDrawer } from "../features/why";
+import { anidbAnimeUrl } from "../lib/anidb";
 import { basename, bytes, cx, KIND_NAMES, KIND_ORDER, num, relative } from "../lib/format";
 import { GLOSSARY } from "../lib/glossary";
 import { STATUS_HELP } from "../lib/identification";
 import { Cover } from "../ui/Cover";
-import { IconChevronLeft, IconExternal, IconHelp, IconLink, IconSearch } from "../ui/icons";
+import { ExternalLink } from "../ui/ExternalLink";
+import { IconChevronLeft, IconHelp, IconLink, IconSearch } from "../ui/icons";
 import { Dialog } from "../ui/Dialog";
 import { Badge, Button, buttonClass, Card, CardHeader, ErrorState, Field, Input, Select, Skeleton, StateBadge } from "../ui/primitives";
 import { Tabs } from "../ui/Tabs";
@@ -57,16 +59,6 @@ function uniqueLinks(links: AnimeLink[]): (AnimeLink & { sources: string[] })[] 
     } else by.set(key, { ...l, sources: [l.source] });
   }
   return [...by.values()].sort((a, b) => a.provider.localeCompare(b.provider) || a.external_id.localeCompare(b.external_id, undefined, { numeric: true }));
-}
-
-function ExternalLink({ href, children }: { href: string; children: React.ReactNode }) {
-  return (
-    <a href={href} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 text-accent underline decoration-accent/40 underline-offset-2 hover:decoration-accent">
-      {children}
-      <IconExternal size={12} />
-      <span className="sr-only">(opens in a new tab)</span>
-    </a>
-  );
 }
 
 function AssetLine({ asset, role, onWhy, onReidentify }: { asset: EpisodeAsset; role: "published" | "alternate" | "asset"; onWhy: (id: number) => void; onReidentify?: ((id: number) => void) | undefined }) {
@@ -360,7 +352,7 @@ export function AnimeDetailPage() {
           </div>
           <p className="flex flex-wrap items-center gap-2 text-sm">
             {a.aid !== null ? (
-              <ExternalLink href={`https://anidb.net/anime/${a.aid}`}>
+              <ExternalLink href={anidbAnimeUrl(a.aid)}>
                 <span data-testid="anidb-id">AniDB {a.aid}</span>
               </ExternalLink>
             ) : (

@@ -1,6 +1,6 @@
 # Development status
 
-Last updated: 2026-12-08 (Animap as the primary mapping source).
+Last updated: 2026-12-10 (verifying candidates in Review).
 
 This file is the hand-over between sessions. It is updated in the same commit as any behaviour change. If you are starting cold, read [AGENTS.md](../AGENTS.md), then this file, then go to "Next steps for a cold start" at the bottom.
 
@@ -773,6 +773,18 @@ On the owner's installation, confirming the first season 2 file of the WBDP Arsl
 - **Deployed and repaired on the owner's installation.** After the fix, the season 2 rule was made again by confirming `S2 - 02` with remember: season 1 stayed *Arslan Senki*, and season 2 with its OP and ED went to *Fuujin Ranbu*. The episodes 3–8 the rerun matched were not linked: the confirm's own publish was running when the rerun asked for one, and the request was merged into it (below).
 - **A publish request merged into a running publish was lost.** `Store.EnqueueWith` returned the active job of a key, queued or running. A running publish had already planned, so the change behind the request waited for the next publish. `EnqueueOptions.FollowRunning` (used by `EnqueuePublish` only) queues one follow-up job, `publish:<id>:follow-up`, instead; `pubLocks` keeps the two apart. Test: `internal/store` `TestEnqueueFollowRunning`. Other kinds keep merging into a running job; a scan or rerun asked for while one runs may miss a change the same way, not seen so far.
 - **Weaknesses left.** A rule made before the change covers every file of its folder. A pack folder whose file names state no season but whose subfolders do (`Season 1/01.mkv`) is not affected: there each season is its own release folder. A rule remembered from a file that states season 2 still covers a file in the folder that states no season at all, which in a pack of named seasons is usually an extra.
+
+### Verifying candidates in Review, added on 2026-12-10
+
+The owner could not tell from the Review page which candidate was right, and asked for AniDB links and for more than two choices. The number of candidates was never limited: a candidate is a distinct reading some evidence gives, and `anidb_disagrees` has two by its nature.
+
+- `GET /identifications/{id}/candidates` without `q` also answers with `refs` (title, air date, length, AniDB episode ID, `in_library`, `title_in_name`), `anime` (type, year, episode count, cached poster) and `suggestions` (`internal/api/reviewhelp.go`). All of it is read from what is stored; nothing is sent.
+- A suggestion is an episode of the same franchise (stored relations, or one TVDB series in the datasets) no evidence names: one whose title is in the file's name, the written number in another anime, or an anime's only episode. At most six. It is not evidence, is never applied by the server, and has no number key in the interface. None is made for an anime whose episode counts the datasets do not know.
+- The anime a title match or an ID tag names are now among the anime offered for assignment: the endpoint read the wrong key of the evidence.
+- `metadataForTies` now asks the metadata sources about the candidates of every review (still at most 20 a run, each once), not only of ties, except library anime, which refresh anyway. Only the files of ties are identified again.
+- Interface: the candidate cards, "Other possibilities", the episode titles in "Assign manually", and the links to AniDB (`web/src/lib/anidb.ts`), which only a person's browser follows.
+
+Tests: api `TestSuggestEpisodes`, `TestTitleInName`, `TestEvidenceAnime`, `TestReviewHelpThroughTheAPI`; app `TestMetadataForReviewCandidates`; web `ReviewWorkspace.test.tsx`. Looked at in Chromium with made-up candidates, not on a running installation.
 
 ### Animap as the primary mapping source, added on 2026-12-08
 

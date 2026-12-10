@@ -54,7 +54,7 @@ Commands:
                                      which provider ID the tvshow.nfo files carry: for the presentation, or for one show
   metadata refresh [--aid N] [--force] [--ties] [--thumbs N]
                                      fetch metadata from AniList and ani.zip for library anime that are due;
-                                     --ties: for the candidates of open ties between anime, then identify those files again
+                                     --ties: for the candidates of open reviews, then identify the files that tie between anime again
   metadata status                    what is stored, what is due, images waiting
   settings list | get KEY | set KEY VALUE | unset KEY
                                      the typed settings the API validates, and the media server, AniDB and

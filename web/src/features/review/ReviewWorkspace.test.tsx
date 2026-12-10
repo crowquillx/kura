@@ -29,6 +29,16 @@ function item(id: number, folder: string, file: string, numbers: number[]): Iden
 
 const ITEMS = [item(1, "Folder A", "a-103.mkv", [3, 103]), item(2, "Folder A", "a-104.mkv", [4, 104]), item(3, "Folder B", "b-01.mkv", [1])];
 
+/** What the candidates endpoint says about the candidates of item 1, and one more possibility. */
+const HELP = {
+  anime: [{ aid: 239, title: "Naruto", type: "TV", year: 2002, start_date: "2002-10-03", episode_count: 220, poster_url: null }],
+  refs: [
+    { aid: 239, kind: "R", number: 103, label: "103", title: "A Made-up Title", air_date: "2004-10-06", length_minutes: 25, anidb_eid: 12345, in_library: true, title_in_name: true },
+    { aid: 239, kind: "S", number: 3, label: "S3", title: null, air_date: null, length_minutes: null, anidb_eid: null, in_library: false, title_in_name: false },
+  ],
+  suggestions: [{ refs: [{ aid: 239, kind: "S", number: 3 }], label: "aid 239 ep S3", reason: "same_number" }],
+};
+
 interface Call {
   method: string;
   path: string;
@@ -85,7 +95,7 @@ function server(opts: { failConfirm?: boolean; failReopen?: boolean; pageSize?: 
       };
       return json(200, page);
     }
-    if (/^\/identifications\/\d+\/candidates$/.test(path)) return json(200, { items: [{ aid: 239, title: "Naruto", titles: [], type: "TV", year: 0, episode_count_known: true, episodes: [], episodes_truncated: false, last: { R: 220 } }], query: "", total: 1 });
+    if (/^\/identifications\/\d+\/candidates$/.test(path)) return json(200, { items: [{ aid: 239, title: "Naruto", titles: [], type: "TV", year: 0, episode_count_known: true, episodes: [], episodes_truncated: false, last: { R: 220 } }], query: "", total: 1, ...HELP });
     const one = /^\/identifications\/(\d+)$/.exec(path);
     if (one) {
       const it = ITEMS.find((i) => i.id === Number(one[1]));
@@ -234,6 +244,38 @@ describe("review keyboard flow", () => {
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(detailId()).toBe("1");
+  });
+});
+
+describe("verifying a candidate", () => {
+  it("shows what the episode is and links to its pages at AniDB", async () => {
+    server();
+    setup();
+    await screen.findByTestId("review-list");
+    await screen.findByText("A Made-up Title");
+    const second = screen.getAllByTestId("candidate")[1] as HTMLElement;
+    expect(second).toHaveTextContent("TV · 2002 · 220 episodes");
+    expect(second).toHaveTextContent("aired 2004-10-06");
+    expect(second).toHaveTextContent("title in the file name");
+    expect(second).toHaveTextContent("already in the library");
+    expect(within(second).getByRole("link", { name: /Episode on AniDB/ })).toHaveAttribute("href", "https://anidb.net/episode/12345");
+    expect(within(second).getByRole("link", { name: /AniDB 239/ })).toHaveAttribute("href", "https://anidb.net/anime/239");
+    // Nothing is known about the other: the anime's page still opens.
+    const first = screen.getAllByTestId("candidate")[0] as HTMLElement;
+    expect(within(first).queryByRole("link", { name: /Episode on AniDB/ })).toBeNull();
+    expect(within(first).getByRole("link", { name: /AniDB 239/ })).toBeInTheDocument();
+  });
+
+  it("offers other possibilities, which a person confirms and no key does", async () => {
+    const api = server();
+    const { user } = setup();
+    await screen.findByTestId("review-list");
+    const other = await screen.findByTestId("suggestion");
+    await user.keyboard("3");
+    expect(api.decisions()).toHaveLength(0);
+    await user.click(within(other).getByRole("button", { name: "Confirm other possibility: aid 239 ep S3" }));
+    await waitFor(() => expect(api.decisions()).toHaveLength(1));
+    expect(api.decisions()[0]).toMatchObject({ path: "/identifications/1/confirm", body: { episodes: [{ aid: 239, kind: "S", number: 3 }], remember: false } });
   });
 });
 

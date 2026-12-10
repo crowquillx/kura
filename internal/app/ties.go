@@ -14,16 +14,18 @@ import (
 // budget; this keeps a library full of ties from queueing hundreds.
 const maxTieCandidates = 20
 
-// TieCandidates lists the AniDB anime that are candidates of a review with
-// reason ambiguous_anime and that Kura has not asked the metadata sources
-// about (or whose last attempt failed and is due again), with the assets
-// whose identification could change once their titles are known.
+// TieCandidates lists the AniDB anime that are candidates of a review and
+// that Kura has not asked the metadata sources about (or whose last attempt
+// failed and is due again): the Review page shows a person their episode
+// titles and air dates. assets are the files of reviews with reason
+// ambiguous_anime among them, whose identification could change once the
+// titles are known.
 func (a *App) TieCandidates(ctx context.Context) (aids []int, assets []int64, err error) {
-	rows, err := a.Store.ReadDB().QueryContext(ctx, `SELECT DISTINCT i.asset_id, CAST(json_extract(r.value, '$.aid') AS INTEGER)
+	rows, err := a.Store.ReadDB().QueryContext(ctx, `SELECT DISTINCT i.asset_id, i.reason, CAST(json_extract(r.value, '$.aid') AS INTEGER)
 		FROM identifications i JOIN identification_evidence ev ON ev.identification_id = i.id,
 		     json_each(ev.candidates) c, json_each(c.value, '$.refs') r
-		WHERE i.current = 1 AND i.manual = 0 AND i.status = 'review' AND i.reason = ?
-		ORDER BY 1, 2`, identify.ReasonAmbiguousAnime)
+		WHERE i.current = 1 AND i.manual = 0 AND i.status = 'review'
+		ORDER BY 1, 3`)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -31,12 +33,18 @@ func (a *App) TieCandidates(ctx context.Context) (aids []int, assets []int64, er
 	byAID := map[int][]int64{}
 	for rows.Next() {
 		var asset, aid int64
-		if err := rows.Scan(&asset, &aid); err != nil {
+		var reason string
+		if err := rows.Scan(&asset, &reason, &aid); err != nil {
 			return nil, nil, err
 		}
-		if aid > 0 {
-			byAID[int(aid)] = append(byAID[int(aid)], asset)
+		if aid <= 0 {
+			continue
 		}
+		var tied []int64
+		if reason == identify.ReasonAmbiguousAnime {
+			tied = []int64{asset}
+		}
+		byAID[int(aid)] = append(byAID[int(aid)], tied...)
 	}
 	if err := rows.Err(); err != nil || len(byAID) == 0 {
 		return nil, nil, err
@@ -54,9 +62,19 @@ func (a *App) TieCandidates(ctx context.Context) (aids []int, assets []int64, er
 			asked[int(s.Aid)] = true
 		}
 	}
+	// A library anime's metadata is refreshed without this; only a tie
+	// hurries it.
+	lib, err := a.libraryAIDs(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	inLibrary := map[int]bool{}
+	for _, aid := range lib {
+		inLibrary[aid] = true
+	}
 	seen := map[int64]bool{}
-	for aid := range byAID {
-		if !asked[aid] {
+	for aid, tied := range byAID {
+		if !asked[aid] && (len(tied) > 0 || !inLibrary[aid]) {
 			aids = append(aids, aid)
 		}
 	}
@@ -77,8 +95,8 @@ func (a *App) TieCandidates(ctx context.Context) (aids []int, assets []int64, er
 }
 
 // metadataForTies queues one metadata refresh for the candidates of open
-// ties between anime, to be followed by a re-identification of the files
-// concerned. It goes through the ordinary metadata_refresh job: the same
+// reviews, to be followed by a re-identification of the files that tie
+// between anime. It goes through the ordinary metadata_refresh job: the same
 // polite clients, cache, batch and time budget. It does nothing when no
 // metadata source may be asked.
 func (a *App) metadataForTies(ctx context.Context) {
@@ -87,7 +105,7 @@ func (a *App) metadataForTies(ctx context.Context) {
 	}
 	aids, assets, err := a.TieCandidates(ctx)
 	if err != nil {
-		a.Log.Error("list the candidates of open ties", "error", err)
+		a.Log.Error("list the candidates of open reviews", "error", err)
 		return
 	}
 	if len(aids) == 0 {
@@ -95,7 +113,7 @@ func (a *App) metadataForTies(ctx context.Context) {
 	}
 	if _, _, err := a.enqueue(ctx, KindMetadataRefresh, KindMetadataRefresh+":ties", metadataPayload{AIDs: aids, Reidentify: assets},
 		store.EnqueueOptions{MaxAttempts: 1}); err != nil {
-		a.Log.Error("queue metadata for the candidates of open ties", "error", err)
+		a.Log.Error("queue metadata for the candidates of open reviews", "error", err)
 	}
 }
 

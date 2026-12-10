@@ -5,6 +5,7 @@ import { catalogSearchQuery, profilesQuery, qk } from "../api/queries";
 import type { CatalogItem, CatalogSearch, Monitor } from "../api/types";
 import { MonitorForm, useCreateDefaultProfile, useMonitorSearch } from "../features/monitor";
 import { OwnedBadge } from "../features/ownership";
+import { anidbAnimeUrl } from "../lib/anidb";
 import { cx, num } from "../lib/format";
 import { Cover } from "../ui/Cover";
 import { IconExternal, IconPlus, IconSearch } from "../ui/icons";
@@ -209,7 +210,7 @@ function ResultRow({ item, open, onToggle }: { item: CatalogItem; open: boolean;
                 </Link>
               ) : null}
               {item.owned_elsewhere ? <OwnedBadge owned={item.owned_elsewhere} /> : null}
-              <a href={`https://anidb.net/anime/${item.aid}`} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 text-xs text-muted hover:text-fg">
+              <a href={anidbAnimeUrl(item.aid)} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 text-xs text-muted hover:text-fg">
                 AniDB <IconExternal size={12} />
               </a>
             </div>

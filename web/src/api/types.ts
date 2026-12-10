@@ -539,6 +539,7 @@ export interface CandidateEpisode {
   number: number;
   label: string;
   in_library: boolean;
+  title: string | null;
 }
 
 export interface CandidateAnime {
@@ -553,8 +554,41 @@ export interface CandidateAnime {
   last: Partial<Record<EpisodeKind, number>>;
 }
 
+/** What Kura has stored about one episode a candidate or a suggestion names. */
+export interface CandidateRef extends EpisodeRef {
+  label: string;
+  title: string | null;
+  air_date: string | null;
+  length_minutes: number | null;
+  anidb_eid: number | null;
+  in_library: boolean;
+  /** The file's name holds the episode's title. */
+  title_in_name: boolean;
+}
+
+export interface CandidateAnimeInfo {
+  aid: number;
+  title: string;
+  type: string;
+  year: number;
+  start_date: string | null;
+  episode_count: number | null;
+  poster_url: string | null;
+}
+
+/** An episode set no evidence names, that a person might still mean. */
+export interface CandidateSuggestion {
+  refs: EpisodeRef[];
+  label: string;
+  reason: "episode_title" | "same_number" | "only_episode";
+}
+
 export interface CandidateSearch {
   items: CandidateAnime[];
+  /** The three below are filled without a query only. */
+  refs: CandidateRef[];
+  anime: CandidateAnimeInfo[];
+  suggestions: CandidateSuggestion[];
   query: string;
   total: number;
 }

@@ -2028,6 +2028,14 @@ export interface paths {
          * @description Without `q`, the anime named by the identification's evidence. With
          *     `q`, up to 25 anime from the loaded datasets whose titles contain the
          *     query, or whose AniDB ID equals it.
+         *
+         *     Without `q`, the answer also says what each candidate is, from what
+         *     Kura has stored: `refs` and `anime` describe the episodes and anime
+         *     of the identification's candidates, and `suggestions` lists up to six
+         *     episodes of the same franchise that no evidence names but the file's
+         *     name could mean. A suggestion is not evidence and is never applied by
+         *     the server; it is confirmed like a candidate. With `q` the three are
+         *     empty.
          */
         get: {
             parameters: {
@@ -2048,7 +2056,43 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": Record<string, never>;
+                        "application/json": {
+                            /** @description Anime with their `episodes`. An episode's `title` is null until a source has supplied it. */
+                            items: Record<string, never>[];
+                            total: number;
+                            query: string;
+                            refs: {
+                                aid: number;
+                                kind: string;
+                                number: number;
+                                label: string;
+                                title: string | null;
+                                air_date: string | null;
+                                length_minutes: number | null;
+                                /** @description The AniDB episode ID, from stored metadata or the datasets. */
+                                anidb_eid: number | null;
+                                /** @description Another file is identified as this episode. */
+                                in_library: boolean;
+                                /** @description The file's name holds the episode's title. */
+                                title_in_name: boolean;
+                            }[];
+                            anime: {
+                                aid: number;
+                                title: string;
+                                type: string;
+                                year: number;
+                                start_date: string | null;
+                                episode_count: number | null;
+                                /** @description Null unless the poster is in the image cache. */
+                                poster_url: string | null;
+                            }[];
+                            suggestions: {
+                                refs: Record<string, never>[];
+                                label: string;
+                                /** @enum {string} */
+                                reason: "episode_title" | "same_number" | "only_episode";
+                            }[];
+                        };
                     };
                 };
                 409: components["responses"]["Error"];

@@ -17,6 +17,12 @@ import (
 // reason ambiguous_anime between the given anime, as the importer writes it.
 func tieRow(m *metaRig, rel string, aids ...int) int64 {
 	m.t.Helper()
+	return reviewRow(m, rel, identify.ReasonAmbiguousAnime, aids...)
+}
+
+// reviewRow is tieRow for a review with any reason.
+func reviewRow(m *metaRig, rel, reason string, aids ...int) int64 {
+	m.t.Helper()
 	q := m.a.Store.Q()
 	root, err := q.GetStorageRootByName(m.ctx, "debrid")
 	m.must(err)
@@ -24,7 +30,7 @@ func tieRow(m *metaRig, rel string, aids ...int) int64 {
 	asset, err := q.InsertAsset(m.ctx, db.InsertAssetParams{StorageRootID: root.ID, RelPath: rel, Size: 1 << 30, State: importer.StateAvailable,
 		FirstSeenAt: now, LastSeenAt: now, Release: "{}"})
 	m.must(err)
-	id, err := q.InsertIdentification(m.ctx, db.InsertIdentificationParams{Origins: "[]", AssetID: asset, Status: identify.StatusReview, Tier: "weak", Reason: identify.ReasonAmbiguousAnime,
+	id, err := q.InsertIdentification(m.ctx, db.InsertIdentificationParams{Origins: "[]", AssetID: asset, Status: identify.StatusReview, Tier: "weak", Reason: reason,
 		Summary: "candidates span anime", ResultHash: "x", CreatedAt: now})
 	m.must(err)
 	var readings []map[string]any
@@ -201,5 +207,23 @@ func TestAnimeYearFromEveryStoredSource(t *testing.T) {
 		if got := leadingYear(in); got != want {
 			t.Errorf("leadingYear(%q) = %d, want %d", in, got, want)
 		}
+	}
+}
+
+// TestMetadataForReviewCandidates: the candidates of any review are asked
+// about once, so that the Review page can name their episodes; their files
+// are not identified again for it.
+func TestMetadataForReviewCandidates(t *testing.T) {
+	m := newMetaRig(t, library.ModeFranchise)
+	reviewRow(m, "__all__/x/x.mkv", identify.ReasonAniDBDisagrees, testfakes.AIDShiro)
+	aids, assets, err := m.a.TieCandidates(m.ctx)
+	m.must(err)
+	if !reflect.DeepEqual(aids, []int{testfakes.AIDShiro}) || len(assets) != 0 {
+		t.Fatalf("review candidates: %v %v", aids, assets)
+	}
+	m.a.metadataForTies(m.ctx)
+	m.run(KindMetadataRefresh)
+	if aids, _, _ := m.a.TieCandidates(m.ctx); len(aids) != 0 {
+		t.Errorf("asked again: %v", aids)
 	}
 }

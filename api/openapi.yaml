@@ -1524,6 +1524,14 @@ paths:
         Without `q`, the anime named by the identification's evidence. With
         `q`, up to 25 anime from the loaded datasets whose titles contain the
         query, or whose AniDB ID equals it.
+
+        Without `q`, the answer also says what each candidate is, from what
+        Kura has stored: `refs` and `anime` describe the episodes and anime
+        of the identification's candidates, and `suggestions` lists up to six
+        episodes of the same franchise that no evidence names but the file's
+        name could mean. A suggestion is not evidence and is never applied by
+        the server; it is confirmed like a candidate. With `q` the three are
+        empty.
       parameters:
         - $ref: "#/components/parameters/id"
         - name: q
@@ -1538,6 +1546,83 @@ paths:
             application/json:
               schema:
                 type: object
+                required: [items, total, query, refs, anime, suggestions]
+                properties:
+                  items:
+                    type: array
+                    description: Anime with their `episodes`. An episode's `title` is null until a source has supplied it.
+                    items:
+                      type: object
+                  total:
+                    type: integer
+                  query:
+                    type: string
+                  refs:
+                    type: array
+                    items:
+                      type: object
+                      required: [aid, kind, number, label, title, air_date, length_minutes, anidb_eid, in_library, title_in_name]
+                      properties:
+                        aid:
+                          type: integer
+                        kind:
+                          type: string
+                        number:
+                          type: integer
+                        label:
+                          type: string
+                        title:
+                          type: [string, "null"]
+                        air_date:
+                          type: [string, "null"]
+                        length_minutes:
+                          type: [integer, "null"]
+                        anidb_eid:
+                          type: [integer, "null"]
+                          description: The AniDB episode ID, from stored metadata or the datasets.
+                        in_library:
+                          type: boolean
+                          description: Another file is identified as this episode.
+                        title_in_name:
+                          type: boolean
+                          description: The file's name holds the episode's title.
+                  anime:
+                    type: array
+                    items:
+                      type: object
+                      required: [aid, title, type, year, start_date, episode_count, poster_url]
+                      properties:
+                        aid:
+                          type: integer
+                        title:
+                          type: string
+                        type:
+                          type: string
+                        year:
+                          type: integer
+                        start_date:
+                          type: [string, "null"]
+                        episode_count:
+                          type: [integer, "null"]
+                        poster_url:
+                          type: [string, "null"]
+                          description: Null unless the poster is in the image cache.
+                  suggestions:
+                    type: array
+                    maxItems: 6
+                    items:
+                      type: object
+                      required: [refs, label, reason]
+                      properties:
+                        refs:
+                          type: array
+                          items:
+                            type: object
+                        label:
+                          type: string
+                        reason:
+                          type: string
+                          enum: [episode_title, same_number, only_episode]
         "409":
           $ref: "#/components/responses/Error"
   /identifications/{id}/confirm:

@@ -15,6 +15,7 @@ import (
 	"github.com/crowquillx/kura/internal/domain"
 	"github.com/crowquillx/kura/internal/identify"
 	"github.com/crowquillx/kura/internal/importer"
+	"github.com/crowquillx/kura/internal/library"
 	"github.com/crowquillx/kura/internal/parse"
 	"github.com/crowquillx/kura/internal/store/db"
 )
@@ -942,35 +943,12 @@ func (s *Server) handleCandidates(w http.ResponseWriter, r *http.Request) error 
 		return errField("q", "at most 200 characters")
 	}
 	var aids []int
-	seen := map[int]bool{}
-	add := func(aid int) {
-		if aid > 0 && !seen[aid] {
-			seen[aid] = true
-			aids = append(aids, aid)
-		}
-	}
+	var evidence []db.IdentificationEvidence
 	if query == "" {
-		evidence, err := s.app.Store.R().ListEvidence(ctx, ident.ID)
-		if err != nil {
+		if evidence, err = s.app.Store.R().ListEvidence(ctx, ident.ID); err != nil {
 			return err
 		}
-		for _, c := range candidatesOf(evidence) {
-			for _, ref := range c.Refs {
-				add(ref.AID)
-			}
-		}
-		for _, ev := range evidence {
-			var d struct {
-				AID  int   `json:"aid"`
-				AIDs []int `json:"aids"`
-			}
-			if json.Unmarshal([]byte(ev.Detail), &d) == nil {
-				add(d.AID)
-				for _, a := range d.AIDs {
-					add(a)
-				}
-			}
-		}
+		aids = evidenceAnime(evidence)
 	} else {
 		norm := parse.NormalizeTitle(query)
 		type hit struct{ aid, rank int }
@@ -1000,10 +978,14 @@ func (s *Server) handleCandidates(w http.ResponseWriter, r *http.Request) error 
 			if len(aids) >= 25 {
 				break
 			}
-			add(h.aid)
+			aids = append(aids, h.aid)
 		}
 	}
 	have, err := s.haveEpisodes(ctx)
+	if err != nil {
+		return err
+	}
+	meta, err := s.app.MergedMeta(ctx)
 	if err != nil {
 		return err
 	}
@@ -1014,13 +996,10 @@ func (s *Server) handleCandidates(w http.ResponseWriter, r *http.Request) error 
 		if !ok {
 			continue
 		}
-		title := ""
-		titles := []domain.Title{}
-		for _, t := range rec.Titles {
-			titles = append(titles, t)
-			if t.Type == "main" || title == "" {
-				title = t.Value
-			}
+		title, titles := mainTitle(rec), append([]domain.Title{}, rec.Titles...)
+		var known map[library.EpisodeKey]library.EpisodeMeta
+		if m := meta[aid]; m != nil {
+			known = m.Episodes
 		}
 		eps := []M{}
 		truncated := false
@@ -1031,7 +1010,8 @@ func (s *Server) handleCandidates(w http.ResponseWriter, r *http.Request) error 
 					break
 				}
 				ref := domain.EpisodeRef{AID: aid, Kind: kind, Number: n}
-				eps = append(eps, M{"kind": kind, "number": n, "label": ref.Label(), "in_library": have[ref]})
+				eps = append(eps, M{"kind": kind, "number": n, "label": ref.Label(), "in_library": have[ref],
+					"title": optStr(known[library.EpisodeKey{Kind: kind, Number: n}].Title)})
 			}
 		}
 		items = append(items, M{"aid": aid, "title": title, "type": rec.Type, "year": rec.Year, "titles": titles, "last": rec.Last,
@@ -1039,7 +1019,13 @@ func (s *Server) handleCandidates(w http.ResponseWriter, r *http.Request) error 
 			// Without a count the datasets cannot list episodes; any number may be confirmed.
 			"episode_count_known": len(rec.Last) > 0})
 	}
-	return writeJSON(w, http.StatusOK, M{"items": items, "total": len(items), "query": query})
+	out := M{"items": items, "total": len(items), "query": query, "refs": []M{}, "anime": []M{}, "suggestions": []suggestion{}}
+	if query == "" {
+		if err := s.reviewHelp(ctx, out, ident, evidence, aids, data, meta, have); err != nil {
+			return err
+		}
+	}
+	return writeJSON(w, http.StatusOK, out)
 }
 
 func parseAID(s string) (int, error) {

@@ -2,18 +2,18 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../api/client";
 import { assetQuery, candidatesQuery, identificationQuery, qk, reviewQueueQuery } from "../../api/queries";
-import type { Candidate, ConfirmBody, ConfirmResult, Dashboard, Evidence, IdentificationListItem } from "../../api/types";
-import { basename, bytes, cx, episodeText, num } from "../../lib/format";
-import { originName, viaText } from "../../lib/identification";
+import type { ConfirmBody, ConfirmResult, Dashboard, EpisodeRef, IdentificationListItem } from "../../api/types";
+import { basename, bytes, cx, num } from "../../lib/format";
 import { reasonLabel, reasonText } from "../../lib/reasons";
 import { ReasonBadge } from "../../ui/Reason";
 import { Tooltip } from "../../ui/Tooltip";
 import { IconChevronLeft, IconFolder, IconHelp, IconX } from "../../ui/icons";
-import { Badge, Button, Card, Checkbox, EmptyState, ErrorState, Loading, Skeleton, StateBadge } from "../../ui/primitives";
+import { Button, Card, Checkbox, EmptyState, ErrorState, Loading, Skeleton, StateBadge } from "../../ui/primitives";
 import { toast } from "../../ui/Toast";
 import { TokenLegend, TokenText } from "../../ui/TokenText";
-import { EvidenceTable, evidenceName, ParsedFacts, reasonSentence, sameRefs, splitProvenance, UnreferencedBadge } from "../why";
+import { EvidenceTable, ParsedFacts, reasonSentence, UnreferencedBadge } from "../why";
 import { AssignFilesDialog } from "../assignfiles";
+import { CandidateCard, Suggestions } from "./candidates";
 import { BulkConfirmDialog, ManualAssignDialog, ShortcutsDialog } from "./dialogs";
 import { dashboardWithoutReview, flatten, groupByFolder, keyAction, keyIsTaken, neighbour, type QueueData, queueItems, queueWithoutItem, step } from "./logic";
 import { type Reopen, useReopen } from "./undo";
@@ -97,79 +97,6 @@ function useDecision(selectedId: number | undefined, visible: IdentificationList
   });
 }
 
-function supporting(evidence: Evidence[], c: Candidate): { e: Evidence; via: string; confidence: string | undefined }[] {
-  const out: { e: Evidence; via: string; confidence: string | undefined }[] = [];
-  for (const e of evidence) {
-    const r = e.readings.find((x) => sameRefs(x.refs, c.refs));
-    if (r) out.push({ e, via: r.via, confidence: r.mapping_confidence });
-  }
-  return out;
-}
-
-function CandidateCard({
-  index,
-  candidate,
-  titles,
-  evidence,
-  disabled,
-  onConfirm,
-}: {
-  index: number;
-  candidate: Candidate;
-  titles: Map<number, string>;
-  evidence: Evidence[] | undefined;
-  disabled: boolean;
-  onConfirm: () => void;
-}) {
-  const aids = [...new Set(candidate.refs.map((r) => r.aid))];
-  const rows = evidence ? supporting(evidence, candidate) : undefined;
-  return (
-    <li className="flex min-w-0 flex-col rounded-lg border border-line bg-surface" data-testid="candidate">
-      <div className="flex items-start gap-3 border-b border-line p-3">
-        <kbd className="mt-0.5">{index + 1}</kbd>
-        <div className="min-w-0 flex-1">
-          <p className="font-semibold wrap-anywhere">
-            {aids.map((aid) => titles.get(aid) ?? `AniDB ${aid}`).join(" + ")}
-            <span className="ml-2 tnum text-accent">
-              {candidate.refs.length === 1 ? "episode " : "episodes "}
-              {episodeText(candidate.refs)}
-            </span>
-          </p>
-          <p className="text-xs text-faint tnum">{aids.map((a) => `aid ${a}`).join(", ")}</p>
-        </div>
-        <Button size="sm" variant="primary" disabled={disabled} onClick={onConfirm} aria-label={`Confirm candidate ${index + 1}: ${candidate.label}`}>
-          Confirm
-        </Button>
-      </div>
-      <div className="p-3">
-        <p className="mb-1.5 text-xs font-medium text-muted">Supported by</p>
-        {rows === undefined ? (
-          <Skeleton className="h-10" />
-        ) : rows.length === 0 ? (
-          <p className="text-xs text-faint">{candidate.via.map((v) => viaText(v.replace(/:/g, " "))).join(" · ")}</p>
-        ) : (
-          <ul className="flex flex-col gap-2">
-            {rows.map(({ e, via, confidence }) => {
-              const [origin, path] = splitProvenance(e.provenance);
-              return (
-                <li key={e.id} className="text-xs">
-                  <p className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-medium text-fg">{evidenceName(e.kind)}</span>
-                    {origin ? <Badge>{originName(origin)}</Badge> : null}
-                    {confidence ? <StateBadge value={confidence} /> : null}
-                    <span className="text-faint">by {viaText(via)}</span>
-                  </p>
-                  <p className="mt-0.5 font-mono text-muted wrap-anywhere">{basename(path)}</p>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </div>
-    </li>
-  );
-}
-
 function Detail({
   item,
   position,
@@ -201,6 +128,9 @@ function Detail({
   const titles = useMemo(() => new Map((named.data?.items ?? []).map((a) => [a.aid, a.title])), [named.data]);
   const candidates = ident.data?.candidates ?? item.candidates;
   const release = asset.data?.release;
+  const help = named.data;
+  const confirm = (c: { refs: EpisodeRef[]; label: string }) =>
+    decide({ kind: "confirm", item, body: { episodes: c.refs.map((r) => ({ aid: r.aid, kind: r.kind, number: r.number })), remember }, label: c.label });
 
   return (
     <section aria-label="Selected item" className="flex min-w-0 flex-col gap-4" data-testid="review-detail" data-id={item.id}>
@@ -289,14 +219,17 @@ function Detail({
                 index={i}
                 candidate={c}
                 titles={titles}
+                help={help}
                 evidence={ident.data?.evidence}
                 disabled={busy}
-                onConfirm={() => decide({ kind: "confirm", item, body: { episodes: c.refs.map((r) => ({ aid: r.aid, kind: r.kind, number: r.number })), remember }, label: c.label })}
+                onConfirm={() => confirm(c)}
               />
             ))}
           </ol>
         )}
       </div>
+
+      {help ? <Suggestions help={help} titles={titles} disabled={busy} onConfirm={confirm} /> : null}
 
       <Card className="flex flex-col gap-3 p-4">
         <Checkbox
