@@ -6,16 +6,18 @@ The long-term goal is to replace Sonarr, Shoko and the glue between them for ani
 
 ## Status
 
-**Pre-alpha.** Phase 0 (research and foundation) is done. Phase 1 (hashless import and publishing) is in progress.
+**Pre-alpha.** See [releases and published images](docs/deployment.md#releases-and-published-images) for installation artifacts and [the changelog](CHANGELOG.md) for version details.
 
 | Exists today | Does not exist yet |
 |---|---|
-| Research reports and design documents | Webhooks |
+| Research reports and design documents, webhooks and notifications | |
 | Release-name parser (`internal/parse`) | A check of any of this against a running Silo beyond one scan |
-| Mapping dataset parsers and resolver (`internal/mapping`) | Acquisition: indexers, Decypharr, quality profiles |
+| Mapping dataset parsers and resolver (`internal/mapping`) | |
+| Acquisition with indexers, Decypharr and quality profiles | |
+| Embedded web interface with dashboard, library, review and settings | |
 | Metadata-only filesystem layer (`internal/fsmeta`) | Any Silo plugin |
-| Symlink library publisher (`internal/publish`) | User management, API-key scopes, a TLS listener |
-| Import, identification, review and publishing from the command line (`cmd/kura`) | A published image or release: the workflows exist, no tag has been pushed |
+| Symlink library publisher (`internal/publish`) | A built-in TLS listener |
+| Import, identification, review and publishing from the command line (`cmd/kura`) | |
 | `kura serve`: REST API with OpenAPI, SSE, metrics, sessions and API keys, a job worker and scheduler | |
 | Scan notifications to Silo after a publish (`internal/mediaserver`), tested against a fake only | |
 | A `Dockerfile`, a reference Compose file and an Unraid template ([`deploy/`](deploy/README.md)) | |

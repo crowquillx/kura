@@ -154,7 +154,7 @@ The image contains CA certificates from the base image and nothing to add more w
 
 ## Releases and published images
 
-Nothing below has run yet. The workflow files pass `actionlint`; the first tag will be the first real run.
+Check the Release workflow for the tag before deploying. A pushed tag can exist while CI or packaging is still running.
 
 | What | Where | Made by |
 |---|---|---|

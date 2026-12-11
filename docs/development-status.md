@@ -1,8 +1,10 @@
 # Development status
 
-Last updated: 2026-12-11 (interface redesign).
+Last updated: 2026-12-11 (release 0.2.0).
 
 This file is the hand-over between sessions. It is updated in the same commit as any behaviour change. If you are starting cold, read [AGENTS.md](../AGENTS.md), then this file, then go to "Next steps for a cold start" at the bottom.
+
+**Release 0.2.0.** First version prepared for a release tag. The 0.1.0 changelog entry was never tagged. Local `make test` and `make vet` passed. Check the Release workflow for publication status.
 
 **Interface redesign, 2026-12-11.** The desktop sidebar groups pages under Overview, Manage and Tools. The phone keeps its bottom bar. The dashboard shows library counts and common actions first, with event details available in Activity. Library filters can be collapsed and cleared together while keeping the title search and sort. General settings can be filtered by title, description or key. Pending changes remain visible with a sticky save bar. Review folds the technical summary under “Identification details”. The dashboard illustration ships locally and missing posters use a deterministic landscape. No new dependencies or API changes.
 

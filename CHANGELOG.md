@@ -4,6 +4,8 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-11
+
 ### Added
 
 - **A redesigned dashboard and library.** The dashboard brings library totals, shortcuts, alerts and review decisions together. Library filters now collapse, show an active count and clear together. General settings can be searched by name, description or key. Review keeps technical details expandable beside the evidence. Light and dark themes share larger controls and updated typography.
