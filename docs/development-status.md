@@ -1,8 +1,12 @@
 # Development status
 
-Last updated: 2026-12-10 (verifying candidates in Review).
+Last updated: 2026-12-11 (interface redesign).
 
 This file is the hand-over between sessions. It is updated in the same commit as any behaviour change. If you are starting cold, read [AGENTS.md](../AGENTS.md), then this file, then go to "Next steps for a cold start" at the bottom.
+
+**Interface redesign, 2026-12-11.** The desktop sidebar groups pages under Overview, Manage and Tools. The phone keeps its bottom bar. The dashboard shows library counts and common actions first, with event details available in Activity. Library filters can be collapsed and cleared together while keeping the title search and sort. General settings can be filtered by title, description or key. Pending changes remain visible with a sticky save bar. Review folds the technical summary under “Identification details”. The dashboard illustration ships locally and missing posters use a deterministic landscape. No new dependencies or API changes.
+
+**Checks.** TypeScript, ESLint, 314 web tests and all seven synthetic Playwright tests passed. A separate screenshot run exercised the filter controls with a mocked twelve-title library. Checked in headless Chromium at desktop and phone widths. Physical phones, screen readers and live services remain unverified.
 
 **Summary of the Animap session of 2026-12-08.** Kura downloaded and parsed Animap beside Anime-Lists but ranked Anime-Lists first, so where they disagreed (about 2,000 ranges) Kura used Anime-Lists' hand-edited answer over Animap's checked one. Now Animap ranks first on every edge it has data for (TVDB episodes, movies, AniList entries), a stated placement beats an inherited default, Animap's reading rule for episodes its file does not name is applied, and an Animap download must match its `.sha256` sidecar. [ADR 0033](adr/0033-animap-primary-mapping-source.md). Details under "Animap as the primary mapping source, added on 2026-12-08".
 
@@ -924,7 +928,7 @@ Silo marks a season request complete only when its library holds the series unde
 | Problem | Change |
 |---|---|
 | Eight top-level pages, eight on the phone bar, no search, no shortcuts | Top level: Dashboard, Library, Calendar, Wanted, Activity, Review, Settings. Add anime, Import, Mapping, Ownership and System are under "More". On a phone: four pages and a More sheet. A search box covers the library, then the catalogue for adding. Shortcuts `/`, `g` + d/l/c/w/a/r/s and `?`; nothing fires in a field or a dialog, and `?` yields to a page that answers it |
-| Setup asked for the indexer, backend and monitor last, as optional; the dashboard prompted only for storage | Steps: datasets, storage, indexer, backend, presentation, scan, monitor, media server, each marked required, for automatic downloads, or optional. "Only manage the library I have" drops the three download steps. The dashboard prompts while one is missing (`GET /dashboard` `setup`); "I only manage a library" hides the prompt (stored in the browser) |
+| Setup asked for the indexer, backend and monitor last, as optional; the dashboard prompted only for storage | Steps: datasets, storage, indexer, backend, presentation, scan, monitor, media server, each marked required, for automatic downloads, or optional. "Only manage the library I have" drops the three download steps. The dashboard prompts while one is missing (`GET /dashboard` `setup`); "Use library only" hides the prompt (stored in the browser) |
 | The dashboard showed remote I/O, a proof rather than something to act on | Moved to the System page. The dashboard shows Needs attention, review, the queue, wanted counts (`GET /wanted`), what airs this week (`GET /calendar`) and library counts |
 | Seventeen settings tabs in one strip; General listed dotted keys; SeaDex was inside Quality profiles; Arr sources could not be added in the web | Five groups (a sidebar on desktop, a list on phones), every old address kept. `/settings/seadex`. General is grouped by area with plain names and the key as secondary text. "Add Sonarr instance" uses `POST /arr-sources` |
 | No view of scheduled work | `/system`: tasks with last and next run and Run now (`GET /system/tasks`, `POST /system/tasks/{key}/run`, built from `App.Schedules` and the newest job per dedupe key, nothing stored), health of every connection with Test buttons, remote I/O, version |

@@ -23,8 +23,8 @@ const VARIANT: Record<Variant, string> = {
   danger: "bg-danger-soft text-danger hover:bg-danger hover:text-accent-fg border-danger/30",
 };
 const SIZE: Record<Size, string> = {
-  sm: "h-7 px-2 text-xs gap-1.5 rounded-md",
-  md: "h-8.5 px-3 text-sm gap-2 rounded-md",
+  sm: "h-8 px-2.5 text-xs gap-1.5 rounded-md",
+  md: "h-9.5 px-3 text-sm gap-2 rounded-md",
 };
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -101,7 +101,7 @@ const control =
   "disabled:cursor-not-allowed disabled:opacity-60 aria-[invalid=true]:border-danger";
 
 export function Input({ className, ...rest }: InputHTMLAttributes<HTMLInputElement>) {
-  return <input className={override(`${control} h-8.5`, className)} {...rest} />;
+  return <input className={override(`${control} h-9.5`, className)} {...rest} />;
 }
 
 export function Textarea({ className, ...rest }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
@@ -110,7 +110,7 @@ export function Textarea({ className, ...rest }: TextareaHTMLAttributes<HTMLText
 
 export function Select({ className, children, ...rest }: SelectHTMLAttributes<HTMLSelectElement>) {
   return (
-    <select className={override(`${control} h-8.5 pr-7`, className)} {...rest}>
+    <select className={override(`${control} h-9.5 pr-7`, className)} {...rest}>
       {children}
     </select>
   );
@@ -295,9 +295,9 @@ export function Card({ children, className, ...rest }: { children: ReactNode; cl
 
 export function CardHeader({ title, actions, description }: { title: ReactNode; actions?: ReactNode; description?: ReactNode }) {
   return (
-    <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2 border-b border-line px-4 py-3">
+    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-line px-4 py-3">
       <div className="min-w-0">
-        <h2 className="text-sm font-semibold">{title}</h2>
+        <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
         {description ? <p className="mt-0.5 text-xs text-faint">{description}</p> : null}
       </div>
       {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
@@ -307,9 +307,9 @@ export function CardHeader({ title, actions, description }: { title: ReactNode; 
 
 export function PageHeader({ title, description, actions }: { title: ReactNode; description?: ReactNode; actions?: ReactNode }) {
   return (
-    <header className="mb-5 flex flex-wrap items-end justify-between gap-3">
+    <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
       <div className="min-w-0">
-        <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
+        <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
         {description ? <p className="mt-1 max-w-[70ch] text-sm text-muted">{description}</p> : null}
       </div>
       {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
@@ -384,7 +384,7 @@ export function Progress({ value, max, label, tone = "accent" }: { value: number
   );
 }
 
-export function Stat({ label, value, hint, tone }: { label: string; value: ReactNode; hint?: ReactNode; tone?: "warn" | "danger" | "ok" }) {
+export function Stat({ label, value, hint, tone }: { label: ReactNode; value: ReactNode; hint?: ReactNode; tone?: "warn" | "danger" | "ok" }) {
   return (
     <div className="min-w-0">
       <p className="text-xs text-faint">{label}</p>

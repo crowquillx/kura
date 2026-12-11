@@ -197,9 +197,10 @@ function Detail({
         <TokenLegend />
       </Card>
 
-      <p className="text-sm text-muted wrap-anywhere" data-testid="review-summary">
-        {ident.data?.summary ?? item.summary}
-      </p>
+      <details className="text-sm text-muted" key={item.id}>
+        <summary className="font-medium hover:text-fg">Identification details</summary>
+        <p className="mt-2 wrap-anywhere" data-testid="review-summary">{ident.data?.summary ?? item.summary}</p>
+      </details>
 
       <div>
         <h3 className="mb-2 text-sm font-semibold">

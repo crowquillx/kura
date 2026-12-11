@@ -5,12 +5,13 @@ import { useEventStream } from "../api/events";
 import { calendarQuery, dashboardQuery, healthQuery, wantedAllQuery } from "../api/queries";
 import type { CalendarStatus, Dashboard, Health } from "../api/types";
 import { addDays, todayISO, weekdayShort } from "../lib/dates";
+import { reasonLabel } from "../lib/reasons";
 import { LIBRARY_ONLY_PREF, readPref, writePref } from "../lib/prefs";
 import type { WelcomeStep } from "../router";
 import { SecretsLockedNote } from "../features/backups";
 import { EventList, mergeEvents } from "../features/EventList";
 import { dateTime, num } from "../lib/format";
-import { IconAlert, IconChevronRight } from "../ui/icons";
+import { IconAlert, IconChevronRight, IconPlus, IconLibrary, IconDownload, IconWanted, IconCalendar, IconActivity, IconReview } from "../ui/icons";
 import { Badge, Button, buttonClass, Card, CardHeader, ErrorState, PageHeader, Skeleton, Stat, type Tone } from "../ui/primitives";
 import { ConnectionState } from "./AppShell";
 
@@ -18,16 +19,16 @@ function ReviewCard({ d }: { d: Dashboard }) {
   const n = d.review.count;
   const findings = d.source_findings?.open ?? 0;
   return (
-    <Card className={n > 0 ? "border-warn/40 bg-warn-soft" : undefined} data-testid="review-card">
+    <Card data-testid="review-card">
       <div className="flex flex-wrap items-center justify-between gap-4 p-4">
         <div className="min-w-0">
-          <p className="text-xs font-medium text-muted">Waiting for review</p>
+          <h2 className="flex items-center gap-2 text-lg font-semibold tracking-tight"><IconReview className="text-warn" size={19} /> Waiting for review</h2>
           <p className="mt-1 flex items-baseline gap-3">
             <span className={`text-3xl font-semibold tracking-tight tnum ${n > 0 ? "text-warn" : ""}`} data-testid="stat-review">
               {num(n)}
             </span>
             <span className="text-sm text-muted">
-              {n === 0 ? "Nothing needs a decision." : n === 1 ? "file Kura would not decide by itself" : "files Kura would not decide by itself"}
+              {n === 0 ? "Nothing needs a decision." : n === 1 ? "file needs a decision" : "files need a decision"}
             </span>
           </p>
           {d.review.by_reason.length > 0 ? (
@@ -36,7 +37,7 @@ function ReviewCard({ d }: { d: Dashboard }) {
                 <li key={r.reason}>
                   <Link to="/review" search={{ reason: r.reason }} className="rounded-sm">
                     <Badge tone="warn">
-                      {r.reason.replace(/_/g, " ")} · {num(r.count)}
+                      {reasonLabel(r.reason, "identification")} · {num(r.count)}
                     </Badge>
                   </Link>
                 </li>
@@ -53,7 +54,7 @@ function ReviewCard({ d }: { d: Dashboard }) {
           ) : null}
         </div>
         <Link to="/review" className={buttonClass(n > 0 ? "primary" : "secondary")}>
-          Open the review queue <IconChevronRight />
+          Review files <IconChevronRight />
         </Link>
       </div>
     </Card>
@@ -68,51 +69,21 @@ export function AcquisitionsCard({ d }: { d: Pick<Dashboard, "acquisitions" | "p
   return (
     <Card data-testid="acquisitions-card">
       <CardHeader
-        title="Acquisitions"
+        title={<span className="flex items-center gap-2"><IconDownload size={19} className="text-accent" /> Acquisitions</span>}
         actions={
           <Link to="/activity" search={{}} className={buttonClass("ghost", "sm")}>
             All acquisitions
           </Link>
         }
       />
-      <div className="grid grid-cols-2 gap-x-4 gap-y-5 p-4 sm:grid-cols-4">
-        <Stat label="In flight" value={<span data-testid="stat-acq-in-flight">{num(inFlight)}</span>} hint={inFlight > 0 ? "pending, searching, submitted, processing or not cached" : "nothing is on its way"} />
-        <Stat
-          label="Failed"
-          value={<span data-testid="stat-acq-failed">{num(failed)}</span>}
-          tone={failed > 0 ? "danger" : undefined}
-          hint={
-            failed > 0 ? (
-              <Link to="/activity" search={{ state: "failed" }} className={link}>
-                can be retried
-              </Link>
-            ) : (
-              "none gave up"
-            )
-          }
-        />
-        <Stat label="Not cached, last 24 h" value={<span data-testid="stat-acq-not-cached">{num(missed)}</span>} tone={missed > 0 ? "warn" : undefined} hint="cache misses, from the acquisition history" />
-        <Stat
-          label="Upgrades under way"
-          value={<span data-testid="stat-acq-upgrades">{num(replacing)}</span>}
-          hint={
-            replacing > 0 ? (
-              <Link to="/activity" search={{ state: "replacement_pending" }} className={link}>
-                releases being replaced by a better one
-              </Link>
-            ) : (
-              "no release is being replaced"
-            )
-          }
-        />
+      <div className="grid grid-cols-2 gap-4 p-4 sm:grid-cols-4">
+        <Stat label="In flight" value={<span data-testid="stat-acq-in-flight">{num(inFlight)}</span>} />
+        <Stat label="Failed" value={<span data-testid="stat-acq-failed">{num(failed)}</span>} tone={failed ? "danger" : undefined}
+          hint={failed > 0 && <Link to="/activity" search={{ state: "failed" }} className={link}>View failed</Link>} />
+        <Stat label="Uncached (24h)" value={<span data-testid="stat-acq-not-cached">{num(missed)}</span>} tone={missed ? "warn" : undefined} />
+        <Stat label="Upgrading" value={<span data-testid="stat-acq-upgrades">{num(replacing)}</span>}
+          hint={replacing > 0 && <Link to="/activity" search={{ state: "replacement_pending" }} className={link}>View upgrades</Link>} />
       </div>
-      <p className="border-t border-line px-4 py-2.5 text-xs text-faint">
-        “Upgrades under way” counts releases being replaced; upgrades that are wanted and not yet found are on the{" "}
-        <Link to="/wanted" className={link}>
-          Wanted
-        </Link>{" "}
-        page.
-      </p>
     </Card>
   );
 }
@@ -182,9 +153,8 @@ export function SetupPrompt({ d }: { d: Dashboard }) {
     <Card className="flex flex-wrap items-center justify-between gap-3 border-accent/40 bg-accent-soft p-4" data-testid="setup-prompt">
       <div className="min-w-0 flex-1 basis-72 text-sm">
         <p>
-          <strong>Kura does not download anything by itself yet:</strong> {downloads.map((g) => g.text).join(", ")}.
+          <strong>Automatic downloads are off:</strong> {downloads.map((g) => g.text).join(", ")}.
         </p>
-        <p className="mt-1 text-muted">An indexer finds releases, a download backend fetches them, and a monitor says which anime to look for. All three are needed for automatic downloads.</p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <Button
@@ -194,7 +164,7 @@ export function SetupPrompt({ d }: { d: Dashboard }) {
             setLibraryOnly(true);
           }}
         >
-          I only manage a library
+          Use library only
         </Button>
         <Link to="/welcome" search={{ step: first.step }} className={buttonClass("primary")}>
           Set up downloads
@@ -237,7 +207,7 @@ export function problemsOf(d: Dashboard, h: Health | undefined): Problem[] {
       tone: "warn",
       text: (
         <>
-          {num(d.acquisitions.failed)} {d.acquisitions.failed === 1 ? "download gave up" : "downloads gave up"}.{" "}
+          {num(d.acquisitions.failed)} {d.acquisitions.failed === 1 ? "download failed" : "downloads failed"}.{" "}
           <Link to="/activity" search={{ state: "failed" }} className="underline">
             See and retry
           </Link>
@@ -268,23 +238,17 @@ function Attention({ d }: { d: Dashboard }) {
   const problems = problemsOf(d, health.data);
   if (problems.length === 0) return null;
   return (
-    <Card className="border-danger/40" data-testid="attention">
-      <CardHeader
-        title="Needs attention"
-        actions={
-          <Link to="/system" className={buttonClass("ghost", "sm")}>
-            System health
-          </Link>
-        }
-      />
-      <ul className="divide-y divide-line text-sm">
+    <Card className="flex flex-wrap items-center justify-between gap-x-4 px-4 py-1" data-testid="attention">
+      <h2 className="sr-only">Needs attention</h2>
+      <ul className="min-w-0 flex-1 basis-56 divide-y divide-line text-sm">
         {problems.map((p) => (
-          <li key={p.key} className="flex items-start gap-2.5 px-4 py-2.5" data-testid="problem">
+          <li key={p.key} className="flex items-start gap-2.5 py-2.5" data-testid="problem">
             <IconAlert className={p.tone === "danger" ? "mt-0.5 shrink-0 text-danger" : "mt-0.5 shrink-0 text-warn"} />
             <span className="min-w-0 wrap-anywhere">{p.text}</span>
           </li>
         ))}
       </ul>
+      <Link to="/system" className={buttonClass("ghost", "sm")}>System health <IconChevronRight /></Link>
     </Card>
   );
 }
@@ -294,11 +258,10 @@ function Attention({ d }: { d: Dashboard }) {
 function WantedCard() {
   const q = useQuery(wantedAllQuery({ page_size: 1 }));
   const c = q.data?.counts;
-  const link = "underline decoration-line-strong underline-offset-2 hover:text-fg";
   return (
     <Card data-testid="wanted-card">
       <CardHeader
-        title="Wanted"
+        title={<span className="flex items-center gap-2"><IconWanted size={19} className="text-accent" /> Wanted</span>}
         actions={
           <Link to="/wanted" className={buttonClass("ghost", "sm")}>
             Open Wanted
@@ -309,16 +272,11 @@ function WantedCard() {
         <p className="p-4 text-sm text-muted">The wanted list could not be read.</p>
       ) : (
         <div className="grid grid-cols-3 gap-4 p-4">
-          <Stat label="Missing episodes" value={<span data-testid="stat-wanted-missing">{c ? num(c.missing) : "…"}</span>} tone={c && c.missing > 0 ? "warn" : undefined} hint="aired, monitored, not in the library" />
-          <Stat label="Upgrades wanted" value={<span data-testid="stat-wanted-upgrades">{c ? num(c.upgrades) : "…"}</span>} hint="a better release would be taken" />
+          <Stat label="Missing episodes" value={<span data-testid="stat-wanted-missing">{c ? num(c.missing) : "…"}</span>} tone={c && c.missing > 0 ? "warn" : undefined} />
+          <Stat label="Upgrades wanted" value={<span data-testid="stat-wanted-upgrades">{c ? num(c.upgrades) : "…"}</span>} />
           <Stat
-            label="On their way"
+            label="In flight"
             value={<span data-testid="stat-wanted-in-flight">{c ? num(c.in_flight) : "…"}</span>}
-            hint={
-              <Link to="/activity" search={{}} className={link}>
-                the queue
-              </Link>
-            }
           />
         </div>
       )}
@@ -343,7 +301,7 @@ function UpcomingCard() {
   return (
     <Card data-testid="upcoming-card">
       <CardHeader
-        title="Airing this week"
+        title={<span className="flex items-center gap-2"><IconCalendar size={19} className="text-accent" /> Airing this week</span>}
         actions={
           <Link to="/calendar" className={buttonClass("ghost", "sm")}>
             Calendar
@@ -423,63 +381,46 @@ export function DashboardPage() {
 
   return (
     <>
-      <PageHeader title="Dashboard" />
-      <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-5">
+        <header className="dashboard-banner flex min-h-48 flex-col items-start justify-center rounded-xl p-5 text-white sm:min-h-56 sm:p-8">
+          <p className="text-sm font-medium text-white/90">{new Date().toLocaleDateString("en", { weekday: "long", month: "long", day: "numeric" })}</p>
+          <h1 className="mt-1 text-3xl font-semibold tracking-tight">Dashboard</h1>
+          <div className="mt-6 flex gap-2">
+            <Link to="/add" className={buttonClass("primary")}><IconPlus /> Add anime</Link>
+            <Link to="/library" className="inline-flex items-center gap-2 rounded-md border border-white/30 bg-[#111829aa] px-3 text-sm font-medium hover:bg-[#111829]">
+              <IconLibrary /> Library
+            </Link>
+          </div>
+        </header>
+        <Card className="grid grid-cols-2 gap-y-4 p-4 sm:grid-cols-4 sm:divide-x sm:divide-line sm:py-5">
+          <div className="px-2 sm:px-4"><Stat label="Anime" value={<span data-testid="stat-anime">{num(d.anime)}</span>} /></div>
+          <div className="px-2 sm:px-4"><Stat label="Episodes" value={<span data-testid="stat-episodes">{num(d.episodes)}</span>} /></div>
+          <div className="px-2 sm:px-4"><Stat label="Files" value={<span data-testid="stat-assets">{num(d.assets.total)}</span>}
+            hint={notAvailable > 0 && `${num(notAvailable)} unavailable`} tone={notAvailable > 0 ? "warn" : undefined} /></div>
+          <Link to="/library" search={{ incomplete: true }} className="px-2 hover:text-accent sm:px-4">
+            <Stat label={<>Incomplete anime <IconChevronRight className="inline" size={13} /></>}
+              value={d.missing_episodes.datasets_loaded ? <span data-testid="stat-incomplete">{num(d.missing_episodes.incomplete_anime)}</span> : "–"}
+              hint={d.missing_episodes.datasets_loaded ? `${num(d.missing_episodes.missing_episodes)} missing episodes` : "Datasets unavailable"} />
+          </Link>
+        </Card>
         <SetupPrompt d={d} />
 
         {d.secrets === "locked" ? <SecretsLockedNote /> : null}
 
         <Attention d={d} />
 
-        <ReviewCard d={d} />
-
         <div className="grid gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
           <div className="flex min-w-0 flex-col gap-4">
+            <ReviewCard d={d} />
             <AcquisitionsCard d={d} />
             <WantedCard />
             <UpcomingCard />
-            <Card>
-              <CardHeader
-                title="Library"
-                actions={
-                  <Link to="/library" className={buttonClass("ghost", "sm")}>
-                    Open the library
-                  </Link>
-                }
-              />
-              <div className="grid grid-cols-2 gap-x-4 gap-y-5 p-4 sm:grid-cols-4">
-                <Stat label="Anime" value={<span data-testid="stat-anime">{num(d.anime)}</span>} />
-                <Stat label="Episodes" value={<span data-testid="stat-episodes">{num(d.episodes)}</span>} />
-                <Stat
-                  label="Files"
-                  value={<span data-testid="stat-assets">{num(d.assets.total)}</span>}
-                  hint={notAvailable > 0 ? `${num(notAvailable)} not available` : "all available"}
-                  tone={notAvailable > 0 ? "warn" : undefined}
-                />
-                <Stat
-                  label="Incomplete anime"
-                  value={d.missing_episodes.datasets_loaded ? <span data-testid="stat-incomplete">{num(d.missing_episodes.incomplete_anime)}</span> : "–"}
-                  hint={
-                    d.missing_episodes.datasets_loaded ? (
-                      <Link to="/library" search={{ incomplete: true }} className="underline decoration-line-strong underline-offset-2 hover:text-fg">
-                        {num(d.missing_episodes.missing_episodes)} regular episodes missing
-                      </Link>
-                    ) : (
-                      "datasets not loaded"
-                    )
-                  }
-                />
-              </div>
-              <p className="border-t border-line px-4 py-2.5 text-xs text-faint">
-                Counted for the {num(d.missing_episodes.anime_with_known_count)} anime whose episode count the datasets know, monitored or not; Wanted counts what monitors want.
-              </p>
-            </Card>
             <OwnershipCard count={d.ownership_conflicts} />
           </div>
 
           <Card className="min-w-0 self-start" data-testid="recent-activity">
             <CardHeader
-              title="Recent activity"
+              title={<span className="flex items-center gap-2"><IconActivity size={19} className="text-accent" /> Recent activity</span>}
               actions={
                 <>
                   <ConnectionState />
@@ -489,7 +430,7 @@ export function DashboardPage() {
                 </>
               }
             />
-            {events.length === 0 ? <p className="p-4 text-sm text-muted">Nothing has happened yet.</p> : <EventList events={events} label="Recent events" />}
+            {events.length === 0 ? <p className="p-4 text-sm text-muted">Nothing has happened yet.</p> : <EventList compact events={events} label="Recent events" />}
           </Card>
         </div>
       </div>

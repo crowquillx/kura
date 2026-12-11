@@ -13,10 +13,16 @@ export function payloadText(p: EventRow["payload"]): string {
     .join(" · ");
 }
 
-export function EventList({ events, label }: { events: EventRow[]; label: string }) {
+export function EventList({ events, label, compact = false }: { events: EventRow[]; label: string; compact?: boolean }) {
   return (
     <ol aria-label={label} className="divide-y divide-line text-sm" data-testid="event-list">
-      {events.map((e) => (
+      {events.map((e) => compact ? (
+        <li key={e.id} data-kind={e.kind} className="flex items-center gap-3 px-4 py-3">
+          <span className="size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
+          <span className="min-w-0 flex-1 wrap-anywhere">{humanize(e.kind)}</span>
+          <time dateTime={e.ts} className="text-xs text-faint tnum" title={e.ts}>{clock(e.ts)}</time>
+        </li>
+      ) : (
         <li key={e.id} className="grid grid-cols-[4.75rem_minmax(0,1fr)] gap-x-3 px-4 py-2" data-kind={e.kind}>
           <time dateTime={e.ts} className="text-xs leading-5 text-faint tnum" title={e.ts}>
             {clock(e.ts)}

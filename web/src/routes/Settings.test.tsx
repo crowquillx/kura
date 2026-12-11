@@ -119,6 +119,16 @@ describe("General", () => {
     expect(field).toHaveValue(0.7);
     expect(within(downloads).getByText("acquire.min_confidence")).toHaveAttribute("data-setting-key");
     expect(screen.getByRole("region", { name: "Library and identification" })).toHaveTextContent("Library scan interval (minutes)");
+    const user = userEvent.setup();
+    const filter = screen.getByRole("searchbox", { name: "Filter general settings" });
+    await user.type(filter, "minutes between");
+    expect(downloads).not.toBeVisible();
+    await user.clear(filter);
+    await user.clear(field);
+    await user.type(field, "0.8");
+    await user.type(filter, "scan.interval");
+    expect(field).toBeVisible();
+    expect(field).toHaveValue(0.8);
     // Metadata keys have their own page.
     expect(screen.queryByText("metadata.images")).toBeNull();
   });

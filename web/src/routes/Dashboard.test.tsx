@@ -50,7 +50,7 @@ describe("SetupPrompt", () => {
     const prompt = await screen.findByTestId("setup-prompt");
     expect(prompt).toHaveTextContent("no indexer, no download backend");
     expect(within(prompt).getByRole("link", { name: "Set up downloads" })).toHaveAttribute("href", "/welcome?step=indexer");
-    await user.click(within(prompt).getByRole("button", { name: "I only manage a library" }));
+    await user.click(within(prompt).getByRole("button", { name: "Use library only" }));
     expect(screen.queryByTestId("setup-prompt")).toBeNull();
     expect(window.localStorage.getItem(LIBRARY_ONLY_PREF)).toBe("1");
   });

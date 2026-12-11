@@ -11,7 +11,7 @@ import { readPref, writePref } from "../lib/prefs";
 import type { LibrarySearch, LibrarySort } from "../router";
 import { OwnedBadge } from "../features/ownership";
 import { Cover } from "../ui/Cover";
-import { IconGrid, IconPlus, IconRows, IconSearch } from "../ui/icons";
+import { IconChevronDown, IconGrid, IconPlus, IconRows, IconSearch } from "../ui/icons";
 import { Pagination } from "../ui/Pagination";
 import { Badge, Button, buttonClass, Card, EmptyState, ErrorState, Input, PageHeader, Progress, Select, Skeleton } from "../ui/primitives";
 
@@ -182,7 +182,9 @@ export function LibraryView({ search, onSearch }: { search: LibrarySearch; onSea
     writePref(VIEW_KEY, v);
   }
 
-  const filtered = !!(search.q || search.review || search.incomplete || search.monitored || search.profile || search.type || search.airing);
+  const filterCount = [search.review, search.incomplete, search.monitored, search.profile, search.type, search.airing].filter(Boolean).length;
+  const filtered = !!search.q || filterCount > 0;
+  const [filtersOpen, setFiltersOpen] = useState(filterCount > 0);
   const items: AnimeListItem[] = q.data?.items ?? [];
   const selectable = items.filter((a) => a.aid !== null);
   const toggle = (aid: number) =>
@@ -206,53 +208,23 @@ export function LibraryView({ search, onSearch }: { search: LibrarySearch; onSea
           </Link>
         }
       />
-      <div className="mb-4 flex flex-wrap items-center gap-2" role="search" aria-label="Library filters">
-        <div className="relative min-w-48 flex-1 sm:max-w-xs">
+      <div className="mb-6 flex flex-wrap items-center gap-2" role="search" aria-label="Library filters">
+        <div className="relative min-w-36 flex-1 max-sm:basis-[calc(100%-5.5rem)] sm:max-w-sm">
           <IconSearch className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-faint" />
           <Input type="search" aria-label="Search titles" placeholder="Search titles" value={text} onChange={(e) => setText(e.target.value)} className="pl-8" />
         </div>
-        <Select aria-label="Sort" className="w-auto" value={search.sort ?? "title"} onChange={(e) => update({ sort: e.target.value as LibrarySort })}>
+        <Select aria-label="Sort" className="w-auto max-sm:order-1 max-sm:w-28 max-sm:flex-1" value={search.sort ?? "title"} onChange={(e) => update({ sort: e.target.value as LibrarySort })}>
           {SORT_LABELS.map(([v, label]) => (
             <option key={v} value={v}>
               {label}
             </option>
           ))}
         </Select>
-        <ToggleChip pressed={!!search.review} onChange={(v) => update({ review: v ? true : undefined })}>
-          Has review items
-        </ToggleChip>
-        <ToggleChip pressed={!!search.incomplete} onChange={(v) => update({ incomplete: v ? true : undefined })}>
-          Missing episodes
-        </ToggleChip>
-        <Select aria-label="Monitored" className="w-auto" value={search.monitored ?? ""} onChange={(e) => update({ monitored: (e.target.value || undefined) as "yes" | "no" | undefined })}>
-          <option value="">Monitored or not</option>
-          <option value="yes">Monitored</option>
-          <option value="no">Not monitored</option>
-        </Select>
-        <Select aria-label="Quality profile" className="w-auto" value={search.profile ?? ""} onChange={(e) => update({ profile: e.target.value ? Number(e.target.value) : undefined })}>
-          <option value="">Any profile</option>
-          {(profiles.data?.items ?? []).map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </Select>
-        <Select aria-label="Type" className="w-auto" value={search.type ?? ""} onChange={(e) => update({ type: e.target.value || undefined })}>
-          <option value="">Any type</option>
-          {types.map((t) => (
-            <option key={t} value={t}>
-              {t}
-            </option>
-          ))}
-        </Select>
-        <Select aria-label="Airing" className="w-auto" value={search.airing ?? ""} onChange={(e) => update({ airing: (e.target.value || undefined) as LibrarySearch["airing"] })}>
-          <option value="">Airing or not</option>
-          <option value="airing">Airing</option>
-          <option value="finished">Finished</option>
-          <option value="upcoming">Not started</option>
-          <option value="unknown">Unknown</option>
-        </Select>
+        <Button className="max-sm:order-1" aria-expanded={filtersOpen} aria-controls="library-options" onClick={() => setFiltersOpen(!filtersOpen)}>
+          Filters{filterCount > 0 && ` (${filterCount})`} <IconChevronDown className={filtersOpen ? "rotate-180" : undefined} />
+        </Button>
         <Button
+          className="max-sm:order-1"
           variant={selecting ? "primary" : "secondary"}
           aria-pressed={selecting}
           onClick={() => {
@@ -276,11 +248,48 @@ export function LibraryView({ search, onSearch }: { search: LibrarySearch; onSea
               title={label}
               aria-pressed={view === v}
               onClick={() => chooseView(v)}
-              className={cx("flex h-7 w-8 items-center justify-center rounded-sm", view === v ? "bg-raised text-fg" : "text-faint hover:text-fg")}
+              className={cx("flex h-8 w-9 items-center justify-center rounded-sm", view === v ? "bg-accent-soft text-accent" : "text-faint hover:text-fg")}
             >
               <Icon />
             </button>
           ))}
+        </div>
+        <div id="library-options" className={cx("order-last w-full flex-wrap items-center gap-2 rounded-lg border border-line bg-surface p-3", filtersOpen ? "flex" : "hidden")}>
+          <ToggleChip pressed={!!search.review} onChange={(v) => update({ review: v ? true : undefined })}>
+            Has review items
+          </ToggleChip>
+          <ToggleChip pressed={!!search.incomplete} onChange={(v) => update({ incomplete: v ? true : undefined })}>
+            Missing episodes
+          </ToggleChip>
+          <Select aria-label="Monitored" className="w-auto" value={search.monitored ?? ""} onChange={(e) => update({ monitored: (e.target.value || undefined) as "yes" | "no" | undefined })}>
+            <option value="">Monitored or not</option>
+            <option value="yes">Monitored</option>
+            <option value="no">Not monitored</option>
+          </Select>
+          <Select aria-label="Quality profile" className="w-auto" value={search.profile ?? ""} onChange={(e) => update({ profile: e.target.value ? Number(e.target.value) : undefined })}>
+            <option value="">Any profile</option>
+            {(profiles.data?.items ?? []).map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </Select>
+          <Select aria-label="Type" className="w-auto" value={search.type ?? ""} onChange={(e) => update({ type: e.target.value || undefined })}>
+            <option value="">Any type</option>
+            {types.map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+          </Select>
+          <Select aria-label="Airing" className="w-auto" value={search.airing ?? ""} onChange={(e) => update({ airing: (e.target.value || undefined) as LibrarySearch["airing"] })}>
+            <option value="">Airing or not</option>
+            <option value="airing">Airing</option>
+            <option value="finished">Finished</option>
+            <option value="upcoming">Not started</option>
+            <option value="unknown">Unknown</option>
+          </Select>
+          {filterCount > 0 && <Button variant="ghost" onClick={() => onSearch({ q: search.q, sort: search.sort })}>Clear filters</Button>}
         </div>
       </div>
 
@@ -349,7 +358,7 @@ export function LibraryView({ search, onSearch }: { search: LibrarySearch; onSea
           </EmptyState>
         </Card>
       ) : view === "grid" ? (
-        <ul className={cx("grid grid-cols-[repeat(auto-fill,minmax(10.5rem,1fr))] gap-x-4 gap-y-6 max-sm:grid-cols-2", q.isPlaceholderData && "opacity-60")} data-testid="library-grid">
+        <ul className={cx("grid grid-cols-[repeat(auto-fill,minmax(10.5rem,1fr))] gap-x-5 gap-y-7 max-sm:grid-cols-2", q.isPlaceholderData && "opacity-60")} data-testid="library-grid">
           {items.map((a) => (
             <li key={a.id} data-testid="anime-card" data-selected={a.aid !== null && selected.has(a.aid) ? true : undefined}>
               <CardLink a={a} selecting={selecting} checked={a.aid !== null && selected.has(a.aid)} onToggle={toggle}>

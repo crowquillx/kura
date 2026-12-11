@@ -29,13 +29,17 @@ export function Cover({ aid, id, title, src, className }: CoverProps) {
       aria-hidden="true"
       data-cover-hue={hue}
       className={cx(base, "@container flex items-center justify-center")}
-      style={{ backgroundColor: `hsl(${hue} 38% 30%)` }}
+      style={{ background: `linear-gradient(165deg, hsl(${hue} 38% 29%), hsl(${hue + 32} 66% 73%) 68%, hsl(${hue} 40% 24%))` }}
     >
-      <span
-        className="absolute inset-x-0 top-0 h-1/2"
-        style={{ backgroundColor: `hsl(${(hue + 24) % 360} 42% 38%)`, clipPath: "polygon(0 0, 100% 0, 100% 55%, 0 100%)" }}
-      />
-      <span className="relative text-[clamp(1rem,28cqi,2.75rem)] font-semibold tracking-tight text-white/90">{initials}</span>
+      <svg className="absolute inset-0 size-full" viewBox="0 0 200 300" preserveAspectRatio="xMidYMid slice">
+        <circle cx={55 + hue % 95} cy="152" r="40" fill="#fff3d5" opacity=".85" />
+        <g fill={`hsl(${hue} 36% 15%)`} transform={hue % 2 ? "translate(200) scale(-1 1)" : undefined}>
+          <path opacity=".42" d="M0 148 48 178 74 170 135 205 200 139V300H0Z" />
+          <path opacity=".7" d="M0 212 45 191 98 222 126 200 149 194 200 156V300H0Z" />
+          <path d="M0 190 45 216 88 224 135 246 200 214V300H0Z" />
+        </g>
+      </svg>
+      <span className="absolute top-[15%] text-[clamp(1rem,26cqi,2.75rem)] font-semibold tracking-tight text-white">{initials}</span>
     </div>
   );
 }

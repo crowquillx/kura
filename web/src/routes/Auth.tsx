@@ -9,11 +9,9 @@ import { Button, Field, Input } from "../ui/primitives";
 export function Brand({ className }: { className?: string }) {
   return (
     <span className={`inline-flex items-center gap-2 font-semibold tracking-tight ${className ?? ""}`}>
-      <svg width="22" height="22" viewBox="0 0 32 32" aria-hidden="true">
-        <rect width="32" height="32" rx="7" className="fill-accent" />
-        <path d="M6 14 16 7l10 7v2H6z" className="fill-accent-fg" />
-        <path d="M9 18h14v7H9z" className="fill-accent-fg" opacity="0.85" />
-        <path d="M14 20h4v5h-4z" className="fill-accent" />
+      <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true">
+        <rect width="32" height="32" rx="9" fill="#ff906f" />
+        <path d="M8 7h4v18H8zm6 9 7-9h5l-7 9 7 9h-5z" fill="#261719" />
       </svg>
       Kura
     </span>

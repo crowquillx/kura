@@ -115,7 +115,6 @@ export function General() {
   const text = Object.fromEntries(names.filter((n) => SETTING_TITLES[n]).map((n) => [n, { title: SETTING_TITLES[n] as string }]));
   return (
     <div className="flex flex-col gap-3">
-      <p className="text-sm text-muted">Every other setting, by area. Each says what it does; the name under it is the key the command line and the API use.</p>
       <SettingsForm data={q.data} names={names} groups={groups} text={text} label="General settings" />
       <p className="text-xs text-faint">Metadata, AniList and backup settings are on their own pages.</p>
     </div>

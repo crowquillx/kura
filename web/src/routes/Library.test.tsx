@@ -58,6 +58,20 @@ describe("Library", () => {
     expect(onSearch).toHaveBeenLastCalledWith({ monitored: "no", profile: 2, type: "TV", airing: "airing", page: undefined }, false);
   });
 
+  it("counts and clears filters while keeping the search and sort", async () => {
+    const user = userEvent.setup();
+    const onSearch = vi.fn();
+    stubApi(answer);
+    renderRouted(<LibraryView search={{ q: "Shiro", sort: "-year", review: true, type: "TV", page: 2 }} onSearch={onSearch} />);
+    const filters = await screen.findByRole("button", { name: "Filters (2)" });
+    expect(filters).toHaveAttribute("aria-expanded", "true");
+    await user.click(filters);
+    expect(filters).toHaveAttribute("aria-expanded", "false");
+    await user.click(filters);
+    await user.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(onSearch).toHaveBeenLastCalledWith({ q: "Shiro", sort: "-year" });
+  });
+
   it("selects anime and monitors them in one request, keeping the refused ones selected", async () => {
     const user = userEvent.setup();
     const calls = stubApi((c) =>

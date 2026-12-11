@@ -38,6 +38,7 @@ type NavPath = "/" | "/library" | "/calendar" | "/wanted" | "/activity" | "/revi
 export interface NavItem {
   to: NavPath;
   label: string;
+  group: "Overview" | "Manage" | "Tools";
   short?: string;
   icon: ComponentType<{ size?: number }>;
   exact?: boolean;
@@ -47,22 +48,22 @@ export interface NavItem {
 
 /** The pages a person uses every day, in the order an *arr user knows. */
 export const PRIMARY_NAV: NavItem[] = [
-  { to: "/", label: "Dashboard", short: "Home", icon: IconHome, exact: true },
-  { to: "/library", label: "Library", icon: IconLibrary },
-  { to: "/calendar", label: "Calendar", icon: IconCalendar, hint: "Episodes airing soon and recently" },
-  { to: "/wanted", label: "Wanted", icon: IconWanted, hint: "Missing episodes and upgrades" },
-  { to: "/activity", label: "Activity", icon: IconActivity, hint: "The download queue, jobs and events" },
-  { to: "/review", label: "Review", icon: IconReview },
-  { to: "/settings", label: "Settings", icon: IconSettings, hint: "Storage, indexers, downloads, metadata" },
+  { group: "Overview", to: "/", label: "Dashboard", short: "Home", icon: IconHome, exact: true },
+  { group: "Overview", to: "/library", label: "Library", icon: IconLibrary },
+  { group: "Overview", to: "/calendar", label: "Calendar", icon: IconCalendar, hint: "Episodes airing soon and recently" },
+  { group: "Manage", to: "/wanted", label: "Wanted", icon: IconWanted, hint: "Missing episodes and upgrades" },
+  { group: "Manage", to: "/activity", label: "Activity", icon: IconActivity, hint: "The download queue, jobs and events" },
+  { group: "Manage", to: "/review", label: "Review", icon: IconReview },
+  { group: "Tools", to: "/settings", label: "Settings", icon: IconSettings, hint: "Storage, indexers, downloads, metadata" },
 ];
 
 /** Reachable, but not every day. */
 export const MORE_NAV: NavItem[] = [
-  { to: "/add", label: "Add anime", icon: IconPlus, hint: "Find an anime by title and monitor it" },
-  { to: "/import", label: "Import", icon: IconFolder, hint: "Bring in a folder Kura did not download" },
-  { to: "/mapping", label: "Mapping", icon: IconMap, hint: "How AniDB episodes line up with TVDB" },
-  { to: "/ownership", label: "Ownership", icon: IconLink, hint: "Anime a reference library already holds" },
-  { to: "/system", label: "System", icon: IconInfo, hint: "Scheduled tasks, health, version" },
+  { group: "Manage", to: "/add", label: "Add anime", icon: IconPlus, hint: "Find an anime by title and monitor it" },
+  { group: "Manage", to: "/import", label: "Import", icon: IconFolder, hint: "Bring in a folder Kura did not download" },
+  { group: "Tools", to: "/mapping", label: "Mapping", icon: IconMap, hint: "How AniDB episodes line up with TVDB" },
+  { group: "Tools", to: "/ownership", label: "Ownership", icon: IconLink, hint: "Anime a reference library already holds" },
+  { group: "Tools", to: "/system", label: "System", icon: IconInfo, hint: "Scheduled tasks, health, version" },
 ];
 
 /** The phone's bottom bar: four pages and "More", never more than five. */
@@ -129,10 +130,10 @@ function SideLink({ n }: { n: NavItem }) {
     <Link
       to={n.to}
       activeOptions={{ exact: n.exact ?? false }}
-      className="flex h-9 items-center gap-2.5 rounded-md px-2.5 text-sm text-muted transition-colors hover:bg-hover hover:text-fg"
-      activeProps={{ className: "bg-raised !text-fg font-medium", "aria-current": "page" }}
+      className="flex h-10 items-center gap-3 rounded-md px-3 text-sm text-muted transition-colors hover:bg-hover hover:text-fg"
+      activeProps={{ className: "bg-accent-soft !text-accent font-semibold", "aria-current": "page" }}
     >
-      <n.icon />
+      <n.icon size={19} />
       <span className="flex-1">{n.label}</span>
       {n.to === "/review" ? <ReviewCount /> : null}
     </Link>
@@ -188,7 +189,7 @@ export function MoreSheet({ open, onClose }: { open: boolean; onClose: () => voi
                 className="flex items-center gap-3 rounded-md px-2.5 py-2 text-sm hover:bg-hover"
                 activeProps={{ className: "bg-raised font-medium", "aria-current": "page" }}
               >
-                <n.icon />
+                <n.icon size={19} />
                 <span className="min-w-0 flex-1">
                   <span className="block">{n.label}</span>
                   {n.hint ? <span className="block text-xs text-muted">{n.hint}</span> : null}
@@ -242,35 +243,28 @@ export function AppShell() {
   const moreActive = MOBILE_MORE.some((n) => isActive(path, n));
 
   return (
-    <div className="min-h-dvh lg:grid lg:grid-cols-[13.5rem_minmax(0,1fr)]">
+    <div className="min-h-dvh lg:grid lg:grid-cols-[15rem_minmax(0,1fr)]">
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-[70] focus:rounded-md focus:bg-accent focus:px-3 focus:py-2 focus:text-accent-fg">
         Skip to content
       </a>
 
       {/* Desktop sidebar */}
-      <aside className="sticky top-0 hidden h-dvh flex-col border-r border-line bg-surface lg:flex">
-        <div className="flex h-14 items-center px-4">
+      <aside className="sticky top-0 z-20 hidden h-dvh flex-col border-r border-line bg-surface lg:flex">
+        <div className="flex h-19 items-center px-5">
           <Link to="/" className="rounded-md">
-            <Brand className="text-lg" />
+            <Brand className="text-xl" />
           </Link>
         </div>
-        <div className="px-2 pb-3">
+        <div className="px-3 pb-4">
           <GlobalSearch inputRef={searchRef} />
         </div>
-        <nav aria-label="Main" className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2">
-          {PRIMARY_NAV.map((n) => (
-            <SideLink key={n.to} n={n} />
+        <nav aria-label="Main" className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-3 pb-3">
+          {(["Overview", "Manage", "Tools"] as const).map((title) => (
+            <div key={title} className="mb-3 space-y-0.5">
+              <p className="px-3 py-1.5 text-2xs font-semibold uppercase tracking-widest text-faint">{title}</p>
+              {[...PRIMARY_NAV, ...MORE_NAV].filter((n) => n.group === title).map((n) => <SideLink key={n.to} n={n} />)}
+            </div>
           ))}
-          <p className="mt-4 px-2.5 pb-1 text-2xs font-medium uppercase tracking-wide text-faint" id="nav-more">
-            More
-          </p>
-          <ul aria-labelledby="nav-more" className="flex flex-col gap-0.5">
-            {MORE_NAV.map((n) => (
-              <li key={n.to}>
-                <SideLink n={n} />
-              </li>
-            ))}
-          </ul>
         </nav>
         <div className="flex flex-col gap-2 border-t border-line p-3">
           <div className="flex items-center justify-between">

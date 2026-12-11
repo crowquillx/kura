@@ -288,6 +288,8 @@ export interface SettingsGroup {
 export function SettingsForm({ data, names, label, text = {}, groups }: { data: Settings; names: string[]; label: string; text?: Record<string, SettingText>; groups?: SettingsGroup[] }) {
   const client = useQueryClient();
   const [draft, setDraft] = useState<Record<string, unknown>>({});
+  const [filter, setFilter] = useState("");
+  const term = filter.trim().toLowerCase();
   const changed = Object.entries(draft).filter(([k, v]) => !same(v, data.settings[k]?.value));
   const save = useMutation({
     mutationFn: () => api.patch<Settings>("/settings", { body: Object.fromEntries(changed) }),
@@ -301,11 +303,16 @@ export function SettingsForm({ data, names, label, text = {}, groups }: { data: 
   const fields = save.error instanceof ApiError ? save.error.fields : {};
   const other = save.error && Object.keys(fields).length === 0 ? save.error : null;
   const invalid = changed.some(([, v]) => typeof v === "number" && Number.isNaN(v));
+  // Leave pending edits in view so Save never applies a hidden change.
+  function visible(name: string) {
+    return !term || changed.some(([key]) => key === name) ||
+      [name, humanize(name), text[name]?.title, data.settings[name]?.description].some((part) => part?.toLowerCase().includes(term));
+  }
   function control(name: string) {
     const entry = data.settings[name];
     if (!entry) return null;
     return (
-      <div key={name} className="p-4">
+      <div key={name} hidden={!visible(name)} className="p-4">
         <SettingControl name={name} entry={entry} value={name in draft ? draft[name] : entry.value} onChange={(v) => setDraft({ ...draft, [name]: v })} error={fields[name]} text={text[name]} />
       </div>
     );
@@ -315,34 +322,43 @@ export function SettingsForm({ data, names, label, text = {}, groups }: { data: 
     save.mutate();
   }
   return (
-    <form onSubmit={submit} aria-label={label}>
-      <Card>
-        {groups ? (
-          groups.map((g) => (
-            <section key={g.id} aria-labelledby={`settings-group-${g.id}`} className="border-b border-line last:border-b-0" data-settings-group={g.id}>
-              <header className="border-b border-line bg-raised/50 px-4 py-3">
-                <h3 id={`settings-group-${g.id}`} className="text-sm font-semibold">
-                  {g.title}
-                </h3>
-                {g.description ? <p className="mt-0.5 text-xs text-muted">{g.description}</p> : null}
-              </header>
-              <div className="flex flex-col divide-y divide-line">{g.names.map(control)}</div>
-            </section>
-          ))
-        ) : (
-          <div className="flex flex-col divide-y divide-line">{names.map(control)}</div>
-        )}
-        <div className="flex flex-wrap items-center justify-end gap-3 border-t border-line p-4">
-          {other ? <p className="mr-auto text-sm text-danger">{other instanceof Error ? other.message : "The settings were not saved."}</p> : null}
-          <span className="text-xs text-faint tnum">{changed.length === 0 ? "No changes" : `${changed.length} unsaved change${changed.length === 1 ? "" : "s"}`}</span>
-          <Button variant="ghost" disabled={changed.length === 0} onClick={() => setDraft({})}>
-            Discard
-          </Button>
-          <Button type="submit" variant="primary" disabled={changed.length === 0 || invalid} busy={save.isPending}>
-            Save changes
-          </Button>
+    <>
+      {groups && (
+        <div className="flex items-center gap-2">
+          <Input type="search" aria-label="Filter general settings" placeholder="Filter by setting, description or key" value={filter} onChange={(e) => setFilter(e.target.value)} />
+          {filter && <Button onClick={() => setFilter("")}>Clear</Button>}
         </div>
-      </Card>
-    </form>
+      )}
+      <form onSubmit={submit} aria-label={label}>
+        <Card>
+          {groups ? (
+            groups.map((g) => (
+              <section key={g.id} hidden={!g.names.some(visible)} aria-labelledby={`settings-group-${g.id}`} className="border-b border-line last:border-b-0" data-settings-group={g.id}>
+                <header className="border-b border-line bg-raised/50 px-4 py-3">
+                  <h3 id={`settings-group-${g.id}`} className="text-sm font-semibold">
+                    {g.title}
+                  </h3>
+                  {g.description ? <p className="mt-0.5 text-xs text-muted">{g.description}</p> : null}
+                </header>
+                <div className="flex flex-col divide-y divide-line">{g.names.map(control)}</div>
+              </section>
+            ))
+          ) : (
+            <div className="flex flex-col divide-y divide-line">{names.map(control)}</div>
+          )}
+          {term && !names.some(visible) && <p role="status" className="p-4 text-muted">No general settings match.</p>}
+          <div className={`flex flex-wrap items-center justify-end gap-3 rounded-b-lg border-t border-line bg-surface p-4 ${groups && changed.length ? "sticky bottom-14 z-10 shadow-pop lg:bottom-0" : ""}`}>
+            {other ? <p className="mr-auto text-sm text-danger">{other instanceof Error ? other.message : "The settings were not saved."}</p> : null}
+            <span className="text-xs text-faint tnum">{changed.length === 0 ? "No changes" : `${changed.length} unsaved change${changed.length === 1 ? "" : "s"}`}</span>
+            <Button variant="ghost" disabled={changed.length === 0} onClick={() => setDraft({})}>
+              Discard
+            </Button>
+            <Button type="submit" variant="primary" disabled={changed.length === 0 || invalid} busy={save.isPending}>
+              Save changes
+            </Button>
+          </div>
+        </Card>
+      </form>
+    </>
   );
 }
