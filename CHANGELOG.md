@@ -4,11 +4,7 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 
 ## [Unreleased]
 
-### Fixed
-
-- Expanded release search results fit the page on narrower screens. If all eleven columns need more room, only the table scrolls sideways.
-
-## [0.2.0] - 2026-12-11
+## [0.2.1] - 2026-12-11
 
 ### Added
 
@@ -108,6 +104,7 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 
 ### Fixed
 
+- Expanded release search results fit the page on narrower screens. If all eleven columns need more room, only the table scrolls sideways.
 - **Sequels named "Season 2" found almost nothing, and their releases went to review.** An anime AniDB calls "Vinland Saga Season 2" was searched only by that title, which releases named "Vinland Saga S2" or "S02" do not match; it is now also searched as "Vinland Saga S2" and "Vinland Saga S02". And a release or file named "Title S2 - 01", whose title names the first season's anime, was never settled even when SeaDex files it under the second season's anime or the search was for it, so a SeaDex pick for a second season would have sent every file to review. Such a hint now settles it, when it agrees with the season the name states. A second season's openings and endings (`S2 - NCOP 01`) were filed as the first season's; they now go to the anime that holds the season they state when SeaDex or the search says so, and to review otherwise.
 - **A change could miss the library until the next publish.** A publish asked for while another publish was running was merged into the running one, which had already planned from the state before the change: files identified by a re-identification that ended during a publish stayed unlinked until something else published. Such a request now queues one more publish after the running one.
 - **Confirming one season of a multi-season pack moved the other season.** "Remember for this release folder" stored a rule for every file in the folder, so confirming a season 2 file of a pack that names its files "S1 - 01 … S2 - 01" in one folder put the season 1 files into the season 2 anime (or into review). A rule remembered from a file whose name states a season now covers only the files that state the same season, or none; the rules list shows "season N only". Existing rules keep covering every file. Migration `0027`.
@@ -124,6 +121,10 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 - **A download waiting for its files now says why.** While a job the backend reports complete is not resolved yet, the queue shows which folder has not appeared, or which file points at nothing, instead of only "Waiting for files".
 - **Episodes added later had no still.** Stills were queued only for the episodes the library held when an anime's metadata was refreshed, and a new file does not start a refresh, so later episodes stayed without a `-thumb` image (Silo then shows the series backdrop for each) until the next monthly refresh or a restart. A publish that adds episodes now queues their stills and starts the image download.
 - **Phones on `http://kura` were still refused** with "cross-origin request refused … an unknown origin". Kura's `Referrer-Policy: no-referrer` made Safari (every iPhone browser) send `Origin: null` with the interface's own requests, and the check refused it. `Origin: null` now passes like a request with no origin, and pages are sent with `Referrer-Policy: same-origin`.
+
+## [0.2.0] - 2026-12-11
+
+The browser check stopped publication. The changes are included in 0.2.1.
 
 ## [0.1.0] - 2026-12-01
 
