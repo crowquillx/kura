@@ -4,6 +4,10 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 
 ## [Unreleased]
 
+### Fixed
+
+- Expanded release search results fit the page on narrower screens. If all eleven columns need more room, only the table scrolls sideways.
+
 ## [0.2.0] - 2026-12-11
 
 ### Added

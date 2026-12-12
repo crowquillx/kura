@@ -233,145 +233,149 @@ export function SearchTable({ candidates, onGrab, grabbing, grabbed = {}, ownedP
         />
         {hideRejected && rows.length === 0 ? <span className="text-sm text-muted">Every release was rejected by the profile.</span> : null}
       </div>
-      <table className="rtable" data-testid="search-table">
-        <thead>
-          <tr>
-            <SortHeader k="title" label="Release" sort={sort} onSort={onSort} />
-            <SortHeader k="group" label="Group" sort={sort} onSort={onSort} />
-            <SortHeader k="resolution" label="Resolution" sort={sort} onSort={onSort} />
-            <SortHeader k="source" label="Source" sort={sort} onSort={onSort} />
-            <SortHeader k="size" label="Size" sort={sort} onSort={onSort} className="num" />
-            <th className="num" aria-sort={ariaSort(sort, "seeders", "age")}>
-              <SortButton k="seeders" label="Seeders" sort={sort} onSort={onSort} /> / <SortButton k="age" label="Age" sort={sort} onSort={onSort} />
-            </th>
-            <SortHeader k="indexer" label="Indexer" sort={sort} onSort={onSort} />
-            <th>Coverage</th>
-            <th>Verdict</th>
-            <SortHeader k="score" label="Score" sort={sort} onSort={onSort} className="num" />
-            <th>
-              <span className="sr-only">Actions</span>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((c) => {
-            const flags = c.flags ?? [];
-            const rejections = c.decision.rejections ?? [];
-            const off = isOffTarget(c);
-            const coverage = c.coverage ?? [];
-            const blocker = grabBlocker(c);
-            const isOpen = open.has(c.key);
-            const when = publishedAt(c);
-            const acquisition = grabbed[c.key];
-            const group = attrText(c.attrs.group);
-            const resolution = resolutionText(c);
-            const sourceCode = attrText(c.attrs.source);
-            const source = sourceCode === null ? null : (SOURCE_NAMES[sourceCode] ?? sourceCode);
-            return (
-              <Fragment key={c.key}>
-                <tr data-testid="candidate-row" data-key={c.key} data-off-target={off || undefined} data-accepted={c.decision.accepted}>
-                  <td data-label="Release">
-                    <div className="min-w-0">
-                    <span className="block font-mono text-xs wrap-anywhere">{c.display_title || c.title}</span>{c.display_title ? <span className="block font-mono text-[11px] text-muted wrap-anywhere">indexer title: {c.title}</span> : null}
-                    {flags.length > 0 ? (
-                      <span className="mt-1 flex flex-wrap gap-1" data-testid="candidate-flags">
-                        <FlagBadges flags={flags} />
-                      </span>
-                    ) : null}
-                    {rejections.length > 0 ? <RejectionList rejections={rejections} /> : null}
-                    </div>
-                  </td>
-                  <td data-label="Group">{group ?? <span className="text-faint">–</span>}</td>
-                  <td data-label="Resolution" className="tnum">{resolution ?? <span className="text-faint">–</span>}</td>
-                  <td data-label="Source">{source ?? <span className="text-faint">–</span>}</td>
-                  <td data-label="Size" className="num">
-                    <div>
-                      {c.size > 0 ? bytes(c.size) : "–"}
-                      {(c.files ?? 0) > 1 ? <span className="block text-xs text-faint">{num(c.files)} files</span> : null}
-                    </div>
-                  </td>
-                  <td data-label="Seeders / age" className="num">
-                    <div>
-                      {c.protocol === "usenet" ? <span className="text-faint">usenet</span> : c.seeders === undefined ? "–" : num(c.seeders)}
-                      <span className="block text-xs text-faint" title={when ? dateTime(when) : undefined}>
-                        {when ? age(when) : "age unknown"}
-                      </span>
-                    </div>
-                  </td>
-                  <td data-label="Indexer">{c.indexer || "–"}</td>
-                  <td data-label="Coverage">
-                    <span className="flex flex-wrap items-center gap-1.5" data-testid="candidate-coverage">
-                      <span className={cx("tnum", off && "text-danger line-through decoration-danger/60")}>{coverage.length > 0 ? episodeText(coverage) : <span className="text-faint">no episode</span>}</span>
-                      {off ? (
-                        <Badge tone="danger" help={c.resolution.summary || "It resolves to another anime than the one searched."}>
-                          off target · AniDB {c.resolution.aid}
-                        </Badge>
-                      ) : null}
-                      {c.resolution.coverage_assumed ? (
-                        <Badge tone="warn" help={c.resolution.reason ? reasonInfo(c.resolution.reason, "resolution").text || FLAG_REASONS.coverage_assumed?.text : FLAG_REASONS.coverage_assumed?.text}>
-                          assumed
-                        </Badge>
-                      ) : null}
-                      {c.confidence > 0 && c.confidence < 1 ? <span className="text-xs text-faint tnum">{percent(c.confidence)} sure</span> : null}
-                      {c.resolution.reason && !c.resolution.coverage_assumed ? (
-                        <span className="w-full text-xs text-muted" data-testid="resolution-reason">
-                          {reasonInfo(c.resolution.reason, "resolution").label}
+      {/* Keep the visually hidden column heading inside the scroll region. */}
+      {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- keyboard users need to scroll the table horizontally */}
+      <div role="region" aria-label="Release results" tabIndex={0} className="relative overflow-x-auto rounded-b-lg">
+        <table className="rtable release-results" data-testid="search-table">
+          <thead>
+            <tr>
+              <SortHeader k="title" label="Release" sort={sort} onSort={onSort} />
+              <SortHeader k="group" label="Group" sort={sort} onSort={onSort} />
+              <SortHeader k="resolution" label="Resolution" sort={sort} onSort={onSort} />
+              <SortHeader k="source" label="Source" sort={sort} onSort={onSort} />
+              <SortHeader k="size" label="Size" sort={sort} onSort={onSort} className="num" />
+              <th className="num" aria-sort={ariaSort(sort, "seeders", "age")}>
+                <SortButton k="seeders" label="Seeders" sort={sort} onSort={onSort} /> / <SortButton k="age" label="Age" sort={sort} onSort={onSort} />
+              </th>
+              <SortHeader k="indexer" label="Indexer" sort={sort} onSort={onSort} />
+              <th>Coverage</th>
+              <th>Verdict</th>
+              <SortHeader k="score" label="Score" sort={sort} onSort={onSort} className="num" />
+              <th>
+                <span className="sr-only">Actions</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((c) => {
+              const flags = c.flags ?? [];
+              const rejections = c.decision.rejections ?? [];
+              const off = isOffTarget(c);
+              const coverage = c.coverage ?? [];
+              const blocker = grabBlocker(c);
+              const isOpen = open.has(c.key);
+              const when = publishedAt(c);
+              const acquisition = grabbed[c.key];
+              const group = attrText(c.attrs.group);
+              const resolution = resolutionText(c);
+              const sourceCode = attrText(c.attrs.source);
+              const source = sourceCode === null ? null : (SOURCE_NAMES[sourceCode] ?? sourceCode);
+              return (
+                <Fragment key={c.key}>
+                  <tr data-testid="candidate-row" data-key={c.key} data-off-target={off || undefined} data-accepted={c.decision.accepted}>
+                    <td data-label="Release">
+                      <div className="min-w-0">
+                      <span className="block font-mono text-xs wrap-anywhere">{c.display_title || c.title}</span>{c.display_title ? <span className="block font-mono text-[11px] text-muted wrap-anywhere">indexer title: {c.title}</span> : null}
+                      {flags.length > 0 ? (
+                        <span className="mt-1 flex flex-wrap gap-1" data-testid="candidate-flags">
+                          <FlagBadges flags={flags} />
                         </span>
                       ) : null}
-                    </span>
-                  </td>
-                  <td data-label="Verdict">
-                    <div className="flex flex-wrap gap-1">
-                      <StateBadge value={c.verdict.action} />
-                      {!c.decision.accepted ? <Badge tone="danger">rejected</Badge> : null}
-                    </div>
-                  </td>
-                  <td data-label="Score" className="num">
-                    <div>
-                    <button type="button" aria-expanded={isOpen} onClick={() => toggle(c.key)} className="inline-flex items-center gap-1 rounded-sm font-medium tnum hover:text-accent" aria-label={`Score ${num(c.decision.score)}: ${isOpen ? "hide" : "show"} the breakdown of ${c.title}`}>
-                      {num(c.decision.score)}
-                      {isOpen ? <IconChevronUp size={12} /> : <IconChevronDown size={12} />}
-                    </button>
-                    </div>
-                  </td>
-                  <td data-label="">
-                    <div className="flex justify-end">
-                      {acquisition !== undefined ? (
-                        <Link to="/acquisitions/$id" params={{ id: String(acquisition) }} className="text-sm text-accent underline underline-offset-2">
-                          Grabbed · open
-                        </Link>
-                      ) : blocker !== null ? (
-                        <span className="max-w-36 text-right text-xs text-faint" data-testid="grab-blocked">
-                          {blocker}
+                      {rejections.length > 0 ? <RejectionList rejections={rejections} /> : null}
+                      </div>
+                    </td>
+                    <td data-label="Group">{group ?? <span className="text-faint">–</span>}</td>
+                    <td data-label="Resolution" className="tnum">{resolution ?? <span className="text-faint">–</span>}</td>
+                    <td data-label="Source">{source ?? <span className="text-faint">–</span>}</td>
+                    <td data-label="Size" className="num">
+                      <div>
+                        {c.size > 0 ? bytes(c.size) : "–"}
+                        {(c.files ?? 0) > 1 ? <span className="block text-xs text-faint">{num(c.files)} files</span> : null}
+                      </div>
+                    </td>
+                    <td data-label="Seeders / age" className="num">
+                      <div>
+                        {c.protocol === "usenet" ? <span className="text-faint">usenet</span> : c.seeders === undefined ? "–" : num(c.seeders)}
+                        <span className="block text-xs text-faint" title={when ? dateTime(when) : undefined}>
+                          {when ? age(when) : "age unknown"}
                         </span>
-                      ) : (
-                        <Button size="sm" variant={c.verdict.action === "skip" ? "secondary" : "primary"} icon={<IconDownload size={14} />} busy={grabbing === c.key} onClick={() => ask(c)} aria-label={`Grab ${c.title}`}>
-                          Grab
-                        </Button>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-                {isOpen ? (
-                  <tr data-testid="candidate-detail">
-                    <td colSpan={11} data-label="">
-                      <div className="flex flex-col gap-3 py-1">
-                        <p className="text-sm">
-                          <span className="text-faint">Verdict: </span>
-                          {c.verdict.reason || c.verdict.action}
-                          {c.resolution.summary ? <span className="text-muted"> · {c.resolution.summary}</span> : null}
-                        </p>
-                        <DecisionView decision={c.decision} />
-                        {(c.queries ?? []).length > 0 ? <p className="text-xs text-faint wrap-anywhere">Found by: {(c.queries ?? []).join(" · ")}</p> : null}
+                      </div>
+                    </td>
+                    <td data-label="Indexer">{c.indexer || "–"}</td>
+                    <td data-label="Coverage">
+                      <span className="flex flex-wrap items-center gap-1.5" data-testid="candidate-coverage">
+                        <span className={cx("tnum", off && "text-danger line-through decoration-danger/60")}>{coverage.length > 0 ? episodeText(coverage) : <span className="text-faint">no episode</span>}</span>
+                        {off ? (
+                          <Badge tone="danger" help={c.resolution.summary || "It resolves to another anime than the one searched."}>
+                            off target · AniDB {c.resolution.aid}
+                          </Badge>
+                        ) : null}
+                        {c.resolution.coverage_assumed ? (
+                          <Badge tone="warn" help={c.resolution.reason ? reasonInfo(c.resolution.reason, "resolution").text || FLAG_REASONS.coverage_assumed?.text : FLAG_REASONS.coverage_assumed?.text}>
+                            assumed
+                          </Badge>
+                        ) : null}
+                        {c.confidence > 0 && c.confidence < 1 ? <span className="text-xs text-faint tnum">{percent(c.confidence)} sure</span> : null}
+                        {c.resolution.reason && !c.resolution.coverage_assumed ? (
+                          <span className="w-full text-xs text-muted" data-testid="resolution-reason">
+                            {reasonInfo(c.resolution.reason, "resolution").label}
+                          </span>
+                        ) : null}
+                      </span>
+                    </td>
+                    <td data-label="Verdict">
+                      <div className="flex flex-wrap gap-1">
+                        <StateBadge value={c.verdict.action} />
+                        {!c.decision.accepted ? <Badge tone="danger">rejected</Badge> : null}
+                      </div>
+                    </td>
+                    <td data-label="Score" className="num">
+                      <div>
+                      <button type="button" aria-expanded={isOpen} onClick={() => toggle(c.key)} className="inline-flex items-center gap-1 rounded-sm font-medium tnum hover:text-accent" aria-label={`Score ${num(c.decision.score)}: ${isOpen ? "hide" : "show"} the breakdown of ${c.title}`}>
+                        {num(c.decision.score)}
+                        {isOpen ? <IconChevronUp size={12} /> : <IconChevronDown size={12} />}
+                      </button>
+                      </div>
+                    </td>
+                    <td data-label="">
+                      <div className="flex justify-end">
+                        {acquisition !== undefined ? (
+                          <Link to="/acquisitions/$id" params={{ id: String(acquisition) }} className="text-sm text-accent underline underline-offset-2">
+                            Grabbed · open
+                          </Link>
+                        ) : blocker !== null ? (
+                          <span className="max-w-36 text-right text-xs text-faint" data-testid="grab-blocked">
+                            {blocker}
+                          </span>
+                        ) : (
+                          <Button size="sm" variant={c.verdict.action === "skip" ? "secondary" : "primary"} icon={<IconDownload size={14} />} busy={grabbing === c.key} onClick={() => ask(c)} aria-label={`Grab ${c.title}`}>
+                            Grab
+                          </Button>
+                        )}
                       </div>
                     </td>
                   </tr>
-                ) : null}
-              </Fragment>
-            );
-          })}
-        </tbody>
-      </table>
+                  {isOpen ? (
+                    <tr data-testid="candidate-detail">
+                      <td colSpan={11} data-label="">
+                        <div className="flex flex-col gap-3 py-1">
+                          <p className="text-sm">
+                            <span className="text-faint">Verdict: </span>
+                            {c.verdict.reason || c.verdict.action}
+                            {c.resolution.summary ? <span className="text-muted"> · {c.resolution.summary}</span> : null}
+                          </p>
+                          <DecisionView decision={c.decision} />
+                          {(c.queries ?? []).length > 0 ? <p className="text-xs text-faint wrap-anywhere">Found by: {(c.queries ?? []).join(" · ")}</p> : null}
+                        </div>
+                      </td>
+                    </tr>
+                  ) : null}
+                </Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
       <Dialog
         open={confirming !== null}
         onClose={() => setConfirming(null)}

@@ -184,6 +184,13 @@ test("acquisition screenshots @screenshots", async ({ browser, server, indexer, 
     await page.getByTestId("candidate-row").filter({ hasText: "[DeadFish]" }).getByRole("button", { name: /show the breakdown/ }).click();
     await expect(page.getByTestId("candidate-detail")).toBeVisible();
     await shot("search-results");
+    if (device === "desktop") {
+      for (const width of [1280, 1024, 768]) {
+        await page.setViewportSize({ ...viewport, width });
+        await noHorizontalScroll(page, `expanded search results at ${width}px`);
+      }
+      await page.setViewportSize(viewport);
+    }
 
     await page.goto(`/acquisitions/${acquisitionId}`);
     await expect(page.getByTestId("acquisition-timeline")).toBeVisible();

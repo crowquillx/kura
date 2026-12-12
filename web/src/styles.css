@@ -219,6 +219,17 @@
     white-space: nowrap;
   }
 
+  /* Leave room for the release title across eleven columns. */
+  @media (min-width: 720px) {
+    .release-results > :is(thead, tbody) > tr > :is(th, td) {
+      padding-inline: 0.4375rem;
+    }
+    .release-results td[data-label="Group"],
+    .release-results td[data-label="Indexer"] {
+      overflow-wrap: anywhere;
+    }
+  }
+
   @media (max-width: 719px) {
     .rtable thead {
       position: absolute;

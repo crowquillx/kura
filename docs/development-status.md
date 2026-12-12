@@ -4,6 +4,8 @@ Last updated: 2026-12-11 (release 0.2.0).
 
 This file is the hand-over between sessions. It is updated in the same commit as any behaviour change. If you are starting cold, read [AGENTS.md](../AGENTS.md), then this file, then go to "Next steps for a cold start" at the bottom.
 
+**Search results, 2026-12-11.** The v0.2.0 workflow found 29 pixels of horizontal overflow in the expanded search results at 1440 pixels in CI. The table now uses narrower cells and wraps long group and indexer names. A focusable scroll region contains any remaining width. Playwright also checks the expanded table at 1280, 1024 and 768 pixels. All seven local synthetic browser tests passed, along with type checking, lint, the web unit suite, make test and make vet.
+
 **Release 0.2.0.** First version prepared for a release tag. The 0.1.0 changelog entry was never tagged. Local `make test` and `make vet` passed. Check the Release workflow for publication status.
 
 **Interface redesign, 2026-12-11.** The desktop sidebar groups pages under Overview, Manage and Tools. The phone keeps its bottom bar. The dashboard shows library counts and common actions first, with event details available in Activity. Library filters can be collapsed and cleared together while keeping the title search and sort. General settings can be filtered by title, description or key. Pending changes remain visible with a sticky save bar. Review folds the technical summary under “Identification details”. The dashboard illustration ships locally and missing posters use a deterministic landscape. No new dependencies or API changes.
