@@ -4,6 +4,8 @@ Last updated: 2026-12-11 (release 0.2.1).
 
 This file is the hand-over between sessions. It is updated in the same commit as any behaviour change. If you are starting cold, read [AGENTS.md](../AGENTS.md), then this file, then go to "Next steps for a cold start" at the bottom.
 
+**Release workflow.** Full CI on v0.2.1 passed and both image platforms published. The binary check invoked `--help`, which exits with status 2. The corrected workflow checks the output of `kura version` against the tag, commit and build date. For recovery, dispatch from the workflow fix with tag input v0.2.1 after verifying the application and build sources match that tag. The packaging jobs check out the tag.
+
 **Search results, 2026-12-11.** The v0.2.0 workflow found 29 pixels of horizontal overflow in the expanded search results at 1440 pixels in CI. The table now uses narrower cells and wraps long group and indexer names. A focusable scroll region contains any remaining width. Playwright also checks the expanded table at 1280, 1024 and 768 pixels. All seven local synthetic browser tests passed, along with type checking, lint, the web unit suite, make test and make vet.
 
 **Release 0.2.1.** Includes the changes from the unpublished 0.2.0 tag and the search results fix. The 0.1.0 changelog entry was never tagged. Local `make test` and `make vet` passed. Check the Release workflow for publication status.

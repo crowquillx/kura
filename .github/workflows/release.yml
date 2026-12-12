@@ -214,12 +214,18 @@ jobs:
                 --mtime="@${SOURCE_DATE_EPOCH}" -cf - "$name" | gzip -n > "dist/${name}.tar.gz"
           done
           (cd dist && sha256sum -- *.tar.gz > SHA256SUMS && cat SHA256SUMS)
-      - name: Both binaries are static and the amd64 one runs
+      - name: Both binaries are static and the amd64 one reports the tagged build
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          COMMIT: ${{ needs.prepare.outputs.commit }}
+          DATE: ${{ needs.prepare.outputs.date }}
         run: |
           file out/linux_amd64/kura out/linux_arm64/kura
           file out/linux_amd64/kura | grep -q 'statically linked'
           file out/linux_arm64/kura | grep -q 'statically linked'
-          out/linux_amd64/kura --help >/dev/null
+          actual=$(out/linux_amd64/kura version)
+          echo "$actual"
+          test "$actual" = "kura $VERSION (commit $COMMIT, built $DATE)"
       - uses: actions/upload-artifact@v7
         with:
           name: release-binaries
