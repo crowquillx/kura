@@ -21,7 +21,7 @@
 # Dependabot can raise them.
 
 # UI stage.
-FROM --platform=$BUILDPLATFORM node:22-slim AS ui
+FROM --platform=$BUILDPLATFORM node:26-slim AS ui
 WORKDIR /src/web
 ENV CI=true
 # pnpm at the version package.json names, through corepack. This layer and
