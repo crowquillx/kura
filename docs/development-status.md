@@ -172,7 +172,7 @@ A pass over "Known bugs and weaknesses", "Outstanding tasks" and the "weaknesses
 | Task 6: the override case is not re-checked | `TestImportFileActivateRejectLoad` now activates a newer file after the override is stored and loads again: the new file's rows are in the index and the suppressed mapping is still gone | `internal/datasets` |
 | `TestRealDatasets` checks the heap in use, a reading that depends on garbage-collector timing, and failed once in a full parallel run | The test collects first and bounds the live heap with both datasets, the merge and the index reachable: 192 MB in three runs, against 300 MB | Run with the private files |
 
-- **Checks.** `gofmt -l`, `go vet ./...` and `go test ./...` (33 packages with tests) pass; so do `pnpm typecheck`, `pnpm lint` and `pnpm test` (315 tests) after `pnpm gen:api`. `go test -race` passes on the seven packages this pass touched (`store`, `worker`, `app`, `api`, `importer`, `datasets`, `cmd/kura`), not run on the rest; `golangci-lint run ./...` reports 0 issues. Playwright was not run.
+- **Checks.** `gofmt -l`, `go vet ./...` and `go test ./...` (34 packages with tests, on the tree that also holds the Radarr-compatible API) pass; so do `pnpm typecheck`, `pnpm lint` and `pnpm test` (315 tests) after `pnpm gen:api`. `go test -race` passes on the seven packages this pass touched (`store`, `worker`, `app`, `api`, `importer`, `datasets`, `cmd/kura`), not run on the rest; `golangci-lint run ./...` reports 0 issues. Playwright was not run.
 - **Not validated live.** Nothing here met a running Silo: that Silo is not asked twice after a restart, and that it is asked after a `kura publish`, was tested against the fake. No browser was opened.
 - **Left, and why.**
   - A provisional confirm still writes its percent ranges in a second transaction, and the re-identification after a remembered rule is a job queued after the write.
@@ -182,7 +182,6 @@ A pass over "Known bugs and weaknesses", "Outstanding tasks" and the "weaknesses
   - The parse still allocates 938 MB in total for about 15 MB of files; only the measurement changed.
   - Deleting a match rule still answers `204` without the job ID: a body there would change a documented answer.
   - Uploaded `.torrent` and `.nzb` files are still never deleted: which acquisitions may still need theirs (a retry, a broken-entry re-add) was not worked out.
-- **The local branch and the remote have diverged.** At the time of this pass the local `main` held "publish: batch journal calls" unpushed, and `origin/main` held one commit the local branch lacks (the Radarr-compatible API). This pass was made on the local branch and adds migration `0028`; the remote commit adds no migration.
 
 ### Batched publish journal, added on 2026-12-14
 
@@ -1264,7 +1263,7 @@ Things Kura cannot fix from its side.
 | API routes on that library (`internal/api` `TestRoutePerformance`) | Scan 20.0 s, publish of 25,000 links 5.4 s; heaviest: plan 489 ms, identifications at offset 40,000 182 ms, identifications `auto` 93 ms, dashboard 83 ms, anime list of 500 61 ms; anime detail 10 ms, wanted 14 ms | Run on 2026-12-01 |
 | The same after the batched publish journal | Publish of 25,000 links 2.2 s (twice; 5.4 s and 5.6 s on the same machine before); scan 21.6 s and plan 476 to 500 ms, unchanged | Run on 2026-12-14 |
 | Publisher crash injection with batched journal calls (`internal/publish` `TestCrashAtEveryStep`) | Batches of 1, 3 and 256: 56, 41 and 35 crash points (fresh publish), 62, 43 and 34 (update); each recovers and converges | Run on 2026-12-14 |
-| Weakness pass of 2026-12-14: `gofmt -l`, `go vet ./...`, `go test ./...`, `go test -race` on the seven touched packages, `golangci-lint run ./...`; web `pnpm typecheck`, `pnpm lint`, `pnpm test` | Clean; pass, 33 packages with tests; race pass on the seven; 0 issues; 315 web tests. The tests named under "Weakness pass, 2026-12-14" are among them | Run on 2026-12-14 |
+| Weakness pass of 2026-12-14: `gofmt -l`, `go vet ./...`, `go test ./...`, `go test -race` on the seven touched packages, `golangci-lint run ./...`; web `pnpm typecheck`, `pnpm lint`, `pnpm test` | Clean; pass, 34 packages with tests; race pass on the seven; 0 issues; 315 web tests. The tests named under "Weakness pass, 2026-12-14" are among them | Run on 2026-12-14 |
 | Mapping parse, merge and index of the real files after the measurement change (`internal/mapping` `TestRealDatasets`) | About 1.0 s; 938 MB allocated; 192 MB live after a collection with everything reachable, the same in three runs | Run on 2026-12-14 with the private files |
 | Notify retry on the Silo fake (`internal/api` `TestNotifyRetrySendsOnlyWhatIsLeft`) | Three directories, one refused: the retry sends that one, also after a restart; a directory changed again during the wait is sent again; four answers in the result | Run on 2026-12-14 |
 | Show ID session of 2026-12-01: `gofmt -l`, `go vet ./...`, `go test ./... -race`, `golangci-lint run ./...` | Clean; pass, 31 packages with tests; 0 issues; 153 routes, 153 documented operations | Run on 2026-12-01 |
