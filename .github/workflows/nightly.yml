@@ -1,0 +1,145 @@
+# Nightly image: `ghcr.io/crowquillx/kura:nightly` from `main`, on every
+# push to main (a change to documents alone starts nothing), once a week and
+# on request. It runs the whole of CI first and publishes nothing when that
+# fails; it is also main's CI, since ci.yml does not run on a push. There is
+# no GitHub release and no binary for a nightly.
+#
+# A schedule runs the copy of this file on the default branch.
+#
+# A run after a push, or on request, builds linux/amd64 only (a request can
+# ask for both): it is how a deployment is updated, and the arm64 half
+# doubles the compile. It replaces the tag, so an arm64 host has no nightly
+# until the next two-platform run (the Monday schedule builds both).
+#
+# Runs queue in one group and are never cancelled, so the tag never goes
+# back to an older commit; while one runs, only the newest waiting run is
+# kept.
+#
+# The Go module and build caches and the pnpm store are BuildKit cache
+# mounts, which the type=gha cache does not keep. buildkit-cache-dance
+# moves them in and out of an actions/cache entry, so a run compiles only
+# the packages that changed.
+name: Nightly
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "LICENSE"
+      - "deploy/**"
+      - ".github/dependabot.yml"
+  schedule:
+    - cron: "23 4 * * 1" # Mondays, 04:23 UTC
+  workflow_dispatch:
+    inputs:
+      platforms:
+        description: Platforms to build
+        type: choice
+        default: linux/amd64
+        options:
+          - linux/amd64
+          - linux/amd64,linux/arm64
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/crowquillx/kura
+  # The schedule builds both; a push builds amd64; a request what it asks.
+  PLATFORMS: ${{ inputs.platforms || (github.event_name == 'schedule' && 'linux/amd64,linux/arm64') || 'linux/amd64' }}
+
+jobs:
+  ci:
+    name: CI
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/ci.yml
+    with:
+      full: true
+
+  image:
+    # Keep in step with PLATFORMS above; a job name cannot read env.
+    name: Image (${{ inputs.platforms || (github.event_name == 'schedule' && 'linux/amd64,linux/arm64') || 'linux/amd64' }})
+    needs: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Version
+        id: v
+        run: |
+          {
+            echo "version=nightly-$(git log -1 --format=%cd --date=format:%Y%m%d)-$(git rev-parse --short=12 HEAD)"
+            echo "epoch=$(git log -1 --format=%ct)"
+            echo "commit=$(git rev-parse --short HEAD)"
+            echo "date=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ)"
+          } >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v4
+      - name: Restore the build caches
+        id: cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            cache-go-mod
+            cache-go-build
+            cache-pnpm
+          key: image-build-${{ hashFiles('go.sum', 'web/pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: |
+            image-build-${{ hashFiles('go.sum', 'web/pnpm-lock.yaml') }}-
+            image-build-
+      # The keys are the directories above; the targets are the cache
+      # mounts of the Dockerfile, whose IDs default to their targets.
+      - uses: reproducible-containers/buildkit-cache-dance@v3
+        with:
+          cache-map: |
+            {
+              "cache-go-mod": "/go/pkg/mod",
+              "cache-go-build": "/root/.cache/go-build",
+              "cache-pnpm": "/pnpm/store"
+            }
+          skip-extraction: ${{ steps.cache.outputs.cache-hit }}
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/metadata-action@v6
+        id: meta
+        with:
+          images: ${{ env.IMAGE }}
+          flavor: latest=false
+          tags: type=raw,value=nightly
+          labels: |
+            org.opencontainers.image.title=Kura
+            org.opencontainers.image.description=Anime-only acquisition and library manager for remotely mounted media
+            org.opencontainers.image.licenses=AGPL-3.0-only
+            org.opencontainers.image.version=${{ steps.v.outputs.version }}
+      - uses: docker/build-push-action@v7
+        env:
+          SOURCE_DATE_EPOCH: ${{ steps.v.outputs.epoch }}
+        with:
+          context: .
+          platforms: ${{ env.PLATFORMS }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          annotations: ${{ steps.meta.outputs.annotations }}
+          build-args: |
+            VERSION=${{ steps.v.outputs.version }}
+            COMMIT=${{ steps.v.outputs.commit }}
+            DATE=${{ steps.v.outputs.date }}
+          sbom: true
+          provenance: mode=max
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

@@ -1,0 +1,2 @@
+The web interface build is written here by `make web`.
+This file keeps the directory present so that the Go embed compiles without a build.

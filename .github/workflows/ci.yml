@@ -1,0 +1,342 @@
+# Continuous integration. scripts/check.sh runs the same steps locally.
+#
+# A push to main does not start this file directly: nightly.yml runs on
+# every push to main, calls this workflow with full: true and publishes the
+# nightly image when it passes, so CI runs once per push, not twice.
+#
+# Cost control, in order:
+#   - a change to documents alone starts nothing (paths-ignore);
+#   - the "changes" job decides which halves run: the Go jobs skip on a
+#     web-only change, the web job on a Go-only change;
+#   - a newer push to the same branch or pull request cancels the older run.
+#
+# "CI result" is the one job to require in branch protection: it passes
+# when every job that ran passed, and a skipped job counts as passed.
+name: CI
+
+on:
+  pull_request:
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "LICENSE"
+      - "deploy/**"
+      - ".github/dependabot.yml"
+  # release.yml and nightly.yml call this with full: true before publishing.
+  workflow_call:
+    inputs:
+      full:
+        description: Run every job, whatever changed
+        type: boolean
+        default: true
+  workflow_dispatch:
+    inputs:
+      full:
+        description: Run every job, whatever changed
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Keep in step with the golang tag in the Dockerfile.
+  GO_VERSION: "1.27"
+  NODE_VERSION: "22"
+  GOLANGCI_LINT_VERSION: v2.15
+  SQLC_VERSION: "1.31.1"
+
+jobs:
+  changes:
+    name: Changed paths
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read # paths-filter lists a pull request's files
+    outputs:
+      go: ${{ inputs.full || steps.filter.outputs.go == 'true' }}
+      web: ${{ inputs.full || steps.filter.outputs.web == 'true' }}
+      image: ${{ inputs.full || steps.filter.outputs.image == 'true' }}
+      meta: ${{ inputs.full || steps.filter.outputs.meta == 'true' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dorny/paths-filter@v4
+        id: filter
+        if: ${{ !inputs.full }}
+        with:
+          filters: |
+            go:
+              - '**/*.go'
+              - 'go.mod'
+              - 'go.sum'
+              - 'sqlc.yaml'
+              - 'internal/store/migrations/**'
+              - 'internal/store/queries/**'
+              - '**/testdata/**'
+              - 'api/**'
+              - 'scripts/check-openapi.py'
+              - '.golangci.yml'
+              - '.github/workflows/ci.yml'
+            web:
+              - 'web/**'
+              - 'api/openapi.yaml'
+              - '.github/workflows/ci.yml'
+            image:
+              - 'Dockerfile'
+              - '.dockerignore'
+              - 'scripts/smoke.sh'
+              - '.github/workflows/ci.yml'
+            meta:
+              - '.github/**'
+              - 'scripts/**'
+
+  meta:
+    name: Workflows and scripts
+    needs: changes
+    if: needs.changes.outputs.meta == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: shellcheck
+        run: shellcheck -x scripts/*.sh
+      - name: actionlint
+        run: |
+          bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.12/scripts/download-actionlint.bash) 1.7.12
+          ./actionlint -color
+
+  go:
+    name: Go (fmt, vet, test -race)
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
+          # Caches the module and build caches, keyed on go.sum.
+          cache: true
+      - name: gofmt
+        run: |
+          out=$(gofmt -l cmd internal api web/embed.go)
+          if [ -n "$out" ]; then
+            echo "::error::not formatted (run gofmt -w):"
+            echo "$out"
+            exit 1
+          fi
+      - name: go mod tidy is a no-op
+        run: go mod tidy -diff
+      - name: go vet
+        run: go vet ./...
+      # The synthetic performance test skips itself under -race (it would
+      # take about fifteen times as long), and the optional local tests skip
+      # without their private files. About two minutes on a warm cache.
+      - name: go test -race
+        run: go test -race -timeout 15m ./...
+      # A real YAML parser on the API document; the Go tests hold only a
+      # line check of it. PyYAML comes with the runner image's python3; it
+      # is installed when an image no longer has it.
+      - name: api/openapi.yaml parses strictly
+        run: |
+          python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --user pyyaml
+          python3 scripts/check-openapi.py --require
+
+  lint:
+    name: golangci-lint
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
+          cache: true
+      - uses: golangci/golangci-lint-action@v9
+        with:
+          version: ${{ env.GOLANGCI_LINT_VERSION }}
+
+  generated:
+    name: Generated code (sqlc)
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: sqlc-dev/setup-sqlc@v5
+        with:
+          sqlc-version: ${{ env.SQLC_VERSION }}
+      # internal/store/db must be what `sqlc generate` writes today.
+      - name: sqlc diff
+        run: sqlc diff
+      - name: sqlc vet
+        run: sqlc vet
+
+  vuln:
+    name: govulncheck
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
+          cache: true
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+  web:
+    name: Web (types, lint, unit tests, build)
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      # src/api/schema.d.ts must be what api/openapi.yaml generates.
+      - name: gen:api drift
+        run: |
+          pnpm gen:api
+          if ! git diff --exit-code -- src/api/schema.d.ts; then
+            echo "::error::web/src/api/schema.d.ts is stale: commit the result of 'pnpm gen:api'"
+            exit 1
+          fi
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm test
+      - run: pnpm build
+
+  e2e:
+    name: Browser end-to-end (Chromium, synthetic seed)
+    needs: changes
+    if: needs.changes.outputs.go == 'true' || needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
+          cache: true
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: web
+      - name: Build the interface and the binary that embeds it
+        run: |
+          (cd web && pnpm build)
+          go build -o web/.e2e/kura ./cmd/kura
+      - name: Playwright version
+        id: pw
+        working-directory: web
+        run: echo "version=$(pnpm exec playwright --version | tr -dc '0-9.')" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v6
+        id: browsers
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}-chromium
+      - name: Install Chromium
+        if: steps.browsers.outputs.cache-hit != 'true'
+        working-directory: web
+        run: pnpm exec playwright install chromium
+      - name: Install Chromium's system libraries
+        working-directory: web
+        run: pnpm exec playwright install-deps chromium
+      # The "real" project needs private files and is not selected here.
+      # Screenshots go to a scratch directory, not into the checkout.
+      - name: Playwright
+        working-directory: web
+        env:
+          KURA_E2E_BIN: ${{ github.workspace }}/web/.e2e/kura
+          KURA_E2E_LOCAL: ${{ runner.temp }}/kura-e2e-local
+        run: pnpm exec playwright test --project=synthetic
+      - name: Upload traces
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-traces
+          path: web/test-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  image:
+    name: Container image (build only)
+    needs: changes
+    if: needs.changes.outputs.go == 'true' || needs.changes.outputs.web == 'true' || needs.changes.outputs.image == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      # Both release platforms. No emulation is involved: the build stages
+      # run on the runner's platform and cross-compile.
+      - name: Build linux/amd64 and linux/arm64
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: false
+          build-args: VERSION=ci-${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      # From the cache of the step above; only the export is new work.
+      - name: Load the linux/amd64 image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: kura:ci
+          build-args: VERSION=ci-${{ github.sha }}
+          cache-from: type=gha
+      - name: Smoke test
+        run: scripts/smoke.sh kura:ci
+
+  result:
+    name: CI result
+    if: always()
+    needs: [changes, meta, go, lint, generated, vuln, web, e2e, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Every job that ran passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          case " $RESULTS " in
+            *" failure "* | *" cancelled "*) exit 1 ;;
+          esac

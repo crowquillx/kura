@@ -1,0 +1,69 @@
+<?xml version="1.0"?>
+<!--
+  Kura: Docker template for Unraid (dockerMan format).
+
+  Install: copy this file to /boot/config/plugins/dockerMan/templates-user/
+  on the Unraid host, then Docker > Add Container > Template > "kura".
+  deploy/README.md has the steps, including the registry login the private
+  image needs.
+
+  Every path below is a generic default. Change them to your shares.
+  Not yet tried on an Unraid host: see "What was checked" in deploy/README.md.
+-->
+<Container version="2">
+  <Name>kura</Name>
+  <Repository>ghcr.io/crowquillx/kura:latest</Repository>
+  <Registry>https://github.com/crowquillx/kura/pkgs/container/kura</Registry>
+  <Network>bridge</Network>
+  <MyIP/>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/crowquillx/kura/issues</Support>
+  <Project>https://github.com/crowquillx/kura</Project>
+  <Overview>Kura is an anime-only acquisition and library manager for media on remote mounts (debrid and usenet virtual filesystems). It identifies files against AniDB without reading them and publishes a symlink library that a media server scans.&#xD;
+&#xD;
+THE PATH RULE: Kura writes symlinks, and the media server follows them. A link target must therefore be a path that exists inside the media server's container. Give the "Remote tree" path the same container path in the backend that creates the mount, in Kura and in the media server; otherwise configure the path mapping in Kura (storage root "media_path" and the media-server "path_map").&#xD;
+&#xD;
+First run: open the WebUI from your local network and create the administrator. From outside the local network it asks for a one-time setup token: read it from the container log (setup_code) or from the file setup-token in the Data path.&#xD;
+&#xD;
+The image has no shell; the Console button does not work. It runs as 99:100 with a read-only root filesystem and no capabilities (see Extra Parameters).</Overview>
+  <Category>MediaApp:Video Downloaders: Tools:</Category>
+  <WebUI>http://[IP]:[PORT:8484]/</WebUI>
+  <TemplateURL/>
+  <Icon/>
+  <!--
+    user 99:100            nobody:users, the owner of Unraid shares
+    memory=1g              the mapping datasets are held in memory (about 150 MB)
+    read-only, tmpfs /tmp  the image needs no writable root filesystem
+    cap-drop, no-new-privileges   Kura needs no capability and no /dev/fuse
+    stop-timeout=40        running jobs get 30 s to finish at shutdown
+    The image carries its own health check (kura healthcheck).
+  -->
+  <ExtraParams>--user 99:100 --memory=1g --read-only --tmpfs /tmp --cap-drop=ALL --security-opt no-new-privileges:true --stop-timeout=40</ExtraParams>
+  <PostArgs/>
+  <CPUset/>
+  <DateInstalled/>
+  <DonateText/>
+  <DonateLink/>
+  <Requires>A backend that provides the remote mount (for example Decypharr), started before Kura, and a media server that mounts the same Library and Remote tree paths. The image is private: run "docker login ghcr.io" on the host first.</Requires>
+
+  <Config Name="WebUI port" Target="8484" Default="8484" Mode="tcp" Description="The web interface and the API. Kura has no TLS listener: put a reverse proxy in front for anything beyond your own network." Type="Port" Display="always" Required="true" Mask="false">8484</Config>
+
+  <Config Name="Data" Target="/data" Default="/mnt/user/appdata/kura" Mode="rw" Description="The SQLite database, dataset files, cached images and, until the administrator exists, the file setup-token. Back this up." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/kura</Config>
+
+  <Config Name="Library" Target="/library" Default="/mnt/user/media/kura" Mode="rw" Description="The symlink library Kura publishes: the only media path it writes to. Local array or pool storage, never the remote mount. Mount the same host folder into the media server." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/media/kura</Config>
+
+  <Config Name="Remote tree" Target="/mnt/remote" Default="/mnt/remote" Mode="ro,slave" Description="The backend's FUSE mount. Read-only, slave propagation: without it a mount that is re-created after Kura started shows up as an empty folder. Keep the container path identical to the one the media server and the backend use (the path rule)." Type="Path" Display="always" Required="true" Mask="false">/mnt/remote</Config>
+
+  <Config Name="Existing library (optional)" Target="/import" Default="" Mode="ro" Description="A library that another program manages, to import from. Read-only. Leave empty if there is none." Type="Path" Display="always" Required="false" Mask="false"/>
+
+  <Config Name="Allowed host names" Target="KURA_ALLOWED_HOSTS" Default="" Mode="" Description="Leave empty to answer to every name, which suits a home network. Set names (comma-separated, without a port) only to restrict them; any other name then gets 421." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+
+  <Config Name="Base URL" Target="KURA_BASE_URL" Default="" Mode="" Description="The public origin when a reverse proxy serves Kura over TLS, for example https://kura.example. Leave empty otherwise." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+
+  <Config Name="Trusted proxy" Target="KURA_TRUSTED_PROXY" Default="" Mode="" Description="The reverse proxy's address or network, for example 172.17.0.0/16. Only from there are X-Forwarded-For and X-Forwarded-Proto believed. Leave empty without a proxy." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+
+  <Config Name="Listen address" Target="KURA_LISTEN" Default="0.0.0.0:8484" Mode="" Description="The address inside the container. Leave it alone; change the WebUI port mapping above instead." Type="Variable" Display="advanced-hide" Required="false" Mask="false">0.0.0.0:8484</Config>
+
+  <Config Name="Data directory" Target="KURA_DATA_DIR" Default="/data" Mode="" Description="The data directory inside the container: the Data path above." Type="Variable" Display="advanced-hide" Required="false" Mask="false">/data</Config>
+</Container>

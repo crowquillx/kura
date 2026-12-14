@@ -1,0 +1,14 @@
+# Kura, from the repository root. The reference Compose file, with a comment
+# on every setting, is deploy/compose/compose.yaml; this file only includes
+# it, so there is one copy to keep right.
+#
+#   cp deploy/compose/.env.example deploy/compose/.env    # then set the paths
+#   docker compose up -d
+#
+# To run a local build instead of the published image:
+#   make image            # builds kura:local
+#   and in deploy/compose/.env:  KURA_IMAGE=kura  KURA_TAG=local
+#
+# Install, upgrade and rollback: deploy/README.md.
+include:
+  - path: deploy/compose/compose.yaml

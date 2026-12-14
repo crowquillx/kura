@@ -1,0 +1,17 @@
+/local/
+/bin/
+/dist/
+/web/node_modules/
+/web/dist/*
+!/web/dist/.placeholder
+*.db
+*.db-wal
+*.db-shm
+.direnv/
+result
+/web/.e2e/
+/web/test-results/
+/web/playwright-report/
+/web/*.tsbuildinfo
+# The operator's copy of the Compose environment: paths, IDs, secrets.
+/deploy/compose/.env

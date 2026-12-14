@@ -1,0 +1,37 @@
+# Keep the build context to what the two build stages read: the Go sources
+# and the interface sources. See the COPY lines in the Dockerfile.
+.git
+.github
+.gitignore
+.direnv
+.dockerignore
+.golangci.yml
+Dockerfile
+compose.yaml
+Makefile
+flake.nix
+flake.lock
+bin
+dist
+result
+local
+data
+docs
+deploy
+scripts
+*.md
+*.db
+*.db-wal
+*.db-shm
+**/*_test.go
+**/testdata
+internal/testfakes
+
+# The interface: sources only. node_modules is installed in the image, and
+# web/dist is built there (the Go embed takes it from the UI stage).
+web/node_modules
+web/dist
+web/.e2e
+web/test-results
+web/playwright-report
+web/*.tsbuildinfo

@@ -1,0 +1,11 @@
+-- How many scans one row of io_counters stands for (2026-12-14).
+--
+-- A scan adds a row per storage root and nothing ever removed one: a scan
+-- every 15 minutes is 96 rows per root per day. Retention now folds the old
+-- rows of a root into one (Store.FoldIOCounters). The folded row holds the
+-- sums, so the totals the metrics and the dashboard report do not move, and
+-- this column keeps the number of scans behind them.
+--
+-- snapshots: 1 for a row a scan wrote; the sum of the rows folded into it
+--            for a folded row.
+ALTER TABLE io_counters ADD COLUMN snapshots INTEGER NOT NULL DEFAULT 1;
