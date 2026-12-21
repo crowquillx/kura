@@ -174,6 +174,7 @@ A pass over "Known bugs and weaknesses", "Outstanding tasks" and the "weaknesses
 
 - **Checks.** `gofmt -l`, `go vet ./...` and `go test ./...` (34 packages with tests, on the tree that also holds the Radarr-compatible API) pass; so do `pnpm typecheck`, `pnpm lint` and `pnpm test` (315 tests) after `pnpm gen:api`. `go test -race` passes on the seven packages this pass touched (`store`, `worker`, `app`, `api`, `importer`, `datasets`, `cmd/kura`), not run on the rest; `golangci-lint run ./...` reports 0 issues. Playwright was not run.
 - **Not validated live.** Nothing here met a running Silo: that Silo is not asked twice after a restart, and that it is asked after a `kura publish`, was tested against the fake. No browser was opened.
+- **Flaky test, corrected on 2026-12-21.** `TestNotifyRetrySendsOnlyWhatIsLeft` failed in about one run in ten, and once in the nightly's `go test -race`: the test harness retried a failed job after 20 ms, so the retry could start before the test changed a directory again. The test now sets a long backoff (`harnessOptions.backoff`) and starts the retry with `FlushNotifications`. No product code changed.
 - **Left, and why.**
   - A provisional confirm still writes its percent ranges in a second transaction, and the re-identification after a remembered rule is a job queued after the write.
   - The notify row is still written when the publish returns, not inside the publisher's transactions (the window recorded under `internal/app`).
