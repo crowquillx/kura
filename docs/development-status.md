@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-14 (Radarr-compatible API, batched publish journal, weakness pass).
 
-This file is the hand-over between sessions. It is updated in the same commit as any behaviour change. If you are starting cold, read this file, then go to "Next steps for a cold start" at the bottom.
+This file is the hand-over between sessions. It is updated in the same commit as any behaviour change. If you are starting cold, read [invariants.md](invariants.md), then this file, then go to "Next steps for a cold start" at the bottom.
 
 **Radarr-compatible API, 2026-12-14.** Seerr sends films to a Radarr server, and Kura answered only as a Sonarr, so anime films still went to a Radarr. Kura now serves the part of Radarr's API that Seerr calls under the URL base `/radarr` (`/radarr/api/v3`, 18 operations, [ADR 0034](adr/0034-radarr-compatible-request-api.md), [sonarr-compat.md](sonarr-compat.md#films-the-radarr-compatible-api)). A movie is one TMDB movie, tied to AniDB episodes by the datasets (`app.MovieOfTMDB`); a request makes monitors of origin `sonarr_compat` with reference `tmdb_movie:<id>`, and `hasFile` is true when every episode of the movie is in the library. Same key scope as the Sonarr facade. No migration. Details under "Radarr-compatible API, added on 2026-12-14".
 
@@ -1289,7 +1289,8 @@ Do these in order. Do not skip step 1.
    make vet && make test
    ```
    If Go is not on `PATH`, the Makefile wraps commands in `nix shell`; or run `nix develop` first. Compare the result with "Current work" above and correct this file before doing anything else.
-2. **Check the review-fix sessions of 2026-12-03 live before building on them.** Everything they added was tested against fakes, plus Playwright on the synthetic seed. In this order:
+2. **Read the invariants**: the numbered list and the "Never" list in [invariants.md](invariants.md).
+2a. **Check the review-fix sessions of 2026-12-03 live before building on them.** Everything they added was tested against fakes, plus Playwright on the synthetic seed. In this order:
     1. Open the interface from a phone as `http://<name>` and sign in with a short password (ADR 0025).
     2. Run one grab through a real Decypharr. Then take its files away and watch `Reconcile`, the brake and the same-hash re-add, and read Decypharr's real `GET /api/repair/health` and `torrents/info` replies.
     3. Publish a franchise whose seasons are out of release order to a disposable Silo, and record what happens to watch state when the links move (ADR 0026).

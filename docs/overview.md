@@ -92,6 +92,7 @@ make vet
 
 | Document | Subject |
 |---|---|
+| [invariants.md](invariants.md) | What is decided, and what no change may do. |
 | [ROADMAP.md](../ROADMAP.md) | Phases 0 to 6 with acceptance criteria. |
 | [development-status.md](development-status.md) | What is done, what is in progress, what to do next. |
 | [research.md](research.md) | Research synthesis, licensing table, open questions. |

@@ -4,8 +4,9 @@ Kura is pre-alpha. Interfaces and the command line change without notice.
 
 ## Before you start
 
-1. Read [docs/development-status.md](docs/development-status.md) to see what is in progress.
-2. For anything larger than a fix, open an issue first and describe the change.
+1. Read [docs/invariants.md](docs/invariants.md). The invariants and the "Never" list apply to every contribution.
+2. Read [docs/development-status.md](docs/development-status.md) to see what is in progress.
+3. For anything larger than a fix, open an issue first and describe the change.
 
 ## Setup
 
