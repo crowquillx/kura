@@ -83,6 +83,10 @@ type harnessOptions struct {
 	noStart bool // do not start the worker
 	// debounce is the delay of media-server notifications (default 30 ms).
 	debounce time.Duration
+	// backoff is the worker's wait before a retry (default 20 ms, doubled up
+	// to 100 ms). A test that acts while a job waits for its retry sets a long
+	// one, and starts the retry itself.
+	backoff time.Duration
 	// setupToken, allowedHosts and allowIPHosts go to the server's Config.
 	setupToken   string
 	allowedHosts []string
@@ -114,6 +118,9 @@ func newHarness(t *testing.T, o harnessOptions) *harness {
 	if o.debounce == 0 {
 		o.debounce = 30 * time.Millisecond
 	}
+	if o.backoff == 0 {
+		o.backoff = 20 * time.Millisecond
+	}
 	appOpts := app.Options{DataDir: h.dir, Log: log, FS: func() (fsmeta.FS, error) { return h.mem, nil }, NotifyDebounce: o.debounce}
 	if o.appOptions != nil {
 		o.appOptions(&appOpts)
@@ -133,7 +140,7 @@ func newHarness(t *testing.T, o harnessOptions) *harness {
 	}
 	h.must(rt.Reload(h.ctx))
 	h.worker = worker.New(worker.Config{Store: rt.Store, Owner: fmt.Sprintf("test:%p", h), Handlers: rt.Handlers(), Before: rt.RecoverAll,
-		Poll: 20 * time.Millisecond, BackoffBase: 20 * time.Millisecond, BackoffCap: 100 * time.Millisecond, Log: log})
+		Poll: 20 * time.Millisecond, BackoffBase: o.backoff, BackoffCap: max(100*time.Millisecond, o.backoff), Log: log})
 	rt.SetWake(h.worker.Wake)
 	if !o.noStart {
 		h.must(h.worker.Start(h.ctx))

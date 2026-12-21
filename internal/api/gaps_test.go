@@ -774,7 +774,10 @@ func TestNotifyRetrySendsOnlyWhatIsLeft(t *testing.T) {
 			silo := newFakeSilo(t)
 			dir := t.TempDir()
 			pubRoot := filepath.Join(t.TempDir(), "published")
-			h := newHarness(t, harnessOptions{dir: dir, debounce: time.Hour})
+			// The retry waits for FlushNotifications below: with a short backoff
+			// it could start before Show A changes again.
+			opts := harnessOptions{dir: dir, debounce: time.Hour, backoff: time.Hour}
+			h := newHarness(t, opts)
 			h.setupAndLogin()
 			h.want(h.do("PUT", "/settings/media-server", M{"enabled": true, "kind": "silo", "base_url": silo.ts.URL, "api_key": siloSecret,
 				"path_map": []M{{"from": pubRoot, "to": "/silo/anime"}}}), 200)
@@ -816,7 +819,7 @@ func TestNotifyRetrySendsOnlyWhatIsLeft(t *testing.T) {
 			silo.mu.Unlock()
 			if restart {
 				h.close()
-				h = newHarness(t, harnessOptions{dir: dir, debounce: time.Hour})
+				h = newHarness(t, opts)
 				h.want(h.do("POST", "/auth/login", M{"username": adminUser, "password": adminPass}), 200)
 			}
 			h.rt.FlushNotifications()
