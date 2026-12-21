@@ -46,7 +46,7 @@ A linter exclusion goes into `.golangci.yml` with its reason beside it, not into
 
 ## Releases
 
-A release is a tag `vX.Y.Z` on `main` whose version has a section in `CHANGELOG.md`; the workflow does the rest. The steps are in [docs/deployment.md](docs/deployment.md#releases-and-published-images). Dependabot opens grouped update pull requests on Mondays for Go modules, the web packages, the base images and the workflow actions; a Go dependency that is new, as opposed to updated, still needs an ADR.
+A release is a tag `vX.Y.Z` on `main` whose version has a section in `CHANGELOG.md`; the workflow does the rest. The steps are in [docs/deployment.md](docs/deployment.md#releases-and-published-images). Dependabot opens grouped update pull requests on Mondays for Go modules, the web packages, the base images (except a new Node major, which is moved to by hand) and the workflow actions; a Go dependency that is new, as opposed to updated, still needs an ADR.
 
 ## Rules
 
