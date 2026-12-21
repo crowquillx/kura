@@ -5,7 +5,7 @@
 
 Kura is an experimental, anime-only library manager. This repository is public for reference and development, not for use.
 
-Developers can start with [docs/overview.md](docs/overview.md) and [AGENTS.md](AGENTS.md).
+Developers can start with [docs/overview.md](docs/overview.md).
 
 ## Licence
 

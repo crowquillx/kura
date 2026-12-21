@@ -20,5 +20,5 @@ Kura must be easy to self-host: one process, no external services, Linux on `amd
 - One writer at a time. Long work is split into short transactions, and the job queue is a table, not a broker.
 - No PostgreSQL, Redis or message broker to run or back up. Backup is the database file plus configuration.
 - The pure-Go SQLite driver is slower than the C one. Performance targets are measured before anything is optimised.
-- Package boundaries are enforced by import direction and review, not by process boundaries. See `AGENTS.md`.
+- Package boundaries are enforced by import direction and review, not by process boundaries.
 - The interface needs Node and pnpm at build time only.

@@ -4,7 +4,7 @@ Date: 2026-11-30. Status: Accepted.
 
 ## Context
 
-The HTTP server needs accounts. Passwords must be stored with a memory-hard hash ([security.md](../security.md)). The Go standard library has PBKDF2 and no memory-hard function. AGENTS.md requires a record for every new dependency, with its licence.
+The HTTP server needs accounts. Passwords must be stored with a memory-hard hash ([security.md](../security.md)). The Go standard library has PBKDF2 and no memory-hard function. Every new dependency requires a record, with its licence.
 
 ## Decision
 

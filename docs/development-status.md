@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-14 (Radarr-compatible API, batched publish journal, weakness pass).
 
-This file is the hand-over between sessions. It is updated in the same commit as any behaviour change. If you are starting cold, read [AGENTS.md](../AGENTS.md), then this file, then go to "Next steps for a cold start" at the bottom.
+This file is the hand-over between sessions. It is updated in the same commit as any behaviour change. If you are starting cold, read this file, then go to "Next steps for a cold start" at the bottom.
 
 **Radarr-compatible API, 2026-12-14.** Seerr sends films to a Radarr server, and Kura answered only as a Sonarr, so anime films still went to a Radarr. Kura now serves the part of Radarr's API that Seerr calls under the URL base `/radarr` (`/radarr/api/v3`, 18 operations, [ADR 0034](adr/0034-radarr-compatible-request-api.md), [sonarr-compat.md](sonarr-compat.md#films-the-radarr-compatible-api)). A movie is one TMDB movie, tied to AniDB episodes by the datasets (`app.MovieOfTMDB`); a request makes monitors of origin `sonarr_compat` with reference `tmdb_movie:<id>`, and `hasFile` is true when every episode of the movie is in the library. Same key scope as the Sonarr facade. No migration. Details under "Radarr-compatible API, added on 2026-12-14".
 
@@ -1165,7 +1165,7 @@ The list under "Acquisition engine added on 2026-11-30" is the list. The ones mo
 - The ED2K-from-index path that the `verified` tier depends on exists since 2026-11-30 and is untested against any live service: not the index, not AniDB.
 - The season 0 number ranges for non-regular AniDB kinds are a proposal, not validated in Silo.
 - A provisional anime that turns out to be an existing entry cannot be merged yet: promotion refuses an AniDB ID that another row has.
-- Publishing a provisional anime is an exception to "one show folder per AniDB anime" that [data-model.md](data-model.md#provisional-identities) already described ("a provisional identity never blocks import or publishing"); ADR 0006 does not mention it. If the rule in AGENTS.md is read strictly, this needs a line there or an ADR.
+- Publishing a provisional anime is an exception to "one show folder per AniDB anime" that [data-model.md](data-model.md#provisional-identities) already described ("a provisional identity never blocks import or publishing"); ADR 0006 does not mention it. If that rule is read strictly, this needs a line there or an ADR.
 - The one `ambiguous_anime` file of the reference library cannot be decided from dataset titles (checked 2026-11-30). The path that fetches the candidates' own titles exists since 2026-12-01 and has not met the live service.
 - Stored secrets are encrypted with a key that, by default, is in the same directory as the database.
 - Decypharr's repair report is read as the research describes it; its real shape is unverified.
@@ -1289,8 +1289,7 @@ Do these in order. Do not skip step 1.
    make vet && make test
    ```
    If Go is not on `PATH`, the Makefile wraps commands in `nix shell`; or run `nix develop` first. Compare the result with "Current work" above and correct this file before doing anything else.
-2. **Read the invariants**: the numbered list and the "Never" list in [AGENTS.md](../AGENTS.md).
-2a. **Check the review-fix sessions of 2026-12-03 live before building on them.** Everything they added was tested against fakes, plus Playwright on the synthetic seed. In this order:
+2. **Check the review-fix sessions of 2026-12-03 live before building on them.** Everything they added was tested against fakes, plus Playwright on the synthetic seed. In this order:
     1. Open the interface from a phone as `http://<name>` and sign in with a short password (ADR 0025).
     2. Run one grab through a real Decypharr. Then take its files away and watch `Reconcile`, the brake and the same-hash re-add, and read Decypharr's real `GET /api/repair/health` and `torrents/info` replies.
     3. Publish a franchise whose seasons are out of release order to a disposable Silo, and record what happens to watch state when the links move (ADR 0026).

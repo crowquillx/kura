@@ -92,7 +92,6 @@ make vet
 
 | Document | Subject |
 |---|---|
-| [AGENTS.md](../AGENTS.md) | Invariants, conventions and commands for anyone changing the code. |
 | [ROADMAP.md](../ROADMAP.md) | Phases 0 to 6 with acceptance criteria. |
 | [development-status.md](development-status.md) | What is done, what is in progress, what to do next. |
 | [research.md](research.md) | Research synthesis, licensing table, open questions. |

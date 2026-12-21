@@ -35,4 +35,4 @@ Silo's source was read for what an ID in `tvshow.nfo` does (`docs/silo-integrati
 - SQLite may give a new show the row ID of a show that was deleted, and with it the same synthetic ID. Silo would then see the new show as the old one. Deleting a show is an explicit action and rare; it is a known weakness, not a guarded case.
 - A show ID holds at most 999,999 shows per installation.
 - With `tmdb`, stock integrations work and act on Kura's show with TMDB's numbering, which a franchise show does not have: season 3 of a Kura show is not season 3 at TMDB. Markers, watch sync and metadata from stock providers can therefore be wrong for it. Silo also merges the show with the same TMDB show in any library Kura does not know as a reference root. This mode is for a person who knows both and wants it anyway.
-- The invariant "no provider ID in any NFO" is now "none unless a show ID mode asks for one"; `AGENTS.md` says so.
+- The invariant "no provider ID in any NFO" is now "none unless a show ID mode asks for one".

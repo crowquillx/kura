@@ -21,7 +21,7 @@ Status on 2026-12-01: Phase 0 done except CI. Phase 1 in progress. The acquisiti
 - [x] Silo scanning behaviour investigated early (`docs/research/silo.md`, section 2). Not tested against a running server.
 - [x] Architectural decisions recorded: ADRs 0001 to 0010.
 - [x] Database design at the document level: [docs/data-model.md](docs/data-model.md). The migrations are Phase 1 work.
-- [x] Repository structure and package boundaries: [AGENTS.md](AGENTS.md).
+- [x] Repository structure and package boundaries: [docs/overview.md](docs/overview.md).
 - [x] Development tooling: `flake.nix`, `Makefile`.
 - [x] Initial scaffolding: `internal/domain`, `parse`, `mapping`, `fsmeta`, `publish`, each with tests.
 - [ ] Continuous integration: build, vet, test and the content-read lint on every push.
