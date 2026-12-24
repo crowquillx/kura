@@ -26,6 +26,7 @@ import (
 	"github.com/crowquillx/kura/internal/seadex"
 	"github.com/crowquillx/kura/internal/store"
 	"github.com/crowquillx/kura/internal/store/db"
+	"github.com/crowquillx/kura/internal/store/storetest"
 	"github.com/crowquillx/kura/internal/testfakes"
 	"github.com/crowquillx/kura/internal/worker"
 )
@@ -102,7 +103,7 @@ func batchFiles() []testfakes.FakeFile {
 
 func newAcqRig(t *testing.T) *acqRig {
 	t.Helper()
-	r := &acqRig{t: t, ctx: context.Background(), dir: t.TempDir(), pub: filepath.Join(t.TempDir(), "anime"), mem: fsmeta.NewMemFS(), notifier: &recNotifier{}}
+	r := &acqRig{t: t, ctx: context.Background(), dir: storetest.Dir(t), pub: filepath.Join(t.TempDir(), "anime"), mem: fsmeta.NewMemFS(), notifier: &recNotifier{}}
 	r.must(os.MkdirAll(r.pub, 0o755))
 	r.must(r.mem.Mount("/mnt/debrid", 7))
 	r.dec = testfakes.NewDecypharr(acqToken, r.mem, "/downloads", "/mnt/debrid")

@@ -626,6 +626,8 @@ func TestSlowStreamIsDropped(t *testing.T) {
 
 var pathLine = regexp.MustCompile(`^  (/[^:]*):\s*$`)
 var methodLine = regexp.MustCompile(`^    (get|put|post|delete|patch|head|options):\s*$`)
+var componentSection = regexp.MustCompile(`^  (\w+):$`)
+var componentName = regexp.MustCompile(`^    (\w+):`)
 
 // TestOpenAPIMatchesRoutes keeps api/openapi.yaml honest: every registered
 // route is in the document and every operation in the document is
@@ -667,10 +669,26 @@ func TestOpenAPIMatchesRoutes(t *testing.T) {
 	if !strings.HasPrefix(string(openapi.Document), "openapi: 3.1.") {
 		t.Error("the document does not declare OpenAPI 3.1")
 	}
-	// Every $ref must resolve to a component that exists.
-	for _, ref := range regexp.MustCompile(`#/components/(\w+)/(\w+)`).FindAllStringSubmatch(string(openapi.Document), -1) {
-		section := regexp.MustCompile(`(?m)^  ` + ref[1] + `:\n(?:    .*\n|\n)*?    ` + ref[2] + `:`)
-		if !section.MatchString(string(openapi.Document)) {
+	// Every $ref must resolve to a component that exists. The components are
+	// collected in one pass: a search of the whole document per reference
+	// took most of a minute under the race detector.
+	defined, section := map[string]bool{}, ""
+	for _, line := range strings.Split(string(openapi.Document), "\n") {
+		switch {
+		case componentSection.MatchString(line):
+			section = componentSection.FindStringSubmatch(line)[1]
+		case line != "" && !strings.HasPrefix(line, "    "):
+			section = ""
+		case section != "" && componentName.MatchString(line):
+			defined[section+"/"+componentName.FindStringSubmatch(line)[1]] = true
+		}
+	}
+	refs := regexp.MustCompile(`#/components/(\w+/\w+)`).FindAllStringSubmatch(string(openapi.Document), -1)
+	if len(refs) == 0 || len(defined) == 0 {
+		t.Fatalf("%d references, %d components: the document was not read as expected", len(refs), len(defined))
+	}
+	for _, ref := range refs {
+		if !defined[ref[1]] {
 			t.Errorf("unresolved reference %s", ref[0])
 		}
 	}

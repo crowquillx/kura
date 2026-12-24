@@ -5,13 +5,14 @@ import (
 	"time"
 
 	"github.com/crowquillx/kura/internal/acquire"
+	"github.com/crowquillx/kura/internal/store/storetest"
 )
 
 // TestAcquisitionProgress follows the samples the engine reports: the
 // first poll of a job gives no rate, later ones an ETA at the average rate
 // since the first, and a new backend job starts over.
 func TestAcquisitionProgress(t *testing.T) {
-	a, err := Open(t.Context(), Options{DataDir: t.TempDir()})
+	a, err := Open(t.Context(), Options{DataDir: storetest.Dir(t)})
 	if err != nil {
 		t.Fatal(err)
 	}

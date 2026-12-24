@@ -15,6 +15,7 @@ import (
 	"github.com/crowquillx/kura/internal/netguard"
 	"github.com/crowquillx/kura/internal/notify"
 	"github.com/crowquillx/kura/internal/store"
+	"github.com/crowquillx/kura/internal/store/storetest"
 )
 
 // received is one request a fake receiver got.
@@ -71,7 +72,7 @@ type hookRig struct {
 func newHookRig(t *testing.T) *hookRig {
 	t.Helper()
 	h := &hookRig{t: t, ctx: context.Background(), now: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC), rx: newReceiver(t)}
-	a, err := Open(h.ctx, Options{DataDir: t.TempDir(), TuneWebhooks: func(c *netguard.Client) { c.HTTP = h.rx.Client() }})
+	a, err := Open(h.ctx, Options{DataDir: storetest.Dir(t), TuneWebhooks: func(c *netguard.Client) { c.HTTP = h.rx.Client() }})
 	if err != nil {
 		t.Fatal(err)
 	}

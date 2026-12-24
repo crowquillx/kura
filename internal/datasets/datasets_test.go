@@ -16,6 +16,7 @@ import (
 	"github.com/crowquillx/kura/internal/domain"
 	"github.com/crowquillx/kura/internal/fsmeta"
 	"github.com/crowquillx/kura/internal/store"
+	"github.com/crowquillx/kura/internal/store/storetest"
 )
 
 func TestNoContentReads(t *testing.T) { fsmeta.AssertNoContentReads(t, ".") }
@@ -31,7 +32,7 @@ func fixture(t *testing.T, name string) []byte {
 
 func manager(t *testing.T) *Manager {
 	t.Helper()
-	dir := t.TempDir()
+	dir := storetest.Dir(t)
 	st, err := store.Open(context.Background(), filepath.Join(dir, "kura.db"))
 	if err != nil {
 		t.Fatal(err)
