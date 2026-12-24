@@ -49,6 +49,7 @@ What keeps it cheap: a change to Markdown, `docs/`, `deploy/` or `LICENSE` alone
 Things to know:
 
 - **`-race` and the performance test.** `internal/importer`'s synthetic performance test skips itself under the race detector, and the timing assertion in `internal/mapping` is off under it. CI runs the suite with `-race` only, so **CI does not run the performance test**; run `go test ./internal/importer/ -run Perf` without `-race` when changing the importer. The whole suite with `-race` took about 100 seconds on the development machine with a cold test cache (2026-12-01); `cmd/kura` is the slowest package.
+- **Databases in tests.** Applying every migration under `-race` takes seconds, so a test that only needs a store opens a copy of an already migrated one: `storetest.Path(t)`, or `storetest.Dir(t)` for a whole data directory (`internal/store/storetest`). Tests about migrations or a first start open an empty directory.
 - **The linter set is small on purpose**: `errcheck`, `govet`, `staticcheck`, `ineffassign`, `unused`, `gosec`, `misspell`. Every exclusion in `.golangci.yml` has its reason beside it. gosec is off for tests and `internal/testfakes`.
 - **The e2e job runs the `synthetic` project only.** The `real` project needs private files that are never in CI.
 - **The smoke test** is the only test of the container image: non-default UID, bind-mounted `/data`, read-only root, health, `/`, the CSP header, an answer for any `Host` by default, a clean stop. It does not exercise a library or a mount.

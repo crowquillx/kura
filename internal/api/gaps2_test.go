@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -17,13 +16,13 @@ import (
 // "type: object".
 func requiredOf(t *testing.T, schema string) []string {
 	t.Helper()
-	re := regexp.MustCompile(`(?m)^    ` + schema + `:\n      type: object\n      required: \[([^\]]*)\]`)
-	m := re.FindSubmatch(kuraapi.Document)
-	if m == nil {
+	_, rest, ok := strings.Cut(string(kuraapi.Document), "\n    "+schema+":\n      type: object\n      required: [")
+	list, _, closed := strings.Cut(rest, "]")
+	if !ok || !closed {
 		t.Fatalf("schema %s has no required list", schema)
 	}
 	var out []string
-	for _, f := range strings.Split(string(m[1]), ",") {
+	for _, f := range strings.Split(list, ",") {
 		out = append(out, strings.TrimSpace(f))
 	}
 	return out
