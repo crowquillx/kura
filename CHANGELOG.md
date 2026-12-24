@@ -14,6 +14,7 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 
 - **The README now says plainly that Kura is not ready for use.** The project description, status table, quick start and document index moved to [docs/overview.md](docs/overview.md).
 - **Publishing is faster.** Kura now records a publish's work in its journal in batches instead of two database transactions per link. On a synthetic library of 25,000 episodes a first publish took 2.2 s instead of 5.4 s. Crash recovery is unchanged: an interrupted publish is settled at the next start or publish.
+- **Scans of large folders with many conflicting files are faster.** When a library link and a file's own name disagree, Kura judges the file by the rest of its release folder. It did that again for every such file, on every scan, while holding the database's write lock. It now does it once per folder; the results are the same. On a synthetic folder of 1,200 files that all conflict, a scan with nothing new took 0.18 s instead of 2.8 s. A library without such conflicts gains nothing.
 - **The I/O counter table no longer grows for ever.** Every scan adds a row per storage root (96 a day per root at the default interval), and nothing removed one. The daily retention job now folds the rows older than `retention.jobs_days` into one row per root. The totals on the System page, the dashboard, `kura report` and `/metrics` do not change, the snapshot count included. Migration `0028`. With `retention.jobs_days` at 0 nothing is folded.
 
 ### Fixed

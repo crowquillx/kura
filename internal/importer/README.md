@@ -21,6 +21,10 @@ A manual identification (`Engine.Confirm`, `Engine.ConfirmProvisional`, or `Engi
 
 A first-pass result that is a `positional_conflict` review of a file in a release folder is not written by a scan or a re-identification at once. It is deferred to `consensusPass`, which ends both: by then every file of the folder is recorded. The pass identifies the folder's other files in memory, from their recorded names and present links (nothing is read from any file, nothing about the siblings is written), applies `identify.FolderConsensus` and writes the result once. It also looks again at the positional conflicts on record and at every claim with reason `folder_consensus`, because both depend on the rest of the folder: a claim is withdrawn when the folder stops carrying it (`TestFolderConsensusIsWithdrawn`). A result equal to the current one writes nothing, so a second run is still a no-op (`TestFolderConsensusThroughImport`). `ImportAcquired` judges the folder inline, as it is recorded at that moment.
 
+The consensus is a function of the first-pass results of the whole folder, so a run evaluates it once per folder and reads every file's answer from that (`folderMemo`), not once per conflicting file. The answer holds only for a file whose recorded names, size, hints and links are the ones it was judged by (`sameInput`); any other file, and one the folder index does not hold, gets an evaluation of its own. The memo lives as long as the folder index and is dropped with it before `consensusPass`. `TestFolderMemoEqualsPerFile` compares it with the per-file rule on random folders; `TestFolderEvaluatedOnce` counts the evaluations.
+
+Weak: files `ImportAcquired` adds in one call after the folder index was read are not in it, so conflicting ones among them are still evaluated one by one.
+
 Settings: `identify.folder_consensus_min_files` (default 8, 0 switches the rule off) and `identify.folder_consensus_min_agreement` (default 0.95). A claim made this way carries a `wrong_link` finding like a `source_link_conflict` does.
 
 ## Source findings
