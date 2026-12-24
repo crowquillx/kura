@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -57,6 +58,18 @@ type folderAsset struct {
 	links []string
 }
 
+// folderMemo holds what one session has worked out about one release folder
+// of its folder index. It is as old as the index and is dropped with it.
+type folderMemo struct {
+	// at gives the position of an asset among the folder's files.
+	at map[int64]int
+	// first holds the first-pass result of every file as recorded, in the
+	// order of the index.
+	first []identify.Result
+	// settled is the consensus over first; nil until it is asked for.
+	settled []identify.Result
+}
+
 // deferredAsset is an asset whose decision waits for the end of the run,
 // when every file of its release folder is known.
 type deferredAsset struct {
@@ -105,9 +118,12 @@ type session struct {
 	// folders indexes every asset that is not retired by its release
 	// folder, and assets by ID; both are loaded when first needed and
 	// dropped before the consensus pass, which must see the run's writes.
+	// folderMemos holds the results per folder and lives as long as folders.
 	folders     map[string][]folderAsset
 	byAsset     map[int64]folderAsset
-	folderFirst map[string]map[int64]identify.Result
+	folderMemos map[string]*folderMemo
+	// folderEvals counts the evaluations of the consensus; tests read it.
+	folderEvals int
 	// deferFolder is set by a scan and by a re-identification, which end
 	// with consensusPass. deferred holds the positional conflicts of this
 	// run that the pass decides.
@@ -422,7 +438,7 @@ func (s *session) decide(ctx context.Context, q *db.Queries, a assetRow, links [
 		// Outside a scan or a re-identification the folder is judged as it
 		// is recorded now.
 		var err error
-		if res, err = s.withFolder(ctx, q, a, res); err != nil {
+		if res, err = s.withFolder(ctx, q, folderAsset{row: a, links: links}, res); err != nil {
 			return err
 		}
 	} else if s.folderCandidate(a, res) {
@@ -486,7 +502,7 @@ func (s *session) loadFolders(ctx context.Context, q *db.Queries) error {
 			links[src.AssetID] = append(links[src.AssetID], src.LinkPath)
 		}
 	}
-	s.folders, s.byAsset, s.folderFirst = map[string][]folderAsset{}, map[int64]folderAsset{}, map[string]map[int64]identify.Result{}
+	s.folders, s.byAsset, s.folderMemos = map[string][]folderAsset{}, map[int64]folderAsset{}, map[string]*folderMemo{}
 	for _, a := range assets {
 		if a.State == StateRetired {
 			continue
@@ -500,43 +516,81 @@ func (s *session) loadFolders(ctx context.Context, q *db.Queries) error {
 	return nil
 }
 
+// sameInput reports whether the identifier is given the same input for two
+// views of one asset, and so gives the same first-pass result: input reads
+// these fields and nothing else of the asset. The order of the links counts,
+// because the evidence follows it.
+func sameInput(a, b folderAsset) bool {
+	hints := func(h string) string {
+		if h == "" {
+			return "{}" // an asset inserted in this run, before it is read back
+		}
+		return h
+	}
+	return a.row.rootID == b.row.rootID && a.row.rel == b.row.rel && a.row.size == b.row.size &&
+		hints(a.row.hints) == hints(b.row.hints) && slices.Equal(a.links, b.links)
+}
+
+// firstPass identifies one asset from its names alone.
+func (s *session) firstPass(fa folderAsset) identify.Result {
+	return identify.Identify(s.input(fa.row, fa.links), s.e.Data.Index, s.e.Titles, s.opt)
+}
+
+// folderMemo returns the first-pass results of a folder of the loaded index,
+// computed once.
+func (s *session) folderMemo(key string) *folderMemo {
+	if m := s.folderMemos[key]; m != nil {
+		return m
+	}
+	members := s.folders[key]
+	m := &folderMemo{at: make(map[int64]int, len(members)), first: make([]identify.Result, len(members))}
+	for i, fa := range members {
+		m.at[fa.row.id], m.first[i] = i, s.firstPass(fa)
+	}
+	s.folderMemos[key] = m
+	return m
+}
+
+// folderConsensus evaluates the consensus over the files of a folder.
+func (s *session) folderConsensus(a assetRow, results []identify.Result) []identify.Result {
+	s.folderEvals++
+	return identify.FolderConsensus(ReleaseFolder(s.roots[a.rootID], a.rel), results, s.folderOpt)
+}
+
 // withFolder applies the release-folder consensus to the first-pass result
 // of one asset. The other files of the folder are identified in memory,
 // from their names as recorded; nothing is read from any of them and
 // nothing about them is written.
-func (s *session) withFolder(ctx context.Context, q *db.Queries, a assetRow, first identify.Result) (identify.Result, error) {
-	if !s.folderCandidate(a, first) {
+//
+// The consensus is a function of the first-pass results of the whole folder,
+// the asset's own included, so one evaluation answers for every file whose
+// result is the one the index gives. An asset the index does not hold, or
+// holds with other names, is judged by an evaluation of its own, in which
+// its result stands in for the recorded one.
+func (s *session) withFolder(ctx context.Context, q *db.Queries, fa folderAsset, first identify.Result) (identify.Result, error) {
+	if !s.folderCandidate(fa.row, first) {
 		return first, nil
 	}
 	if err := s.loadFolders(ctx, q); err != nil {
 		return first, err
 	}
-	key := s.folderKey(a)
-	members := s.folders[key]
-	if s.folderFirst[key] == nil {
-		s.folderFirst[key] = map[int64]identify.Result{}
-	}
-	memo := s.folderFirst[key]
-	results := make([]identify.Result, 0, len(members)+1)
-	at := -1
-	for _, m := range members {
-		if m.row.id == a.id {
-			at = len(results)
-			results = append(results, first)
-			continue
+	key := s.folderKey(fa.row)
+	m := s.folderMemo(key)
+	at, recorded := m.at[fa.row.id]
+	if recorded && sameInput(fa, s.folders[key][at]) {
+		if m.settled == nil {
+			m.settled = s.folderConsensus(fa.row, m.first)
 		}
-		res, ok := memo[m.row.id]
-		if !ok {
-			res = identify.Identify(s.input(m.row, m.links), s.e.Data.Index, s.e.Titles, s.opt)
-			memo[m.row.id] = res
-		}
-		results = append(results, res)
+		return m.settled[at], nil
 	}
-	if at < 0 {
+	results := slices.Clone(m.first)
+	if recorded {
+		results[at] = first
+	} else {
 		at = len(results)
 		results = append(results, first)
 	}
-	return identify.FolderConsensus(ReleaseFolder(s.roots[a.rootID], a.rel), results, s.folderOpt)[at], nil
+	return s.folderConsensus(fa.row, results)[at], nil
 }
 
 // consensusPass ends an identification run. It decides the positional
@@ -549,7 +603,7 @@ func (s *session) consensusPass(ctx context.Context) error {
 		return nil
 	}
 	// The folder index must show what this run wrote.
-	s.folders, s.byAsset, s.folderFirst = nil, nil, nil
+	s.folders, s.byAsset, s.folderMemos = nil, nil, nil
 	var extra []int64
 	for id, cur := range s.idents {
 		if cur.manual || s.isDeferred[id] {
@@ -567,7 +621,7 @@ func (s *session) consensusPass(ctx context.Context) error {
 	sort.Slice(extra, func(i, j int) bool { return extra[i] < extra[j] })
 	return s.e.Store.Tx(ctx, func(q *db.Queries) error {
 		for _, d := range deferred {
-			res, err := s.withFolder(ctx, q, d.row, d.first)
+			res, err := s.withFolder(ctx, q, d.folderAsset, d.first)
 			if err != nil {
 				return err
 			}
@@ -591,8 +645,13 @@ func (s *session) consensusPass(ctx context.Context) error {
 			if !ok {
 				continue // retired since
 			}
-			first := identify.Identify(s.input(fa.row, fa.links), s.e.Data.Index, s.e.Titles, s.opt)
-			res, err := s.withFolder(ctx, q, fa.row, first)
+			var first identify.Result
+			if m := s.folderMemos[s.folderKey(fa.row)]; m != nil {
+				first = m.first[m.at[id]]
+			} else {
+				first = s.firstPass(fa)
+			}
+			res, err := s.withFolder(ctx, q, fa, first)
 			if err != nil {
 				return err
 			}
@@ -1137,7 +1196,7 @@ func (e *Engine) Reopen(ctx context.Context, assetID int64, note string) error {
 	row := assetRow{id: a.ID, rootID: a.StorageRootID, rel: a.RelPath, size: a.Size, state: a.State, hints: a.IdentHints}
 	return e.Store.Tx(ctx, func(q *db.Queries) error {
 		res := identify.Identify(s.input(row, links), e.Data.Index, e.Titles, s.opt)
-		res, err := s.withFolder(ctx, q, row, res)
+		res, err := s.withFolder(ctx, q, folderAsset{row: row, links: links}, res)
 		if err != nil {
 			return err
 		}
