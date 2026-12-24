@@ -1,6 +1,6 @@
-import { QueryClient } from "@tanstack/react-query";
+import { focusManager, QueryClient, type QueryKey, QueryObserver } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { applyJobChange, EventStream, invalidationKeys, jobInvalidationKeys } from "./events";
+import { applyJobChange, EventStream, invalidationKeys, jobIdsOf, jobInvalidationKeys } from "./events";
 import { streamIsOpen } from "./live";
 import { fallbackPoll, FALLBACK_POLL_MS, jobsQuery, qk } from "./queries";
 import type { Job, JobChange, Page } from "./types";
@@ -220,6 +220,299 @@ describe("EventStream", () => {
     expect(streamIsOpen()).toBe(false);
     es.open();
     expect(invalidated).toEqual(["everything"]);
+  });
+});
+
+interface Read {
+  start: number;
+  end?: number;
+  aborted?: boolean;
+}
+
+describe("EventStream reads", () => {
+  let client: QueryClient;
+  let stream: EventStream;
+  let es: FakeEventSource;
+  let id: number;
+  let t0: number;
+  const now = () => performance.now() - t0;
+  const tick = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+
+  /** What one answer of a watched query is: how long it takes, and whether it fails. */
+  type Script = (n: number) => { ms: number; fail?: boolean };
+
+  /** Shows a query as a component does, and records every read of it. */
+  function watch(queryKey: QueryKey, script: Script | number = 10, cached = true) {
+    const reads: Read[] = [];
+    const answer: Script = typeof script === "number" ? () => ({ ms: script }) : script;
+    if (cached) client.setQueryData(queryKey, "cached");
+    const observer = new QueryObserver(client, {
+      queryKey,
+      staleTime: Infinity,
+      queryFn: ({ signal }) =>
+        new Promise((resolve, reject) => {
+          const read: Read = { start: now() };
+          const { ms, fail } = answer(reads.length);
+          reads.push(read);
+          const timer = setTimeout(() => {
+            read.end = now();
+            if (fail) reject(new Error("502"));
+            else resolve(`read ${reads.length}`);
+          }, ms);
+          signal.addEventListener("abort", () => {
+            clearTimeout(timer);
+            read.aborted = true;
+          });
+        }),
+    });
+    return { reads, unmount: observer.subscribe(() => undefined), observer };
+  }
+
+  const event = (kind = "identification.decided") => es.message({ id: ++id, ts: "2026-12-01T10:00:00Z", kind, payload: null });
+  const jobState = (job_id: number, state: Job["state"]) =>
+    es.message({ id: null, ts: "", kind: "job.state", payload: { job_id, kind: "publish", state, attempts: 1, updated_at: "", has_error: false } });
+  const act = (answer: unknown, ms = 0) =>
+    client
+      .getMutationCache()
+      .build(client, { mutationFn: () => new Promise((resolve) => setTimeout(() => resolve(answer), ms)) })
+      .execute(undefined);
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubGlobal("EventSource", FakeEventSource);
+    FakeEventSource.instances = [];
+    id = 0;
+    t0 = performance.now();
+    client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    stream = new EventStream(client);
+    stream.start();
+    es = FakeEventSource.instances[0] as FakeEventSource;
+    es.open();
+  });
+  afterEach(() => {
+    stream.stop();
+    client.clear();
+    focusManager.setFocused(undefined);
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("shows a single event as fast as ever", async () => {
+    const { reads } = watch(qk.dashboard);
+    await tick(10_000);
+    event();
+    await tick(250);
+    expect(reads.map((r) => r.start)).toEqual([10_250]);
+    // Nothing follows it.
+    await tick(60_000);
+    expect(reads).toHaveLength(1);
+  });
+
+  it("reads a heavy family every five seconds under steady events, and lets every read finish", async () => {
+    const dashboard = watch(qk.dashboard, 800);
+    const library = watch([...qk.anime, "list"], 3000);
+    const jobs = watch(jobsQuery({ limit: 50, offset: 0 }).queryKey, 20);
+    // Slower than the events, and than the five seconds: a busy server.
+    const findings = watch(qk.findings, 900);
+    const assets = watch(qk.assets, 7000);
+    for (let i = 0; i < 30_000 / 25; i++) {
+      event("scan.progress");
+      await tick(25);
+    }
+    // One more for what came after the last read.
+    await tick(10_000);
+    for (const { reads } of [dashboard, library]) {
+      expect(reads.length).toBeGreaterThanOrEqual(6);
+      expect(reads.length).toBeLessThanOrEqual(8);
+      expect(reads.every((r) => !r.aborted)).toBe(true);
+      expect(reads.at(-1)?.start).toBeGreaterThanOrEqual(30_000);
+    }
+    for (const { reads } of [findings, assets]) {
+      expect(reads.every((r) => !r.aborted)).toBe(true);
+      expect(reads.at(-1)?.start).toBeGreaterThanOrEqual(30_000);
+    }
+    expect(assets.reads.length).toBeGreaterThanOrEqual(5);
+    // A light family still follows closely.
+    expect(jobs.reads.length).toBeGreaterThan(80);
+  });
+
+  it("reads once more when an event arrives during a read, the first read of a page included", async () => {
+    for (const cached of [true, false]) {
+      const { reads, unmount } = watch(qk.dashboard, 2000, cached);
+      if (cached) event();
+      await tick(1000);
+      expect(reads).toHaveLength(1);
+      const seen = now();
+      event();
+      await tick(20_000);
+      expect(reads).toHaveLength(2);
+      expect(reads[0]?.aborted).toBeUndefined();
+      expect(reads[1]?.start).toBeGreaterThanOrEqual(seen);
+      unmount();
+      client.clear();
+    }
+  });
+
+  it("reads once more after a read that fails", async () => {
+    const { reads, observer } = watch(qk.dashboard, (n) => ({ ms: 2000, fail: n === 0 }));
+    event();
+    await tick(1000);
+    event();
+    await tick(1500);
+    expect(observer.getCurrentResult().status).toBe("error");
+    await tick(10_000);
+    expect(reads).toHaveLength(2);
+    expect(observer.getCurrentResult().status).toBe("success");
+  });
+
+  it("does not wait for ever for a read that hangs", async () => {
+    const { reads } = watch(qk.dashboard, (n) => ({ ms: n === 0 ? 1e9 : 10 }));
+    event();
+    await tick(1000);
+    event();
+    await tick(62_000);
+    expect(reads).toHaveLength(2);
+    expect(reads[0]?.aborted).toBe(true);
+  });
+
+  it("marks a family stale before it is its turn, so a page opened meanwhile reads for itself", async () => {
+    const first = watch(qk.dashboard);
+    event();
+    await tick(300);
+    event();
+    first.unmount();
+    await tick(300);
+    expect(client.getQueryState(qk.dashboard)?.isInvalidated).toBe(true);
+  });
+
+  it("leaves a family stale when its component goes away during a read", async () => {
+    const { reads, unmount } = watch(qk.dashboard, 2000);
+    event();
+    await tick(500);
+    event();
+    unmount();
+    expect(reads[0]?.aborted).toBe(true);
+    await tick(20_000);
+    expect(reads).toHaveLength(1);
+    expect(client.getQueryState(qk.dashboard)?.isInvalidated).toBe(true);
+  });
+
+  it("keeps a hidden tab up to date, also when a retry waits for the tab to be shown", async () => {
+    client.setDefaultOptions({ queries: { retry: 2 } });
+    const { reads, observer } = watch(qk.dashboard, (n) => ({ ms: 100, fail: n === 0 }));
+    focusManager.setFocused(false);
+    event();
+    // The failed read is paused: a hidden tab retries nothing.
+    await tick(4000);
+    expect(reads).toHaveLength(1);
+    expect(observer.getCurrentResult().fetchStatus).toBe("paused");
+    event();
+    const seen = now();
+    await tick(10_000);
+    expect(reads.at(-1)?.start).toBeGreaterThanOrEqual(seen);
+    expect(observer.getCurrentResult()).toMatchObject({ status: "success", fetchStatus: "idle" });
+  });
+
+  it("reads nothing after a sign-out, and starts afresh after the next sign-in", async () => {
+    const { reads } = watch(qk.dashboard);
+    event();
+    await tick(300);
+    event();
+    stream.stop();
+    expect(vi.getTimerCount()).toBe(1); // the query cache's own, for the read that ended
+    await tick(20_000);
+    expect(reads).toHaveLength(1);
+    void act({});
+    await tick(20_000);
+    expect(reads).toHaveLength(1);
+    stream.start();
+    es = FakeEventSource.instances[1] as FakeEventSource;
+    es.open();
+    id = 0;
+    const at = now();
+    event();
+    await tick(250);
+    expect(reads.at(-1)?.start).toBe(at + 250);
+  });
+
+  it("still reads what was pending when the connection is refused", async () => {
+    const { reads } = watch(qk.dashboard);
+    event();
+    await tick(300);
+    event();
+    es.close();
+    es.onerror?.();
+    await tick(5500);
+    expect(reads).toHaveLength(2);
+  });
+
+  it("does not hold back what a person did in this page", async () => {
+    // A slow read of the calendar began just before; the monitor's own event names the calendar.
+    const calendar = watch(qk.calendar, 3000);
+    event("monitor.changed");
+    await tick(1000);
+    expect(calendar.reads).toHaveLength(1);
+    // The event overtakes the answer of the request.
+    void act({ id: 5 }, 100);
+    event("monitor.changed");
+    await tick(100);
+    const answered = now();
+    await tick(250);
+    expect(calendar.reads).toHaveLength(2);
+    expect(calendar.reads[1]?.start).toBeGreaterThanOrEqual(answered);
+    // Events that keep coming do not restart it again.
+    for (let i = 0; i < 20; i++) {
+      event("monitor.changed");
+      await tick(100);
+    }
+    expect(calendar.reads).toHaveLength(2);
+  });
+
+  it("follows the job a person queued to its end, and no other job", async () => {
+    const anime = watch([...qk.anime, "detail", 1]);
+    void act({ job_id: 41, created: true });
+    await tick(3000);
+    event("publish.applied");
+    await tick(300);
+    expect(anime.reads).toHaveLength(1);
+    jobState(40, "succeeded");
+    await tick(1000);
+    expect(anime.reads).toHaveLength(1);
+    event("publish.applied");
+    jobState(41, "succeeded");
+    await tick(250);
+    expect(anime.reads).toHaveLength(2);
+  });
+
+  it("finds the jobs in an answer", () => {
+    expect(jobIdsOf({ job_id: 4, created: true })).toEqual([4]);
+    expect(jobIdsOf({ job_id: 4, anidb_job_id: 5, rerun_job_id: null })).toEqual([4, 5]);
+    expect(jobIdsOf({ publish_job_ids: [6, 7], imported: [] })).toEqual([6, 7]);
+    expect(jobIdsOf(job(8, "queued"))).toEqual([8]);
+    for (const none of [undefined, null, "4", 4, { id: 4 }, { job_id: "4" }]) expect(jobIdsOf(none)).toEqual([]);
+  });
+
+  it("ends every random burst with a read that started after its last event", async () => {
+    // A small generator with a fixed seed, so that a failure repeats.
+    let seed = 7;
+    const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+    for (let round = 0; round < 60; round++) {
+      const { reads, unmount } = watch(qk.dashboard, () => ({ ms: 20 + random() * 7000, fail: random() < 0.2 }), random() < 0.7);
+      let last = 0;
+      const n = 1 + Math.floor(random() * 25);
+      for (let i = 0; i < n; i++) {
+        event();
+        last = now();
+        if (random() < 0.1) void act({}, random() * 500);
+        await tick(random() < 0.7 ? random() * 200 : random() * 6000);
+      }
+      await tick(15_000);
+      const final = reads.at(-1);
+      expect(final?.start, `round ${round}`).toBeGreaterThanOrEqual(last);
+      expect(final?.end, `round ${round}`).toBeDefined();
+      unmount();
+      client.clear();
+    }
   });
 });
 

@@ -148,19 +148,60 @@ const RECENT_MAX = 200;
 const FLUSH_MS = 250;
 
 /**
+ * Families whose reads cost a large library's server hundreds of
+ * milliseconds or more. While events keep coming, each is read again at most
+ * this often; the first event after a quiet time is not held back.
+ */
+const HEAVY_MS = 5000;
+const HEAVY: ReadonlySet<string> = new Set([...LIBRARY, qk.ownership].map(familyId));
+
+/** A family waits at most this long for a read on its way, so that one that hangs cannot stop updates. */
+const PATIENCE_MS = 60_000;
+
+/** How long after a person's own action its events are looked out for. They normally come within a second. */
+const ACTION_MS = 2000;
+
+function familyId(key: QueryKey): string {
+  return JSON.stringify(key);
+}
+
+/** The jobs an answer to a change says it queued (`job_id`, `publish_job_ids`, …), or the job it returns. */
+export function jobIdsOf(answer: unknown): number[] {
+  if (!answer || typeof answer !== "object") return [];
+  const ids = Object.entries(answer).flatMap(([k, v]): unknown[] => (/(^|_)job_ids?$/.test(k) ? [v].flat() : []));
+  if ("id" in answer && "max_attempts" in answer) ids.push(answer.id);
+  return ids.filter((id) => typeof id === "number");
+}
+
+interface Pending {
+  key: QueryKey;
+  since: number;
+}
+
+/**
  * The single event stream of the page. It keeps the connection state and
- * the latest events for display, and invalidates TanStack Query families,
- * batched so that a scan writing thousands of events causes a few refetches.
+ * the latest events for display, and invalidates TanStack Query families.
+ *
+ * Events are batched, and a family with news stays pending until a read of it
+ * starts after them. A read on its way is let finish and followed by one
+ * more: aborting it for every batch would mean that none finishes while a
+ * scan runs. What a person did in this page does not wait for either rule.
  */
 export class EventStream {
   private source: EventSource | null = null;
   private snapshot: Snapshot = { state: "idle", recent: [] };
   private listeners = new Set<() => void>();
-  private pendingKeys = new Map<string, QueryKey>();
+  private pending = new Map<string, Pending>();
   private pendingEvents: EventRow[] = [];
   private timer: ReturnType<typeof setTimeout> | null = null;
   /** The highest event-log ID handled on this connection: a guard against a row delivered twice. */
   private lastId = 0;
+  /** When each family was last read again because of events. */
+  private readAt = new Map<string, number>();
+  /** When a change made in this page, or a job it queued, last finished. */
+  private actedAt = -Infinity;
+  private ownJobs = new Set<number>();
+  private unwatch: (() => void) | null = null;
 
   constructor(private readonly client: QueryClient) {}
 
@@ -182,6 +223,11 @@ export class EventStream {
     this.set({ state: "connecting" });
     const es = new EventSource(`${API_PREFIX}/events/stream`);
     this.source = es;
+    this.unwatch ??= this.client.getMutationCache().subscribe((e) => {
+      if (e.type !== "updated" || (e.action.type !== "success" && e.action.type !== "error")) return;
+      this.actedAt = performance.now();
+      if (e.action.type === "success") for (const id of jobIdsOf(e.action.data)) this.ownJobs.add(id);
+    });
     es.onopen = () => {
       const wasReconnecting = this.snapshot.state === "reconnecting";
       this.set({ state: "open" });
@@ -194,7 +240,8 @@ export class EventStream {
       // EventSource reconnects by itself (the server sends retry: 3000)
       // unless the connection was refused outright.
       if (es.readyState === EventSource.CLOSED) {
-        this.stop();
+        // What is pending is still read.
+        this.disconnect();
         this.set({ state: "reconnecting" });
         setTimeout(() => {
           if (this.snapshot.state === "reconnecting" && !this.source) this.start();
@@ -207,19 +254,32 @@ export class EventStream {
     es.onmessage = (msg: MessageEvent<string>) => this.receive(msg);
   }
 
-  stop(): void {
+  private disconnect(): void {
     this.source?.close();
     this.source = null;
+    this.lastId = 0;
+  }
+
+  stop(): void {
+    this.disconnect();
+    this.unwatch?.();
+    this.unwatch = null;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
-    this.pendingKeys.clear();
+    this.pending.clear();
     this.pendingEvents = [];
-    this.lastId = 0;
+    this.readAt.clear();
+    this.actedAt = -Infinity;
+    this.ownJobs.clear();
     this.set({ state: "idle" });
   }
 
   private want(keys: QueryKey[]): void {
-    for (const key of keys) this.pendingKeys.set(JSON.stringify(key), key);
+    const since = performance.now();
+    for (const key of keys) {
+      const id = familyId(key);
+      if (!this.pending.has(id)) this.pending.set(id, { key, since });
+    }
     this.timer ??= setTimeout(() => this.flush(), FLUSH_MS);
   }
 
@@ -236,6 +296,7 @@ export class EventStream {
       const change = row.payload;
       // The row moves at once; the refetch brings the result, the error and the finish time.
       this.client.setQueriesData<Page<Job> | Job>({ queryKey: qk.jobs }, (old) => applyJobChange(old, change));
+      if (SETTLED.has(change.state) && this.ownJobs.delete(change.job_id)) this.actedAt = performance.now();
       this.want(jobInvalidationKeys(change));
       return;
     }
@@ -250,16 +311,37 @@ export class EventStream {
     this.want(invalidationKeys(row.kind));
   }
 
+  /** Whether a pending family may be read now. */
+  private ready(id: string, p: Pending, now: number): boolean {
+    const last = this.readAt.get(id) ?? -Infinity;
+    const reading = this.client.getQueryCache().findAll({ queryKey: p.key, fetchStatus: "fetching" });
+    // The first read of a query cannot be started over: an invalidation joins it.
+    if (reading.some((q) => q.state.data === undefined)) return false;
+    // Once for each action, also when that aborts a read that began before it.
+    if (last <= this.actedAt && now - this.actedAt < ACTION_MS) return true;
+    if (HEAVY.has(id) && now - last < HEAVY_MS) return false;
+    return reading.length === 0 || now - p.since >= PATIENCE_MS;
+  }
+
   private flush(): void {
     this.timer = null;
-    const keys = [...this.pendingKeys.values()];
-    this.pendingKeys.clear();
     if (this.pendingEvents.length > 0) {
       const fresh = this.pendingEvents.reverse();
       this.pendingEvents = [];
       this.set({ recent: [...fresh, ...this.snapshot.recent].slice(0, RECENT_MAX) });
     }
-    for (const queryKey of keys) void this.client.invalidateQueries({ queryKey });
+    const now = performance.now();
+    for (const [id, p] of [...this.pending]) {
+      if (this.ready(id, p, now)) {
+        this.pending.delete(id);
+        this.readAt.set(id, now);
+        void this.client.invalidateQueries({ queryKey: p.key });
+      } else {
+        // Stale at once all the same: a page opened meanwhile reads for itself.
+        void this.client.invalidateQueries({ queryKey: p.key, refetchType: "none" });
+      }
+    }
+    if (this.pending.size > 0) this.timer ??= setTimeout(() => this.flush(), FLUSH_MS);
   }
 }
 
