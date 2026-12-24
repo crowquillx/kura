@@ -2,7 +2,6 @@ package acquire
 
 import (
 	"context"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -15,6 +14,7 @@ import (
 	"github.com/crowquillx/kura/internal/seadex"
 	"github.com/crowquillx/kura/internal/store"
 	"github.com/crowquillx/kura/internal/store/db"
+	"github.com/crowquillx/kura/internal/store/storetest"
 	"github.com/crowquillx/kura/internal/testfakes"
 )
 
@@ -41,7 +41,7 @@ func liveSeaDex() seadex.Listing {
 func newLiveRig(t *testing.T, listing *seadex.Listing, keep func(testfakes.LiveRelease) bool) *liveRig {
 	t.Helper()
 	ctx := context.Background()
-	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "kura.db"))
+	st, err := store.Open(ctx, storetest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,7 +260,7 @@ func TestOtherWorksAreNotGrabbed(t *testing.T) {
 	}
 	for _, withYear := range []bool{true, false} {
 		ctx := context.Background()
-		st, err := store.Open(ctx, filepath.Join(t.TempDir(), "kura.db"))
+		st, err := store.Open(ctx, storetest.Path(t))
 		if err != nil {
 			t.Fatal(err)
 		}

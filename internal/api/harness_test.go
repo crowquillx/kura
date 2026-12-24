@@ -20,6 +20,7 @@ import (
 
 	"github.com/crowquillx/kura/internal/app"
 	"github.com/crowquillx/kura/internal/fsmeta"
+	"github.com/crowquillx/kura/internal/store/storetest"
 	"github.com/crowquillx/kura/internal/worker"
 )
 
@@ -104,7 +105,7 @@ func newHarness(t *testing.T, o harnessOptions) *harness {
 	t.Helper()
 	h := &harness{t: t, ctx: context.Background(), dir: o.dir, mem: o.mem, clock: o.clock, logs: &syncBuffer{}}
 	if h.dir == "" {
-		h.dir = t.TempDir()
+		h.dir = storetest.Dir(t)
 	}
 	if h.mem == nil {
 		h.mem = fsmeta.NewMemFS()

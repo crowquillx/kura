@@ -15,13 +15,14 @@ import (
 	"github.com/crowquillx/kura/internal/mediaserver"
 	"github.com/crowquillx/kura/internal/publish"
 	"github.com/crowquillx/kura/internal/store/db"
+	"github.com/crowquillx/kura/internal/store/storetest"
 )
 
 func TestNoContentReads(t *testing.T) { fsmeta.AssertNoContentReads(t, ".") }
 
 func open(t *testing.T) *App {
 	t.Helper()
-	a, err := Open(context.Background(), Options{DataDir: t.TempDir(), NotifyDebounce: 10 * time.Millisecond})
+	a, err := Open(context.Background(), Options{DataDir: storetest.Dir(t), NotifyDebounce: 10 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}

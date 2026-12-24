@@ -25,6 +25,7 @@ import (
 	"github.com/crowquillx/kura/internal/publish"
 	"github.com/crowquillx/kura/internal/store"
 	"github.com/crowquillx/kura/internal/store/db"
+	"github.com/crowquillx/kura/internal/store/storetest"
 	"github.com/crowquillx/kura/internal/testfakes"
 	"github.com/crowquillx/kura/internal/worker"
 )
@@ -64,7 +65,7 @@ func newAniDBRigWith(t *testing.T, mod func(*Options)) *anidbRig {
 	r.must(os.MkdirAll(r.pub, 0o755))
 	r.must(r.mem.Mount("/mnt/debrid", 7))
 	r.must(r.mem.AddDir("/mnt/debrid/__all__"))
-	opts := Options{DataDir: t.TempDir(), FS: func() (fsmeta.FS, error) { return r.mem, nil }, NotifyDebounce: time.Millisecond,
+	opts := Options{DataDir: storetest.Dir(t), FS: func() (fsmeta.FS, error) { return r.mem, nil }, NotifyDebounce: time.Millisecond,
 		NewNotifier: func(mediaserver.Config, bool, func(mediaserver.Attempt)) mediaserver.Notifier { return r.notifier },
 		TuneAniDB: func(h *anidb.HTTPConfig, u *anidb.UDPConfig, i *anidb.ImagesConfig, d *anidb.Deps) {
 			h.BaseURL, u.Addr, i.BaseURL = r.http.URL(), r.udp.Addr(), r.http.ImageURL()

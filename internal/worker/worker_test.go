@@ -3,7 +3,6 @@ package worker
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -12,6 +11,7 @@ import (
 	"github.com/crowquillx/kura/internal/fsmeta"
 	"github.com/crowquillx/kura/internal/store"
 	"github.com/crowquillx/kura/internal/store/db"
+	"github.com/crowquillx/kura/internal/store/storetest"
 )
 
 func TestNoContentReads(t *testing.T) { fsmeta.AssertNoContentReads(t, ".") }
@@ -24,7 +24,7 @@ func (c *clock) Advance(d time.Duration) { c.offset.Add(int64(d)) }
 
 func open(t *testing.T) (*store.Store, *clock) {
 	t.Helper()
-	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "kura.db"))
+	st, err := store.Open(context.Background(), storetest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}

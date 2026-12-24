@@ -17,6 +17,7 @@ import (
 	"github.com/crowquillx/kura/internal/mapping"
 	"github.com/crowquillx/kura/internal/store"
 	"github.com/crowquillx/kura/internal/store/db"
+	"github.com/crowquillx/kura/internal/store/storetest"
 )
 
 func TestNoContentReads(t *testing.T) { fsmeta.AssertNoContentReads(t, ".") }
@@ -73,7 +74,7 @@ type env struct {
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	ctx := context.Background()
-	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "kura.db"))
+	st, err := store.Open(ctx, storetest.Path(t))
 	if err != nil {
 		t.Fatal(err)
 	}

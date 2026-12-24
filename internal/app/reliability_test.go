@@ -19,6 +19,7 @@ import (
 	"github.com/crowquillx/kura/internal/fsmeta"
 	"github.com/crowquillx/kura/internal/publish"
 	"github.com/crowquillx/kura/internal/store/db"
+	"github.com/crowquillx/kura/internal/store/storetest"
 	"github.com/crowquillx/kura/internal/testfakes"
 	"github.com/crowquillx/kura/internal/worker"
 )
@@ -101,7 +102,7 @@ func TestPublishRefusesOverlap(t *testing.T) {
 // so a hung mount fills only its own in-flight slots.
 func TestEachRootHasItsOwnFS(t *testing.T) {
 	ctx := context.Background()
-	a, err := Open(ctx, Options{DataDir: t.TempDir()})
+	a, err := Open(ctx, Options{DataDir: storetest.Dir(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
