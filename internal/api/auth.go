@@ -520,9 +520,10 @@ func (s *Server) setupTokenRequired(r *http.Request) bool {
 // fromLocalNetwork reports whether a request comes from this machine or the
 // local network: the client address (the peer, or what a trusted proxy
 // reports) is loopback, private, link-local or carrier-grade NAT. A request
-// that an untrusted proxy passed on is judged by the left-most address in
-// X-Forwarded-For when there is one, so that a proxy on the same machine
-// does not make every visitor local.
+// that an untrusted proxy passed on is local only when every address in
+// X-Forwarded-For, and X-Real-Ip when it is there too, is local: a proxy
+// adds its client's address to whatever the client sent, so any single
+// entry may be forged. With another forwarding header it is not local.
 func (s *Server) fromLocalNetwork(r *http.Request) bool {
 	if s.fromLoopback(r) {
 		return true
@@ -534,12 +535,18 @@ func (s *Server) fromLocalNetwork(r *http.Request) bool {
 	if s.trusted(peer) {
 		return localAddr(s.clientIP(r))
 	}
-	if fwd := r.Header.Get("X-Forwarded-For"); fwd != "" {
-		a, err := netip.ParseAddr(strings.TrimSpace(strings.Split(fwd, ",")[0]))
-		return err == nil && localAddr(a)
+	fwd, realIP := strings.Join(r.Header.Values("X-Forwarded-For"), ","), strings.Join(r.Header.Values("X-Real-Ip"), ",")
+	if r.Header.Get("Forwarded") != "" || fwd == "" && realIP != "" {
+		return false
 	}
-	for _, h := range []string{"Forwarded", "X-Real-Ip"} {
-		if r.Header.Get(h) != "" {
+	if fwd == "" {
+		return true
+	}
+	if realIP != "" {
+		fwd += "," + realIP
+	}
+	for _, hop := range strings.Split(fwd, ",") {
+		if a, err := netip.ParseAddr(strings.TrimSpace(hop)); err != nil || !localAddr(a) {
 			return false
 		}
 	}

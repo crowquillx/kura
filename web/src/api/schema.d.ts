@@ -146,8 +146,8 @@ export interface paths {
          *     to `<data dir>/setup-token`: in the body as `setup_token`, or in the
          *     `X-Setup-Token` header. The local network is loopback, private,
          *     link-local and carrier-grade NAT addresses. A request that a proxy
-         *     which is not a configured trusted proxy passed on is judged by the
-         *     first address of its `X-Forwarded-For`. `GET /setup/status` says
+         *     which is not a configured trusted proxy passed on is local only when
+         *     every address in its `X-Forwarded-For` is. `GET /setup/status` says
          *     whether this caller needs the token.
          *
          *     Any non-empty password of at most 1024 bytes is accepted.
