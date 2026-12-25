@@ -324,8 +324,16 @@ func (a *App) SettingInt(ctx context.Context, key string) int64 {
 // MediaServer returns the stored media-server configuration, secret
 // included. Callers must not log or return APIKey.
 func (a *App) MediaServer(ctx context.Context) (mediaserver.Config, error) {
+	return a.mediaServer(ctx, a.Store.Setting)
+}
+
+// readSetting is Store.Setting, or Store.SettingForUpdate for a caller that
+// changes the value it reads and stores it again.
+type readSetting func(ctx context.Context, key string, dst any) (found bool, err error)
+
+func (a *App) mediaServer(ctx context.Context, read readSetting) (mediaserver.Config, error) {
 	cfg := mediaserver.Config{Kind: "silo"}
-	_, err := a.Store.Setting(ctx, mediaserver.SettingKey, &cfg)
+	_, err := read(ctx, mediaserver.SettingKey, &cfg)
 	cfg.APIKey = a.OpenSecret(UseMediaServerKey, cfg.APIKey)
 	if cfg.PathMap == nil {
 		cfg.PathMap = []mediaserver.PathMapping{}
@@ -338,7 +346,7 @@ func (a *App) MediaServer(ctx context.Context) (mediaserver.Config, error) {
 // without knowing the secret.
 func (a *App) SetMediaServer(ctx context.Context, cfg mediaserver.Config) error {
 	if cfg.APIKey == "" {
-		cur, err := a.MediaServer(ctx)
+		cur, err := a.mediaServer(ctx, a.Store.SettingForUpdate)
 		if err != nil {
 			return err
 		}

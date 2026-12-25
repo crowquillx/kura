@@ -63,6 +63,11 @@ func (s anidbStore) LoadFilesState(ctx context.Context) ([]byte, error) {
 	return s.LoadState(ctx, anizipFilesChannel)
 }
 
+// PeekFilesState is LoadFilesState for a status report (anizip.FilesPeeker).
+func (s anidbStore) PeekFilesState(ctx context.Context) ([]byte, error) {
+	return s.PeekState(ctx, anizipFilesChannel)
+}
+
 func (s anidbStore) SaveFilesState(ctx context.Context, value []byte) error {
 	return s.SaveState(ctx, anizipFilesChannel, value)
 }
@@ -135,7 +140,7 @@ func (a *App) AniZipFilesStatus(ctx context.Context) (AniZipFilesStatus, error) 
 	default:
 		out.State = "ok"
 	}
-	q := a.Store.Q()
+	q := a.Store.R()
 	rows, err := q.CountAniZipFileLookupsByState(ctx)
 	if err != nil {
 		return out, err

@@ -99,9 +99,8 @@ func (st movieState) monitored() bool {
 // a file when every AniDB episode the datasets tie to it is in the
 // library; one tied by a link alone, when every regular episode of its
 // anime is.
-func (s *Server) movieState(ctx context.Context, data *datasets.Loaded, tmdbID int) (movieState, error) {
+func (s *Server) movieState(ctx context.Context, q *db.Queries, data *datasets.Loaded, tmdbID int) (movieState, error) {
 	st := movieState{movie: app.MovieOfTMDB(data.Index, tmdbID), monitors: map[int]db.Monitor{}, have: map[domain.EpisodeRef]bool{}, titles: map[int]string{}}
-	q := s.app.Store.Q()
 	for _, aid := range st.movie.AIDs {
 		st.titles[aid] = app.DatasetTitle(data, aid)
 		m, err := q.GetMonitorByAID(ctx, int64(aid))
@@ -197,7 +196,7 @@ func (s *Server) movieView(ctx context.Context, data *datasets.Loaded, st movieS
 	if st.inLibrary() {
 		out["id"] = st.movie.TMDBID
 		out["added"] = added
-		if rows, err := s.app.Store.Q().ListPresentations(ctx); err == nil && len(rows) > 0 {
+		if rows, err := s.app.Store.R().ListPresentations(ctx); err == nil && len(rows) > 0 {
 			out["rootFolderPath"] = rootFolderPath(rows[0].Name)
 		} else {
 			out["rootFolderPath"] = "/kura"
@@ -289,7 +288,7 @@ func (s *Server) handleRadarrLookup(w http.ResponseWriter, r *http.Request) erro
 	}
 	out := make([]M, 0, len(ids))
 	for _, n := range ids {
-		st, err := s.movieState(ctx, data, n)
+		st, err := s.movieState(ctx, s.readQ(r), data, n)
 		if err != nil {
 			return err
 		}
@@ -310,7 +309,7 @@ func (s *Server) handleRadarrLookupTMDB(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		return err
 	}
-	st, err := s.movieState(ctx, data, n)
+	st, err := s.movieState(ctx, s.readQ(r), data, n)
 	if err != nil {
 		return err
 	}
@@ -323,7 +322,7 @@ func (s *Server) handleRadarrLookupTMDB(w http.ResponseWriter, r *http.Request) 
 // libraryMovies lists the TMDB movies of the anime Kura holds monitors for,
 // and every movie this API was asked for and still holds a monitor of.
 func (s *Server) libraryMovies(ctx context.Context, data *datasets.Loaded) ([]int, error) {
-	rows, err := s.app.Store.Q().ListMonitors(ctx)
+	rows, err := s.app.Store.R().ListMonitors(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -365,7 +364,7 @@ func (s *Server) handleRadarrListMovies(w http.ResponseWriter, r *http.Request) 
 	}
 	out := make([]M, 0, len(ids))
 	for _, n := range ids {
-		st, err := s.movieState(ctx, data, n)
+		st, err := s.movieState(ctx, s.readQ(r), data, n)
 		if err != nil {
 			return err
 		}
@@ -386,7 +385,7 @@ func (s *Server) movieByPath(r *http.Request) (*datasets.Loaded, movieState, err
 	if err != nil {
 		return nil, movieState{}, err
 	}
-	st, err := s.movieState(ctx, data, int(id))
+	st, err := s.movieState(ctx, s.readQ(r), data, int(id))
 	if err != nil {
 		return nil, st, err
 	}
@@ -457,7 +456,7 @@ func (s *Server) handleRadarrAddMovie(w http.ResponseWriter, r *http.Request) er
 	if err != nil {
 		return err
 	}
-	st, err := s.movieState(ctx, data, in.TMDBID)
+	st, err := s.movieState(ctx, s.readQ(r), data, in.TMDBID)
 	if err != nil {
 		return err
 	}
@@ -472,7 +471,7 @@ func (s *Server) handleRadarrAddMovie(w http.ResponseWriter, r *http.Request) er
 	if err != nil {
 		return err
 	}
-	if st, err = s.movieState(ctx, data, in.TMDBID); err != nil {
+	if st, err = s.movieState(ctx, s.readQ(r), data, in.TMDBID); err != nil {
 		return err
 	}
 	view := s.movieView(ctx, data, st)
@@ -508,7 +507,7 @@ func (s *Server) handleRadarrUpdateMovie(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		return err
 	}
-	st, err := s.movieState(ctx, data, id)
+	st, err := s.movieState(ctx, s.readQ(r), data, id)
 	if err != nil {
 		return err
 	}
@@ -524,7 +523,7 @@ func (s *Server) handleRadarrUpdateMovie(w http.ResponseWriter, r *http.Request)
 	} else if _, err := s.app.SetOriginMonitorsEnabled(ctx, app.OriginRadarrCompat, app.MovieOriginRef(id), nil, false); err != nil {
 		return err
 	}
-	if st, err = s.movieState(ctx, data, id); err != nil {
+	if st, err = s.movieState(ctx, s.readQ(r), data, id); err != nil {
 		return err
 	}
 	view := s.movieView(ctx, data, st)
@@ -596,7 +595,7 @@ func (s *Server) radarrQueue(ctx context.Context, movieID, limit int) ([]M, erro
 	if err != nil {
 		return nil, err
 	}
-	q := s.app.Store.Q()
+	q := s.app.Store.R()
 	rows, err := q.ListActiveAcquisitions(ctx)
 	if err != nil {
 		return nil, err

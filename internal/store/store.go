@@ -39,10 +39,11 @@ func ParseTime(s string) (time.Time, error) { return time.Parse(time.RFC3339Nano
 
 // Store is an open database.
 type Store struct {
-	w, r *sql.DB
-	q    *db.Queries // prepared on the writer
-	rq   *db.Queries
-	path string
+	w, r, k *sql.DB
+	q       *db.Queries // prepared on the writer
+	rq      *db.Queries
+	kq      *db.Queries
+	path    string
 	// Clock returns the current time; tests replace it.
 	Clock func() time.Time
 }
@@ -89,6 +90,14 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	}
 	r.SetMaxOpenConns(4)
 	s.r, s.rq = r, db.New(r)
+	k, err := sql.Open("sqlite", dsn(path, true))
+	if err != nil {
+		r.Close()
+		w.Close()
+		return nil, err
+	}
+	k.SetMaxOpenConns(2)
+	s.k, s.kq = k, db.New(k)
 	return s, nil
 }
 
@@ -100,6 +109,9 @@ func (s *Store) Close() error {
 	}
 	if s.r != nil {
 		errs = append(errs, s.r.Close())
+	}
+	if s.k != nil {
+		errs = append(errs, s.k.Close())
 	}
 	errs = append(errs, s.w.Close())
 	return errors.Join(errs...)
@@ -114,9 +126,25 @@ func (s *Store) Now() string { return FormatTime(s.Clock()) }
 // Q returns the queries bound to the single writer connection (autocommit).
 func (s *Store) Q() *db.Queries { return s.q }
 
-// R returns the queries bound to the read pool. A read may not see a write
-// that is still inside an open transaction.
+// R returns the queries bound to the read pool. A read does not wait for a
+// write transaction, and does not see one that has not committed. It sees
+// every write that was committed before it started, so a caller that writes
+// and then reads finds its own write. A read that decides what to write
+// belongs on Q or inside Tx.
 func (s *Store) R() *db.Queries { return s.rq }
+
+// Keyed returns the queries bound to a second, small read pool that is kept
+// for lookups of a row or two by key: the session or API key of a request,
+// a user, a setting. Slow list queries fill the pool of R; they cannot
+// make these wait. Never run a list or a report on it.
+func (s *Store) Keyed() *db.Queries { return s.kq }
+
+// Ping reads from the database without waiting for a write transaction or
+// for the queries of the read pool.
+func (s *Store) Ping(ctx context.Context) error {
+	var one int
+	return s.k.QueryRowContext(ctx, `SELECT 1`).Scan(&one)
+}
 
 // ReadDB returns the read pool for hand-written list queries whose filters
 // and ordering are chosen per request. It cannot write.
@@ -273,9 +301,23 @@ func (s *Store) Emit(ctx context.Context, q *db.Queries, kind string, payload an
 }
 
 // Setting reads a JSON setting into dst. found is false, and dst untouched,
-// when the key is not set.
+// when the key is not set. It does not wait for a running write
+// transaction. A caller that changes the value and stores it again uses
+// SettingForUpdate.
 func (s *Store) Setting(ctx context.Context, key string, dst any) (found bool, err error) {
-	v, err := s.q.GetSetting(ctx, key)
+	return readSetting(ctx, s.kq, key, dst)
+}
+
+// SettingForUpdate is Setting on the writer connection, for a value that is
+// read, changed and stored again: it waits for the writes under way, so the
+// value it returns is not one that a queued write is about to replace. It
+// deadlocks inside Tx, like every use of Q there.
+func (s *Store) SettingForUpdate(ctx context.Context, key string, dst any) (found bool, err error) {
+	return readSetting(ctx, s.q, key, dst)
+}
+
+func readSetting(ctx context.Context, q *db.Queries, key string, dst any) (found bool, err error) {
+	v, err := q.GetSetting(ctx, key)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}

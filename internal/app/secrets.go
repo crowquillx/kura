@@ -74,7 +74,7 @@ func (a *App) openSecrets(ctx context.Context) error {
 	}
 	st.created, st.keyID = created, secretbox.KeyID(kek)
 	var rec dataKeyRecord
-	found, err := a.Store.Setting(ctx, settingDataKey, &rec)
+	found, err := a.Store.SettingForUpdate(ctx, settingDataKey, &rec)
 	if err != nil {
 		return err
 	}
@@ -279,7 +279,7 @@ func (a *App) sealExisting(ctx context.Context) (int, error) {
 	}
 	// The two configuration objects that hold a secret.
 	var ms mediaserver.Config
-	if found, err := a.Store.Setting(ctx, mediaserver.SettingKey, &ms); err != nil {
+	if found, err := a.Store.SettingForUpdate(ctx, mediaserver.SettingKey, &ms); err != nil {
 		return n, err
 	} else if found && ms.APIKey != "" && !secretbox.IsSealed(ms.APIKey) {
 		if ms.APIKey, err = a.SealSecret(UseMediaServerKey, ms.APIKey); err != nil {
@@ -291,7 +291,7 @@ func (a *App) sealExisting(ctx context.Context) (int, error) {
 		n++
 	}
 	ad := DefaultAniDBSettings()
-	if found, err := a.Store.Setting(ctx, SettingKeyAniDB, &ad); err != nil {
+	if found, err := a.Store.SettingForUpdate(ctx, SettingKeyAniDB, &ad); err != nil {
 		return n, err
 	} else if found && ad.Password != "" && !secretbox.IsSealed(ad.Password) {
 		if ad.Password, err = a.SealSecret(UseAniDBPassword, ad.Password); err != nil {
@@ -303,7 +303,7 @@ func (a *App) sealExisting(ctx context.Context) (int, error) {
 		n++
 	}
 	var tm TMDBSettings
-	if found, err := a.Store.Setting(ctx, SettingKeyTMDB, &tm); err != nil {
+	if found, err := a.Store.SettingForUpdate(ctx, SettingKeyTMDB, &tm); err != nil {
 		return n, err
 	} else if found && tm.APIKey != "" && !secretbox.IsSealed(tm.APIKey) {
 		if tm.APIKey, err = a.SealSecret(UseTMDBKey, tm.APIKey); err != nil {
@@ -412,7 +412,7 @@ func (a *App) ResetSecrets(ctx context.Context) (int, error) {
 		return n, err
 	}
 	var ms mediaserver.Config
-	if found, err := a.Store.Setting(ctx, mediaserver.SettingKey, &ms); err != nil {
+	if found, err := a.Store.SettingForUpdate(ctx, mediaserver.SettingKey, &ms); err != nil {
 		return n, err
 	} else if found && secretbox.IsSealed(ms.APIKey) {
 		ms.APIKey, ms.Enabled = "", false
@@ -422,7 +422,7 @@ func (a *App) ResetSecrets(ctx context.Context) (int, error) {
 		n++
 	}
 	ad := DefaultAniDBSettings()
-	if found, err := a.Store.Setting(ctx, SettingKeyAniDB, &ad); err != nil {
+	if found, err := a.Store.SettingForUpdate(ctx, SettingKeyAniDB, &ad); err != nil {
 		return n, err
 	} else if found && secretbox.IsSealed(ad.Password) {
 		ad.Password = ""
@@ -432,7 +432,7 @@ func (a *App) ResetSecrets(ctx context.Context) (int, error) {
 		n++
 	}
 	var tm TMDBSettings
-	if found, err := a.Store.Setting(ctx, SettingKeyTMDB, &tm); err != nil {
+	if found, err := a.Store.SettingForUpdate(ctx, SettingKeyTMDB, &tm); err != nil {
 		return n, err
 	} else if found && secretbox.IsSealed(tm.APIKey) {
 		tm.APIKey = ""
@@ -442,7 +442,7 @@ func (a *App) ResetSecrets(ctx context.Context) (int, error) {
 		n++
 	}
 	var al AniListAccount
-	if found, err := a.Store.Setting(ctx, SettingKeyAniList, &al); err != nil {
+	if found, err := a.Store.SettingForUpdate(ctx, SettingKeyAniList, &al); err != nil {
 		return n, err
 	} else if found && (secretbox.IsSealed(al.ClientSecret) || secretbox.IsSealed(al.Token)) {
 		// Without its token the account is not connected any more.

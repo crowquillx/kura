@@ -174,7 +174,7 @@ func (a *App) libraryInputsFor(ctx context.Context, pres db.Presentation, images
 			return in, err
 		}
 	}
-	groups, err := a.franchiseGroups(ctx, ext, data)
+	groups, err := a.franchiseGroups(ctx, a.Store.Q(), ext, data)
 	if err != nil {
 		return in, err
 	}
@@ -183,7 +183,7 @@ func (a *App) libraryInputsFor(ctx context.Context, pres db.Presentation, images
 	in.ShowIDMode = pres.ShowIDMode
 	in.SeasonOrder, in.TargetHealthy = pres.SeasonOrder, a.lazyTargetHealth(ctx, pres)
 	var owned *library.OwnershipIndex
-	if entries, err := a.ReferenceEntries(ctx); err != nil {
+	if entries, err := a.referenceEntries(ctx, a.Store.Q()); err != nil {
 		return in, err
 	} else if len(entries) > 0 {
 		owned = library.NewOwnershipIndex(groups, entries)

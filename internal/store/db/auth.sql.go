@@ -21,6 +21,20 @@ func (q *Queries) CountUsers(ctx context.Context) (int64, error) {
 	return count, err
 }
 
+const deleteEndedSession = `-- name: DeleteEndedSession :exec
+DELETE FROM sessions WHERE token_hash = ? AND last_seen_at = ?
+`
+
+type DeleteEndedSessionParams struct {
+	TokenHash  string
+	LastSeenAt string
+}
+
+func (q *Queries) DeleteEndedSession(ctx context.Context, arg DeleteEndedSessionParams) error {
+	_, err := q.exec(ctx, q.deleteEndedSessionStmt, deleteEndedSession, arg.TokenHash, arg.LastSeenAt)
+	return err
+}
+
 const deleteExpiredSessions = `-- name: DeleteExpiredSessions :execrows
 DELETE FROM sessions WHERE expires_at < ?1 OR last_seen_at < ?2
 `
@@ -56,11 +70,11 @@ func (q *Queries) DeleteOtherSessions(ctx context.Context, arg DeleteOtherSessio
 }
 
 const deleteSession = `-- name: DeleteSession :exec
-DELETE FROM sessions WHERE id = ?
+DELETE FROM sessions WHERE token_hash = ?
 `
 
-func (q *Queries) DeleteSession(ctx context.Context, id int64) error {
-	_, err := q.exec(ctx, q.deleteSessionStmt, deleteSession, id)
+func (q *Queries) DeleteSession(ctx context.Context, tokenHash string) error {
+	_, err := q.exec(ctx, q.deleteSessionStmt, deleteSession, tokenHash)
 	return err
 }
 
@@ -349,7 +363,7 @@ func (q *Queries) RevokeAnyAPIKey(ctx context.Context, arg RevokeAnyAPIKeyParams
 }
 
 const touchAPIKey = `-- name: TouchAPIKey :exec
-UPDATE api_keys SET last_used_at = ? WHERE id = ?
+UPDATE api_keys SET last_used_at = ?1 WHERE id = ?2 AND (last_used_at IS NULL OR last_used_at < ?1)
 `
 
 type TouchAPIKeyParams struct {
@@ -363,16 +377,20 @@ func (q *Queries) TouchAPIKey(ctx context.Context, arg TouchAPIKeyParams) error 
 }
 
 const touchSession = `-- name: TouchSession :exec
-UPDATE sessions SET last_seen_at = ? WHERE id = ?
+
+UPDATE sessions SET last_seen_at = ?1 WHERE token_hash = ?2 AND last_seen_at < ?1
 `
 
 type TouchSessionParams struct {
 	LastSeenAt string
-	ID         int64
+	TokenHash  string
 }
 
+// Sessions are changed by token hash, never by ID: the ID of a deleted
+// session is given to the next one, and these writes can run a while after
+// the read they follow from.
 func (q *Queries) TouchSession(ctx context.Context, arg TouchSessionParams) error {
-	_, err := q.exec(ctx, q.touchSessionStmt, touchSession, arg.LastSeenAt, arg.ID)
+	_, err := q.exec(ctx, q.touchSessionStmt, touchSession, arg.LastSeenAt, arg.TokenHash)
 	return err
 }
 

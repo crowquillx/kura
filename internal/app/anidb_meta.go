@@ -110,9 +110,10 @@ func anizipCovers(z *anizip.Mapping, today string) bool {
 // others, in the same order among themselves: the daily budget goes to the
 // gaps first. They are not skipped, because AniDB alone has the full title
 // list the identifier and the search planner read, the tags and AniDB's own
-// relations.
-func (a *App) metadataCandidates(ctx context.Context, c *anidbClients) ([]metadataCandidate, error) {
-	out, err := a.dueAniDBMetadata(ctx, c)
+// relations. The job reads through the writer connection (Store.Q), a
+// status report through the read pool (Store.R).
+func (a *App) metadataCandidates(ctx context.Context, c *anidbClients, q *db.Queries) ([]metadataCandidate, error) {
+	out, err := a.dueAniDBMetadata(ctx, c, q)
 	if err != nil || len(out) == 0 {
 		return out, err
 	}
@@ -123,8 +124,8 @@ func (a *App) metadataCandidates(ctx context.Context, c *anidbClients) ([]metada
 	var gaps, covered []metadataCandidate
 	for _, cand := range out {
 		// One cached reply at a time: only the due anime are read.
-		if e, ok, err := (anizipCache{a.Store}).Get(ctx, cand.AID); err == nil && ok && !e.NotFound {
-			if z, err := anizip.Parse(e.Body); err == nil && anizipCovers(z, today) {
+		if r, err := q.GetAniZipCache(ctx, int64(cand.AID)); err == nil && r.NotFound == 0 {
+			if z, err := anizip.Parse([]byte(r.Body)); err == nil && anizipCovers(z, today) {
 				cand.Covered = true
 				covered = append(covered, cand)
 				continue
@@ -135,8 +136,7 @@ func (a *App) metadataCandidates(ctx context.Context, c *anidbClients) ([]metada
 	return append(gaps, covered...), nil
 }
 
-func (a *App) dueAniDBMetadata(ctx context.Context, c *anidbClients) ([]metadataCandidate, error) {
-	q := a.Store.Q()
+func (a *App) dueAniDBMetadata(ctx context.Context, c *anidbClients, q *db.Queries) ([]metadataCandidate, error) {
 	rows, err := q.ListAniDBMetadataCandidates(ctx)
 	if err != nil {
 		return nil, err
@@ -160,11 +160,11 @@ func (a *App) dueAniDBMetadata(ctx context.Context, c *anidbClients) ([]metadata
 		return nil, err
 	}
 	for _, aid := range monitored {
-		due, err := c.http.Due(ctx, int(aid), false)
+		e, err := cachedAniDBReply(ctx, q, int(aid))
 		if err != nil {
 			return nil, err
 		}
-		if due {
+		if c.http.EntryDue(e, false) {
 			out = append(out, metadataCandidate{AID: int(aid)})
 		}
 	}
@@ -391,7 +391,7 @@ func (a *App) runAniDBMetadata(ctx context.Context, j worker.Job) (any, error) {
 			res.Stopped = "not_configured"
 			return res, nil
 		}
-		cands, err := a.metadataCandidates(ctx, c)
+		cands, err := a.metadataCandidates(ctx, c, a.Store.Q())
 		if err != nil {
 			return nil, err
 		}

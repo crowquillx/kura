@@ -124,11 +124,12 @@ func TestSessionExpiryAndLogout(t *testing.T) {
 	}
 	h.clock.Advance(6 * 24 * time.Hour)
 	h.want(h.do("GET", "/auth/me", nil), 401)
-	var n int
-	h.must(h.rt.Store.ReadDB().QueryRow(`SELECT COUNT(*) FROM sessions`).Scan(&n))
-	if n != 0 {
-		t.Errorf("%d expired sessions are still stored", n)
-	}
+	// The row goes after the answer (laterWrites).
+	h.eventually("the expired sessions to be deleted", func() bool {
+		var n int
+		h.must(h.rt.Store.ReadDB().QueryRow(`SELECT COUNT(*) FROM sessions`).Scan(&n))
+		return n == 0
+	})
 
 	// Logout ends the session on the server, not only in the browser.
 	login := h.want(h.do("POST", "/auth/login", M{"username": adminUser, "password": adminPass}), 200)

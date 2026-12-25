@@ -102,9 +102,9 @@ func (l *Limiter) load(ctx context.Context) error {
 			return fmt.Errorf("anidb: read %s limiter state: %w", l.Channel, err)
 		}
 		if len(b) > 0 {
-			var st limiterState
-			if err := json.Unmarshal(b, &st); err != nil {
-				return fmt.Errorf("anidb: stored %s limiter state is not readable: %w", l.Channel, err)
+			st, err := parseState(l.Channel, b)
+			if err != nil {
+				return err
 			}
 			l.st = st
 		}
@@ -271,31 +271,59 @@ func (l *Limiter) ClearSoft(ctx context.Context) error {
 
 // Status reports the channel's state without changing it.
 func (l *Limiter) Status(ctx context.Context) (LimiterStatus, error) {
-	l.init()
-	l.locks.mu.Lock()
-	defer l.locks.mu.Unlock()
-	if err := l.load(ctx); err != nil {
+	st, err := l.stateForStatus(ctx)
+	if err != nil {
 		return LimiterStatus{Channel: l.Channel}, err
 	}
 	now := l.clock().Now()
 	out := LimiterStatus{Channel: l.Channel, MinIntervalSecs: l.MinInterval.Seconds(), DailyBudget: l.DailyBudget, Day: day(now)}
-	if l.st.Day == out.Day {
-		out.UsedToday = l.st.Used
+	if st.Day == out.Day {
+		out.UsedToday = st.Used
 	}
-	if !l.st.LastAt.IsZero() {
-		last, next := l.st.LastAt, l.st.LastAt.Add(l.MinInterval)
+	if !st.LastAt.IsZero() {
+		last, next := st.LastAt, st.LastAt.Add(l.MinInterval)
 		out.LastRequestAt = &last
 		if next.After(now) {
 			out.NextAllowedAt = &next
 		}
 	}
-	if now.Before(l.st.BackoffUntil) {
-		until := l.st.BackoffUntil
-		out.BackoffUntil, out.BackoffKind, out.BackoffReason = &until, l.st.BackoffKind, l.st.BackoffReason
-		out.Banned = l.st.BackoffKind == BackoffBanned
+	if now.Before(st.BackoffUntil) {
+		until := st.BackoffUntil
+		out.BackoffUntil, out.BackoffKind, out.BackoffReason = &until, st.BackoffKind, st.BackoffReason
+		out.Banned = st.BackoffKind == BackoffBanned
 		out.NextAllowedAt = &until
 	}
 	return out, nil
+}
+
+// stateForStatus reads the state to report. A StatePeeker is read without
+// the channel's lock: every change of the state is stored before the lock is
+// released, so the stored value is a complete one.
+func (l *Limiter) stateForStatus(ctx context.Context) (limiterState, error) {
+	if p, ok := l.Store.(StatePeeker); ok {
+		b, err := p.PeekState(ctx, l.Channel)
+		if err != nil {
+			return limiterState{}, fmt.Errorf("anidb: read %s limiter state: %w", l.Channel, err)
+		}
+		return parseState(l.Channel, b)
+	}
+	l.init()
+	l.locks.mu.Lock()
+	defer l.locks.mu.Unlock()
+	if err := l.load(ctx); err != nil {
+		return limiterState{}, err
+	}
+	return l.st, nil
+}
+
+func parseState(channel string, b []byte) (limiterState, error) {
+	var st limiterState
+	if len(b) > 0 {
+		if err := json.Unmarshal(b, &st); err != nil {
+			return st, fmt.Errorf("anidb: stored %s limiter state is not readable: %w", channel, err)
+		}
+	}
+	return st, nil
 }
 
 func clip(s string, n int) string {

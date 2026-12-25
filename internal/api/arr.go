@@ -77,7 +77,7 @@ func (s *Server) arrSourceByID(r *http.Request) (db.ArrSource, error) {
 	if err != nil {
 		return db.ArrSource{}, err
 	}
-	row, err := s.app.Store.Q().GetArrSource(r.Context(), id)
+	row, err := s.readQ(r).GetArrSource(r.Context(), id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return row, errNotFound("Arr source")
 	}

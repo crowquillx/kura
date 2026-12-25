@@ -165,6 +165,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.deleteEmptyPresentationShowsStmt, err = db.PrepareContext(ctx, deleteEmptyPresentationShows); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteEmptyPresentationShows: %w", err)
 	}
+	if q.deleteEndedSessionStmt, err = db.PrepareContext(ctx, deleteEndedSession); err != nil {
+		return nil, fmt.Errorf("error preparing query DeleteEndedSession: %w", err)
+	}
 	if q.deleteEventsBelowStmt, err = db.PrepareContext(ctx, deleteEventsBelow); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteEventsBelow: %w", err)
 	}
@@ -1435,6 +1438,11 @@ func (q *Queries) Close() error {
 	if q.deleteEmptyPresentationShowsStmt != nil {
 		if cerr := q.deleteEmptyPresentationShowsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing deleteEmptyPresentationShowsStmt: %w", cerr)
+		}
+	}
+	if q.deleteEndedSessionStmt != nil {
+		if cerr := q.deleteEndedSessionStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing deleteEndedSessionStmt: %w", cerr)
 		}
 	}
 	if q.deleteEventsBelowStmt != nil {
@@ -3243,6 +3251,7 @@ type Queries struct {
 	deleteBackendStmt                      *sql.Stmt
 	deleteBlockStmt                        *sql.Stmt
 	deleteEmptyPresentationShowsStmt       *sql.Stmt
+	deleteEndedSessionStmt                 *sql.Stmt
 	deleteEventsBelowStmt                  *sql.Stmt
 	deleteExpiredBlocksStmt                *sql.Stmt
 	deleteExpiredSessionsStmt              *sql.Stmt
@@ -3640,6 +3649,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		deleteBackendStmt:                      q.deleteBackendStmt,
 		deleteBlockStmt:                        q.deleteBlockStmt,
 		deleteEmptyPresentationShowsStmt:       q.deleteEmptyPresentationShowsStmt,
+		deleteEndedSessionStmt:                 q.deleteEndedSessionStmt,
 		deleteEventsBelowStmt:                  q.deleteEventsBelowStmt,
 		deleteExpiredBlocksStmt:                q.deleteExpiredBlocksStmt,
 		deleteExpiredSessionsStmt:              q.deleteExpiredSessionsStmt,

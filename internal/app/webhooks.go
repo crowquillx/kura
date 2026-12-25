@@ -118,7 +118,7 @@ func webhookView(w db.Webhook) Webhook {
 
 // Webhooks lists the webhooks.
 func (a *App) Webhooks(ctx context.Context) ([]Webhook, error) {
-	rows, err := a.Store.Q().ListWebhooks(ctx)
+	rows, err := a.Store.R().ListWebhooks(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -131,7 +131,7 @@ func (a *App) Webhooks(ctx context.Context) ([]Webhook, error) {
 
 // GetWebhook returns one webhook.
 func (a *App) GetWebhook(ctx context.Context, id int64) (Webhook, error) {
-	r, err := a.Store.Q().GetWebhook(ctx, id)
+	r, err := a.Store.R().GetWebhook(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Webhook{}, ErrNoSuchWebhook
 	}

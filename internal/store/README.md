@@ -6,10 +6,11 @@ Kura's SQLite database (`modernc.org/sqlite`, pure Go): migrations, the sqlc-gen
 st, _ := store.Open(ctx, "data/kura.db")   // applies pending migrations
 st.Q()                                      // *db.Queries on the single writer connection
 st.R()                                      // *db.Queries on the read pool
+st.Keyed()                                  // *db.Queries on the small pool for lookups by key
 st.Tx(ctx, func(q *db.Queries) error { … }) // one write transaction
 ```
 
-- **Connections.** WAL, `foreign_keys=ON`, `busy_timeout` 10 s, `synchronous=NORMAL`. One writer connection (`BEGIN IMMEDIATE`) with every statement prepared once, and a read pool of four with `query_only`.
+- **Connections.** WAL, `foreign_keys=ON`, `busy_timeout` 10 s, `synchronous=NORMAL`. One writer connection (`BEGIN IMMEDIATE`) with every statement prepared once, a read pool of four and a keyed pool of two, both with `query_only`. A read on `Q()` waits for the write transaction under way, which an import can hold for hundreds of milliseconds; a read on `R()` or `Keyed()` does not, and sees every write committed before it started. A read that decides what to write stays on `Q()` or inside `Tx`. `Keyed()` is for a request's session, API key and user and for settings: slow lists fill the pool of `R()` and cannot make those wait. Never run a list on it. `Setting` reads there; a value that is changed and stored again is read with `SettingForUpdate`.
 - **Migrations.** `migrations/NNNN_name.sql`, embedded, numbered 1..N without gaps, each applied in its own transaction and recorded in `schema_migrations`. `Migrate` is idempotent. A database newer than the binary is refused.
 - **Timestamps** are `store.TimeLayout`: RFC 3339 UTC with fixed millisecond width, so text comparison orders by time.
 - **sqlc.** Schema from `migrations/`, queries from `queries/`, output committed in `db/`. Regenerate with `make generate`. SQLite uses a partial index only for a query that implies its condition: a lookup by `info_hash = ?` has to say `info_hash <> ''` too. `TestLookupsUsePartialIndexes` checks the plans of such lookups.

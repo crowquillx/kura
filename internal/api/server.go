@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/crowquillx/kura/internal/app"
+	"github.com/crowquillx/kura/internal/store/db"
 )
 
 // Prefix is the path prefix of API version 1.
@@ -104,6 +105,7 @@ type Server struct {
 	// acquisition's files asked for; a test reads it.
 	assignPublishes atomic.Int64
 	hosts           hostPolicy
+	later           *laterWrites
 	// literals are the routes matched before the router (Route.Literal).
 	literals []literalRoute
 }
@@ -184,7 +186,7 @@ func New(cfg Config) *Server {
 		cfg.Heartbeat = 20 * time.Second
 	}
 	s := &Server{cfg: cfg, app: cfg.App, log: cfg.Log, mux: http.NewServeMux(), metrics: newHTTPMetrics(),
-		limitIP: newLimiter(20, 10*time.Minute), limitID: newLimiter(5, 10*time.Minute), hashSem: make(chan struct{}, 4),
+		limitIP: newLimiter(20, 10*time.Minute), limitID: newLimiter(5, 10*time.Minute), hashSem: make(chan struct{}, 4), later: newLaterWrites(cfg.Log),
 		ui: cfg.UI, started: time.Now()}
 	if s.ui == nil {
 		s.ui = embeddedUI()
@@ -279,8 +281,12 @@ func (lr literalRoute) serve(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// Close ends every event stream and stops the event broadcaster.
-func (s *Server) Close() { s.hub.close() }
+// Close ends every event stream, stops the event broadcaster and waits a
+// moment for the writes that were left for after their request.
+func (s *Server) Close() {
+	s.hub.close()
+	s.later.close(2 * time.Second)
+}
 
 // Error is an API error. It is rendered as {"error":{code,message,details}}.
 type Error struct {
@@ -626,6 +632,17 @@ func (s *Server) wrap(rt Route) http.Handler {
 			return err
 		})
 	})
+}
+
+// readQ returns the queries that load the row a request names. A GET shows
+// it, so it is read on the read pool and never waits for a write
+// transaction. Any other method decides from it what to write, so it is
+// read on the writer connection, after the writes already under way.
+func (s *Server) readQ(r *http.Request) *db.Queries {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		return s.app.Store.R()
+	}
+	return s.app.Store.Q()
 }
 
 func (s *Server) table() []Route {

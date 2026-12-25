@@ -43,8 +43,12 @@ type TMDBSettings struct {
 // TMDBSettings reads the configuration with the key opened. Callers must
 // not log or return APIKey.
 func (a *App) TMDBSettings(ctx context.Context) (TMDBSettings, error) {
+	return a.tmdbSettings(ctx, a.Store.Setting)
+}
+
+func (a *App) tmdbSettings(ctx context.Context, read readSetting) (TMDBSettings, error) {
 	cfg := TMDBSettings{Enabled: true}
-	_, err := a.Store.Setting(ctx, SettingKeyTMDB, &cfg)
+	_, err := read(ctx, SettingKeyTMDB, &cfg)
 	cfg.APIKey = a.OpenSecret(UseTMDBKey, cfg.APIKey)
 	return cfg, err
 }
@@ -55,7 +59,7 @@ func (a *App) TMDBSettings(ctx context.Context) (TMDBSettings, error) {
 // of the library, so that the season posters arrive without waiting for
 // each anime's next refresh; every other source answers from its cache.
 func (a *App) SetTMDBSettings(ctx context.Context, cfg TMDBSettings, clear bool) error {
-	cur, err := a.TMDBSettings(ctx)
+	cur, err := a.tmdbSettings(ctx, a.Store.SettingForUpdate)
 	if err != nil {
 		return err
 	}

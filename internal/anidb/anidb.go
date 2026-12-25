@@ -127,6 +127,14 @@ type StateStore interface {
 	SaveState(ctx context.Context, channel string, value []byte) error
 }
 
+// StatePeeker is a StateStore that can also read the state for a report,
+// without the ordering LoadState has with the writes of a decision. Status
+// then waits neither for the store's writes nor for a request that is
+// recording itself.
+type StatePeeker interface {
+	PeekState(ctx context.Context, channel string) ([]byte, error)
+}
+
 // MemState is a StateStore in memory, for tests and for one-off use.
 type MemState struct {
 	mu sync.Mutex

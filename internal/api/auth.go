@@ -198,6 +198,8 @@ func (s *Server) isHTTPS(r *http.Request) bool {
 	return s.trusted(remoteAddr(r)) && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 }
 
+var errInvalidKey = &Error{Status: http.StatusUnauthorized, Code: "invalid_api_key", Message: "the API key is not valid"}
+
 // authenticate resolves the caller from the API key header or the session
 // cookie. It returns nil, nil when the request carries no valid credential;
 // a bad API key is an error, so a client learns that its key is wrong.
@@ -205,10 +207,18 @@ func (s *Server) isHTTPS(r *http.Request) bool {
 // the Sonarr-compatible routes do: Seerr sends its key that way. queryKey
 // reads it from ?api_key=, where only a key limited to read:calendar is
 // accepted. No log line holds a query string.
+//
+// It reads on the store's keyed pool, so a request waits neither for the
+// write transaction of an import nor for slow lists. A revoked key, an
+// ended session and a deleted user are gone for every read that starts
+// after the write that removed them was committed, and that write is
+// committed before its own request is answered. The last-used and last-seen
+// times are written after the request (Server.later).
 func (s *Server) authenticate(w http.ResponseWriter, r *http.Request, sonarr, queryKey bool) (*principal, error) {
 	ctx := r.Context()
-	q := s.app.Store.Q()
-	now := s.app.Store.Clock()
+	st := s.app.Store
+	q := st.Keyed()
+	now := st.Clock()
 	key, inAddress := r.Header.Get(apiKeyHeader), false
 	switch {
 	case key != "":
@@ -221,7 +231,7 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request, sonarr, qu
 	if key != "" {
 		row, err := q.GetAPIKeyByHash(ctx, hashToken(key))
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, &Error{Status: http.StatusUnauthorized, Code: "invalid_api_key", Message: "the API key is not valid"}
+			return nil, errInvalidKey
 		}
 		if err != nil {
 			return nil, err
@@ -233,13 +243,18 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request, sonarr, qu
 		}
 		if row.UserID.Valid {
 			u, err := q.GetUser(ctx, row.UserID.Int64)
+			if errors.Is(err, sql.ErrNoRows) { // deleted since the key was read, and the key with it
+				return nil, errInvalidKey
+			}
 			if err != nil {
 				return nil, err
 			}
 			p.UserID, p.Username = u.ID, u.Username
 		}
 		if last, perr := store.ParseTime(row.LastUsedAt.String); !row.LastUsedAt.Valid || perr != nil || now.Sub(last) > time.Minute {
-			_ = q.TouchAPIKey(ctx, db.TouchAPIKeyParams{LastUsedAt: store.NullString(store.FormatTime(now)), ID: row.ID})
+			s.later.do(row.KeyHash, now, func(ctx context.Context) error {
+				return st.Q().TouchAPIKey(ctx, db.TouchAPIKeyParams{LastUsedAt: store.NullString(store.FormatTime(now)), ID: row.ID})
+			})
 		}
 		return p, nil
 	}
@@ -247,7 +262,11 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request, sonarr, qu
 	if err != nil || c.Value == "" {
 		return nil, nil
 	}
-	sess, err := q.GetSessionByHash(ctx, hashToken(c.Value))
+	// Asked before the row is read: a touch that is no longer waiting is in
+	// the row.
+	hash := hashToken(c.Value)
+	touched := s.later.waiting(hash)
+	sess, err := q.GetSessionByHash(ctx, hash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -256,15 +275,25 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request, sonarr, qu
 	}
 	expires, err1 := store.ParseTime(sess.ExpiresAt)
 	seen, err2 := store.ParseTime(sess.LastSeenAt)
+	if touched.After(seen) {
+		seen = touched
+	}
 	if err1 != nil || err2 != nil || !now.Before(expires) || now.Sub(seen) > s.cfg.SessionIdle {
-		_ = q.DeleteSession(ctx, sess.ID)
+		s.later.do(hash+" ended", now, func(ctx context.Context) error {
+			return st.Q().DeleteEndedSession(ctx, db.DeleteEndedSessionParams{TokenHash: hash, LastSeenAt: sess.LastSeenAt})
+		})
 		s.clearCookie(w, r)
 		return nil, nil
 	}
 	if now.Sub(seen) > time.Minute {
-		_ = q.TouchSession(ctx, db.TouchSessionParams{LastSeenAt: store.FormatTime(now), ID: sess.ID})
+		s.later.do(hash, now, func(ctx context.Context) error {
+			return st.Q().TouchSession(ctx, db.TouchSessionParams{LastSeenAt: store.FormatTime(now), TokenHash: hash})
+		})
 	}
 	u, err := q.GetUser(ctx, sess.UserID)
+	if errors.Is(err, sql.ErrNoRows) { // deleted since the session was read, and the session with it
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -577,7 +606,7 @@ func (s *Server) hash(ctx context.Context, fn func()) error {
 }
 
 func (s *Server) handleSetupStatus(w http.ResponseWriter, r *http.Request) error {
-	n, err := s.app.Store.Q().CountUsers(r.Context())
+	n, err := s.app.Store.Keyed().CountUsers(r.Context())
 	if err != nil {
 		return err
 	}
@@ -808,7 +837,11 @@ var defaultDummy = sync.OnceValue(func() string {
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) error {
 	if p := principalOf(r); p != nil && p.SessionID != 0 {
-		if err := s.app.Store.Q().DeleteSession(r.Context(), p.SessionID); err != nil {
+		c, err := r.Cookie(sessionCookie)
+		if err != nil {
+			return err
+		}
+		if err := s.app.Store.Q().DeleteSession(r.Context(), hashToken(c.Value)); err != nil {
 			return err
 		}
 	}

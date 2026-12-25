@@ -159,7 +159,7 @@ func (s *Store) CreateAPIKey(ctx context.Context, userID int64, name string, sco
 // ListAPIKeys returns the keys of a user together with the system keys, or,
 // for userID 0, the system keys alone.
 func (s *Store) ListAPIKeys(ctx context.Context, userID int64) ([]APIKey, error) {
-	rows, err := s.q.ListAPIKeys(ctx, NullInt(userID))
+	rows, err := s.rq.ListAPIKeys(ctx, NullInt(userID))
 	if err != nil {
 		return nil, fmt.Errorf("list API keys: %w", err)
 	}

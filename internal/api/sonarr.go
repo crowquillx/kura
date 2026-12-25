@@ -106,7 +106,7 @@ func (s *Server) handleSonarrStatus(w http.ResponseWriter, _ *http.Request) erro
 }
 
 func (s *Server) handleSonarrProfiles(w http.ResponseWriter, r *http.Request) error {
-	rows, err := s.app.Store.Q().ListQualityProfiles(r.Context())
+	rows, err := s.app.Store.R().ListQualityProfiles(r.Context())
 	if err != nil {
 		return err
 	}
@@ -128,7 +128,7 @@ func (s *Server) handleSonarrLanguages(w http.ResponseWriter, _ *http.Request) e
 func rootFolderPath(name string) string { return "/kura/" + name }
 
 func (s *Server) handleSonarrRootFolders(w http.ResponseWriter, r *http.Request) error {
-	rows, err := s.app.Store.Q().ListPresentations(r.Context())
+	rows, err := s.app.Store.R().ListPresentations(r.Context())
 	if err != nil {
 		return err
 	}
@@ -143,7 +143,7 @@ func (s *Server) handleSonarrRootFolders(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleSonarrTags(w http.ResponseWriter, r *http.Request) error {
-	rows, err := s.app.Store.Q().ListSonarrCompatTags(r.Context())
+	rows, err := s.app.Store.R().ListSonarrCompatTags(r.Context())
 	if err != nil {
 		return err
 	}
@@ -262,9 +262,8 @@ func (st seriesState) wholeAIDs() []int {
 	return append(append([]int{}, st.series.Absolute...), st.series.Linked...)
 }
 
-func (s *Server) seriesState(ctx context.Context, data *datasets.Loaded, tvdbID int, withEpisodes bool) (seriesState, error) {
+func (s *Server) seriesState(ctx context.Context, q *db.Queries, data *datasets.Loaded, tvdbID int, withEpisodes bool) (seriesState, error) {
 	st := seriesState{series: app.SeriesOfRequest(data.Index, tvdbID), monitors: map[int]db.Monitor{}, titles: map[int]string{}}
-	q := s.app.Store.Q()
 	for _, aid := range st.series.AIDs {
 		st.titles[aid] = app.DatasetTitle(data, aid)
 		m, err := q.GetMonitorByAID(ctx, int64(aid))
@@ -449,7 +448,7 @@ func (s *Server) seriesView(ctx context.Context, st seriesState) M {
 	if st.inLibrary() {
 		out["id"] = st.series.TVDBID
 		out["added"] = added
-		if rows, err := s.app.Store.Q().ListPresentations(ctx); err == nil && len(rows) > 0 {
+		if rows, err := s.app.Store.R().ListPresentations(ctx); err == nil && len(rows) > 0 {
 			out["rootFolderPath"] = rootFolderPath(rows[0].Name)
 		} else {
 			out["rootFolderPath"] = "/kura"
@@ -504,7 +503,7 @@ func (s *Server) handleSonarrLookup(w http.ResponseWriter, r *http.Request) erro
 	}
 	out := make([]M, 0, len(ids))
 	for _, n := range ids {
-		st, err := s.seriesState(ctx, data, n, true)
+		st, err := s.seriesState(ctx, s.readQ(r), data, n, true)
 		if err != nil {
 			return err
 		}
@@ -515,7 +514,7 @@ func (s *Server) handleSonarrLookup(w http.ResponseWriter, r *http.Request) erro
 
 // librarySeries lists the TVDB series of the anime Kura holds monitors for.
 func (s *Server) librarySeries(ctx context.Context, data *datasets.Loaded) ([]int, error) {
-	rows, err := s.app.Store.Q().ListMonitors(ctx)
+	rows, err := s.app.Store.R().ListMonitors(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -557,7 +556,7 @@ func (s *Server) handleSonarrListSeries(w http.ResponseWriter, r *http.Request) 
 	}
 	out := make([]M, 0, len(ids))
 	for _, n := range ids {
-		st, err := s.seriesState(ctx, data, n, true)
+		st, err := s.seriesState(ctx, s.readQ(r), data, n, true)
 		if err != nil {
 			return err
 		}
@@ -576,7 +575,7 @@ func (s *Server) seriesByPath(r *http.Request) (*datasets.Loaded, seriesState, e
 	if err != nil {
 		return nil, seriesState{}, err
 	}
-	st, err := s.seriesState(ctx, data, int(id), true)
+	st, err := s.seriesState(ctx, s.readQ(r), data, int(id), true)
 	if err != nil {
 		return nil, st, err
 	}
@@ -684,7 +683,7 @@ func (s *Server) handleSonarrAddSeries(w http.ResponseWriter, r *http.Request) e
 	if err != nil {
 		return err
 	}
-	st, err := s.seriesState(ctx, data, in.TVDBID, false)
+	st, err := s.seriesState(ctx, s.readQ(r), data, in.TVDBID, false)
 	if err != nil {
 		return err
 	}
@@ -696,7 +695,7 @@ func (s *Server) handleSonarrAddSeries(w http.ResponseWriter, r *http.Request) e
 	if err != nil {
 		return err
 	}
-	if st, err = s.seriesState(ctx, data, in.TVDBID, true); err != nil {
+	if st, err = s.seriesState(ctx, s.readQ(r), data, in.TVDBID, true); err != nil {
 		return err
 	}
 	view := s.seriesView(ctx, st)
@@ -732,7 +731,7 @@ func (s *Server) handleSonarrUpdateSeries(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		return err
 	}
-	st, err := s.seriesState(ctx, data, id, false)
+	st, err := s.seriesState(ctx, s.readQ(r), data, id, false)
 	if err != nil {
 		return err
 	}
@@ -771,7 +770,7 @@ func (s *Server) handleSonarrUpdateSeries(w http.ResponseWriter, r *http.Request
 			return err
 		}
 	}
-	if st, err = s.seriesState(ctx, data, id, true); err != nil {
+	if st, err = s.seriesState(ctx, s.readQ(r), data, id, true); err != nil {
 		return err
 	}
 	view := s.seriesView(ctx, st)
@@ -808,7 +807,7 @@ func (s *Server) handleSonarrEpisodes(w http.ResponseWriter, r *http.Request) er
 	if err != nil {
 		return err
 	}
-	st, err := s.seriesState(ctx, data, n, true)
+	st, err := s.seriesState(ctx, s.readQ(r), data, n, true)
 	if err != nil {
 		return err
 	}
@@ -907,7 +906,7 @@ func (s *Server) sonarrQueue(ctx context.Context, seriesID, limit int) ([]M, err
 	if err != nil {
 		return nil, err
 	}
-	q := s.app.Store.Q()
+	q := s.app.Store.R()
 	rows, err := q.ListActiveAcquisitions(ctx)
 	if err != nil {
 		return nil, err

@@ -58,7 +58,7 @@ func (a *App) franchiseIndex(ctx context.Context) (ids map[int]int, overridden m
 	if d, _, derr := a.Data(ctx); derr == nil {
 		data = d
 	}
-	ids, overrides, err := a.franchiseRoots(ctx, ext, data)
+	ids, overrides, err := a.franchiseRoots(ctx, a.Store.R(), ext, data)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -81,8 +81,7 @@ func (a *App) franchiseIndex(ctx context.Context) (ids map[int]int, overridden m
 // AniList graph is walked over every stored record, including anime the
 // library does not hold, so two library anime are joined through a
 // missing one between them.
-func (a *App) franchiseRoots(ctx context.Context, ext *externalMeta, data *datasets.Loaded) (roots map[int]int, overrides map[int]int, err error) {
-	q := a.Store.Q()
+func (a *App) franchiseRoots(ctx context.Context, q *db.Queries, ext *externalMeta, data *datasets.Loaded) (roots map[int]int, overrides map[int]int, err error) {
 	rels, err := q.ListAniDBRelations(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -200,8 +199,8 @@ func (a *App) franchiseRoots(ctx context.Context, ext *externalMeta, data *datas
 // that names the anime itself makes it its own show (a negative group no
 // other anime shares, unless another override names it); an override that
 // names another anime puts it into that anime's group.
-func (a *App) franchiseGroups(ctx context.Context, ext *externalMeta, data *datasets.Loaded) (map[int]int, error) {
-	roots, overrides, err := a.franchiseRoots(ctx, ext, data)
+func (a *App) franchiseGroups(ctx context.Context, q *db.Queries, ext *externalMeta, data *datasets.Loaded) (map[int]int, error) {
+	roots, overrides, err := a.franchiseRoots(ctx, q, ext, data)
 	if err != nil {
 		return nil, err
 	}

@@ -129,8 +129,18 @@ func (s AniDBSettings) UDPConfigured() bool {
 // AniDBSettings returns the stored configuration, password included.
 // Callers must not log or return Password.
 func (a *App) AniDBSettings(ctx context.Context) (AniDBSettings, error) {
+	return a.anidbSettings(ctx, a.Store.Setting)
+}
+
+// AniDBSettingsForUpdate is AniDBSettings for a caller that changes the
+// configuration and stores it again (store.SettingForUpdate).
+func (a *App) AniDBSettingsForUpdate(ctx context.Context) (AniDBSettings, error) {
+	return a.anidbSettings(ctx, a.Store.SettingForUpdate)
+}
+
+func (a *App) anidbSettings(ctx context.Context, read readSetting) (AniDBSettings, error) {
 	cfg := DefaultAniDBSettings()
-	_, err := a.Store.Setting(ctx, SettingKeyAniDB, &cfg)
+	_, err := read(ctx, SettingKeyAniDB, &cfg)
 	cfg.Password = a.OpenSecret(UseAniDBPassword, cfg.Password)
 	return cfg, err
 }
@@ -145,7 +155,7 @@ func (e *ErrInvalidAniDBSettings) Error() string { return "the AniDB settings ar
 // came from the old configuration (a refused login, a refused client) is
 // lifted; a ban is not.
 func (a *App) SetAniDBSettings(ctx context.Context, cfg AniDBSettings, clearPassword bool) error {
-	cur, err := a.AniDBSettings(ctx)
+	cur, err := a.AniDBSettingsForUpdate(ctx)
 	if err != nil {
 		return err
 	}
@@ -193,12 +203,28 @@ func (s anidbStore) LoadState(ctx context.Context, channel string) ([]byte, erro
 	return []byte(v), err
 }
 
+// PeekState is LoadState for a status report: it does not wait for a write
+// transaction (anidb.StatePeeker).
+func (s anidbStore) PeekState(ctx context.Context, channel string) ([]byte, error) {
+	v, err := s.st.Keyed().GetAniDBState(ctx, channel)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return []byte(v), err
+}
+
 func (s anidbStore) SaveState(ctx context.Context, channel string, value []byte) error {
 	return s.st.Q().UpsertAniDBState(ctx, db.UpsertAniDBStateParams{Channel: channel, Value: string(value), UpdatedAt: s.st.Now()})
 }
 
 func (s anidbStore) Get(ctx context.Context, aid int) (*anidb.CacheEntry, error) {
-	r, err := s.st.Q().GetAniDBHTTPCache(ctx, int64(aid))
+	return cachedAniDBReply(ctx, s.st.Q(), aid)
+}
+
+// cachedAniDBReply reads one row of the HTTP reply cache; nil when there is
+// none.
+func cachedAniDBReply(ctx context.Context, q *db.Queries, aid int) (*anidb.CacheEntry, error) {
+	r, err := q.GetAniDBHTTPCache(ctx, int64(aid))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -417,7 +443,7 @@ func (a *App) AniDBStatus(ctx context.Context) (AniDBStatus, error) {
 	default:
 		out.State = "ok"
 	}
-	q := a.Store.Q()
+	q := a.Store.R()
 	size, err := q.AniDBHTTPCacheSize(ctx)
 	if err != nil {
 		return out, err
@@ -426,7 +452,7 @@ func (a *App) AniDBStatus(ctx context.Context) (AniDBStatus, error) {
 	if out.Metadata.Anime, err = q.CountAniDBAnime(ctx); err != nil {
 		return out, err
 	}
-	cands, err := a.metadataCandidates(ctx, c)
+	cands, err := a.metadataCandidates(ctx, c, q)
 	if err != nil {
 		return out, err
 	}

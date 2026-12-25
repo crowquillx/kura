@@ -253,8 +253,12 @@ func (a *App) BackendAdapter(ctx context.Context, r db.Backend) (acquire.Backend
 
 // SeaDexConfig returns the stored SeaDex configuration with its defaults.
 func (a *App) SeaDexConfig(ctx context.Context) (seadex.Config, error) {
+	return a.seaDexConfig(ctx, a.Store.Setting)
+}
+
+func (a *App) seaDexConfig(ctx context.Context, read readSetting) (seadex.Config, error) {
 	var cfg seadex.Config
-	_, err := a.Store.Setting(ctx, seadex.SettingKey, &cfg)
+	_, err := read(ctx, seadex.SettingKey, &cfg)
 	cfg.Normalize()
 	return cfg, err
 }

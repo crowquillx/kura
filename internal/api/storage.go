@@ -65,7 +65,7 @@ func (s *Server) rootByID(r *http.Request) (db.StorageRoot, error) {
 	if err != nil {
 		return db.StorageRoot{}, err
 	}
-	root, err := s.app.Store.Q().GetStorageRoot(r.Context(), id)
+	root, err := s.readQ(r).GetStorageRoot(r.Context(), id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return root, errNotFound("storage root")
 	}
@@ -419,7 +419,7 @@ func (s *Server) presentationByID(r *http.Request) (db.Presentation, error) {
 	if err != nil {
 		return db.Presentation{}, err
 	}
-	p, err := s.app.Store.Q().GetPresentation(r.Context(), id)
+	p, err := s.readQ(r).GetPresentation(r.Context(), id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, errNotFound("presentation")
 	}

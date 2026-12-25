@@ -384,7 +384,7 @@ func (m *Manager) parseFile(src Source, sum string) (*mapping.Dataset, error) {
 
 // Status lists every import, oldest first per source.
 func (m *Manager) Status(ctx context.Context) ([]db.DatasetImport, error) {
-	return m.Store.Q().ListDatasetImports(ctx)
+	return m.Store.R().ListDatasetImports(ctx)
 }
 
 // Loaded is the in-memory mapping data built from the active imports.

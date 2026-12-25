@@ -43,7 +43,7 @@ func (s *Server) handleCatalogSearch(w http.ResponseWriter, r *http.Request) err
 	if err != nil {
 		return err
 	}
-	owned, err := s.app.OwnershipIndex(ctx)
+	owned, err := s.app.OwnershipView(ctx)
 	if err != nil {
 		return err
 	}
@@ -58,7 +58,7 @@ func (s *Server) handleCatalogSearch(w http.ResponseWriter, r *http.Request) err
 		}
 	}
 	monitored := map[int64]int64{}
-	mons, err := s.app.Store.Q().ListMonitors(ctx)
+	mons, err := s.app.Store.R().ListMonitors(ctx)
 	if err != nil {
 		return err
 	}

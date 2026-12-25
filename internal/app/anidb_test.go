@@ -898,7 +898,7 @@ func TestBackfillOrderAndBudget(t *testing.T) {
 	_, err = r.a.Store.Q().InsertMonitor(r.ctx, db.InsertMonitorParams{AnidbAid: testfakes.AIDShiroZoku, Mode: "all", ProfileID: prof, Episodes: "[]", Baseline: "{}", Enabled: 1, CreatedAt: now, UpdatedAt: now})
 	r.must(err)
 	order := func() []int {
-		c, err := r.a.metadataCandidates(r.ctx, r.a.anidbClients(r.ctx))
+		c, err := r.a.metadataCandidates(r.ctx, r.a.anidbClients(r.ctx), r.a.Store.Q())
 		r.must(err)
 		var out []int
 		for _, x := range c {

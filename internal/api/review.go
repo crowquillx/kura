@@ -271,7 +271,7 @@ func (s *Server) currentIdentification(r *http.Request, mustBeCurrent bool) (db.
 	if err != nil {
 		return db.Identification{}, err
 	}
-	i, err := s.app.Store.Q().GetIdentification(r.Context(), id)
+	i, err := s.readQ(r).GetIdentification(r.Context(), id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return i, errNotFound("identification")
 	}

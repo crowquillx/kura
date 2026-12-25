@@ -99,7 +99,7 @@ func (a *App) cachedImage(ctx context.Context, url string) (data []byte, ext str
 	if url == "" {
 		return nil, "", false
 	}
-	row, err := a.Store.Q().GetMetadataImage(ctx, url)
+	row, err := a.Store.R().GetMetadataImage(ctx, url)
 	if err != nil || row.State != "ok" {
 		return nil, "", false
 	}
@@ -165,7 +165,7 @@ func (a *App) SeasonPosterOf(ctx context.Context, pres db.Presentation, showID i
 	if pres.Mode != library.ModeFranchise {
 		return nil, "", false, ErrNotFranchise
 	}
-	rows, err := a.Store.Q().ListPresentationSeasons(ctx, pres.ID)
+	rows, err := a.Store.R().ListPresentationSeasons(ctx, pres.ID)
 	if err != nil {
 		return nil, "", false, err
 	}

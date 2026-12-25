@@ -114,7 +114,7 @@ func (s *Server) indexerByID(r *http.Request) (db.Indexer, error) {
 	if err != nil {
 		return db.Indexer{}, err
 	}
-	row, err := s.app.Store.Q().GetIndexer(r.Context(), id)
+	row, err := s.readQ(r).GetIndexer(r.Context(), id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return row, errNotFound("indexer")
 	}
@@ -345,7 +345,7 @@ func (s *Server) backendByID(r *http.Request) (db.Backend, error) {
 	if err != nil {
 		return db.Backend{}, err
 	}
-	row, err := s.app.Store.Q().GetBackend(r.Context(), id)
+	row, err := s.readQ(r).GetBackend(r.Context(), id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return row, errNotFound("backend")
 	}
@@ -567,7 +567,7 @@ func (s *Server) profileByID(r *http.Request) (db.QualityProfile, error) {
 	if err != nil {
 		return db.QualityProfile{}, err
 	}
-	row, err := s.app.Store.Q().GetQualityProfile(r.Context(), id)
+	row, err := s.readQ(r).GetQualityProfile(r.Context(), id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return row, errNotFound("quality profile")
 	}
@@ -828,7 +828,7 @@ func (s *Server) monitorByID(r *http.Request) (db.Monitor, error) {
 	if err != nil {
 		return db.Monitor{}, err
 	}
-	row, err := s.app.Store.Q().GetMonitor(r.Context(), id)
+	row, err := s.readQ(r).GetMonitor(r.Context(), id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return row, errNotFound("monitor")
 	}
@@ -1173,7 +1173,7 @@ func (s *Server) handleGrab(w http.ResponseWriter, r *http.Request) error {
 // --- Acquisitions ---
 
 func (s *Server) acquisitionDTO(ctx context.Context, a db.Acquisition, detail bool) (M, error) {
-	q := s.app.Store.Q()
+	q := s.app.Store.R()
 	eps, err := q.ListAcquisitionEpisodes(ctx, a.ID)
 	if err != nil {
 		return nil, err
@@ -1231,7 +1231,7 @@ func (s *Server) acquisitionByID(r *http.Request) (db.Acquisition, error) {
 	if err != nil {
 		return db.Acquisition{}, err
 	}
-	row, err := s.app.Store.Q().GetAcquisition(r.Context(), id)
+	row, err := s.readQ(r).GetAcquisition(r.Context(), id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return row, errNotFound("acquisition")
 	}
@@ -1578,7 +1578,7 @@ func (s *Server) handleRSSStatus(w http.ResponseWriter, r *http.Request) error {
 			"last_items": i.RssLastItems, "last_matched": i.RssLastMatched, "last_grabbed": i.RssLastGrabbed})
 	}
 	out := M{"interval_minutes": s.app.SettingInt(ctx, app.SettingRSSInterval), "indexers": items, "last_job": nil}
-	if j, err := s.app.Store.Q().LatestJobByDedupeKey(ctx, app.KindRSSSync); err == nil {
+	if j, err := s.app.Store.R().LatestJobByDedupeKey(ctx, app.KindRSSSync); err == nil {
 		out["last_job"] = M{"id": j.ID, "state": j.State, "created_at": j.CreatedAt, "finished_at": nullStr(j.FinishedAt), "last_error": j.LastError, "result": rawJSON(j.Result)}
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return err

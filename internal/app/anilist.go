@@ -128,8 +128,18 @@ func (c AniListAccount) Connected() bool { return c.Token != "" && c.UserID > 0 
 
 // AniListSettings reads the configuration with its secrets opened.
 func (a *App) AniListSettings(ctx context.Context) (AniListAccount, error) {
+	return a.aniListSettings(ctx, a.Store.Setting)
+}
+
+// aniListSettingsForUpdate is AniListSettings for a caller that stores the
+// configuration again, the one-use state of an authorization included.
+func (a *App) aniListSettingsForUpdate(ctx context.Context) (AniListAccount, error) {
+	return a.aniListSettings(ctx, a.Store.SettingForUpdate)
+}
+
+func (a *App) aniListSettings(ctx context.Context, read readSetting) (AniListAccount, error) {
 	var cfg AniListAccount
-	_, err := a.Store.Setting(ctx, SettingKeyAniList, &cfg)
+	_, err := read(ctx, SettingKeyAniList, &cfg)
 	cfg.ClientSecret = a.OpenSecret(UseAniListSecret, cfg.ClientSecret)
 	cfg.Token = a.OpenSecret(UseAniListToken, cfg.Token)
 	if cfg.Rules == nil {
@@ -185,7 +195,7 @@ func ValidAniListListKey(key string) bool {
 
 // SetAniListSettings validates and stores a change.
 func (a *App) SetAniListSettings(ctx context.Context, in AniListInput) (AniListAccount, error) {
-	cfg, err := a.AniListSettings(ctx)
+	cfg, err := a.aniListSettingsForUpdate(ctx)
 	if err != nil {
 		return cfg, err
 	}
@@ -286,7 +296,7 @@ func oauthStateHash(state string) string {
 // the callback under Kura's public origin, exactly as it was registered at
 // AniList.
 func (a *App) StartAniListConnect(ctx context.Context, redirectURI string) (link string, expires time.Time, err error) {
-	cfg, err := a.AniListSettings(ctx)
+	cfg, err := a.aniListSettingsForUpdate(ctx)
 	if err != nil {
 		return "", time.Time{}, err
 	}
@@ -313,7 +323,7 @@ func (a *App) StartAniListConnect(ctx context.Context, redirectURI string) (link
 // traded for a token, the token's account is read, and the token is stored
 // sealed. The state is spent before anything is sent, whatever follows.
 func (a *App) CompleteAniListConnect(ctx context.Context, state, code string) (AniListAccount, error) {
-	cfg, err := a.AniListSettings(ctx)
+	cfg, err := a.aniListSettingsForUpdate(ctx)
 	if err != nil {
 		return cfg, err
 	}
@@ -358,7 +368,7 @@ func (a *App) CompleteAniListConnect(ctx context.Context, state, code string) (A
 // last-read lists and every monitor stay: nothing in Kura is deleted or
 // stopped because an account was disconnected.
 func (a *App) DisconnectAniList(ctx context.Context) error {
-	cfg, err := a.AniListSettings(ctx)
+	cfg, err := a.aniListSettingsForUpdate(ctx)
 	if err != nil {
 		return err
 	}
@@ -815,7 +825,7 @@ func (a *App) SyncAniList(ctx context.Context, dryRun bool) (AniListSyncReport, 
 	}
 	// Read again: the sync may have taken a while, and settings may have
 	// changed under it.
-	cur, rerr := a.AniListSettings(ctx)
+	cur, rerr := a.aniListSettingsForUpdate(ctx)
 	if rerr != nil {
 		return rep, errors.Join(err, rerr)
 	}
@@ -1186,7 +1196,7 @@ type AniListEntry struct {
 // AniListEntries lists the entries as last read. mapped filters by whether
 // an entry has an AniDB ID (nil for all); list filters by list key.
 func (a *App) AniListEntries(ctx context.Context, mapped *bool, list string) ([]AniListEntry, error) {
-	rows, err := a.Store.Q().ListAniListEntries(ctx)
+	rows, err := a.Store.R().ListAniListEntries(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -1239,7 +1249,7 @@ func (a *App) AniListStatus(ctx context.Context) (AniListStatus, error) {
 		TokenExpiresAt: cfg.TokenExpiresAt, TokenRefused: cfg.TokenRefused, InboundEnabled: cfg.InboundEnabled,
 		Outbound: AniListOutbound{Reason: AniListOutboundReason}, Rules: cfg.Rules, Lists: []AniListListInfo{}, Statuses: anilist.Statuses, LastSync: cfg.LastSync,
 		SyncIntervalHours: a.SettingInt(ctx, SettingAniListSyncHours), AutoSequels: a.SettingBool(ctx, SettingAniListAutoSequels)}
-	entries, err := a.Store.Q().ListAniListEntries(ctx)
+	entries, err := a.Store.R().ListAniListEntries(ctx)
 	if err != nil {
 		return out, err
 	}
@@ -1279,7 +1289,7 @@ func (a *App) AniListStatus(ctx context.Context) (AniListStatus, error) {
 		}
 		return x.Key < y.Key
 	})
-	made, err := a.Store.Q().ListAniListRuleMonitors(ctx)
+	made, err := a.Store.R().ListAniListRuleMonitors(ctx)
 	out.RuleMonitors = len(made)
 	return out, err
 }

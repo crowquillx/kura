@@ -319,15 +319,17 @@ type ArrHealth struct {
 }
 
 // ArrHealth counts the linked profiles and the ones whose last sync failed.
+// It is part of the health check, so it reads one short table on the keyed
+// pool.
 func (a *App) ArrHealth(ctx context.Context) ArrHealth {
 	var h ArrHealth
-	links, err := a.ArrLinks(ctx)
+	links, err := a.Store.Keyed().ListArrLinks(ctx)
 	if err != nil {
 		return h
 	}
 	for _, l := range links {
 		h.Profiles++
-		if l.State == "failing" {
+		if l.LastError != "" {
 			h.Failing++
 		}
 	}

@@ -200,6 +200,13 @@ type FilesState interface {
 	SaveFilesState(ctx context.Context, value []byte) error
 }
 
+// FilesPeeker is a FilesState that can also read the state for a report
+// without waiting for writes; Status then does not wait for a request under
+// way either.
+type FilesPeeker interface {
+	PeekFilesState(ctx context.Context) ([]byte, error)
+}
+
 type filesState struct {
 	Day           string    `json:"day"`
 	Used          int       `json:"used"`
@@ -276,11 +283,24 @@ func (c *Files) now() time.Time {
 }
 
 func (c *Files) load(ctx context.Context) (filesState, error) {
-	var st filesState
 	if c.state == nil {
-		return st, nil
+		return filesState{}, nil
 	}
-	b, err := c.state.LoadFilesState(ctx)
+	return readFilesState(ctx, c.state.LoadFilesState)
+}
+
+func (c *Files) stateForStatus(ctx context.Context) (filesState, error) {
+	if p, ok := c.state.(FilesPeeker); ok {
+		return readFilesState(ctx, p.PeekFilesState)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.load(ctx)
+}
+
+func readFilesState(ctx context.Context, read func(context.Context) ([]byte, error)) (filesState, error) {
+	var st filesState
+	b, err := read(ctx)
 	if err != nil {
 		return st, fmt.Errorf("ani.zip: read the file API's limiter state: %w", err)
 	}
@@ -309,9 +329,7 @@ func (c *Files) save(ctx context.Context, st filesState) error {
 
 // Status reports the limiter. It sends nothing.
 func (c *Files) Status(ctx context.Context) (FilesStatus, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	st, err := c.load(ctx)
+	st, err := c.stateForStatus(ctx)
 	if err != nil {
 		return FilesStatus{}, err
 	}

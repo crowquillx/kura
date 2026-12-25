@@ -18,11 +18,18 @@ RETURNING id;
 -- name: GetSessionByHash :one
 SELECT * FROM sessions WHERE token_hash = ?;
 
+-- Sessions are changed by token hash, never by ID: the ID of a deleted
+-- session is given to the next one, and these writes can run a while after
+-- the read they follow from.
+
 -- name: TouchSession :exec
-UPDATE sessions SET last_seen_at = ? WHERE id = ?;
+UPDATE sessions SET last_seen_at = sqlc.arg(last_seen_at) WHERE token_hash = sqlc.arg(token_hash) AND last_seen_at < sqlc.arg(last_seen_at);
 
 -- name: DeleteSession :exec
-DELETE FROM sessions WHERE id = ?;
+DELETE FROM sessions WHERE token_hash = ?;
+
+-- name: DeleteEndedSession :exec
+DELETE FROM sessions WHERE token_hash = ? AND last_seen_at = ?;
 
 -- name: DeleteExpiredSessions :execrows
 DELETE FROM sessions WHERE expires_at < sqlc.arg(now) OR last_seen_at < sqlc.arg(idle_cutoff);
@@ -42,7 +49,7 @@ SELECT id, user_id, name, prefix, scopes, created_at, last_used_at, revoked_at F
 SELECT * FROM api_keys WHERE key_hash = ? AND revoked_at IS NULL;
 
 -- name: TouchAPIKey :exec
-UPDATE api_keys SET last_used_at = ? WHERE id = ?;
+UPDATE api_keys SET last_used_at = sqlc.arg(last_used_at) WHERE id = sqlc.arg(id) AND (last_used_at IS NULL OR last_used_at < sqlc.arg(last_used_at));
 
 -- name: RevokeAPIKey :execrows
 UPDATE api_keys SET revoked_at = sqlc.arg(revoked_at) WHERE id = sqlc.arg(id)

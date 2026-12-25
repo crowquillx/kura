@@ -22,8 +22,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) error {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	dbState, status, code := "ok", "ok", http.StatusOK
-	var one int
-	if err := s.app.Store.ReadDB().QueryRowContext(ctx, `SELECT 1`).Scan(&one); err != nil {
+	if err := s.app.Store.Ping(ctx); err != nil {
 		dbState, status, code = "error", "unavailable", http.StatusServiceUnavailable
 	}
 	ds := s.app.DataStatus()
@@ -154,7 +153,7 @@ func (s *Server) jobByID(r *http.Request) (db.Job, error) {
 	if err != nil {
 		return db.Job{}, err
 	}
-	j, err := s.app.Store.Q().GetJob(r.Context(), id)
+	j, err := s.readQ(r).GetJob(r.Context(), id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return j, errNotFound("job")
 	}

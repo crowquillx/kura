@@ -27,7 +27,7 @@ func (s *Server) handleOwnership(w http.ResponseWriter, r *http.Request) error {
 		return errField("aid", "the AniDB anime ID is required")
 	}
 	ctx := r.Context()
-	ix, err := s.app.OwnershipIndex(ctx)
+	ix, err := s.app.OwnershipView(ctx)
 	if err != nil {
 		return err
 	}

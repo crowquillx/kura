@@ -35,13 +35,18 @@ func TitleOrder(ctx context.Context, st *store.Store) ([]string, error) {
 
 // LoadMeta reads the stored AniDB metadata of every anime, by AniDB ID,
 // with titles chosen by the language preference. Posters are not read
-// here: the caller adds them from its image cache.
+// here: the caller adds them from its image cache. It serves lists and
+// pages, so it reads on the read pool; Load, which a publish is planned
+// from, reads the same on the writer connection.
 func LoadMeta(ctx context.Context, st *store.Store) (map[int]*Meta, error) {
+	return loadMeta(ctx, st, st.R())
+}
+
+func loadMeta(ctx context.Context, st *store.Store, q *db.Queries) (map[int]*Meta, error) {
 	order, err := TitleOrder(ctx, st)
 	if err != nil {
 		return nil, err
 	}
-	q := st.Q()
 	rows, err := q.ListAniDBAnime(ctx)
 	if err != nil {
 		return nil, err
@@ -150,7 +155,7 @@ func Load(ctx context.Context, st *store.Store, last func(aid int) map[domain.Ep
 	if err != nil {
 		return in, err
 	}
-	meta, err := LoadMeta(ctx, st)
+	meta, err := loadMeta(ctx, st, q)
 	if err != nil {
 		return in, err
 	}

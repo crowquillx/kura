@@ -54,17 +54,17 @@ func (e *ErrInvalidSetting) Error() string { return fmt.Sprintf("%s: %s", e.Key,
 
 // groupFields returns the fields of a configuration object as JSON, with
 // its secrets taken out and reported separately.
-func (a *App) groupFields(ctx context.Context, group string) (fields map[string]json.RawMessage, secrets map[string]bool, err error) {
+func (a *App) groupFields(ctx context.Context, group string, read readSetting) (fields map[string]json.RawMessage, secrets map[string]bool, err error) {
 	var v any
 	switch group {
 	case mediaserver.SettingKey:
-		v, err = a.MediaServer(ctx)
+		v, err = a.mediaServer(ctx, read)
 	case SettingKeyAniDB:
-		v, err = a.AniDBSettings(ctx)
+		v, err = a.anidbSettings(ctx, read)
 	case seadex.SettingKey:
-		v, err = a.SeaDexConfig(ctx)
+		v, err = a.seaDexConfig(ctx, read)
 	case SettingKeyTMDB:
-		v, err = a.TMDBSettings(ctx)
+		v, err = a.tmdbSettings(ctx, read)
 	default:
 		return nil, nil, ErrUnknownSetting
 	}
@@ -109,7 +109,7 @@ func (a *App) SettingEntries(ctx context.Context) ([]SettingEntry, error) {
 	}
 	sort.Strings(groups)
 	for _, g := range groups {
-		fields, secrets, err := a.groupFields(ctx, g)
+		fields, secrets, err := a.groupFields(ctx, g, a.Store.Setting)
 		if err != nil {
 			return nil, err
 		}
@@ -207,7 +207,7 @@ func (a *App) UnsetSetting(ctx context.Context, key string) error {
 
 func (a *App) setGroupField(ctx context.Context, group, field, text string, clear bool) error {
 	g := settingGroups[group]
-	fields, _, err := a.groupFields(ctx, group)
+	fields, _, err := a.groupFields(ctx, group, a.Store.SettingForUpdate)
 	if err != nil {
 		return err
 	}
@@ -292,7 +292,7 @@ func (a *App) setGroupField(ctx context.Context, group, field, text string, clea
 // server is disabled with it: an enabled one without a key cannot be
 // reached and would not validate.
 func (a *App) ClearMediaServerKey(ctx context.Context) error {
-	cfg, err := a.MediaServer(ctx)
+	cfg, err := a.mediaServer(ctx, a.Store.SettingForUpdate)
 	if err != nil {
 		return err
 	}

@@ -137,7 +137,7 @@ func TestBackfillTakesAniZipGapsFirst(t *testing.T) {
 	m.acquire(nagai1, shiroSize+1, "")
 	m.refreshAll()
 	cands := func() ([]int, []bool) {
-		c, err := m.a.metadataCandidates(m.ctx, m.a.anidbClients(m.ctx))
+		c, err := m.a.metadataCandidates(m.ctx, m.a.anidbClients(m.ctx), m.a.Store.Q())
 		m.must(err)
 		var aids []int
 		var covered []bool

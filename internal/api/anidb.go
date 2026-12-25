@@ -101,7 +101,7 @@ func (s *Server) handlePutAniDB(w http.ResponseWriter, r *http.Request) error {
 	if err := decode(r, &in); err != nil {
 		return err
 	}
-	cfg, err := s.app.AniDBSettings(ctx)
+	cfg, err := s.app.AniDBSettingsForUpdate(ctx)
 	if err != nil {
 		return err
 	}

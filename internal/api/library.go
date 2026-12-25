@@ -268,7 +268,7 @@ func (s *Server) handleListAnime(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	owned, err := s.app.OwnershipIndex(ctx)
+	owned, err := s.app.OwnershipView(ctx)
 	if err != nil {
 		return err
 	}
@@ -509,7 +509,7 @@ func (s *Server) handleGetAnimeByAID(w http.ResponseWriter, r *http.Request) err
 		return err
 	}
 	ctx := r.Context()
-	row, err := s.app.Store.Q().GetAnimeByAID(ctx, sql.NullInt64{Int64: aid, Valid: true})
+	row, err := s.app.Store.R().GetAnimeByAID(ctx, sql.NullInt64{Int64: aid, Valid: true})
 	if errors.Is(err, sql.ErrNoRows) {
 		details := M{"aid": aid, "in_library": false, "known_to_datasets": false, "title": nil, "owned_elsewhere": nil}
 		if data, _, derr := s.app.Data(ctx); derr == nil {

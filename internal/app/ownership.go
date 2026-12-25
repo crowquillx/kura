@@ -42,9 +42,13 @@ func (a *App) OwnedPolicy(ctx context.Context) string {
 	return v
 }
 
-// ReferenceEntries lists what the reference roots hold.
+// ReferenceEntries lists what the reference roots hold, for showing.
 func (a *App) ReferenceEntries(ctx context.Context) ([]library.ReferenceEntry, error) {
-	rows, err := a.Store.Q().ListReferenceEntries(ctx)
+	return a.referenceEntries(ctx, a.Store.R())
+}
+
+func (a *App) referenceEntries(ctx context.Context, q *db.Queries) ([]library.ReferenceEntry, error) {
+	rows, err := q.ListReferenceEntries(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -62,8 +66,21 @@ func (a *App) ReferenceEntries(ctx context.Context) ([]library.ReferenceEntry, e
 // The membership is as good as the stored relations: an anime Kura has no
 // metadata for is joined to a franchise only when the stored record of
 // another anime names it.
+//
+// It decides what may be monitored and grabbed, so it reads on the writer
+// connection. OwnershipView is the same index for showing.
 func (a *App) OwnershipIndex(ctx context.Context) (*library.OwnershipIndex, error) {
-	entries, err := a.ReferenceEntries(ctx)
+	return a.ownershipIndex(ctx, a.Store.Q())
+}
+
+// OwnershipView is OwnershipIndex on the read pool, for an answer that only
+// shows who holds what.
+func (a *App) OwnershipView(ctx context.Context) (*library.OwnershipIndex, error) {
+	return a.ownershipIndex(ctx, a.Store.R())
+}
+
+func (a *App) ownershipIndex(ctx context.Context, q *db.Queries) (*library.OwnershipIndex, error) {
+	entries, err := a.referenceEntries(ctx, q)
 	if err != nil {
 		return nil, err
 	}
@@ -78,7 +95,7 @@ func (a *App) OwnershipIndex(ctx context.Context) (*library.OwnershipIndex, erro
 	if d, _, derr := a.Data(ctx); derr == nil {
 		data = d
 	}
-	groups, err := a.franchiseGroups(ctx, ext, data)
+	groups, err := a.franchiseGroups(ctx, q, ext, data)
 	if err != nil {
 		return nil, err
 	}
@@ -86,9 +103,10 @@ func (a *App) OwnershipIndex(ctx context.Context) (*library.OwnershipIndex, erro
 }
 
 // OwnedElsewhere answers the ownership question for one AniDB anime: nil
-// when neither it nor a member of its franchise is in a reference root.
+// when neither it nor a member of its franchise is in a reference root. It
+// is for showing; a decision asks OwnershipIndex.
 func (a *App) OwnedElsewhere(ctx context.Context, aid int) (*library.Ownership, error) {
-	ix, err := a.OwnershipIndex(ctx)
+	ix, err := a.OwnershipView(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -107,7 +125,7 @@ type OwnershipConflict struct {
 // OwnershipConflicts lists the library anime that are owned elsewhere, as
 // the last refresh stored them.
 func (a *App) OwnershipConflicts(ctx context.Context) ([]OwnershipConflict, error) {
-	rows, err := a.Store.Q().ListOwnershipConflicts(ctx)
+	rows, err := a.Store.R().ListOwnershipConflicts(ctx)
 	if err != nil {
 		return nil, err
 	}
