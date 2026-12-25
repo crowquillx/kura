@@ -164,6 +164,23 @@ func (a *env) cmdServe(args []string) error {
 		}
 		log.Warn("no mapping dataset is loaded yet; the scheduler fetches them unless it is disabled")
 	}
+	// The address is taken before anything is changed: a second server on the
+	// same data directory must fail here, not after it replaced the running
+	// server's setup token or took a job. Requests are served further down,
+	// once the journal is recovered.
+	ln, err := net.Listen("tcp", *listen)
+	if err != nil {
+		return err
+	}
+	defer ln.Close()
+	users, err := rt.Store.Q().CountUsers(ctx)
+	if err != nil {
+		return err
+	}
+	setupToken, err := prepareSetupToken(a.dataDir, users)
+	if err != nil {
+		return err
+	}
 	host, _ := os.Hostname()
 	w := worker.New(worker.Config{Store: rt.Store, Owner: fmt.Sprintf("serve:%s:%d", host, os.Getpid()), Handlers: rt.Handlers(),
 		// Journal recovery comes first: no job may plan against a tree with
@@ -179,14 +196,6 @@ func (a *env) cmdServe(args []string) error {
 		go (&worker.Scheduler{Store: rt.Store, Plan: rt.Schedules, Wake: w.Wake, Log: log}).Run(schedCtx)
 	}
 
-	users, err := rt.Store.Q().CountUsers(ctx)
-	if err != nil {
-		return err
-	}
-	setupToken, err := prepareSetupToken(a.dataDir, users)
-	if err != nil {
-		return err
-	}
 	hosts, anyIP := allowedHosts(*listen, hostFlag)
 	if len(hostFlag) == 0 {
 		// No names given: Kura sits on a home network and is reached by
@@ -204,10 +213,6 @@ func (a *env) cmdServe(args []string) error {
 		}})
 	hs := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: time.Minute, IdleTimeout: 2 * time.Minute,
 		MaxHeaderBytes: 64 << 10, ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelWarn)}
-	ln, err := net.Listen("tcp", *listen)
-	if err != nil {
-		return err
-	}
 	if setupToken != "" {
 		// The token is meant to be read here: it is the proof that whoever
 		// completes first-run setup from another machine can read this log

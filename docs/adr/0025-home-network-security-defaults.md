@@ -24,7 +24,7 @@ Each control was built as if the server were exposed. On a home network they cos
   Scheme and port are ignored. A request with neither header passes, and so does `Origin: null` without `Sec-Fetch-Site` (amended the same day, below). The session cookie stays `SameSite=Lax`, which already keeps it off a cross-site `POST` in current browsers. API keys stay exempt.
 - **Any non-empty password.** At most 1024 bytes, as before. The username is no longer checked against it.
 - **Long sessions.** 90 days idle and 365 days absolute, up from 24 hours and 30 days. Logout, a password change and session deletion still end sessions at once.
-- **Setup without a token from the local network.** The one-time setup token is needed only when the request comes from outside the local network (loopback, private, link-local and carrier-grade NAT addresses). A request passed on by a proxy that is not trusted is judged by the first address of its `X-Forwarded-For`.
+- **Setup without a token from the local network.** The one-time setup token is needed only when the request comes from outside the local network (loopback, private, link-local and carrier-grade NAT addresses). A request passed on by a proxy that is not trusted is local only when every address in its `X-Forwarded-For` is (amended 2026-12-25; it was the first address, which the client can choose).
 
 Unchanged: argon2id hashing, the login rate limit, API keys and scopes, secrets stored encrypted, everything about outbound requests, and the zero-content-read and mount rules.
 

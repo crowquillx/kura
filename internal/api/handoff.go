@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"net/http"
+	"unicode/utf8"
 
 	"github.com/crowquillx/kura/internal/acquire"
 	"github.com/crowquillx/kura/internal/datasets"
@@ -49,10 +50,10 @@ func (s *Server) handleHandoff(w http.ResponseWriter, r *http.Request) error {
 	if sources != 1 {
 		fields["magnet"] = "give exactly one of magnet, torrent_base64, nzb_url and nzb_base64"
 	}
-	if len(in.Title) > 500 {
+	if utf8.RuneCountInString(in.Title) > 500 {
 		fields["title"] = "at most 500 characters"
 	}
-	if len(in.FileName) > 500 {
+	if utf8.RuneCountInString(in.FileName) > 500 {
 		fields["file_name"] = "at most 500 characters"
 	}
 	h := acquire.HandoffInput{AID: in.AID, Magnet: in.Magnet, NZBURL: in.NZBURL, FileName: in.FileName, Title: in.Title,

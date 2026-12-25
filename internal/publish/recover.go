@@ -106,11 +106,17 @@ func (p *Publisher) validateRecorded(op Op) error {
 	return nil
 }
 
+// isAbsent reports whether an error says that nothing is at a path, a parent
+// that is not a directory included.
+func isAbsent(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+}
+
 // completed reports whether the effect of a pending op is on disk.
 func (p *Publisher) completed(ctx context.Context, op Op) (bool, error) {
 	absent := func(rel string) (bool, error) {
 		_, err := p.fs.Lstat(ctx, p.abs(rel))
-		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		if isAbsent(err) {
 			return true, nil
 		}
 		return false, err
@@ -118,7 +124,7 @@ func (p *Publisher) completed(ctx context.Context, op Op) (bool, error) {
 	switch op.Kind {
 	case OpMkdir:
 		in, err := p.fs.Lstat(ctx, p.abs(op.RelPath))
-		if errors.Is(err, fs.ErrNotExist) {
+		if isAbsent(err) {
 			return false, nil
 		}
 		return err == nil && in.Type == fsmeta.TypeDir, err
@@ -135,7 +141,7 @@ func (p *Publisher) completed(ctx context.Context, op Op) (bool, error) {
 		return absent(op.OldRelPath)
 	case OpWriteFile:
 		in, err := p.fs.Lstat(ctx, p.abs(op.RelPath))
-		if errors.Is(err, fs.ErrNotExist) {
+		if isAbsent(err) {
 			return false, nil
 		}
 		if err != nil || in.Type != fsmeta.TypeFile || in.Size != op.Size {
@@ -150,7 +156,7 @@ func (p *Publisher) completed(ctx context.Context, op Op) (bool, error) {
 
 func (p *Publisher) cleanTempsIn(ctx context.Context, m *mutator, dir string) ([]string, error) {
 	entries, err := p.fs.ReadDir(ctx, p.abs(dir))
-	if errors.Is(err, fs.ErrNotExist) {
+	if isAbsent(err) {
 		return nil, nil
 	}
 	if err != nil {

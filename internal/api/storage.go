@@ -109,7 +109,7 @@ func (s *Server) validateRoot(ctx context.Context, root db.StorageRoot, pathChan
 	if msg := checkPath(root.MediaPath); msg != "" {
 		fields["media_path"] = msg
 	}
-	if sen := root.Sentinel; sen != "" && (path.IsAbs(sen) || path.Clean(sen) != sen || sen == "." || strings.HasPrefix(sen, "..") || len(sen) > 1024) {
+	if sen := root.Sentinel; sen != "" && (path.IsAbs(sen) || path.Clean(sen) != sen || sen == "." || sen == ".." || strings.HasPrefix(sen, "../") || len(sen) > 1024) {
 		fields["sentinel"] = "a clean relative path inside the root"
 	}
 	if root.Kind != "mount" && root.Sentinel != "" {
@@ -339,6 +339,9 @@ func (s *Server) handleRootHealth(w http.ResponseWriter, r *http.Request) error 
 			return err
 		}
 		states[st] = n
+	}
+	if err := rows.Err(); err != nil {
+		return err
 	}
 	out["assets_by_state"] = states
 	if root.Kind == importer.RootReference {

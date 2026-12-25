@@ -3,8 +3,9 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ProfileDocument } from "../../api/types";
+import type { ProfileDocument, QualityProfile } from "../../api/types";
 import { PROFILE_DEFAULT } from "../../test/fixtures";
+import { type Answer, renderWithQuery, stubApi } from "../../test/server";
 import { toast } from "../../ui/Toast";
 import { documentErrors, move, normalizeDocument } from "./logic";
 import { ProfileEditor } from "./ProfileEditor";
@@ -228,5 +229,23 @@ describe("ProfileForm", () => {
     expect(sent?.body.name).toBe("Web first");
     expect(sent?.body.document.sources.slice(0, 3)).toEqual(["bd_remux", "web_dl", "bd"]);
     expect(onSaved.mock.lastCall?.[0]).toMatchObject({ id: 7, name: "Web first" });
+  });
+
+  it("keeps what is edited while a save runs, as an unsaved change", async () => {
+    const user = userEvent.setup();
+    const profile = { id: 7, name: "Web first", schema_version: 1, document: PROFILE_DEFAULT.document, created_at: "2026-11-30T00:00:00Z", updated_at: "2026-11-30T00:00:00Z" } as QualityProfile;
+    let answer: (a: Answer) => void = () => undefined;
+    stubApi((c) => (c.method === "PUT" ? new Promise<Answer>((r) => (answer = r)) : c.path === "/quality-profiles/validate" ? { status: 200, body: { valid: true, fields: {} } } : undefined));
+    renderWithQuery(<ProfileForm profile={profile} initial={profile.document} sourceTiers={PROFILE_DEFAULT.source_tiers} view="rules" onView={() => undefined} onSaved={() => undefined} onDeleted={() => undefined} onBack={() => undefined} />);
+    await user.click(screen.getByRole("button", { name: "Move WEB-DL up" }));
+    const sent = tierNames();
+    await user.click(screen.getByRole("button", { name: "Save profile" }));
+    await user.click(screen.getByRole("button", { name: "Move WEB-DL up" }));
+    const edited = tierNames();
+    expect(edited).not.toEqual(sent);
+    answer({ status: 200, body: profile });
+    expect(await screen.findByText("Profile saved")).toBeInTheDocument();
+    expect(tierNames()).toEqual(edited);
+    expect(screen.getByText("unsaved changes")).toBeInTheDocument();
   });
 });

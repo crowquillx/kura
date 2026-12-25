@@ -436,7 +436,7 @@ export function ProfileEditor({ value: d, onChange, errors, sourceTiers }: Profi
       </Card>
 
       <Card>
-        <CardHeader title="Size and video" description="Size bounds in MiB. 0 means no bound. The per-minute bounds apply only when the runtime is known, which it never is today." />
+        <CardHeader title="Size and video" description="Size bounds in MiB. 0 means no bound. When a per-minute bound is set and the metadata knows the episode length, the per-minute bounds replace the per-episode ones." />
         <div className="flex flex-col gap-3 p-4">
           <div className="grid grid-cols-2 gap-3">
             <NumberField label="Minimum per episode" step="any" value={d.size.min_mb_per_episode} onChange={(n) => set("size", { ...d.size, min_mb_per_episode: n })} suffix="MiB" />

@@ -182,7 +182,7 @@ export function AniListConnection({ settings, go = (url) => void (window.locatio
         <li>Enter the client's ID and secret below, save, then connect.</li>
       </ol>
 
-      <form onSubmit={submit} className="flex flex-col gap-3" aria-label="AniList client">
+      <form onSubmit={submit} className="flex flex-col gap-3" aria-label="AniList client" inert={save.isPending}>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Client ID" error={fields.client_id}>
             {(a) => <Input {...a} value={clientId} onChange={(e) => setClientId(e.target.value)} autoComplete="off" spellCheck={false} inputMode="numeric" className="tnum" />}
@@ -323,7 +323,7 @@ export function AniListInbound({ settings, profiles }: { settings: AniListSettin
   }
 
   return (
-    <div className="flex flex-col" data-testid="anilist-inbound">
+    <div className="flex flex-col" data-testid="anilist-inbound" inert={save.isPending}>
       <div className="flex flex-col gap-2 border-b border-line p-4">
         <Checkbox
           label="Read the lists and apply the rules below"
@@ -561,9 +561,18 @@ export function AniListSync({ settings }: { settings: AniListSettings }) {
   const client = useQueryClient();
   const [jobId, setJobId] = useState<number | null>(null);
   const job = useQuery(jobQuery(jobId));
-  const dry = useMutation({ mutationFn: () => api.post<AniListSyncReport>("/anilist/sync", { body: { dry_run: true } }) });
+  const dry = useMutation({
+    mutationFn: () => api.post<AniListSyncReport>("/anilist/sync", { body: { dry_run: true } }),
+    onMutate: () => {
+      if (run.isError) run.reset();
+    },
+  });
   const run = useMutation({
     mutationFn: () => api.post<Enqueued>("/anilist/sync", { body: {} }),
+    onMutate: () => {
+      // The report of a dry run that worked stays.
+      if (dry.isError) dry.reset();
+    },
     onSuccess: (r) => {
       setJobId(r.job_id);
       toast.ok(r.created ? "AniList sync queued" : "An AniList sync is already queued", `Job ${r.job_id}`);
@@ -880,7 +889,13 @@ export function AniListScreen({ outcome, onOutcomeSeen }: { outcome?: Outcome | 
           </Card>
           <Card>
             <CardHeader title="Inbound: lists and rules" description="What an entry on a list of the account does in Kura." />
-            <AniListInbound key={JSON.stringify(q.data.lists.map((l) => [l.key, l.rule]))} settings={q.data} profiles={list} />
+            {profiles.isPending ? (
+              <Loading />
+            ) : profiles.isLoadingError ? (
+              <ErrorState error={profiles.error} retry={() => void profiles.refetch()} title="The quality profiles could not be loaded" />
+            ) : (
+              <AniListInbound key={JSON.stringify(q.data.lists.map((l) => [l.key, l.rule]))} settings={q.data} profiles={list} />
+            )}
           </Card>
           <Card>
             <CardHeader title="Sync" description="A dry run reads the lists and shows what a sync would do. A sync does it." />
@@ -901,7 +916,13 @@ export function AniListScreen({ outcome, onOutcomeSeen }: { outcome?: Outcome | 
           </Card>
           <Card>
             <CardHeader title="Related anime" description="Sequels and prequels of monitored anime that Kura neither holds nor monitors, from stored AniList records." />
-            <AniListSuggestionList profiles={list} />
+            {profiles.isPending ? (
+              <Loading />
+            ) : profiles.isLoadingError ? (
+              <ErrorState error={profiles.error} retry={() => void profiles.refetch()} title="The quality profiles could not be loaded" />
+            ) : (
+              <AniListSuggestionList profiles={list} />
+            )}
           </Card>
         </>
       )}

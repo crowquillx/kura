@@ -46,7 +46,7 @@ export function OwnershipPage() {
           relation={search.relation}
           offset={(page - 1) * PAGE}
           onRelation={(relation) => void navigate({ search: relation ? { relation } : {} })}
-          onOffset={(o) => void navigate({ search: (prev) => ({ ...prev, page: o / PAGE + 1 > 1 ? o / PAGE + 1 : undefined }) })}
+          onOffset={(o, replace) => void navigate({ replace, search: (prev) => ({ ...prev, page: o / PAGE + 1 > 1 ? o / PAGE + 1 : undefined }) })}
         />
       </div>
     </>

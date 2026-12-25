@@ -291,6 +291,14 @@ func (s *Server) handlePutMediaServer(w http.ResponseWriter, r *http.Request) er
 		case in.Enabled:
 			return errField("clear_api_key", "an enabled media server needs a key; disable it in the same request")
 		}
+		// A refused request must leave the stored key alone.
+		cfg := in.config()
+		if cfg.Kind == "" {
+			cfg.Kind = "silo"
+		}
+		if err := cfg.Validate(); err != nil {
+			return errInvalid(map[string]string{"media_server": err.Error()})
+		}
 		// The key first, then the other fields: with no key stored, the
 		// empty key of the request has nothing to keep.
 		if err := s.app.ClearMediaServerKey(r.Context()); err != nil {
@@ -298,7 +306,7 @@ func (s *Server) handlePutMediaServer(w http.ResponseWriter, r *http.Request) er
 		}
 	}
 	if err := s.app.SetMediaServer(r.Context(), in.config()); err != nil {
-		return errInvalid(map[string]string{"media_server": err.Error()})
+		return settingsError("media_server", err)
 	}
 	cfg, err := s.app.MediaServer(r.Context())
 	if err != nil {

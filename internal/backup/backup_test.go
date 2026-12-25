@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -156,5 +157,25 @@ func TestExtractRefuses(t *testing.T) {
 		if CheckPath(p) == nil {
 			t.Errorf("CheckPath(%q) accepted", p)
 		}
+	}
+}
+
+// TestLargeManifest: an archive of so many files that its manifest passes
+// 16 MiB is restored. Long names stand in for the number of files.
+func TestLargeManifest(t *testing.T) {
+	from := filepath.Join(t.TempDir(), "f")
+	write(t, from, "x")
+	long := "images/" + strings.Repeat(strings.Repeat("d", 250)+"/", 12)
+	sources := []Source{{Path: DatabaseName, From: from}}
+	for i := range 6000 {
+		sources = append(sources, Source{Path: fmt.Sprintf("%s%d.jpg", long, i), From: from})
+	}
+	var buf bytes.Buffer
+	if _, err := Write(&buf, Manifest{}, sources); err != nil {
+		t.Fatal(err)
+	}
+	m, err := Extract(&buf, filepath.Join(t.TempDir(), "stage"))
+	if err != nil || len(m.Files) != len(sources) {
+		t.Fatalf("%d files, %v", len(m.Files), err)
 	}
 }

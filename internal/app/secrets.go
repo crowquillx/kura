@@ -35,6 +35,9 @@ const (
 // reset.
 var ErrSecretsLocked = errors.New("the secret key file does not match this database: put the original secret.key back, or run `kura secrets reset` and enter the secrets again")
 
+// ErrSecretsReadable refuses to reset secrets that are not locked.
+var ErrSecretsReadable = errors.New("the secret key file fits this database and the stored secrets can be read: there is nothing to reset")
+
 type secretsState struct {
 	mu      sync.Mutex
 	box     *secretbox.Box
@@ -139,6 +142,17 @@ func (a *App) SealSecret(use, plain string) (string, error) {
 		return "", ErrSecretsLocked
 	}
 	return a.secrets.box.Seal(use, plain)
+}
+
+// resealSecret seals the secret of a configuration that replaces a stored
+// one. An empty value means the stored secret could not be opened (or there
+// is none) and keeps the sealed value as it is, so that the right key file
+// still opens it; only clear removes it.
+func (a *App) resealSecret(use, plain, stored string, clear bool) (string, error) {
+	if plain == "" && !clear && secretbox.IsSealed(stored) {
+		return stored, nil
+	}
+	return a.SealSecret(use, plain)
 }
 
 // OpenSecret decrypts a stored secret. A value that cannot be opened (the
@@ -318,8 +332,12 @@ func (a *App) sealExisting(ctx context.Context) (int, error) {
 // ResetSecrets is the way out of a locked state when the original key file
 // is gone: every sealed value is removed, a new data key is made for the
 // key file that is there, and the secrets have to be entered again. It
-// removes nothing that can be read.
+// removes nothing that can be read: unless the secrets are locked it fails
+// with ErrSecretsReadable.
 func (a *App) ResetSecrets(ctx context.Context) (int, error) {
+	if a.secrets.box != nil {
+		return 0, ErrSecretsReadable
+	}
 	kek, _, err := secretbox.LoadOrCreateKey(a.KeyPath())
 	if err != nil {
 		return 0, err

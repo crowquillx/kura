@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from "@tanstack/react-router";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CatalogItem, CatalogSearch } from "../api/types";
@@ -111,6 +111,22 @@ describe("Add anime", () => {
     expect(await screen.findByText("AniList asked")).toBeTruthy();
     expect(screen.getByText(/Matched “Hidden English Name”/)).toBeTruthy();
     expect(screen.getByText(/1 AniList result is not tied to an AniDB anime/)).toBeTruthy();
+  });
+
+  it("follows a query that changes from elsewhere, and keeps what is typed while a write is under way", async () => {
+    stubApi((c) => (c.path === "/catalog/search" ? { status: 200, body: catalogAnswer([item(239, "Naruto")]) } : undefined));
+    const router = renderAt("/add");
+    const user = userEvent.setup();
+    const box = await screen.findByTestId("add-search");
+    await user.type(box, "naruto");
+    await waitFor(() => expect(router.state.location.search).toEqual({ q: "naruto" }));
+    await user.type(box, " s");
+    await waitFor(() => expect(router.state.location.search).toEqual({ q: "naruto s" }));
+    expect(box).toHaveValue("naruto s");
+    await act(() => router.navigate({ to: "/add", search: { q: "Shiro Zoku" } } as never));
+    expect(box).toHaveValue("Shiro Zoku");
+    await act(() => new Promise((r) => setTimeout(r, 400)));
+    expect(router.state.location.search).toEqual({ q: "Shiro Zoku" });
   });
 
   it("explains an empty search", async () => {

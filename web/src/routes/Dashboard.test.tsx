@@ -64,6 +64,16 @@ describe("SetupPrompt", () => {
 });
 
 describe("problemsOf", () => {
+  it("ends the state of a storage root with a full stop, with and without a reason", async () => {
+    const roots = [
+      { ...ROOT, health: "empty", healthy: false, reason: "root lists nothing" },
+      { ...ROOT, id: 2, name: "second", health: "missing", healthy: false },
+    ] as Dashboard["storage_roots"];
+    renderRouted(<>{problemsOf(dash({ storage_roots: roots }), undefined).map((p) => <p key={p.key} data-testid={p.key}>{p.text}</p>)}</>);
+    expect(await screen.findByTestId("root-1")).toHaveTextContent("Storage root library is empty: root lists nothing. Nothing that depends on it");
+    expect(screen.getByTestId("root-2")).toHaveTextContent("Storage root second is missing. Nothing that depends on it");
+  });
+
   it("lists what a person must act on", () => {
     const d = dash({
       datasets: { loaded: false, sources: [], loaded_at: null } as unknown as Dashboard["datasets"],

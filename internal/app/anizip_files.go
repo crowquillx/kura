@@ -262,18 +262,17 @@ func (a *App) runAniZipFileLookups(ctx context.Context, j worker.Job, targets ma
 	var res AniZipLookupResult
 	files := a.anizipFiles(ctx)
 	q := a.Store.Q()
-	due, err := q.ListDueAniZipFileLookups(ctx, db.ListDueAniZipFileLookupsParams{Now: store.NullString(a.Store.Now()), Max: anizipLookupBatch})
+	due, err := q.ListDueAniZipFileLookups(ctx, store.NullString(a.Store.Now()))
 	if err != nil {
 		return res, err
 	}
+	due = usefulLookups(due, targets, manualOnly)
+	due = due[:min(len(due), anizipLookupBatch)]
 	for _, row := range due {
 		if err := ctx.Err(); err != nil {
 			return res, err
 		}
 		k := lookupKey{row.Ed2k, row.Size}
-		if manualOnly[k] || len(targets[k]) == 0 {
-			continue // nothing left that the answer could change
-		}
 		now := store.NullString(a.Store.Now())
 		set := db.SetAniZipFileLookupOutcomeParams{Now: now, Record: "{}", Ed2k: row.Ed2k, Size: row.Size}
 		// A record kept earlier is not asked for a second time.

@@ -5,23 +5,19 @@
 # nightly image when it passes, so CI runs once per push, not twice.
 #
 # Cost control, in order:
-#   - a change to documents alone starts nothing (paths-ignore);
 #   - the "changes" job decides which halves run: the Go jobs skip on a
-#     web-only change, the web job on a Go-only change;
+#     web-only change, the web job on a Go-only change, and every one of
+#     them on a change to documents alone;
 #   - a newer push to the same branch or pull request cancels the older run.
 #
 # "CI result" is the one job to require in branch protection: it passes
-# when every job that ran passed, and a skipped job counts as passed.
+# when every job that ran passed, and a skipped job counts as passed. The
+# pull_request trigger must have no path filter: a workflow that does not
+# start leaves a required check pending for ever.
 name: CI
 
 on:
   pull_request:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "LICENSE"
-      - "deploy/**"
-      - ".github/dependabot.yml"
   # release.yml and nightly.yml call this with full: true before publishing.
   workflow_call:
     inputs:

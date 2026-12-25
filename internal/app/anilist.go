@@ -140,12 +140,18 @@ func (a *App) AniListSettings(ctx context.Context) (AniListAccount, error) {
 	return cfg, err
 }
 
-func (a *App) storeAniList(ctx context.Context, cfg AniListAccount) error {
-	var err error
-	if cfg.ClientSecret, err = a.SealSecret(UseAniListSecret, cfg.ClientSecret); err != nil {
+// storeAniList stores the configuration with its secrets sealed. An empty
+// secret removes the stored one only when its use is listed in cleared.
+func (a *App) storeAniList(ctx context.Context, cfg AniListAccount, cleared ...string) error {
+	var old AniListAccount
+	_, err := a.Store.Setting(ctx, SettingKeyAniList, &old)
+	if err != nil {
 		return err
 	}
-	if cfg.Token, err = a.SealSecret(UseAniListToken, cfg.Token); err != nil {
+	if cfg.ClientSecret, err = a.resealSecret(UseAniListSecret, cfg.ClientSecret, old.ClientSecret, slices.Contains(cleared, UseAniListSecret)); err != nil {
+		return err
+	}
+	if cfg.Token, err = a.resealSecret(UseAniListToken, cfg.Token, old.Token, slices.Contains(cleared, UseAniListToken)); err != nil {
 		return err
 	}
 	return a.Store.SetSetting(ctx, SettingKeyAniList, cfg)
@@ -246,7 +252,11 @@ func (a *App) SetAniListSettings(ctx context.Context, in AniListInput) (AniListA
 	if len(bad) > 0 {
 		return cfg, &ErrInvalidAniList{Fields: bad}
 	}
-	if err := a.storeAniList(ctx, cfg); err != nil {
+	var cleared []string
+	if in.ClearClientSecret {
+		cleared = append(cleared, UseAniListSecret)
+	}
+	if err := a.storeAniList(ctx, cfg, cleared...); err != nil {
 		return cfg, err
 	}
 	return cfg, a.Store.Emit(ctx, a.Store.Q(), "settings.changed", map[string]any{"keys": []string{SettingKeyAniList}})
@@ -363,7 +373,7 @@ func (a *App) DisconnectAniList(ctx context.Context) error {
 	}
 	user := cfg.UserName
 	cfg.Token, cfg.TokenExpiresAt, cfg.UserID, cfg.UserName, cfg.ConnectedAt, cfg.State, cfg.TokenRefused = "", "", 0, "", "", nil, false
-	if err := a.storeAniList(ctx, cfg); err != nil {
+	if err := a.storeAniList(ctx, cfg, UseAniListToken); err != nil {
 		return err
 	}
 	return a.Store.Emit(ctx, a.Store.Q(), "anilist.disconnected", map[string]any{"user": user})

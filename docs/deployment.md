@@ -80,7 +80,7 @@ While no user exists, every start of `kura serve` makes a new one-time token. It
 | The machine Kura runs on, straight to the port (`curl localhost:8484/…`) | Not needed |
 | Another machine on the local network (a private, link-local or Tailscale address) | Not needed |
 | A machine outside the local network | Needed |
-| Through a reverse proxy | Not needed when the client address is local: the one a trusted proxy reports, or, for a proxy that is not trusted, the first address of `X-Forwarded-For` |
+| Through a reverse proxy | Not needed when the client address is local: the one a trusted proxy reports, or, for a proxy that is not trusted, every address in `X-Forwarded-For` |
 | The host of a container, through a published port | Not needed: the request arrives from the bridge address, which is private |
 
 Send it as `"setup_token"` in the body or as the header `X-Setup-Token`. `GET /api/v1/setup/status` answers `token_required` for the caller. The token stops working and the file is removed as soon as the administrator exists; a restart before that makes a new one.

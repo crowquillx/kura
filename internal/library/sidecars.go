@@ -199,6 +199,7 @@ func PreferredEpisodeTitle(titles map[string]string, order []string) string {
 var (
 	anidbLink = regexp.MustCompile(`https?://anidb\.net/\S+ \[([^\]]*)\]`)
 	isoDate   = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+	partDate  = regexp.MustCompile(`^\d{4}(-\d{2}(-\d{2})?)?$`)
 )
 
 // CleanDescription turns an AniDB description into plain text: its inline
@@ -251,7 +252,7 @@ func status(m *Meta, now time.Time) string {
 	}
 	today := now.UTC().Format("2006-01-02")
 	switch {
-	case isoDate.MatchString(m.EndDate) && m.EndDate < today:
+	case Ended(m.EndDate, today):
 		return "Ended"
 	case isoDate.MatchString(m.StartDate) && m.StartDate > today:
 		return "Upcoming"
@@ -259,6 +260,12 @@ func status(m *Meta, now time.Time) string {
 		return "Continuing"
 	}
 	return ""
+}
+
+// Ended reports whether an end date lies before today. The date may be only a
+// year, or a year and a month; it is past once that whole period is.
+func Ended(end, today string) bool {
+	return partDate.MatchString(end) && end < today[:len(end)]
 }
 
 // MaxNFOTags is the number of tags a tvshow.nfo carries.

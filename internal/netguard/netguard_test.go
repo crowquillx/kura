@@ -76,6 +76,19 @@ func TestRetriesHonourRetryAfter(t *testing.T) {
 	if _, err := cl.Do(context.Background(), get(ts.URL)); err == nil || (*waits)[0] != 2*time.Second {
 		t.Errorf("cap: waits %v err %v", *waits, err)
 	}
+	// So is one too large for a Duration, or for an integer.
+	for _, v := range []string{"10000000000", "100000000000000000000"} {
+		huge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Retry-After", v)
+			w.WriteHeader(http.StatusTooManyRequests)
+		}))
+		cl, waits := client(1)
+		_, _ = cl.Do(context.Background(), get(huge.URL))
+		huge.Close()
+		if fmt.Sprint(*waits) != "[30s]" {
+			t.Errorf("Retry-After %s: waits %v", v, *waits)
+		}
+	}
 }
 
 func TestBodyCapAndOtherStatuses(t *testing.T) {

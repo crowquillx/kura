@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"sort"
 	"strings"
@@ -112,8 +113,10 @@ func TestParseTorrent(t *testing.T) {
 		"truncated":     data[:len(data)/2],
 		"v2 only":       v2only,
 		"negative size": benc(map[string]any{"info": map[string]any{"name": "x", "length": -5, "pieces": "p"}}),
-		"deep":          []byte("d4:info" + strings.Repeat("l", 200) + strings.Repeat("e", 200) + "e"),
-		"huge string":   []byte("d4:info99999999:xe"),
+		"huge sizes": benc(map[string]any{"info": map[string]any{"name": "x", "pieces": "p", "files": []any{
+			map[string]any{"length": math.MaxInt64, "path": []any{"a"}}, map[string]any{"length": math.MaxInt64, "path": []any{"b"}}}}}),
+		"deep":        []byte("d4:info" + strings.Repeat("l", 200) + strings.Repeat("e", 200) + "e"),
+		"huge string": []byte("d4:info99999999:xe"),
 	}
 	for name, b := range bad {
 		if _, err := ParseTorrent(b); !errors.Is(err, ErrBadFile) {
@@ -150,7 +153,9 @@ func TestParseNZB(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v\nwant %+v", got, want)
 	}
-	for name, b := range map[string]string{"empty": "", "html": "<html><body>no</body></html>", "no files": `<nzb><head></head></nzb>`, "broken": `<nzb><file subject="x"><segments>`} {
+	for name, b := range map[string]string{"empty": "", "html": "<html><body>no</body></html>", "no files": `<nzb><head></head></nzb>`, "broken": `<nzb><file subject="x"><segments>`,
+		"huge file":  `<nzb><file><segments><segment bytes="9223372036854775807"/><segment bytes="1"/></segments></file></nzb>`,
+		"huge files": `<nzb><file><segments><segment bytes="9223372036854775807"/></segments></file><file><segments><segment bytes="1"/></segments></file></nzb>`} {
 		if _, err := ParseNZB([]byte(b)); !errors.Is(err, ErrBadFile) {
 			t.Errorf("%s: %v", name, err)
 		}

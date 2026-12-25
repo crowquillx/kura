@@ -144,6 +144,12 @@ func TestProvisionalAnime(t *testing.T) {
 		t.Fatalf("episodes of the provisional anime: %+v", eps)
 	}
 	epIDs := []int64{eps[0].ID, eps[1].ID}
+	// A count stated later replaces the stored one.
+	_, err = v.e.ConfirmProvisional(v.ctx, four.ID, Provisional{Title: "Brand New Show", Type: "ONA", EpisodeCount: 13}, []ProvisionalEpisode{{"R", 4}}, "")
+	v.must(err)
+	if row, err = v.st.Q().GetAnime(v.ctx, animeID); err != nil || row.EpisodeCount.Int64 != 13 {
+		t.Fatalf("episode count after 13 was stated: %+v %v", row.EpisodeCount, err)
+	}
 	confirmed := v.asset("Brand New Show - 03 [1080p].mkv")
 	if confirmed.Ident.Status != "confirmed" || confirmed.Ident.Manual != 1 || !strings.Contains(confirmed.Ident.Summary, "provisional anime") || len(confirmed.Eps) != 1 {
 		t.Fatalf("confirmed as provisional: %+v eps %v", confirmed.Ident, confirmed.Eps)

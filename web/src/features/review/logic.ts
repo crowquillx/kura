@@ -90,6 +90,8 @@ export type KeyAction =
 /** The action bound to a key press, or null. Modifier chords are left to the browser. */
 export function keyAction(e: KeyLike): KeyAction | null {
   if (e.metaKey || e.ctrlKey || e.altKey) return null;
+  // A held key walks the list, but decides one file only.
+  if (e.repeat && e.key !== "j" && e.key !== "k") return null;
   if (/^[1-9]$/.test(e.key)) return { type: "confirm", index: Number(e.key) - 1 };
   switch (e.key) {
     case "j":

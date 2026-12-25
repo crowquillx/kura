@@ -121,8 +121,12 @@ UPDATE acquisitions SET state = sqlc.arg(to_state), resume_state = sqlc.arg(resu
 WHERE id = sqlc.arg(id) AND state = sqlc.arg(from_state);
 
 -- name: SetAcquisitionCandidate :exec
--- Another candidate: its errors are its own.
-UPDATE acquisitions SET candidate_index = ?, uncached_tried = ?, info_hash = ?, title = ?, score = ?, backend_id = ?, job_id = ?, errors = 0, updated_at = ? WHERE id = ?;
+-- Another candidate: its errors are its own. Selecting the same candidate
+-- again keeps the count.
+UPDATE acquisitions SET errors = CASE WHEN candidate_index = sqlc.arg(candidate_index) THEN errors ELSE 0 END, candidate_index = sqlc.arg(candidate_index),
+    uncached_tried = sqlc.arg(uncached_tried), info_hash = sqlc.arg(info_hash), title = sqlc.arg(title), score = sqlc.arg(score), backend_id = sqlc.arg(backend_id),
+    job_id = sqlc.arg(job_id), updated_at = sqlc.arg(updated_at)
+WHERE id = sqlc.arg(id);
 
 -- name: SetAcquisitionJob :exec
 -- A new job (or none): the progress, the stall clock and the completion

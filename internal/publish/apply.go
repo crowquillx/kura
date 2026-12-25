@@ -479,14 +479,16 @@ func (a *applier) flush() error {
 		if err := a.m.step(Step{Kind: StepJournalCommit}); err != nil {
 			return err
 		}
-		if err := a.j.Commit(a.done); err != nil {
-			for _, k := range a.doneAt {
+		err := a.j.Commit(a.done)
+		doneAt := a.doneAt
+		a.done, a.doneAt = a.done[:0], a.doneAt[:0]
+		if err != nil {
+			for _, k := range doneAt {
 				r := &a.res.Ops[k]
 				r.Outcome, r.Detail, r.Err = OutcomeFailed, "journal commit: "+err.Error(), err
 			}
 			return fmt.Errorf("publish: journal commit: %w", err)
 		}
-		a.done, a.doneAt = a.done[:0], a.doneAt[:0]
 	}
 	if len(a.discard) > 0 {
 		if err := a.m.step(Step{Kind: StepJournalDiscard}); err != nil {
@@ -795,7 +797,7 @@ func (p *Publisher) linkAt(ctx context.Context, rel string) (int, string, error)
 	switch {
 	case err == nil:
 		return atLink, target, nil
-	case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
+	case isAbsent(err):
 		return atAbsent, "", nil
 	case errors.Is(err, syscall.EINVAL):
 		return atOther, "", nil
@@ -951,7 +953,7 @@ func (a *applier) exec(op Op) (OpResult, error) {
 	case OpRemoveFile:
 		in, err := p.fs.Lstat(ctx, p.abs(op.RelPath))
 		switch {
-		case errors.Is(err, fs.ErrNotExist):
+		case isAbsent(err):
 			return a.journaled(op, "already absent", nil)
 		case err != nil:
 			return failed(op, err), nil
@@ -965,7 +967,7 @@ func (a *applier) exec(op Op) (OpResult, error) {
 	case OpRmdirEmpty:
 		in, err := p.fs.Lstat(ctx, p.abs(op.RelPath))
 		switch {
-		case errors.Is(err, fs.ErrNotExist):
+		case isAbsent(err):
 			return a.journaled(op, "already absent", nil)
 		case err != nil:
 			return failed(op, err), nil

@@ -126,7 +126,7 @@ func (a *env) cmdSecrets(args []string) error {
 		return errors.New("usage: kura secrets status | reset --yes")
 	}
 	fs := a.flags("secrets " + args[0])
-	yes := fs.Bool("yes", false, "reset: confirm that every stored secret that cannot be read is to be removed")
+	yes := fs.Bool("yes", false, "reset: confirm that the stored secrets, which cannot be read, are to be removed")
 	asJSON := fs.Bool("json", false, "print JSON")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
@@ -149,6 +149,9 @@ func (a *env) cmdSecrets(args []string) error {
 		n, err := a.app.ResetSecrets(a.ctx)
 		if err != nil {
 			return err
+		}
+		if *asJSON {
+			return a.printJSON(map[string]any{"removed": n})
 		}
 		fmt.Fprintf(a.out, "secrets reset: %d stored values removed; enter them again (kura settings set …, or the web interface)\n", n)
 		return nil

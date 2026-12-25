@@ -43,11 +43,15 @@ function MediaServerForm({ initial }: { initial: MediaServer }) {
     onSuccess: () => {
       toast.ok("Media server settings saved");
       setApiKey("");
-      void client.invalidateQueries({ queryKey: qk.mediaServer });
+      return client.invalidateQueries({ queryKey: qk.mediaServer });
     },
   });
   const test = useMutation({
     mutationFn: () => api.post<MediaServerTest>("/settings/media-server/test", { body: body() }),
+    onMutate: () => {
+      setResult(null);
+      if (save.isError) save.reset();
+    },
     onSuccess: setResult,
   });
   // Removing the stored key is its own request: the server takes it only with the media server disabled and no new key.
@@ -57,7 +61,7 @@ function MediaServerForm({ initial }: { initial: MediaServer }) {
       toast.ok("Media server key removed", "Notifications are off until a new key is saved.");
       setApiKey("");
       setClearing(false);
-      void client.invalidateQueries({ queryKey: qk.mediaServer });
+      return client.invalidateQueries({ queryKey: qk.mediaServer });
     },
     onError: (e) => {
       setClearing(false);
@@ -70,11 +74,12 @@ function MediaServerForm({ initial }: { initial: MediaServer }) {
 
   function submit(e: FormEvent) {
     e.preventDefault();
+    if (test.isError) test.reset();
     save.mutate();
   }
 
   return (
-    <form onSubmit={submit} className="flex flex-col gap-3" aria-label="Media server">
+    <form onSubmit={submit} className="flex flex-col gap-3" aria-label="Media server" inert={save.isPending || clear.isPending}>
       <Checkbox
         label="Notify the media server after a publish"
         hint="Kura asks Silo to scan the folders a publish changed. Kura never asks it to read files on Kura's behalf."

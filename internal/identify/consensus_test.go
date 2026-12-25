@@ -31,6 +31,7 @@ func TestTitleTieBreak(t *testing.T) {
 		name    string
 		release string
 		titles  *TitleIndex
+		context *Context
 		opt     Options
 		status  string
 		reason  string
@@ -55,12 +56,16 @@ func TestTitleTieBreak(t *testing.T) {
 			status: StatusReview, reason: ReasonAmbiguousAnime},
 		{name: "the title names one candidate and the year another: a person decides", release: "Long.Show.The.Final.Feature.2003.1080p.BluRay-Grp.mkv", titles: rich, opt: low,
 			status: StatusReview, reason: ReasonAmbiguousAnime, year: "conflict"},
+		{name: "a search for one of them does not settle that contradiction", release: "Long.Show.The.Final.Feature.2003.1080p.BluRay-Grp.mkv", titles: rich, opt: low,
+			context: &Context{AID: 2}, status: StatusReview, reason: ReasonAmbiguousAnime, year: "conflict"},
 		{name: "a year that is nobody's does not stop the title", release: "Long.Show.The.Final.Feature.1999.1080p.BluRay-Grp.mkv", titles: rich, opt: low,
 			status: StatusAuto, refs: refs(2, "R", 1), year: "silent"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			res := Identify(input(c.release, link), ix, c.titles, c.opt)
+			in := input(c.release, link)
+			in.Context = c.context
+			res := Identify(in, ix, c.titles, c.opt)
 			if res.Status != c.status || (c.reason != "" && res.Reason != c.reason) {
 				t.Fatalf("%s/%s, want %s/%s\n%s", res.Status, res.Reason, c.status, c.reason, res.Summary)
 			}
@@ -90,7 +95,7 @@ func TestTitleTieBreak(t *testing.T) {
 			if year != c.year {
 				t.Errorf("year in the tie-break evidence: %q, want %q", year, c.year)
 			}
-			if again := Identify(input(c.release, link), ix, c.titles, c.opt); again.Hash() != res.Hash() {
+			if again := Identify(in, ix, c.titles, c.opt); again.Hash() != res.Hash() {
 				t.Error("not deterministic")
 			}
 		})

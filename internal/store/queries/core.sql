@@ -349,6 +349,9 @@ INSERT INTO anime (anidb_aid, provisional, type, main_title, year, episode_count
 VALUES (NULL, 1, ?, ?, ?, ?, ?, ?)
 RETURNING id;
 
+-- name: SetProvisionalEpisodeCount :exec
+UPDATE anime SET episode_count = ?, updated_at = ? WHERE id = ? AND provisional = 1;
+
 -- name: PromoteAnime :execrows
 UPDATE anime SET anidb_aid = ?, provisional = 0, type = ?, main_title = ?, year = ?, updated_at = ?
 WHERE id = ? AND anidb_aid IS NULL AND provisional = 1;

@@ -568,7 +568,7 @@ func (s *Sender) Send(ctx context.Context, t Target, m Message, deliveryID int64
 		return req, nil
 	})
 	out := Outcome{Status: res.Status}
-	if d, ok := retryAfterOf(res.Header); ok {
+	if d, ok := netguard.RetryAfter(res.Header, s.HTTP.Clock()); ok {
 		out.RetryAfter = d
 	}
 	switch {
@@ -581,17 +581,6 @@ func (s *Sender) Send(ctx context.Context, t Target, m Message, deliveryID int64
 		out.Err = fmt.Errorf("the receiver answered HTTP %d", res.Status)
 	}
 	return out
-}
-
-func retryAfterOf(h http.Header) (time.Duration, bool) {
-	if h == nil {
-		return 0, false
-	}
-	n, err := strconv.ParseFloat(strings.TrimSpace(h.Get("Retry-After")), 64)
-	if err != nil || n < 0 {
-		return 0, false
-	}
-	return time.Duration(n * float64(time.Second)), true
 }
 
 // Backoff is the wait before attempt number attempts+1: 30 s doubling to

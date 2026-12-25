@@ -115,4 +115,53 @@ describe("hand-off", () => {
     expect(await screen.findByText("Choose a .torrent or an .nzb file.")).toBeTruthy();
     expect(posts(calls)).toEqual([]);
   });
+
+  it("does not hand over the last release while the box already holds another", async () => {
+    const calls = stubApi((c) => (c.path === "/acquisitions/handoff" ? { status: 200, body: answer() } : undefined));
+    renderDialog();
+    const box = await screen.findByLabelText("Magnet or NZB link");
+    fireEvent.change(box, { target: { value: MAGNET } });
+    await screen.findByTestId("handoff-preview", {}, { timeout: 2000 });
+    const button = screen.getByTestId("handoff-submit");
+    expect(button).toBeEnabled();
+
+    const other = MAGNET.replaceAll("f", "e");
+    fireEvent.change(box, { target: { value: other } });
+    expect(button).toBeDisabled();
+    fireEvent.submit(screen.getByTestId("handoff-form"));
+    await waitFor(() => expect(button).toBeEnabled(), { timeout: 2000 });
+    expect(posts(calls)).toEqual([
+      { aid: 1, magnet: MAGNET, dry_run: true },
+      { aid: 1, magnet: other, dry_run: true },
+    ]);
+  });
+
+  it("reads the release again once after a name is typed, and keeps the preview meanwhile", async () => {
+    const calls = stubApi((c) => (c.path === "/acquisitions/handoff" ? { status: 200, body: answer({ title: (c.body as { title?: string }).title ?? "as stated" }) } : undefined));
+    renderDialog();
+    const file = new File([new Uint8Array([100, 52, 58])], "batch.torrent");
+    fireEvent.change(await screen.findByTestId("handoff-file"), { target: { files: [file] } });
+    const preview = await screen.findByTestId("handoff-preview");
+    const name = screen.getByLabelText("Release name");
+    for (const text of ["S", "Sh", "Shiro"]) fireEvent.change(name, { target: { value: text } });
+    expect(screen.getByTestId("handoff-submit")).toBeDisabled();
+    await waitFor(() => expect(preview).toHaveTextContent("Shiro"), { timeout: 2000 });
+    // The same element: it was never taken away.
+    expect(preview).toBeInTheDocument();
+    expect(posts(calls).map((b) => b.title)).toEqual([undefined, "Shiro"]);
+    await waitFor(() => expect(screen.getByTestId("handoff-submit")).toBeEnabled());
+  });
+
+  it("does not hand over the last release while a chosen file is being read", async () => {
+    const calls = stubApi((c) => (c.path === "/acquisitions/handoff" ? { status: 200, body: answer() } : undefined));
+    renderDialog();
+    fireEvent.change(await screen.findByLabelText("Magnet or NZB link"), { target: { value: MAGNET } });
+    await screen.findByTestId("handoff-preview", {}, { timeout: 2000 });
+    const button = screen.getByTestId("handoff-submit");
+    expect(button).toBeEnabled();
+    fireEvent.change(screen.getByTestId("handoff-file"), { target: { files: [new File([new Uint8Array([100, 52, 58])], "batch.torrent")] } });
+    expect(button).toBeDisabled();
+    await waitFor(() => expect(button).toBeEnabled(), { timeout: 2000 });
+    expect(posts(calls).at(-1)).toEqual({ aid: 1, torrent_base64: "ZDQ6", file_name: "batch.torrent", dry_run: true });
+  });
 });

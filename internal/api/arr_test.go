@@ -4,13 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/crowquillx/kura/internal/app"
 	"github.com/crowquillx/kura/internal/arr"
 	"github.com/crowquillx/kura/internal/quality"
+	"github.com/crowquillx/kura/internal/store/db"
 	"github.com/crowquillx/kura/internal/testfakes"
 )
 
@@ -239,5 +243,77 @@ func TestArrSyncFlow(t *testing.T) {
 	}
 	if fake.Calls("/api/v3/customformat") == 0 {
 		t.Fatal("the fake was never asked for the custom formats")
+	}
+}
+
+// TestArrSyncKeepsAnEditMadeDuringTheFetch: a profile saved while the sync
+// waits for Sonarr keeps its new name and fields, SeaDex mapping included.
+func TestArrSyncKeepsAnEditMadeDuringTheFetch(t *testing.T) {
+	h, fake := arrHarness(t)
+	var during atomic.Pointer[func()]
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if edit := during.Swap(nil); edit != nil {
+			(*edit)()
+		}
+		fake.Server.Config.Handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(slow.Close)
+	h.want(h.do("POST", "/arr-sources", M{"name": "sonarr", "base_url": slow.URL, "api_key": fake.APIKey, "profile": "Anime Remux"}), 201)
+	id := h.want(h.do("POST", "/quality-profiles/from-arr", M{"source": "sonarr"}), 201).Body["profile"].(map[string]any)["id"].(float64)
+
+	fake.SetProfile("minFormatScore", 150)
+	p := storedProfile(h, id)
+	p.Size.MaxMBPerEpisode = 9000
+	p.Arr.SeaDex.Best = []string{"Kura Best"}
+	doc, err := json.Marshal(p)
+	h.must(err)
+	edit := func() {
+		if _, err := h.rt.Store.Q().UpdateQualityProfile(h.ctx, db.UpdateQualityProfileParams{Name: "Renamed", SchemaVersion: int64(p.SchemaVersion),
+			Document: string(doc), UpdatedAt: h.rt.Store.Now(), ID: int64(id)}); err != nil {
+			t.Error(err)
+		}
+	}
+	during.Store(&edit)
+	res := h.want(h.do("POST", fmt.Sprintf("/quality-profiles/%.0f/sync-arr", id), nil), 200).Body["result"].(map[string]any)
+	if res["stored"] != true || res["profile"] != "Renamed" {
+		t.Errorf("sync: %v", res)
+	}
+	row, err := h.rt.Store.Q().GetQualityProfile(h.ctx, int64(id))
+	h.must(err)
+	got := storedProfile(h, id)
+	if row.Name != "Renamed" || got.Size.MaxMBPerEpisode != 9000 || strings.Join(got.Arr.SeaDex.Best, ",") != "Kura Best" || got.Arr.MinFormatScore != 150 {
+		t.Fatalf("after the sync: name %q, max size %v, SeaDex %+v, min score %d", row.Name, got.Size.MaxMBPerEpisode, got.Arr.SeaDex, got.Arr.MinFormatScore)
+	}
+}
+
+// TestArrSyncDoesNotRelink: a profile unlinked while its sync waits for
+// Sonarr stays unlinked and unchanged.
+func TestArrSyncDoesNotRelink(t *testing.T) {
+	h, fake := arrHarness(t)
+	var during atomic.Pointer[func()]
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if act := during.Swap(nil); act != nil {
+			(*act)()
+		}
+		fake.Server.Config.Handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(slow.Close)
+	h.want(h.do("POST", "/arr-sources", M{"name": "sonarr", "base_url": slow.URL, "api_key": fake.APIKey, "profile": "Anime Remux"}), 201)
+	id := h.want(h.do("POST", "/quality-profiles/from-arr", M{"source": "sonarr"}), 201).Body["profile"].(map[string]any)["id"].(float64)
+
+	fake.SetProfile("minFormatScore", 150)
+	unlink := func() {
+		if err := h.rt.UnlinkArrProfile(h.ctx, int64(id), true); err != nil {
+			t.Error(err)
+		}
+	}
+	during.Store(&unlink)
+	if res := h.do("POST", fmt.Sprintf("/quality-profiles/%.0f/sync-arr", id), nil); res.Status != 409 {
+		t.Errorf("a sync of a profile unlinked under it: %d %v", res.Status, res.Body)
+	}
+	links, err := h.rt.ArrLinks(h.ctx)
+	h.must(err)
+	if len(links) != 0 || storedProfile(h, id).Arr != nil {
+		t.Fatalf("linked again: %+v", links)
 	}
 }

@@ -6,7 +6,7 @@ import type { BulkMonitorAction, BulkMonitorResult, MonitorMode } from "../api/t
 import { MONITOR_MODES } from "../api/types";
 import { num } from "../lib/format";
 import { Dialog } from "../ui/Dialog";
-import { Button, Field, Select } from "../ui/primitives";
+import { Button, ErrorState, Field, Select } from "../ui/primitives";
 import { toast } from "../ui/Toast";
 import { MODE } from "./monitor";
 
@@ -83,7 +83,9 @@ export function BulkMonitorDialog({ action, aids, onClose, onDone }: { action: B
     >
       <div className="flex flex-col gap-3">
         {needsProfile ? (
-          list.length === 0 && !profiles.isPending ? (
+          profiles.isLoadingError ? (
+            <ErrorState error={profiles.error} retry={() => void profiles.refetch()} />
+          ) : list.length === 0 && !profiles.isPending ? (
             <p className="text-sm text-warn">No quality profile exists yet. Create one under Settings → Quality first.</p>
           ) : (
             <Field label="Quality profile">

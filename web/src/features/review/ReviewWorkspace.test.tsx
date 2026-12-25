@@ -153,6 +153,14 @@ describe("keyAction", () => {
     expect(keyAction({ key: "r", ctrlKey: true })).toBeNull();
     expect(keyAction({ key: "0" })).toBeNull();
   });
+
+  it("walks on while a key is held, and decides once", () => {
+    expect(keyAction({ key: "j", repeat: true })).toEqual({ type: "next" });
+    expect(keyAction({ key: "k", repeat: true })).toEqual({ type: "previous" });
+    expect(keyAction({ key: "1", repeat: true })).toBeNull();
+    expect(keyAction({ key: "x", repeat: true })).toBeNull();
+    expect(keyAction({ key: "i", repeat: true })).toBeNull();
+  });
 });
 
 describe("review reasons in words", () => {
@@ -218,6 +226,30 @@ describe("review keyboard flow", () => {
     await user.keyboard("x");
     await waitFor(() => expect(api.decisions()).toHaveLength(2));
     expect(api.decisions()[1]).toMatchObject({ path: "/identifications/2/reject", body: {} });
+  });
+
+  it("decides one file while a key is held", async () => {
+    const api = server();
+    const { user } = setup();
+    await screen.findByTestId("review-list");
+    await user.keyboard("{x>3/}");
+    await waitFor(() => expect(api.decisions()).toHaveLength(1));
+    await waitFor(() => expect(detailId()).toBe("2"));
+    expect(api.decisions()).toHaveLength(1);
+  });
+
+  it("takes a negative offset for a whole folder, also with the minus sign of a text", async () => {
+    server();
+    const { user } = setup();
+    await screen.findByTestId("review-list");
+    await user.keyboard("b");
+    const field = within(await screen.findByRole("dialog")).getByLabelText("Offset");
+    expect(field).not.toHaveAttribute("inputmode", "numeric");
+    await user.clear(field);
+    await user.type(field, "\u221212");
+    expect(field).not.toBeInvalid();
+    await user.type(field, "x");
+    expect(field).toBeInvalid();
   });
 
   it("puts the item back when the server refuses", async () => {

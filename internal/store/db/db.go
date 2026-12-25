@@ -138,6 +138,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.countUsersStmt, err = db.PrepareContext(ctx, countUsers); err != nil {
 		return nil, fmt.Errorf("error preparing query CountUsers: %w", err)
 	}
+	if q.deleteAniDBEpisodeStmt, err = db.PrepareContext(ctx, deleteAniDBEpisode); err != nil {
+		return nil, fmt.Errorf("error preparing query DeleteAniDBEpisode: %w", err)
+	}
 	if q.deleteAniDBEpisodesStmt, err = db.PrepareContext(ctx, deleteAniDBEpisodes); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteAniDBEpisodes: %w", err)
 	}
@@ -975,6 +978,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.setAniDBFileLookupRecordStmt, err = db.PrepareContext(ctx, setAniDBFileLookupRecord); err != nil {
 		return nil, fmt.Errorf("error preparing query SetAniDBFileLookupRecord: %w", err)
 	}
+	if q.setAniDBFileLookupUnresolvedStmt, err = db.PrepareContext(ctx, setAniDBFileLookupUnresolved); err != nil {
+		return nil, fmt.Errorf("error preparing query SetAniDBFileLookupUnresolved: %w", err)
+	}
 	if q.setAniListRuleMonitorStoppedStmt, err = db.PrepareContext(ctx, setAniListRuleMonitorStopped); err != nil {
 		return nil, fmt.Errorf("error preparing query SetAniListRuleMonitorStopped: %w", err)
 	}
@@ -1055,6 +1061,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.setPresentationShowIDModeStmt, err = db.PrepareContext(ctx, setPresentationShowIDMode); err != nil {
 		return nil, fmt.Errorf("error preparing query SetPresentationShowIDMode: %w", err)
+	}
+	if q.setProvisionalEpisodeCountStmt, err = db.PrepareContext(ctx, setProvisionalEpisodeCount); err != nil {
+		return nil, fmt.Errorf("error preparing query SetProvisionalEpisodeCount: %w", err)
 	}
 	if q.setRunningJobPayloadStmt, err = db.PrepareContext(ctx, setRunningJobPayload); err != nil {
 		return nil, fmt.Errorf("error preparing query SetRunningJobPayload: %w", err)
@@ -1372,6 +1381,11 @@ func (q *Queries) Close() error {
 	if q.countUsersStmt != nil {
 		if cerr := q.countUsersStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing countUsersStmt: %w", cerr)
+		}
+	}
+	if q.deleteAniDBEpisodeStmt != nil {
+		if cerr := q.deleteAniDBEpisodeStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing deleteAniDBEpisodeStmt: %w", cerr)
 		}
 	}
 	if q.deleteAniDBEpisodesStmt != nil {
@@ -2769,6 +2783,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing setAniDBFileLookupRecordStmt: %w", cerr)
 		}
 	}
+	if q.setAniDBFileLookupUnresolvedStmt != nil {
+		if cerr := q.setAniDBFileLookupUnresolvedStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setAniDBFileLookupUnresolvedStmt: %w", cerr)
+		}
+	}
 	if q.setAniListRuleMonitorStoppedStmt != nil {
 		if cerr := q.setAniListRuleMonitorStoppedStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing setAniListRuleMonitorStoppedStmt: %w", cerr)
@@ -2902,6 +2921,11 @@ func (q *Queries) Close() error {
 	if q.setPresentationShowIDModeStmt != nil {
 		if cerr := q.setPresentationShowIDModeStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing setPresentationShowIDModeStmt: %w", cerr)
+		}
+	}
+	if q.setProvisionalEpisodeCountStmt != nil {
+		if cerr := q.setProvisionalEpisodeCountStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setProvisionalEpisodeCountStmt: %w", cerr)
 		}
 	}
 	if q.setRunningJobPayloadStmt != nil {
@@ -3186,6 +3210,7 @@ type Queries struct {
 	countReviewReasonsStmt                 *sql.Stmt
 	countUnreferencedAssetsStmt            *sql.Stmt
 	countUsersStmt                         *sql.Stmt
+	deleteAniDBEpisodeStmt                 *sql.Stmt
 	deleteAniDBEpisodesStmt                *sql.Stmt
 	deleteAniDBRelationsStmt               *sql.Stmt
 	deleteAniDBTitlesStmt                  *sql.Stmt
@@ -3465,6 +3490,7 @@ type Queries struct {
 	setAniDBFileLookupFoundStmt            *sql.Stmt
 	setAniDBFileLookupMissedStmt           *sql.Stmt
 	setAniDBFileLookupRecordStmt           *sql.Stmt
+	setAniDBFileLookupUnresolvedStmt       *sql.Stmt
 	setAniListRuleMonitorStoppedStmt       *sql.Stmt
 	setAniZipFileLookupFoundStmt           *sql.Stmt
 	setAniZipFileLookupOutcomeStmt         *sql.Stmt
@@ -3492,6 +3518,7 @@ type Queries struct {
 	setPresentationSeasonOrderStmt         *sql.Stmt
 	setPresentationSeasonTitleStmt         *sql.Stmt
 	setPresentationShowIDModeStmt          *sql.Stmt
+	setProvisionalEpisodeCountStmt         *sql.Stmt
 	setRunningJobPayloadStmt               *sql.Stmt
 	setShowIDModeOfShowStmt                *sql.Stmt
 	setShowSeasonOrderStmt                 *sql.Stmt
@@ -3577,6 +3604,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		countReviewReasonsStmt:                 q.countReviewReasonsStmt,
 		countUnreferencedAssetsStmt:            q.countUnreferencedAssetsStmt,
 		countUsersStmt:                         q.countUsersStmt,
+		deleteAniDBEpisodeStmt:                 q.deleteAniDBEpisodeStmt,
 		deleteAniDBEpisodesStmt:                q.deleteAniDBEpisodesStmt,
 		deleteAniDBRelationsStmt:               q.deleteAniDBRelationsStmt,
 		deleteAniDBTitlesStmt:                  q.deleteAniDBTitlesStmt,
@@ -3856,6 +3884,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		setAniDBFileLookupFoundStmt:            q.setAniDBFileLookupFoundStmt,
 		setAniDBFileLookupMissedStmt:           q.setAniDBFileLookupMissedStmt,
 		setAniDBFileLookupRecordStmt:           q.setAniDBFileLookupRecordStmt,
+		setAniDBFileLookupUnresolvedStmt:       q.setAniDBFileLookupUnresolvedStmt,
 		setAniListRuleMonitorStoppedStmt:       q.setAniListRuleMonitorStoppedStmt,
 		setAniZipFileLookupFoundStmt:           q.setAniZipFileLookupFoundStmt,
 		setAniZipFileLookupOutcomeStmt:         q.setAniZipFileLookupOutcomeStmt,
@@ -3883,6 +3912,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		setPresentationSeasonOrderStmt:         q.setPresentationSeasonOrderStmt,
 		setPresentationSeasonTitleStmt:         q.setPresentationSeasonTitleStmt,
 		setPresentationShowIDModeStmt:          q.setPresentationShowIDModeStmt,
+		setProvisionalEpisodeCountStmt:         q.setProvisionalEpisodeCountStmt,
 		setRunningJobPayloadStmt:               q.setRunningJobPayloadStmt,
 		setShowIDModeOfShowStmt:                q.setShowIDModeOfShowStmt,
 		setShowSeasonOrderStmt:                 q.setShowSeasonOrderStmt,

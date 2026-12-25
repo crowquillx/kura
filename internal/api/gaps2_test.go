@@ -223,7 +223,13 @@ func TestUIGaps(t *testing.T) {
 	if r := h.do("PUT", "/settings/media-server", M{"enabled": false, "kind": "silo", "base_url": "http://silo.invalid", "api_key": "x", "clear_api_key": true}); r.Status != 422 {
 		t.Errorf("clearing and setting at once: %d", r.Status)
 	}
-	if ms := h.want(h.do("GET", "/settings/media-server", nil), 200); ms.Body["api_key_set"] != true {
+	for _, bad := range []M{{"kind": "plex"}, {"kind": "silo", "base_url": "ftp://silo.invalid"}} {
+		bad["enabled"], bad["clear_api_key"] = false, true
+		if r := h.do("PUT", "/settings/media-server", bad); r.Status != 422 {
+			t.Errorf("clearing the key with %v: %d", bad, r.Status)
+		}
+	}
+	if ms := h.want(h.do("GET", "/settings/media-server", nil), 200); ms.Body["api_key_set"] != true || ms.Body["enabled"] != true {
 		t.Fatalf("a refused request changed the key: %s", ms.Raw)
 	}
 	cleared := h.want(h.do("PUT", "/settings/media-server", M{"enabled": false, "kind": "silo", "base_url": "http://silo.invalid", "clear_api_key": true}), 200)

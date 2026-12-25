@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/crowquillx/kura/internal/netguard"
 	"github.com/crowquillx/kura/internal/notify"
@@ -82,10 +83,23 @@ type WebhookInput struct {
 	// Recipient is the Pushover user or group key, or the Telegram chat.
 	Recipient *string `json:"recipient"`
 	// Priority sets the priority option of ntfy, Gotify and Pushover.
-	Priority *int `json:"priority"`
+	Priority PriorityInput `json:"priority"`
 	// GenerateSecret replaces the secret by a random one, which the
 	// answer carries once.
 	GenerateSecret bool `json:"generate_secret"`
+}
+
+// PriorityInput tells an absent priority, which keeps what is stored, from
+// null, which goes back to the service's default.
+type PriorityInput struct {
+	Set   bool
+	Value *int
+}
+
+// UnmarshalJSON is called only when the field is present, also for null.
+func (p *PriorityInput) UnmarshalJSON(b []byte) error {
+	p.Set = true
+	return json.Unmarshal(b, &p.Value)
 }
 
 // ErrInvalidWebhook carries the invalid fields of a webhook.
@@ -175,15 +189,16 @@ func (a *App) SaveWebhook(ctx context.Context, id int64, in WebhookInput) (Webho
 	if in.Name != nil {
 		cur.Name = strings.TrimSpace(*in.Name)
 	}
-	if cur.Name == "" || len(cur.Name) > 100 {
+	if cur.Name == "" || utf8.RuneCountInString(cur.Name) > 100 {
 		bad["name"] = "1 to 100 characters"
 	}
-	if in.Format != nil && *in.Format != cur.Format {
+	formatChanged := id != 0 && in.Format != nil && *in.Format != cur.Format
+	if formatChanged {
 		// A secret or a recipient means something else to another
 		// service; neither is carried over.
-		if id != 0 {
-			secret, recipient, opts.Priority = "", "", nil
-		}
+		secret, recipient, opts.Priority = "", "", nil
+	}
+	if in.Format != nil {
 		cur.Format = *in.Format
 	}
 	spec, known := notify.SpecOf(cur.Format)
@@ -192,7 +207,7 @@ func (a *App) SaveWebhook(ctx context.Context, id int64, in WebhookInput) (Webho
 	}
 	if in.URL != nil && *in.URL != "" {
 		url = strings.TrimSpace(*in.URL)
-	} else if spec.URL == notify.Defaulted && (url == "" || (in.Format != nil && id != 0 && in.URL == nil)) {
+	} else if spec.URL == notify.Defaulted && (url == "" || (formatChanged && in.URL == nil)) {
 		url = spec.DefaultURL
 	}
 	host, err := notify.CheckURL(url)
@@ -202,9 +217,8 @@ func (a *App) SaveWebhook(ctx context.Context, id int64, in WebhookInput) (Webho
 	if in.Recipient != nil {
 		recipient = strings.TrimSpace(*in.Recipient)
 	}
-	if in.Priority != nil {
-		p := *in.Priority
-		opts.Priority = &p
+	if in.Priority.Set {
+		opts.Priority = in.Priority.Value
 	}
 	generated := ""
 	switch {
@@ -237,7 +251,7 @@ func (a *App) SaveWebhook(ctx context.Context, id int64, in WebhookInput) (Webho
 				bad[field] = msg
 			}
 		}
-	} else if in.Priority != nil {
+	} else if in.Priority.Value != nil {
 		bad["priority"] = "this format has no priority"
 	}
 	if in.Kinds != nil {
@@ -345,7 +359,7 @@ func (a *App) DeleteWebhook(ctx context.Context, id int64) error {
 
 func (a *App) webhookSender(ctx context.Context) *notify.Sender {
 	c := &netguard.Client{HTTP: netguard.NewHTTPClient(a.SettingBool(ctx, SettingAllowPrivate), webhookTimeout), UserAgent: "Kura-Webhook/1",
-		Retries: -1, MaxBody: 64 << 10}
+		Retries: -1, MaxBody: 64 << 10, Now: a.Store.Clock}
 	if a.opts.TuneWebhooks != nil {
 		a.opts.TuneWebhooks(c)
 	}

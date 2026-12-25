@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/crowquillx/kura/internal/app"
 	"github.com/crowquillx/kura/internal/datasets"
@@ -73,8 +74,11 @@ func decodeLenient(r *http.Request, dst any) error { return decodeBody(r, dst, f
 
 func (s *Server) sonarrData(ctx context.Context) (*datasets.Loaded, error) {
 	data, _, err := s.app.Data(ctx)
-	if err != nil {
+	if errors.Is(err, datasets.ErrNoActive) {
 		return nil, &Error{Status: http.StatusServiceUnavailable, Code: "no_datasets", Message: "no mapping dataset is loaded; Kura cannot map a TVDB series to AniDB anime yet"}
+	}
+	if err != nil {
+		return nil, err
 	}
 	return data, nil
 }
@@ -143,7 +147,7 @@ func tagLabel(r *http.Request) (string, error) {
 		return "", err
 	}
 	label := strings.TrimSpace(in.Label)
-	if label == "" || len(label) > 100 {
+	if label == "" || utf8.RuneCountInString(label) > 100 {
 		return "", sonarrError(http.StatusBadRequest, "Label", "a tag needs a label of 1 to 100 characters", nil)
 	}
 	return label, nil
@@ -627,10 +631,8 @@ func (s *Server) requestSeries(ctx context.Context, st seriesState, in seriesInp
 	}
 	profile := in.QualityProfileID
 	if profile == 0 {
-		for _, m := range st.monitors {
-			profile = m.ProfileID
-			break
-		}
+		// The profile the series is shown with.
+		_, profile, _ = compatAnime(st.series.AIDs, st.titles, st.monitors)
 	}
 	outcomes, err := s.app.RequestMonitors(ctx, app.MonitorRequest{AIDs: aids, Mode: s.app.SonarrCompatMode(ctx), ProfileID: profile,
 		Origin: app.OriginSonarrCompat, OriginRef: originRef(st.series.TVDBID), Search: search})
@@ -726,7 +728,8 @@ func (s *Server) handleSonarrUpdateSeries(w http.ResponseWriter, r *http.Request
 			return err
 		}
 	}
-	// What stays monitored: the anime of the monitored seasons.
+	// What stays monitored: the anime of the monitored seasons. A request
+	// that names no season switches none off.
 	keep := map[int]bool{}
 	if in.Monitored == nil || *in.Monitored {
 		if len(on) > 0 {
@@ -739,9 +742,10 @@ func (s *Server) handleSonarrUpdateSeries(w http.ResponseWriter, r *http.Request
 			}
 		}
 	}
+	unnamed := len(in.Seasons) == 0 && (in.Monitored == nil || *in.Monitored)
 	var off []int
 	for _, aid := range st.series.AIDs {
-		if !keep[aid] {
+		if !keep[aid] && !unnamed {
 			off = append(off, aid)
 		}
 	}
@@ -841,7 +845,7 @@ func (s *Server) handleSonarrQueue(w http.ResponseWriter, r *http.Request) error
 
 // writeCompatQueue answers the paged queue of Sonarr and Radarr with the
 // records of list.
-func writeCompatQueue(w http.ResponseWriter, r *http.Request, list func(ctx context.Context, id, limit int) ([]M, error)) error {
+func writeCompatQueue(w http.ResponseWriter, r *http.Request, list func(ctx context.Context, id int) ([]M, error)) error {
 	pageSize, _, err := queryInt(r, "pageSize", 1, 1000)
 	if err != nil {
 		return err
@@ -849,12 +853,20 @@ func writeCompatQueue(w http.ResponseWriter, r *http.Request, list func(ctx cont
 	if pageSize == 0 {
 		pageSize = 1000
 	}
-	records, err := list(r.Context(), 0, pageSize)
+	page, _, err := queryInt(r, "page", 0, 1_000_000)
 	if err != nil {
 		return err
 	}
-	return writeJSON(w, http.StatusOK, M{"page": 1, "pageSize": pageSize, "sortKey": "timeleft", "sortDirection": "ascending",
-		"totalRecords": len(records), "records": records})
+	page = max(page, 1)
+	records, err := list(r.Context(), 0)
+	if err != nil {
+		return err
+	}
+	total := len(records)
+	start := min((page-1)*pageSize, total)
+	records = records[start:min(start+pageSize, total)]
+	return writeJSON(w, http.StatusOK, M{"page": page, "pageSize": pageSize, "sortKey": "timeleft", "sortDirection": "ascending",
+		"totalRecords": total, "records": records})
 }
 
 // handleSonarrQueueDetails answers Sonarr's unpaged queue, optionally of
@@ -869,7 +881,7 @@ func (s *Server) handleSonarrQueueDetails(w http.ResponseWriter, r *http.Request
 		}
 		series = n
 	}
-	records, err := s.sonarrQueue(r.Context(), series, 0)
+	records, err := s.sonarrQueue(r.Context(), series)
 	if err != nil {
 		return err
 	}
@@ -886,8 +898,8 @@ func (s *Server) handleSonarrDownloadClientConfig(w http.ResponseWriter, _ *http
 }
 
 // sonarrQueue lists the acquisitions under way as Sonarr queue records,
-// of one TVDB series when series is set, at most limit of them (0: all).
-func (s *Server) sonarrQueue(ctx context.Context, seriesID, limit int) ([]M, error) {
+// of one TVDB series when seriesID is set.
+func (s *Server) sonarrQueue(ctx context.Context, seriesID int) ([]M, error) {
 	data, err := s.sonarrData(ctx)
 	if err != nil {
 		return nil, err
@@ -909,7 +921,7 @@ func (s *Server) sonarrQueue(ctx context.Context, seriesID, limit int) ([]M, err
 		if seriesID > 0 {
 			series = slices.DeleteFunc(series, func(id int) bool { return id != seriesID })
 		}
-		if len(series) == 0 || (limit > 0 && len(records) >= limit) {
+		if len(series) == 0 {
 			continue
 		}
 		status, tracked := queueStatus(a.State)

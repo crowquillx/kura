@@ -13,8 +13,8 @@ import (
 
 const settingsUsage = `usage: kura settings list [--json] [--modified]
        kura settings get KEY [--json]
-       kura settings set KEY VALUE | kura settings set KEY --value-file PATH   (PATH - reads standard input)
-       kura settings unset KEY
+       kura settings set KEY VALUE [--json] | kura settings set KEY --value-file PATH [--json]   (PATH - reads standard input)
+       kura settings unset KEY [--json]
 
 Keys are the typed settings of GET /api/v1/settings, and the fields of the media
 server, AniDB and SeaDex configurations as media_server.FIELD, anidb.FIELD and
@@ -141,6 +141,9 @@ func (a *env) cmdSettings(args []string) error {
 		e, err := a.app.SettingEntryOf(ctx, pos[0])
 		if err != nil {
 			return err
+		}
+		if *asJSON {
+			return a.printJSON(e)
 		}
 		fmt.Fprintf(a.out, "%s = %s\n", e.Key, show(e))
 		return nil

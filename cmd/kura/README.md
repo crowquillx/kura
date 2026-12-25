@@ -3,17 +3,17 @@
 ```
 kura [--data-dir DIR] [--log-format text|json] [--manifest links.tsv --sizes sizes.tsv] <command>
 
-kura datasets update [SOURCE...]
-kura datasets import-file SOURCE PATH
+kura datasets update [--json] [SOURCE...]
+kura datasets import-file [--json] SOURCE PATH
 kura datasets status [--json]
 kura import --root NAME [--library-path P] [--library-media-path P]
             [--mount-name N] [--mount-path P] [--mount-media-path P]
             [--mount-sentinel S] [--mount-not-mountpoint] [--map from=to]... [--json]
 kura identify --rerun [--json]
 kura review list [--json]
-kura review confirm --asset N --episode AID:LABEL[,AID:LABEL...] [--note TEXT]
+kura review confirm --asset N --episode AID:LABEL[,AID:LABEL...] [--note TEXT] [--json]
 kura publish --presentation NAME [--root PATH] [--mode franchise|anidb] [--dry-run] [--force] [--json]
-kura presentation list
+kura presentation list [--json]
 kura presentation shows    --presentation NAME [--json]
 kura presentation convert  --presentation NAME --mode franchise|anidb [--dry-run] [--force] [--json]
 kura presentation renumber --presentation NAME --show ID
@@ -35,15 +35,15 @@ The database is `<data dir>/kura.db`; dataset files are under `<data dir>/datase
 
 `import` defines or updates storage roots from its flags, queues a `scan_root` job for the library root and runs that job itself. The job has the same kind and dedupe key as a scan queued by `kura serve`, so the two cannot overlap on one root: when a scan of the root is already queued or running, `import` says so and does nothing, and when a running server's worker takes the job first, `import` reports the job ID and leaves the result to the server. `--map` stores the translation from the namespace the links were written in to Kura's own.
 
-`publish --root` creates the presentation on first use, in mode `franchise` unless `--mode anidb` is given. It runs `Recover`, stores new folder names (mode `anidb`) or new shows and seasons (mode `franchise`), plans and applies. `--dry-run` changes nothing on disk or in the database. When a media server is enabled and the publish changed something, the directories to scan are queued as a `notify_media_server` job and the output says how many (`notified` with `--json`); this command sends nothing, a running `kura serve` on the same data directory does, or the next one to start. `presentation convert` does the same. `--mode` on an existing presentation of another mode is refused with a pointer to `presentation convert`.
+`publish --root` creates the presentation on first use, in mode `franchise` unless `--mode anidb` is given. It runs `Recover`, stores new folder names (mode `anidb`) or new shows and seasons (mode `franchise`), plans and applies. `--dry-run` changes nothing on disk or in the database: with `--root` for a new presentation it plans into an empty library and creates neither the directory nor the presentation, so the publish that follows needs `--root` again. When a media server is enabled and the publish changed something, the directories to scan are queued as a `notify_media_server` job and the output says how many (`notified` with `--json`); this command sends nothing, a running `kura serve` on the same data directory does, or the next one to start. `presentation convert` does the same. `--mode` on an existing presentation of another mode is refused with a pointer to `presentation convert`.
 
 ## settings
 
-`kura settings list [--modified] [--json]`, `get KEY`, `set KEY VALUE`, `set KEY --value-file PATH` (`-` reads standard input) and `unset KEY` read and write the settings in the data directory's database through the same typed validation the API uses (`app.SetSettings`), so a deployment can be configured before a web account exists. Keys are the typed settings of `GET /api/v1/settings`, plus the fields of the three configuration objects the API has separate routes for: `media_server.FIELD`, `anidb.FIELD`, `seadex.FIELD`, which go through `SetMediaServer`, `SetAniDBSettings` and `SetSeaDexConfig`. A value is JSON, or plain text where the setting holds a string (an enum, a URL, a comma-separated list). `media_server.api_key` and `anidb.password` are write-only: `get` and `list` print `(set)` or `(not set)`, never the value; give them with `--value-file` to keep them out of the shell history. `unset` returns a typed setting to its default, or clears a secret; clearing the media-server key also disables the media server. Indexers and download backends are rows, not settings, and have no command yet. `TestSettingsCLI`.
+`kura settings list [--modified] [--json]`, `get KEY`, `set KEY VALUE`, `set KEY --value-file PATH` (`-` reads standard input) and `unset KEY` (the last three also take `--json`) read and write the settings in the data directory's database through the same typed validation the API uses (`app.SetSettings`), so a deployment can be configured before a web account exists. Keys are the typed settings of `GET /api/v1/settings`, plus the fields of the three configuration objects the API has separate routes for: `media_server.FIELD`, `anidb.FIELD`, `seadex.FIELD`, which go through `SetMediaServer`, `SetAniDBSettings` and `SetSeaDexConfig`. A value is JSON, or plain text where the setting holds a string (an enum, a URL, a comma-separated list). `media_server.api_key` and `anidb.password` are write-only: `get` and `list` print `(set)` or `(not set)`, never the value; give them with `--value-file` to keep them out of the shell history. `unset` returns a typed setting to its default, or clears a secret; clearing the media-server key also disables the media server. Indexers and download backends are rows, not settings, and have no command yet. `TestSettingsCLI`.
 
 ## apikey
 
-`kura apikey create --name NAME [--scope SCOPE ...] [--json]`, `kura apikey list [--json]` and `kura apikey revoke --id N` manage API keys in the data directory's database through `store.CreateAPIKey` and its neighbours, which the HTTP API uses too, so a key can exist before a web account does. `create` prints the key alone on standard output, once, and a line about it on standard error; with `--json` the object and its `key` go to standard output. Nothing logs the key. The key is a system key (`api_keys.user_id` NULL). `--scope` may be repeated or hold a comma-separated list; without it the key has full access. `list` shows every key, of users too, by prefix; `revoke` ends any of them. A running `kura serve` on the same data directory needs no restart for either. `TestAPIKeyCLI`.
+`kura apikey create --name NAME [--scope SCOPE ...] [--json]`, `kura apikey list [--json]` and `kura apikey revoke --id N [--json]` manage API keys in the data directory's database through `store.CreateAPIKey` and its neighbours, which the HTTP API uses too, so a key can exist before a web account does. `create` prints the key alone on standard output, once, and a line about it on standard error; with `--json` the object and its `key` go to standard output. Nothing logs the key. The key is a system key (`api_keys.user_id` NULL). `--scope` may be repeated or hold a comma-separated list; without it the key has full access. `list` shows every key, of users too, by prefix; `revoke` ends any of them. A running `kura serve` on the same data directory needs no restart for either. `TestAPIKeyCLI`.
 
 ## ownership
 
@@ -51,7 +51,7 @@ The database is `<data dir>/kura.db`; dataset files are under `<data dir>/datase
 
 ## backup, restore, library rebuild, secrets
 
-`kura backup --out FILE [--with-images] [--with-key]` writes one archive (see `internal/backup`); it can run beside a running server. `kura restore --from FILE [--force]` runs before the database is opened: stop the server first. It refuses a data directory that is not empty without `--force`, and with it moves the old database aside instead of deleting it. `kura library rebuild --presentation NAME` re-creates the published tree from the database on an empty root. `kura secrets status` says whether the key file fits the database; `kura secrets reset --yes` removes every stored secret that cannot be read so that they can be entered again. The key file is `secret.key` in the data directory, or the file `KURA_SECRET_KEY_FILE` names.
+`kura backup --out FILE [--with-images] [--with-key]` writes one archive (see `internal/backup`); it can run beside a running server. `kura restore --from FILE [--force]` runs before the database is opened: stop the server first. It refuses a data directory that is not empty without `--force`, and with it moves the old database aside instead of deleting it. `kura library rebuild --presentation NAME` re-creates the published tree from the database on an empty root. `kura secrets status` says whether the key file fits the database; `kura secrets reset --yes` removes the stored secrets when they cannot be read, so that they can be entered again, and refuses while they can. The key file is `secret.key` in the data directory, or the file `KURA_SECRET_KEY_FILE` names.
 
 ## arr, profile
 
@@ -106,7 +106,7 @@ Runs the HTTP server (`internal/api`), the job worker and the scheduler in one p
 
 **Setup token.** While no user exists, every start makes a new one-time token, logs it (attribute `setup_code`, at warning level) and writes it to `<data dir>/setup-token` with mode 0600. `POST /api/v1/setup` from another machine must carry it; from loopback it is not needed. The file is removed when the administrator is created, and at the next start if a user exists.
 
-Start-up: load the datasets, recover the publish journal of every presentation, queue jobs whose leases expired, then listen. On `SIGINT` or `SIGTERM`: stop scheduling, end the event streams, stop accepting requests (10 s), wait for running jobs (`--shutdown-timeout`), close the database. A job still running at the deadline keeps its lease and runs again after the next start.
+Start-up: load the datasets, take the listen address, write the setup token, recover the publish journal of every presentation, queue jobs whose leases expired, then answer requests. When the address is in use the command fails before it changes anything, so a second server cannot replace the setup token of the first. On `SIGINT` or `SIGTERM`: stop scheduling, end the event streams, stop accepting requests (10 s), wait for running jobs (`--shutdown-timeout`), close the database. A job still running at the deadline keeps its lease and runs again after the next start.
 
 The request log has one line per request: request ID, method, route pattern, path, status, duration, client address and user ID. It never holds a header, a cookie, a query string or a body, and the logger blanks any attribute whose key names a credential. A passing `/health` request is logged at debug level only.
 

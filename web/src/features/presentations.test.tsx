@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Conversion, Plan, PresentationShow } from "../api/types";
 import { refusal, renderWithQuery, stubApi } from "../test/server";
-import { ConvertDialog, forcePhrase, PlanPreview, PresentationForm } from "./presentations";
+import { ConvertDialog, forcePhrase, PlanDialog, PlanPreview, PresentationForm } from "./presentations";
 
 const base: Plan = {
   presentation: { id: 1, name: "anidb", root_path: "/srv/lib", mode: "anidb", show_id_mode: "none", season_order: "release", naming_options: {}, created_at: "2026-01-01T00:00:00Z" },
@@ -86,7 +86,7 @@ describe("PlanPreview", () => {
     const alert = screen.getByRole("alert");
     expect(alert).toHaveTextContent("300");
     expect(alert).toHaveTextContent("30%");
-    expect(alert).toHaveTextContent("unless it is forced");
+    expect(alert).toHaveTextContent("holds the removals back unless it is forced; everything else is applied");
   });
 
   it("says so when there is nothing to do", () => {
@@ -245,6 +245,27 @@ describe("PlanPreview layout", () => {
     await user.click(screen.getByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
     expect(calls).toEqual([{ method: "POST", path: "/presentations/3/shows/7/rename", body: undefined }]);
+  });
+});
+
+describe("PlanDialog", () => {
+  it("offers the unforced publish above the removal gate, and force only behind the typed phrase", async () => {
+    const calls = stubApi((c) => {
+      if (c.path === "/presentations/1/plan") return { status: 200, body: { ...base, removals: 300, remove_fraction: 0.3, owned_links: 1000 } };
+      if (c.path === "/presentations/1/publish") return { status: 202, body: { job_id: 5, created: true } };
+      return undefined;
+    });
+    const published = () => calls.filter((c) => c.path === "/presentations/1/publish").map((c) => c.body);
+    const user = userEvent.setup();
+    renderWithQuery(<PlanDialog presentation={base.presentation} onClose={() => {}} />);
+    await user.click(await screen.findByRole("button", { name: "Publish without removals" }));
+    await waitFor(() => expect(published()).toEqual([{}]));
+
+    const force = screen.getByRole("button", { name: "Force publish" });
+    expect(force).toBeDisabled();
+    await user.type(screen.getByLabelText(/To lift the removal gate/), "force publish anidb");
+    await user.click(force);
+    await waitFor(() => expect(published()).toEqual([{}, { force: true, confirm: "force publish anidb" }]));
   });
 });
 

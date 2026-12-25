@@ -248,8 +248,17 @@ func (a *App) storeAnimeMetadata(ctx context.Context, an *anidb.Anime, fetchedAt
 			for _, e := range an.Episodes {
 				// An episode ID that moved to this anime from another one
 				// stored earlier: the newer document wins.
-				if old, err := q.GetAniDBEpisode(ctx, int64(e.EID)); err == nil && old.Aid != int64(an.AID) {
-					continue
+				old, err := q.GetAniDBEpisode(ctx, int64(e.EID))
+				if err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return err
+				}
+				if err == nil && old.Aid != int64(an.AID) {
+					if old.FetchedAt > at {
+						continue
+					}
+					if err := q.DeleteAniDBEpisode(ctx, old.Eid); err != nil {
+						return err
+					}
 				}
 				if err := q.InsertAniDBEpisode(ctx, db.InsertAniDBEpisodeParams{Eid: int64(e.EID), Aid: int64(an.AID), Kind: string(e.Kind), Number: int64(e.Number),
 					LengthMinutes: int64(e.Length), AirDate: e.AirDate, Summary: e.Summary, Source: ProvenanceAniDBHTTP, FetchedAt: at}); err != nil {
@@ -575,6 +584,31 @@ func (a *App) AnimeFacts(ctx context.Context, aid int) (year, episodes int) {
 		}
 	}
 	return year, episodes
+}
+
+// EpisodeRuntimes returns the length in minutes of the episodes of an anime
+// from the stored AniDB record, and from ani.zip where that has none. It
+// sends nothing.
+func (a *App) EpisodeRuntimes(ctx context.Context, aid int) map[domain.EpisodeRef]int {
+	out := map[domain.EpisodeRef]int{}
+	q := a.Store.Q()
+	if row, err := q.GetAniZipCache(ctx, int64(aid)); err == nil && row.NotFound == 0 {
+		if z, err := anizip.Parse([]byte(row.Body)); err == nil {
+			for _, e := range z.Episodes {
+				if e.Runtime > 0 {
+					out[domain.EpisodeRef{AID: aid, Kind: domain.EpKind(e.Kind), Number: e.Number}] = e.Runtime
+				}
+			}
+		}
+	}
+	if eps, err := q.ListAniDBEpisodesOf(ctx, int64(aid)); err == nil {
+		for _, e := range eps {
+			if e.LengthMinutes > 0 {
+				out[domain.EpisodeRef{AID: aid, Kind: domain.EpKind(e.Kind), Number: int(e.Number)}] = int(e.LengthMinutes)
+			}
+		}
+	}
+	return out
 }
 
 // singleRecords returns the AniList record of each AniDB anime that counts

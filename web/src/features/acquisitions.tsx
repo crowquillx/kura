@@ -313,7 +313,7 @@ export function Blocklist() {
   });
   if (q.isPending) return <Loading />;
   if (q.isError) return <ErrorState error={q.error} retry={() => void q.refetch()} />;
-  if (q.data.items.length === 0)
+  if (q.data.total === 0)
     return (
       <Card>
         <EmptyState title="The blocklist is empty">A release goes here after a cache miss or a backend failure, for a set time, or for good when a person blocks it.</EmptyState>

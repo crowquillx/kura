@@ -84,7 +84,7 @@ Each has a code, a sentence, and the attribute and provenance that caused it.
 | `foreign_release` | The name is written in another audience's script and the required languages are not stated ([Languages a name states](#languages-a-name-states)) |
 | `subtitle_format_not_ass`, `unconfirmed_subtitle_format` | ASS required |
 | `signs_only` | Subtitles are signs and songs only |
-| `size_too_small`, `size_too_large` | Per episode, or per minute when the runtime is known (it never is today) |
+| `size_too_small`, `size_too_large` | Per episode; per minute instead when the profile sets a per-minute bound and the stored AniDB or ani.zip record knows the length of an episode the release covers (the average, for several) |
 | `quality_not_allowed`, `format_rejected`, `format_score_too_low`, `format_timeout` | Only under a profile that takes its scoring from Sonarr ([below](#scoring-from-a-sonarr-profile)) |
 
 ## The score
@@ -93,9 +93,9 @@ Additive, in bands. A band's step is larger than everything below it can add up 
 
 | Band | Points | What |
 |---|---|---|
-| curated | 10,000,000 / 5,000,000 | SeaDex best / alternative, when the profile uses SeaDex |
+| curated | 20,000,000 / 10,000,000 | SeaDex best / alternative, when the profile uses SeaDex |
 | source | 1,000,000 per rung | Position in the profile's ladder, best first: `bd_remux`, `bd`, `web_dl`, `webrip`, `dvd`, `tv`, `other` |
-| resolution | 100,000 / 50,000 | The preferred height / another allowed one |
+| resolution | 100,000 / 50,000 | The preferred height / another allowed one. Twice that in a profile with five or more group tiers for a source class, so that a tier never outweighs the height |
 | group | 10,000 per tier | The group's tier for the release's source class (`bd`, `web`, `other`) |
 | preference | 1,000 each | Preferred codec, 10-bit, HDR, audio codec, satisfied language rules, dual audio wanted, ASS preferred, uncensored |
 | tie-break | under 1,000 | 100 per version (`v2` is 200), 50 for the batch preference, up to 30 for a preferred indexer |
@@ -221,15 +221,16 @@ A quality the profile does not allow rejects with `quality_not_allowed`. So does
 | `format_score_too_low` | The format score is below `min_format_score` and no such format matches. The sentence lists what did match |
 | `format_timeout` | A pattern did not finish in 250 ms on this title. The release is rejected rather than scored without the format. A title that lacks a text the pattern needs is known not to match and does not time out |
 
-The score has two bands and Kura's tie-breakers below them. Every matching format is one contribution (`format:<name>`), negative ones too.
+Apart from the target of `upgrade_target`, the score has two bands and Kura's tie-breakers below them. Every matching format is one contribution (`format:<name>`), negative ones too.
 
 | Band | Points | What |
 |---|---|---|
-| `arr_quality` | 1,000,000,000 per position | The position of the quality's item in the profile's list. Qualities grouped in one item rank equal, as in Sonarr |
+| `curated` | 1,000,000,000,000 | The SeaDex best pick, only with `seadex` at `upgrade_target` |
+| `arr_quality` | 2,000,000,000 per position | The position of the quality's item in the profile's list. Qualities grouped in one item rank equal, as in Sonarr |
 | `arr_format` | 1,000 per format point | The format score, capped at ±999,999 points |
 | tie-break | under 1,000 | As before: version, batch preference, preferred indexer |
 
-This is Sonarr's order (`DownloadDecisionComparer`): quality first, then format score. The curated, source, resolution, group and preference bands add nothing under such a profile.
+This is Sonarr's order (`DownloadDecisionComparer`): quality first, then format score. The source, resolution, group and preference bands add nothing under such a profile, nor does the curated band in any other mode.
 
 ### SeaDex
 
@@ -240,7 +241,7 @@ The profile's `seadex` mode keeps its meaning: `ignore` adds nothing, `require` 
 ### Cutoff and upgrades
 
 - An episode is at the cutoff when its quality item is at or above the profile's cutoff item **and** its format score is at or above `cutoff_format_score` (`UpgradableSpecification.CutoffNotMet`).
-- A release upgrades an episode below the cutoff when its quality item ranks higher, or, within the same item, when its format score is higher by at least `min_upgrade_format_score` and the library's is below `cutoff_format_score`. A lower quality item never upgrades (`UpgradableSpecification.IsUpgradable`).
+- A release upgrades an episode below the cutoff when its quality item ranks higher, or, within the same item, when its format score is higher by at least `min_upgrade_format_score` and the library's is below `cutoff_format_score`. A lower quality item never upgrades (`UpgradableSpecification.IsUpgradable`). One exception: with `seadex` at `upgrade_target`, the best pick replaces anything that is not one, whatever its quality item and score.
 - Upgrades happen only when **both** Sonarr's `upgradeAllowed` and Kura's `upgrades.allowed` are on. A pinned asset is never replaced.
 - A higher version of the same group still replaces a lower one (`prefer_higher_version`). Sonarr's own proper and repack rules are not implemented.
 - The library's side is scored from the file name and its folder's name, with the same formats.
@@ -297,6 +298,6 @@ Stored in `quality_profiles` as JSON with `schema_version` 1. `GET /api/v1/quali
 - Nothing confirms an attribute. A probe of the file, or an AniDB match, would; Kura does neither.
 - No per-anime overrides.
 - Custom formats cannot be edited in Kura, and an Arr instance cannot be registered in the web interface (command line and API only). Nothing of the Sonarr sync has run against a live Sonarr.
-- Runtime is unknown, so the per-minute size bounds never apply.
+- `explain` judges a title without an anime, so it does not apply the per-minute size bounds.
 - A library file imported by a scan is scored from its stored name parse, which no longer tells WEBRip from WEB-DL.
 - The interface does not show any of this yet; the API returns it.

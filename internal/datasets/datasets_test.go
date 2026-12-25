@@ -331,3 +331,55 @@ func TestUpdateChecksumSidecar(t *testing.T) {
 		t.Fatalf("import-file: %+v %v", res, err)
 	}
 }
+
+// TestDamagedFileIsRepaired: an update or an import of the same bytes puts
+// back the stored file of the active import when it is damaged or gone.
+func TestDamagedFileIsRepaired(t *testing.T) {
+	ctx := context.Background()
+	m := manager(t)
+	body := fixture(t, "anime-lists.xml")
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("If-None-Match") == `"v1"` {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", `"v1"`)
+		_, _ = w.Write(body)
+	}))
+	defer srv.Close()
+	m.Client = srv.Client()
+	m.URLs = map[string]string{"anime-lists": srv.URL}
+	first, err := m.Update(ctx, "anime-lists")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := m.filePath("anime-lists", first.SHA256)
+	local := filepath.Join(t.TempDir(), "list.xml")
+	if err := os.WriteFile(local, body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	damage := map[string]func() error{
+		"corrupt": func() error { return os.WriteFile(stored, body[:len(body)/2], 0o644) },
+		"missing": func() error { return os.Remove(stored) },
+	}
+	repair := map[string]func() (Result, error){
+		"update": func() (Result, error) { return m.Update(ctx, "anime-lists") },
+		"import": func() (Result, error) { return m.ImportFile(ctx, "anime-lists", local) },
+	}
+	for how, breakIt := range damage {
+		for with, fix := range repair {
+			if err := breakIt(); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := m.Load(ctx); err == nil {
+				t.Fatalf("%s: the damaged file loads", how)
+			}
+			if res, err := fix(); err != nil || res.Outcome != OutcomeUnchanged || res.ImportID != first.ImportID {
+				t.Errorf("%s, %s: %+v %v", how, with, res, err)
+			}
+			if _, err := m.Load(ctx); err != nil {
+				t.Errorf("%s, %s: %v", how, with, err)
+			}
+		}
+	}
+}

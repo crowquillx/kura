@@ -20,14 +20,28 @@ type cli struct {
 	global []string
 }
 
+// runJSON is run for a command that must print one JSON document into v.
+func (c cli) runJSON(v any, args ...string) {
+	c.t.Helper()
+	if out, _ := c.output(0, args...); json.Unmarshal([]byte(out), v) != nil {
+		c.t.Fatalf("kura %s printed no JSON: %s", strings.Join(args, " "), out)
+	}
+}
+
 func (c cli) run(wantCode int, args ...string) string {
+	c.t.Helper()
+	stdout, stderr := c.output(wantCode, args...)
+	return stdout + stderr
+}
+
+func (c cli) output(wantCode int, args ...string) (stdout, stderr string) {
 	c.t.Helper()
 	var out, errOut bytes.Buffer
 	code := run(context.Background(), append(append([]string(nil), c.global...), args...), &out, &errOut)
 	if code != wantCode {
 		c.t.Fatalf("kura %s: exit %d, want %d\nstdout: %s\nstderr: %s", strings.Join(args, " "), code, wantCode, out.String(), errOut.String())
 	}
-	return out.String() + errOut.String()
+	return out.String(), errOut.String()
 }
 
 // TestSmoke runs the whole flow in manifest mode: datasets, import, review,
@@ -70,6 +84,9 @@ func TestSmoke(t *testing.T) {
 		t.Fatalf("datasets status: %s", out)
 	}
 	plain.run(1, "datasets", "import-file", "anime-lists", linksFile) // not XML: rejected
+	if out := plain.run(1, "datasets", "import-file", "--json", "anime-lists", linksFile); !strings.Contains(out, `"rejected"`) {
+		t.Errorf("import-file --json of a rejected file: %s", out)
+	}
 
 	out := k.run(0, "import", "--root", "reference", "--library-path", "/library", "--mount-name", "debrid", "--mount-path", "/mnt/remote/debrid", "--mount-sentinel", "__all__")
 	for _, want := range []string{"4 links", "4 assets (4 new", "auto:3", "review:1", "missing:1", "content_opens=0 content_bytes_read=0", "debrid:healthy"} {
@@ -96,12 +113,27 @@ func TestSmoke(t *testing.T) {
 	if out := k.run(0, "publish", "--presentation", "anidb", "--root", lib, "--mode", "anidb", "--dry-run"); !strings.Contains(out, "create_link=3") || !strings.Contains(out, "changed=0") {
 		t.Errorf("dry run:\n%s", out)
 	}
-	if entries, _ := os.ReadDir(lib); len(entries) != 0 {
-		t.Fatalf("dry run wrote %d entries", len(entries))
+	if _, err := os.Lstat(lib); !os.IsNotExist(err) {
+		t.Fatalf("the dry run created the library root: %v", err)
 	}
-	if out := k.run(0, "publish", "--presentation", "anidb"); !strings.Contains(out, "new folder names 1") || !strings.Contains(out, "missing kept 1") || !strings.Contains(out, "failed=0") {
+	if out := k.run(0, "presentation", "list"); strings.Contains(out, lib) {
+		t.Fatalf("the dry run stored the presentation:\n%s", out)
+	}
+	k.run(0, "publish", "--presentation", "anidb", "--root", lib+"-new", "--dry-run") // mode franchise
+	if out := k.run(0, "publish", "--presentation", "anidb", "--root", lib, "--mode", "anidb"); !strings.Contains(out, "new folder names 1") || !strings.Contains(out, "missing kept 1") || !strings.Contains(out, "failed=0") {
 		t.Errorf("publish:\n%s", out)
 	}
+	if out := k.run(1, "publish", "--presentation", "other", "--root", lib, "--dry-run"); !strings.Contains(out, "already has root") {
+		t.Errorf("dry run on the root of another presentation:\n%s", out)
+	}
+	var listed []struct {
+		Name string `json:"name"`
+		Root string `json:"root_path"`
+	}
+	if k.runJSON(&listed, "presentation", "list", "--json"); len(listed) != 1 || listed[0].Name != "anidb" || listed[0].Root != lib {
+		t.Errorf("presentation list --json: %+v", listed)
+	}
+	k.run(1, "presentation", "list", "--bogus-flag")
 	link := filepath.Join(lib, "Naruto [anidb-239]", "Season 01", "Naruto - S01E104.mkv")
 	if target, err := os.Readlink(link); err != nil || target != rel+"Naruto.104.v4.480p.DVD.Dual-Audio.FLAC2.0.Hi10P.x264-JySzE.mkv" {
 		t.Fatalf("published link: %q %v", target, err)
@@ -141,7 +173,12 @@ func TestSmoke(t *testing.T) {
 		t.Fatalf("review json: %v %+v", err, review)
 	}
 	k.run(1, "review", "confirm", "--asset", "1", "--episode", "nonsense")
-	k.run(0, "review", "confirm", "--asset", jsonInt(review[0].AssetID), "--episode", "239:103", "--note", "file name is right")
+	var confirmed struct {
+		AssetID int64 `json:"asset_id"`
+	}
+	if k.runJSON(&confirmed, "review", "confirm", "--asset", jsonInt(review[0].AssetID), "--episode", "239:103", "--note", "file name is right", "--json"); confirmed.AssetID != review[0].AssetID {
+		t.Errorf("review confirm --json: %+v", confirmed)
+	}
 	if out := k.run(0, "identify", "--rerun"); !strings.Contains(out, "1 manual kept") {
 		t.Errorf("identify after confirm:\n%s", out)
 	}
@@ -316,6 +353,29 @@ func TestSmoke(t *testing.T) {
 	}
 }
 
+// TestPrintPublishFailed: failed operations are an error in both forms, and
+// the JSON form is still printed in full.
+func TestPrintPublishFailed(t *testing.T) {
+	for _, asJSON := range []bool{false, true} {
+		for failed, want := range map[int]string{0: "", 2: "2 operations failed"} {
+			var buf bytes.Buffer
+			var res app.PublishOutcome
+			res.Result.Counts.Failed = failed
+			got := ""
+			if err := (&env{out: &buf}).printPublish("publish", db.Presentation{Name: "anime"}, res, false, asJSON, nil); err != nil {
+				got = err.Error()
+			}
+			if got != want {
+				t.Errorf("json %v, %d failed: error %q, want %q", asJSON, failed, got, want)
+			}
+			var out publishOutput
+			if asJSON && (json.Unmarshal(buf.Bytes(), &out) != nil || out.Result.Failed != failed) {
+				t.Errorf("%d failed: JSON %s", failed, buf.String())
+			}
+		}
+	}
+}
+
 func jsonInt(v int64) string { b, _ := json.Marshal(v); return string(b) }
 
 // TestSettingsCLI: the command line reads and writes the settings the API
@@ -347,6 +407,25 @@ func TestSettingsCLI(t *testing.T) {
 	}
 	if out := k.run(0, "settings", "unset", "acquire.owned_elsewhere"); !strings.Contains(out, `"refuse"`) {
 		t.Errorf("unset: %q", out)
+	}
+
+	var unset struct {
+		Key   string `json:"key"`
+		Value int    `json:"value"`
+	}
+	if k.runJSON(&unset, "settings", "unset", "scan.interval_minutes", "--json"); unset.Key != "scan.interval_minutes" || unset.Value != 15 {
+		t.Errorf("unset --json: %+v", unset)
+	}
+	// A reset is for secrets whose key file is gone; it refuses while they can be read.
+	k.run(1, "secrets", "reset", "--yes")
+	if err := os.Remove(filepath.Join(dir, "data", "secret.key")); err != nil {
+		t.Fatal(err)
+	}
+	var reset struct {
+		Removed *int `json:"removed"`
+	}
+	if k.runJSON(&reset, "secrets", "reset", "--yes", "--json"); reset.Removed == nil {
+		t.Error("secrets reset --json lacks removed")
 	}
 
 	// The media server: fields, and a write-only key read from a file.
@@ -450,7 +529,7 @@ func TestPublishQueuesMediaServerScan(t *testing.T) {
 	if out := k.run(0, "publish", "--presentation", "anidb", "--root", lib, "--mode", "anidb", "--dry-run"); strings.Contains(out, "media server") || len(pending()) != 0 {
 		t.Fatalf("a dry run queued a scan request:\n%s", out)
 	}
-	out := k.run(0, "publish", "--presentation", "anidb")
+	out := k.run(0, "publish", "--presentation", "anidb", "--root", lib, "--mode", "anidb")
 	jobs := pending()
 	if !strings.Contains(out, "media server: 1 directories queued") || len(jobs) != 1 || jobs[0].State != "queued" ||
 		!strings.Contains(jobs[0].Payload, filepath.Join(lib, "Naruto")) {

@@ -1,7 +1,7 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
-import { Badge } from "./primitives";
+import { describe, expect, it, vi } from "vitest";
+import { Badge, Field, Input } from "./primitives";
 import { Term } from "./Term";
 import { Tooltip } from "./Tooltip";
 
@@ -52,6 +52,58 @@ describe("Tooltip", () => {
     expect(screen.getByRole("tooltip")).toBeVisible();
   });
 
+  it("stays while the mouse moves between the trigger and the text", () => {
+    vi.useFakeTimers();
+    try {
+      render(
+        <Tooltip text="Help">
+          <button type="button">Act</button>
+        </Tooltip>,
+      );
+      const button = screen.getByRole("button", { name: "Act" });
+      const move = (from: Element, to: Element) => {
+        fireEvent.pointerOut(from, { pointerType: "mouse", relatedTarget: to });
+        fireEvent.pointerOver(to, { pointerType: "mouse", relatedTarget: from });
+      };
+      move(document.body, button);
+      const tip = screen.getByRole("tooltip");
+      const stays = () => {
+        act(() => vi.advanceTimersByTime(500));
+        expect(tip).toBeVisible();
+      };
+      move(button, document.body);
+      move(document.body, tip);
+      stays();
+      move(tip, document.body);
+      move(document.body, tip);
+      stays();
+      move(tip, button);
+      stays();
+      move(button, document.body);
+      act(() => vi.advanceTimersByTime(500));
+      expect(tip).not.toBeVisible();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("follows a focused trigger through a scroll, and hides one shown by hover", async () => {
+    render(
+      <Tooltip text="Help">
+        <button type="button">Act</button>
+      </Tooltip>,
+    );
+    const button = screen.getByRole("button", { name: "Act" });
+    const wrap = button.parentElement as HTMLElement;
+    fireEvent.pointerEnter(wrap, { pointerType: "mouse" });
+    fireEvent.scroll(window);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    await userEvent.tab();
+    wrap.getBoundingClientRect = () => new DOMRect(400, 300, 50, 20);
+    fireEvent.scroll(window);
+    expect(screen.getByRole("tooltip")).toHaveStyle({ left: "425px", top: "294px" });
+  });
+
   it("with toggle, a tap pins it open and a tap elsewhere closes it, and the trigger's own click still runs", async () => {
     let clicks = 0;
     render(
@@ -71,6 +123,22 @@ describe("Tooltip", () => {
     expect(screen.getByRole("tooltip")).toHaveTextContent("Pinned help");
     fireEvent.pointerDown(screen.getByText("elsewhere"));
     expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+});
+
+describe("Field", () => {
+  it("describes its control by the error alone once there is one", () => {
+    const field = (error?: string) => (
+      <Field label="Name" hint="Lower case." error={error}>
+        {(a) => <Input {...a} />}
+      </Field>
+    );
+    const { rerender } = render(field());
+    const input = screen.getByRole("textbox", { name: "Name" });
+    expect(input).toHaveAccessibleDescription("Lower case.");
+    rerender(field("Taken."));
+    expect(input).toHaveAccessibleDescription("Taken.");
+    expect(input.getAttribute("aria-describedby")?.split(" ").map((id) => document.getElementById(id))).not.toContain(null);
   });
 });
 

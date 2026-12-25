@@ -232,6 +232,53 @@ func TestArrCutoffAndUpgrade(t *testing.T) {
 	}
 }
 
+// TestArrSeaDexUpgradeTarget: in mode upgrade_target the best pick replaces
+// anything else, whatever Sonarr's cutoff and scores say, and once.
+func TestArrSeaDexUpgradeTarget(t *testing.T) {
+	p := arrProfile(ArrFormat{Name: "Top", Score: 1000, Specifications: []ArrSpec{titleSpec(`\[top\]`, true, false)}})
+	p.SeaDex = SeaDexUpgradeTarget
+	ref := domain.EpisodeRef{AID: 1, Kind: domain.KindRegular, Number: 1}
+	action := func(have, haveMark, title, mark string) string {
+		h, c := arrCand(have), arrCand(title)
+		c.SeaDex, c.SeaDexListed = mark, true
+		ex := EvaluateExisting(p, 1, h.Attrs, []string{have}, haveMark, true, false)
+		return Compare(p, c, Evaluate(p, c), map[domain.EpisodeRef]bool{ref: true}, map[domain.EpisodeRef]Existing{ref: ex}).Action
+	}
+	const top, pick = "[top] Show - 01 [BD 1080p]", "[pick] Show - 01 [BD 1080p]"
+	for _, tc := range []struct{ name, have, haveMark, cand, mark, want string }{
+		{"the pick over a release at Sonarr's cutoff", top, "", pick, SeaDexBest, ActionUpgrade},
+		{"the pick in a lower quality", top, "", "[pick] Show - 01 [WEB-DL 1080p]", SeaDexBest, ActionUpgrade},
+		{"an alternative is not the target", top, "", pick, SeaDexAlt, ActionSkip},
+		{"the pick is in the library", pick, SeaDexBest, pick, SeaDexBest, ActionSkip},
+	} {
+		if got := action(tc.have, tc.haveMark, tc.cand, tc.mark); got != tc.want {
+			t.Errorf("%s: %s, want %s", tc.name, got, tc.want)
+		}
+	}
+	// The pick outscores a better quality, so the plan takes it and the
+	// library publishes it.
+	low, high := arrCand("[pick] Show - 01 [WEB-DL 1080p]"), arrCand(top)
+	low.SeaDex, low.SeaDexListed, high.SeaDexListed = SeaDexBest, true, true
+	if plan := Optimise(p, []Candidate{high, low}, []domain.EpisodeRef{ref}, nil); len(plan.Chosen) != 1 || plan.Chosen[0].Index != 1 {
+		t.Errorf("the plan took %+v, want the pick", plan.Chosen)
+	}
+	p.Upgrades.Allowed = false
+	if got := action(top, "", pick, SeaDexBest); got != ActionSkip {
+		t.Errorf("with upgrades off: %s", got)
+	}
+}
+
+// TestArrQualityOutweighsFormats: the highest and the lowest format score
+// that count do not make up for one quality item.
+func TestArrQualityOutweighsFormats(t *testing.T) {
+	p := arrProfile(ArrFormat{Name: "Up", Score: 1_000_000, Specifications: []ArrSpec{titleSpec(`\[up\]`, true, false)}},
+		ArrFormat{Name: "Down", Score: -1_000_000, Specifications: []ArrSpec{titleSpec(`\[down\]`, true, false)}})
+	bd, web := arrCand("[down] Show - 01 [BD 1080p]"), arrCand("[up] Show - 01v2 [WEB-DL 1080p]")
+	if high, low := Evaluate(p, bd).Score, Evaluate(p, web).Score; high <= low {
+		t.Errorf("the better quality scores %d, the worse one %d", high, low)
+	}
+}
+
 // TestArrOptimiserMargins pins the two meanings a band has for the
 // optimiser under an arr profile: comparable is 100 format points, and a
 // whole band is a quality item or 1000 format points.

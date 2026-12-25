@@ -1,9 +1,11 @@
 package main
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/crowquillx/kura/internal/testfakes"
@@ -21,6 +23,11 @@ func TestArrCLI(t *testing.T) {
 	if err := os.WriteFile(keyFile, []byte(fake.APIKey+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	kuraJSON := func(args ...string) {
+		t.Helper()
+		var v map[string]any
+		cli{t, []string{"--data-dir", dataDir}}.runJSON(&v, append(args, "--json")...)
+	}
 	kura := func(wantCode int, args ...string) string {
 		t.Helper()
 		out := cli{t, []string{"--data-dir", dataDir}}.run(wantCode, args...)
@@ -33,6 +40,7 @@ func TestArrCLI(t *testing.T) {
 	if out := kura(0, "arr", "add", "--name", "sonarr", "--url", fake.Server.URL, "--api-key-file", keyFile, "--profile", "Anime Remux"); !strings.Contains(out, "registered") {
 		t.Fatalf("add: %s", out)
 	}
+	kuraJSON("arr", "add", "--name", "sonarr", "--url", fake.Server.URL, "--profile", "Anime Remux")
 	if out := kura(0, "arr", "list"); !strings.Contains(out, "(set)") || !strings.Contains(out, "Anime Remux") {
 		t.Fatalf("list: %s", out)
 	}
@@ -67,12 +75,34 @@ func TestArrCLI(t *testing.T) {
 	if out := kura(0, "arr", "sync"); !strings.Contains(out, "the stored copy is current") {
 		t.Fatalf("arr sync: %s", out)
 	}
+	kuraJSON("arr", "sync")
 	if out := kura(0, "arr", "status"); !strings.Contains(out, "Anime") || !strings.Contains(out, "ok") {
 		t.Fatalf("status: %s", out)
 	}
 	kura(1, "arr", "remove", "--name", "sonarr")
-	kura(0, "profile", "unlink-arr", "--profile", "Anime")
-	kura(0, "arr", "remove", "--name", "sonarr")
+	kuraJSON("profile", "unlink-arr", "--profile", "Anime")
+
+	// A profile unlinked while its sync is fetching is skipped, in the
+	// document with --json.
+	kura(0, "profile", "from-arr", "--source", "sonarr", "--name", "Second")
+	serve := fake.Server.Config.Handler
+	var once sync.Once
+	fake.Server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		once.Do(func() {
+			cli{t, []string{"--data-dir", dataDir}}.output(0, "profile", "unlink-arr", "--profile", "Second")
+		})
+		serve.ServeHTTP(w, r)
+	})
+	var res struct {
+		Synced, Failed []any
+		Skipped        []struct{ Profile, Reason string }
+	}
+	cli{t, []string{"--data-dir", dataDir}}.runJSON(&res, "arr", "sync", "--json")
+	if len(res.Synced) != 0 || len(res.Failed) != 0 || len(res.Skipped) != 1 || res.Skipped[0].Profile != "Second" || res.Skipped[0].Reason == "" {
+		t.Fatalf("arr sync of a profile unlinked meanwhile: %+v", res)
+	}
+
+	kuraJSON("arr", "remove", "--name", "sonarr")
 	if out := kura(0, "settings", "get", "arr.sync_interval_hours"); strings.TrimSpace(out) != "24" {
 		t.Fatalf("setting: %s", out)
 	}
@@ -119,5 +149,9 @@ func TestArrImportCLI(t *testing.T) {
 	}
 	if out := kura(0, "arr", "import", "--name", "sonarr"); !strings.Contains(out, "already_monitored") || strings.Contains(out, "*11:") {
 		t.Fatalf("the preview after the apply: %s", out)
+	}
+	var none struct{ Created *int }
+	if (cli{t, []string{"--data-dir", dataDir}}).runJSON(&none, "arr", "import", "--name", "sonarr", "--apply", "--json"); none.Created == nil || *none.Created != 0 {
+		t.Fatalf("an apply without a suggested row: %+v", none)
 	}
 }

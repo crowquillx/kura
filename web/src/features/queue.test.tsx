@@ -101,6 +101,43 @@ describe("Queue", () => {
     expect(posts[1]?.body).toEqual({ ids: [12], action: "remove", reason: "wrong release", blocklist: true });
   });
 
+  it("goes back a page when the last row of the last page is removed", async () => {
+    const user = userEvent.setup();
+    let all = Array.from({ length: 51 }, (_, i): Acquisition => ({ ...DOWNLOADING, id: i + 1, candidate_title: `Release ${i + 1}` }));
+    stubApi((c) => {
+      if (c.path === "/acquisitions") {
+        const offset = Number(c.query.get("offset") ?? 0);
+        return { status: 200, body: { ...page(all.slice(offset, offset + 50)), total: all.length, offset } };
+      }
+      if (c.path === "/backends") return { status: 200, body: { items: [], total: 0, kinds: [] } };
+      if (c.path === "/acquisitions/bulk") {
+        all = all.slice(0, 50);
+        return { status: 200, body: { action: "cancel", succeeded: 1, failed: 0, results: [{ id: 51, ok: true, code: null, message: null }] } };
+      }
+      return undefined;
+    });
+    renderRouted(<Queue filter="queue" onFilter={() => {}} />);
+    await user.click(await screen.findByRole("button", { name: "Next" }));
+    await user.click(await screen.findByRole("checkbox", { name: "Select Release 51" }));
+    await user.click(within(screen.getByTestId("queue-toolbar")).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByText("Release 51")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getAllByTestId("queue-row")).toHaveLength(50));
+    expect(screen.queryByText("The queue is empty")).not.toBeInTheDocument();
+  });
+
+  it("gives the time in a state as a length, however short or long", async () => {
+    const since = (ms: number) => new Date(Date.now() - ms).toISOString();
+    const items = [
+      { ...DOWNLOADING, state_since: since(1000) },
+      { ...FAILED, state_since: since(90 * 86400_000) },
+    ];
+    stubApi((c) => (c.path === "/acquisitions" ? { status: 200, body: page(items) } : c.path === "/backends" ? { status: 200, body: { items: [], total: 0, kinds: [] } } : undefined));
+    renderRouted(<Queue filter="queue" onFilter={() => {}} />);
+    const rows = await screen.findAllByTestId("queue-row");
+    expect(within(rows[0] as HTMLElement).getByText("for 1m")).toBeInTheDocument();
+    expect(within(rows[1] as HTMLElement).getByText("for 2mo")).toBeInTheDocument();
+  });
+
   it("says when the queue is empty", async () => {
     stubApi((c) => (c.path === "/acquisitions" ? { status: 200, body: page([]) } : c.path === "/backends" ? { status: 200, body: { items: [], total: 0, kinds: [] } } : undefined));
     renderRouted(<Queue filter="queue" onFilter={() => {}} />);

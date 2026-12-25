@@ -489,3 +489,88 @@ func TestAcquisitionThroughTheAPI(t *testing.T) {
 		t.Fatalf("a bad index URL: %d", r.Status)
 	}
 }
+
+// TestSettingsThatCannotBeStored: a refused value is a 422 on its field; a
+// database that cannot be written is a server error without its text.
+func TestSettingsThatCannotBeStored(t *testing.T) {
+	h := newHarness(t, harnessOptions{})
+	h.setupAndLogin()
+	good := map[string]M{
+		"seadex":       {"enabled": true, "base_url": "https://seadex.invalid", "cache_hours": 1},
+		"media-server": {"enabled": true, "kind": "silo", "base_url": "http://silo.invalid", "api_key": "k"},
+		"tmdb":         {"enabled": false, "api_key": "k"},
+	}
+	for name, body := range map[string]M{
+		"seadex":       {"enabled": true, "base_url": "ftp://x"},
+		"media-server": {"enabled": true, "kind": "silo", "base_url": "ftp://x", "api_key": "k"},
+		"tmdb":         {"enabled": true, "api_key": "not a key"},
+	} {
+		if r := h.do("PUT", "/settings/"+name, body); r.Status != 422 || r.errCode() != "validation_failed" {
+			t.Errorf("%s with a bad value: %d %s", name, r.Status, r.Raw)
+		}
+	}
+	mustExec(t, h.rawDB(), `CREATE TRIGGER full BEFORE INSERT ON settings BEGIN SELECT RAISE(ABORT, 'disk full'); END`)
+	for name, body := range good {
+		if r := h.do("PUT", "/settings/"+name, body); r.Status != 500 || strings.Contains(string(r.Raw), "disk full") {
+			t.Errorf("%s on a full disk: %d %s", name, r.Status, r.Raw)
+		}
+	}
+}
+
+// TestManualDirectoryName: only a ".." element is refused, not a name with
+// an ellipsis.
+func TestManualDirectoryName(t *testing.T) {
+	h, _ := syntheticHarness(t)
+	h.must(h.mem.AddFile(mountRoot+"/manual/[Grp] Kura... no Shiro (BD 1080p)/[Grp] Kura no Shiro - 01.mkv", 900<<20))
+	backend := h.want(h.do("POST", "/backends", M{"name": "by hand", "kind": "manual", "download_dir": mountRoot + "/manual"}), 201).Body["id"]
+	add := func(dir string) response {
+		return h.do("POST", "/acquisitions", M{"backend_id": backend, "directory": dir, "aid": testfakes.AIDShiro})
+	}
+	h.want(add("[Grp] Kura... no Shiro (BD 1080p)"), 201)
+	for _, bad := range []string{"..", "../manual", "a/../b"} {
+		if r := add(bad); r.Status != 422 {
+			t.Errorf("%s: %d %s", bad, r.Status, r.Raw)
+		}
+	}
+}
+
+// TestSettingsWithLockedSecrets: a secret that cannot be sealed because the
+// key file is not this database's is a conflict, in every settings route.
+func TestSettingsWithLockedSecrets(t *testing.T) {
+	first := newHarness(t, harnessOptions{})
+	first.setupAndLogin()
+	first.want(first.do("PUT", "/settings/tmdb", M{"enabled": false, "api_key": "k"}), 200)
+	first.close()
+	first.must(os.Remove(filepath.Join(first.dir, "secret.key")))
+
+	h := newHarness(t, harnessOptions{dir: first.dir})
+	h.want(h.do("POST", "/auth/login", M{"username": adminUser, "password": adminPass}), 200)
+	for name, body := range map[string]M{
+		"media-server": {"enabled": true, "kind": "silo", "base_url": "http://silo.invalid", "api_key": "k"},
+		"tmdb":         {"enabled": false, "api_key": "k"},
+		"anidb":        {"password": "p"},
+	} {
+		if r := h.do("PUT", "/settings/"+name, body); r.Status != 409 || r.errCode() != "secrets_locked" {
+			t.Errorf("%s: %d %s", name, r.Status, r.Raw)
+		}
+	}
+}
+
+// TestDashboardReportsAFailedRead: a read error after the first acquisition
+// states is an error, not a smaller count.
+func TestDashboardReportsAFailedRead(t *testing.T) {
+	h := newHarness(t, harnessOptions{noStart: true})
+	h.setupAndLogin()
+	d := h.rawDB()
+	for i, st := range []string{"available", "failed", "submitted"} {
+		mustExec(t, d, `INSERT INTO acquisitions (anidb_aid, ownership, state, protocol, info_hash, title, created_at, updated_at) VALUES (1, 'external', ?, 'manual', ?, 'x', '', '')`, st, fmt.Sprint(i))
+	}
+	h.want(h.do("GET", "/dashboard", nil), 200)
+	mustExec(t, d, `ALTER TABLE acquisitions RENAME TO acquisitions_stored`)
+	// abs() of the smallest integer is an error; the states are read in order.
+	mustExec(t, d, `CREATE VIEW acquisitions AS SELECT * FROM acquisitions_stored
+		WHERE abs(CASE state WHEN 'submitted' THEN -9223372036854775808 ELSE 1 END) > 0`)
+	if r := h.do("GET", "/dashboard", nil); r.Status != 500 {
+		t.Errorf("dashboard: %d %s", r.Status, r.Raw)
+	}
+}

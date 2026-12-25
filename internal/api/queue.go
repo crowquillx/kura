@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/crowquillx/kura/internal/acquire"
 	"github.com/crowquillx/kura/internal/app"
@@ -179,7 +180,7 @@ func (s *Server) handleBulkAcquisitions(w http.ResponseWriter, r *http.Request) 
 		}
 		seen[id] = true
 	}
-	if len(in.Reason) > 500 {
+	if utf8.RuneCountInString(in.Reason) > 500 {
 		fields["reason"] = "at most 500 characters"
 	}
 	if in.Blocklist && in.Action != "remove" {

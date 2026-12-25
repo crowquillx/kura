@@ -254,3 +254,20 @@ func TestFilesBodyCapAndUnreachable(t *testing.T) {
 		t.Errorf("unreachable: %v", err)
 	}
 }
+
+// TestFilesCutOffReply: a 200 whose body breaks off is a failed request, not
+// an answer about the file.
+func TestFilesCutOffReply(t *testing.T) {
+	cut := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "1000")
+		_, _ = w.Write([]byte(`{"id":1,`))
+	}))
+	defer cut.Close()
+	ck := testfakes.NewFakeClock()
+	c := NewFiles(FilesConfig{BaseURL: cut.URL, AllowPrivate: true}, &memState{})
+	c.HTTP.Now, c.HTTP.Sleep = ck.Now, ck.Sleep
+	var be *FilesBackoffError
+	if _, err := c.ByED2K(context.Background(), sampleED2K); !errors.As(err, &be) || be.Reason != "an incomplete answer" {
+		t.Fatalf("a reply that broke off: %v", err)
+	}
+}

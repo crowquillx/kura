@@ -111,7 +111,7 @@ func (a *App) publisher(ctx context.Context, pres db.Presentation) (*publish.Pub
 	if len(allowed) == 0 {
 		return nil, mounts, ErrNoTargets
 	}
-	pub, err := publish.New(publish.Config{Root: pres.RootPath, AllowedTargets: allowed, TargetHealthy: func(target string) fsmeta.Health {
+	pub, err := publish.New(publish.Config{Root: pres.RootPath, NewRoot: pres.ID == 0, AllowedTargets: allowed, TargetHealthy: func(target string) fsmeta.Health {
 		best, h := "", fsmeta.HealthError
 		for mp, v := range health {
 			if strings.HasPrefix(target, mp+"/") && len(mp) > len(best) {

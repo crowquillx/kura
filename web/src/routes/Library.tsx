@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { animeListQuery, profilesQuery, wantedAllQuery } from "../api/queries";
 import { type Anime, type AnimeListItem, type BulkMonitorAction, displayTitle } from "../api/types";
 import { BulkMonitorDialog } from "../features/librarybulk";
@@ -8,6 +8,7 @@ import { MODE } from "../features/monitor";
 import { shortDate } from "../lib/dates";
 import { cx, num } from "../lib/format";
 import { readPref, writePref } from "../lib/prefs";
+import { useSearchText } from "../lib/useSearchText";
 import type { LibrarySearch, LibrarySort } from "../router";
 import { OwnedBadge } from "../features/ownership";
 import { Cover } from "../ui/Cover";
@@ -136,15 +137,7 @@ export function LibraryPage() {
 
 /** The library, driven by its search parameters. */
 export function LibraryView({ search, onSearch }: { search: LibrarySearch; onSearch: (next: LibrarySearch, replace?: boolean) => void }) {
-  // The latest callback, for the debounced search box.
-  const onSearchRef = useRef(onSearch);
-  const searchRef = useRef(search);
-  useEffect(() => {
-    onSearchRef.current = onSearch;
-    searchRef.current = search;
-  });
   const [view, setView] = useState<View>(() => (readPref(VIEW_KEY) === "table" ? "table" : "grid"));
-  const [text, setText] = useState(search.q ?? "");
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [bulk, setBulk] = useState<BulkMonitorAction | null>(null);
@@ -169,13 +162,7 @@ export function LibraryView({ search, onSearch }: { search: LibrarySearch; onSea
   const update = (patch: Partial<LibrarySearch>, replace = false) =>
     onSearch({ ...search, page: undefined, ...patch }, replace);
 
-  // The search box writes to the URL after a pause, so typing does not fill the history.
-  useEffect(() => {
-    const next = text.trim() || undefined;
-    if (next === search.q) return;
-    const t = setTimeout(() => onSearchRef.current({ ...searchRef.current, page: undefined, q: next }, true), 250);
-    return () => clearTimeout(t);
-  }, [text, search.q]);
+  const [text, setText] = useSearchText(search.q, (next) => update({ q: next }, true));
 
   function chooseView(v: View) {
     setView(v);
@@ -460,7 +447,7 @@ export function LibraryView({ search, onSearch }: { search: LibrarySearch; onSea
         </Card>
       )}
       {q.data ? (
-        <Pagination total={q.data.total} limit={PAGE} offset={(page - 1) * PAGE} onChange={(o) => onSearch({ ...search, page: o / PAGE + 1 > 1 ? o / PAGE + 1 : undefined })} label="Library pages" />
+        <Pagination total={q.data.total} limit={PAGE} offset={(page - 1) * PAGE} stale={q.isPlaceholderData} onChange={(o, replace) => onSearch({ ...search, page: o / PAGE + 1 > 1 ? o / PAGE + 1 : undefined }, replace)} label="Library pages" />
       ) : null}
     </>
   );

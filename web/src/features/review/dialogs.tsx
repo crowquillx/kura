@@ -150,7 +150,7 @@ function ProvisionalForm({ onSubmit, formId, setError }: { onSubmit: (body: Conf
           )}
         </Field>
         <Field label="Episode numbers" hint="Leave empty to use the number written in the release name.">
-          {(a) => <Input {...a} value={numbers} onChange={(e) => setNumbers(e.target.value)} placeholder="1, 2" inputMode="numeric" />}
+          {(a) => <Input {...a} value={numbers} onChange={(e) => setNumbers(e.target.value)} placeholder="1, 2" />}
         </Field>
       </div>
     </form>
@@ -379,17 +379,23 @@ export function BulkConfirmDialog({ item, onClose }: { item: IdentificationListI
   const [note, setNote] = useState("");
   const [preview, setPreview] = useState<{ sig: string; result: BulkResult } | null>(null);
 
-  const offsetNumber = Number(offset);
+  const offsetNumber = Number(offset.replace("−", "-"));
   const valid = anime !== null && Number.isInteger(offsetNumber);
   const input: BulkInput | null = valid && anime ? { root_id: item.asset.storage_root_id, release_folder: item.asset.release_folder, aid: anime.aid, kind, offset: offsetNumber } : null;
   const current = input && preview && preview.sig === signature(input) ? preview.result : null;
 
   const dry = useMutation({
     mutationFn: (i: BulkInput) => api.post<BulkResult>("/identifications/bulk", { body: { ...i, dry_run: true } }),
+    onMutate: () => {
+      if (apply.isError) apply.reset();
+    },
     onSuccess: (result, i) => setPreview({ sig: signature(i), result }),
   });
   const apply = useMutation({
     mutationFn: (i: BulkInput) => api.post<BulkResult>("/identifications/bulk", { body: { ...i, dry_run: false, remember, ...(note.trim() ? { note: note.trim() } : {}) } }),
+    onMutate: () => {
+      if (dry.isError) dry.reset();
+    },
     onSuccess: (r) => {
       const notes = [r.skipped > 0 ? `${num(r.skipped)} skipped` : "", typeof r.rerun_job_id === "number" ? `rules stored, folder re-identified by job ${r.rerun_job_id}` : ""].filter(Boolean);
       toast.ok(`${num(r.confirmed)} file${r.confirmed === 1 ? "" : "s"} confirmed`, notes.join(" · ") || undefined);
@@ -446,8 +452,8 @@ export function BulkConfirmDialog({ item, onClose }: { item: IdentificationListI
               </Select>
             )}
           </Field>
-          <Field label="Offset" hint="Added to the number in each name. Use −12 when a release numbers a second season from 13." error={fields.offset ?? (Number.isInteger(offsetNumber) ? undefined : "A whole number.")}>
-            {(a) => <Input {...a} value={offset} onChange={(e) => setOffset(e.target.value)} inputMode="numeric" />}
+          <Field label="Offset" hint="Added to the number in each name. Use -12 when a release numbers a second season from 13." error={fields.offset ?? (Number.isInteger(offsetNumber) ? undefined : "A whole number.")}>
+            {(a) => <Input {...a} value={offset} onChange={(e) => setOffset(e.target.value)} />}
           </Field>
           <Field label="Note (optional)" error={fields.note}>
             {(a) => <Input {...a} value={note} onChange={(e) => setNote(e.target.value)} maxLength={2000} />}

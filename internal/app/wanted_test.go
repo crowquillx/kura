@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/crowquillx/kura/internal/acquire"
+	"github.com/crowquillx/kura/internal/indexer"
 	"github.com/crowquillx/kura/internal/store"
 	"github.com/crowquillx/kura/internal/store/db"
 	"github.com/crowquillx/kura/internal/testfakes"
@@ -112,6 +113,19 @@ func TestWantedSweep(t *testing.T) {
 	if _, ok := r.runQueued(KindWantedSweep); ok {
 		t.Fatal("the rest of the sweep ran before the cap allowed it")
 	}
+	// While the cap holds, every continuation is followed by another.
+	for range 3 {
+		clock.Advance(time.Hour)
+		out, ok = r.runQueued(KindWantedSweep)
+		if !ok {
+			t.Fatal("the rest of the sweep was lost while the cap held")
+		}
+		if again := out.(WantedSweepResult); again.Remaining != 1 || again.Continued == 0 || again.Continued == manual.Continued {
+			t.Fatalf("a continuation at the cap: %+v", again)
+		} else {
+			manual = again
+		}
+	}
 	// The cap is lifted; the rest runs once its delay is over.
 	r.must(r.a.SetSettingText(ctx, SettingIndexerHourlyCap, "0"))
 	clock.Advance(time.Hour)
@@ -209,11 +223,26 @@ func TestPackFirst(t *testing.T) {
 		testfakes.AniZipEpisode{Label: "1", AirDate: "2020-01-05"}, testfakes.AniZipEpisode{Label: "2", AirDate: "2020-01-12"},
 		testfakes.AniZipEpisode{Label: "3", AirDate: "2020-01-19"}, testfakes.AniZipEpisode{Label: "4", AirDate: "2020-01-26"})
 
+	// An indexer that answers no query says nothing about packs.
+	r.prow.Fail, r.prow.FailStatus = 1000, 403 // not retried, so the test is quick
+	rep, err := r.engine().RunMonitorSearch(ctx, r.monitor, true)
+	r.must(err)
+	if rep.Pack != nil || len(rep.Failures) == 0 {
+		t.Fatalf("search with a failing indexer: %+v", rep)
+	}
+	r.prow.Fail = 0
+	// Nor does one that was left out of the search.
+	rep, err = r.engine().RunMonitorSearchWith(ctx, r.monitor, acquire.SearchOptions{Force: true, Indexers: func(*indexer.Client) bool { return false }})
+	r.must(err)
+	if rep.Pack != nil || rep.Queries == 0 {
+		t.Fatalf("search without the indexer: %+v", rep)
+	}
+
 	// The indexer lists single releases of episode 3 and a dubbed pack the
 	// profile rejects: no acceptable pack. Episode 3 is taken from what the
 	// pack search found; the rest is searched for one by one.
 	n := r.prow.Searches()
-	rep, err := r.engine().RunMonitorSearch(ctx, r.monitor, true)
+	rep, err = r.engine().RunMonitorSearch(ctx, r.monitor, true)
 	r.must(err)
 	if rep.Pack == nil || rep.Pack.Found || len(rep.Grabbed) != 1 {
 		t.Fatalf("first search: %+v", rep)

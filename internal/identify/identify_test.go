@@ -458,3 +458,43 @@ func TestWrongLinkFindingNamesTheLink(t *testing.T) {
 		t.Errorf("above the threshold: %s %s %+v", high.Status, high.Reason, high.SourceFindings)
 	}
 }
+
+// Two episodes of one anime behind one provider episode are two readings.
+func TestSeveralEpisodesBehindOneProviderEpisode(t *testing.T) {
+	ix, titles := func() (*mapping.Index, *TitleIndex) {
+		eff := &mapping.Effective{
+			Anime: []domain.AnimeRecord{{AID: 1, Type: "TV", Titles: []domain.Title{{Type: "main", Value: "Long Show"}}, Last: map[domain.EpKind]int{"R": 100, "S": 9},
+				Links: []domain.AnimeLink{{Provider: "tvdb", ObjKind: mapping.ObjSeries, ExternalID: "100"}}}},
+			Segments: []mapping.EffectiveSegment{
+				seg(1, domain.KindSpecial, 3, 3, 0, 5, mapping.ConfAgreed),
+				seg(1, domain.KindSpecial, 7, 7, 0, 5, mapping.ConfAgreed),
+				seg(1, domain.KindSpecial, 8, 8, 0, 6, mapping.ConfAgreed),
+			},
+		}
+		return mapping.NewIndex(eff), NewTitleIndex(eff.Anime)
+	}()
+	for link, want := range map[string][][]domain.EpisodeRef{
+		lib + "Specials/Long Show (2001) - S00E05 - Feature.mkv":     {refs(1, "S", 3), refs(1, "S", 7)},
+		lib + "Specials/Long Show (2001) - S00E05-E06 - Feature.mkv": {refs(1, "S", 3, 8), refs(1, "S", 7, 8)},
+	} {
+		res := Identify(input("", link), ix, titles, Options{})
+		var got [][]domain.EpisodeRef
+		for _, c := range res.Candidates {
+			got = append(got, c.Refs)
+		}
+		if res.Status != StatusReview || res.Reason != ReasonAmbiguousEpisode || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: %s/%s candidates %v, want %v\n%s", link, res.Status, res.Reason, got, want, res.Summary)
+		}
+	}
+}
+
+// A long range with alternatives everywhere stays bounded and ambiguous.
+func TestCombineIsBounded(t *testing.T) {
+	per := make([][]alt, 30)
+	for i := range per {
+		per[i] = []alt{{refs: refs(1, "S", 2*i+1)}, {refs: refs(1, "S", 2*i+2)}}
+	}
+	if got := combine("x", per); len(got) != maxCombinations || len(got[0].Refs) != len(per) {
+		t.Errorf("%d readings", len(got))
+	}
+}

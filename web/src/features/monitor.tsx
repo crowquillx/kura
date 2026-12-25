@@ -92,12 +92,14 @@ export function MonitorForm({ aid, monitor, profiles, onSaved }: MonitorFormProp
     },
     onSuccess: (m) => {
       toast.ok(monitor ? "Monitor saved" : "Monitoring started", m.title || `AniDB ${m.aid}`);
-      void client.invalidateQueries({ queryKey: qk.monitors });
       onSaved?.(m);
+      return client.invalidateQueries({ queryKey: qk.monitors });
     },
   });
   const fields = save.error instanceof ApiError ? save.error.fields : {};
-  const other = save.error && Object.keys(fields).length === 0 ? save.error : null;
+  // The form has no field for the anime itself: a problem with it is shown as a whole.
+  const known = ["mode", "profile_id", "episodes"];
+  const other = save.error && !Object.keys(fields).some((f) => known.includes(f)) ? save.error : null;
 
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -105,7 +107,7 @@ export function MonitorForm({ aid, monitor, profiles, onSaved }: MonitorFormProp
   }
 
   return (
-    <form onSubmit={submit} className="flex flex-col gap-3" aria-label={monitor ? "Monitor" : "Start monitoring"} data-testid="monitor-form">
+    <form onSubmit={submit} className="flex flex-col gap-3" aria-label={monitor ? "Monitor" : "Start monitoring"} data-testid="monitor-form" inert={save.isPending}>
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Monitor" hint={MODE[mode].hint} error={fields.mode}>
           {(a) => (

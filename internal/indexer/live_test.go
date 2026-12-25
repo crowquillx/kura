@@ -5,7 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crowquillx/kura/internal/domain"
 	"github.com/crowquillx/kura/internal/identify"
+	"github.com/crowquillx/kura/internal/mapping"
 	"github.com/crowquillx/kura/internal/quality"
 	"github.com/crowquillx/kura/internal/release"
 	"github.com/crowquillx/kura/internal/testfakes"
@@ -201,13 +203,13 @@ func TestOtherWorkOfTheSameName(t *testing.T) {
 	// as an RSS item is.
 	r = liveRelease("Cowboy Bebop S01 2160p NF WEB-DL x265 10bit HDR DDP5 1 Atmos-HONE[rartv]", 62_577_000_000, 0)
 	got = Resolve(&r, nil, ixPlain, titlesPlain)
-	Recheck(&got, &r, testfakes.YearBebop)
+	Recheck(&got, &r, testfakes.YearBebop, 0)
 	if got.Reason != ReasonOtherWork || got.Confidence != ConfOtherWork || len(got.Coverage) != 26 {
 		t.Errorf("recheck: %+v", got)
 	}
 	r = liveRelease("Cowboy Bebop (2021) S01 1080p NF WEB-DL DDP5 1 x264-GRP", 20*gb, 0)
 	got = Resolve(&r, nil, ixPlain, titlesPlain)
-	Recheck(&got, &r, testfakes.YearBebop)
+	Recheck(&got, &r, testfakes.YearBebop, 0)
 	if got.Reason != ReasonYearMismatch || len(got.Coverage) != 0 || got.Assumed {
 		t.Errorf("recheck of the year: %+v", got)
 	}
@@ -216,5 +218,48 @@ func TestOtherWorkOfTheSameName(t *testing.T) {
 	r = liveRelease("[SomeGroup] Cowboy Bebop (Season 1) [WEB 2160p HDR]", 60*gb, 0)
 	if got := Resolve(&r, recent, ixPlain, titlesPlain); got.Reason != "batch_without_numbers" || got.Confidence != ConfBatchSized {
 		t.Errorf("recent anime: %+v", got)
+	}
+}
+
+// A pack of a later season may carry the year the series began or the
+// season's own; any other year names another work.
+func TestYearOfASeasonPack(t *testing.T) {
+	link := []domain.AnimeLink{{Provider: "tvdb", ObjKind: mapping.ObjSeries, ExternalID: "500"}}
+	seg := func(aid, season int) mapping.EffectiveSegment {
+		return mapping.EffectiveSegment{Confidence: mapping.ConfAgreed, Segment: domain.Segment{AID: aid, Kind: domain.KindRegular, SrcStart: 1, SrcEnd: 12,
+			Provider: "tvdb", ObjKind: mapping.ObjSeries, ExternalID: "500", Ordering: mapping.OrderingAired, Season: season, HasSeason: true,
+			TgtStart: 1, TgtEnd: 12, SrcPerStep: 1, TgtPerStep: 1, State: mapping.StateMapped, Source: "test"}}
+	}
+	build := func(y1, y2 int) (*mapping.Index, *identify.TitleIndex) {
+		eff := &mapping.Effective{
+			Anime: []domain.AnimeRecord{
+				{AID: 71, Type: "TV", Year: y1, Titles: []domain.Title{{Type: "main", Value: "Quiet Harbour"}}, Last: map[domain.EpKind]int{"R": 12}, Links: link},
+				{AID: 72, Type: "TV", Year: y2, Titles: []domain.Title{{Type: "main", Value: "Quiet Harbour: Returns"}}, Last: map[domain.EpKind]int{"R": 12}, Links: link},
+			},
+			Segments: []mapping.EffectiveSegment{seg(71, 1), seg(72, 2)},
+		}
+		return mapping.NewIndex(eff), identify.NewTitleIndex(eff.Anime)
+	}
+	for _, known := range []bool{true, false} {
+		ix, titles := build(0, 0)
+		if known {
+			ix, titles = build(2013, 2017)
+		}
+		for title, ok := range map[string]bool{
+			"Quiet Harbour (2013) S02 1080p BluRay x264-GRP": true,
+			"Quiet Harbour (2017) S02 1080p BluRay x264-GRP": true,
+			"Quiet Harbour S02 1080p BluRay x264-GRP":        true,
+			"Quiet Harbour (2021) S02 1080p BluRay x264-GRP": false,
+		} {
+			r := liveRelease(title, 24<<30, 0)
+			got := Resolve(&r, nil, ix, titles)
+			Recheck(&got, &r, 2017, 2013)
+			if ok && (got.AID != 72 || len(got.Coverage) != 12) || !ok && (got.Reason != ReasonYearMismatch || len(got.Coverage) != 0) {
+				t.Errorf("years known %v, %q: %+v", known, title, got)
+			}
+			if ok && got.SeriesAID != 71 {
+				t.Errorf("%q: series aid %d", title, got.SeriesAID)
+			}
+		}
 	}
 }

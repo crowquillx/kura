@@ -5,7 +5,7 @@ import { api, ApiError } from "../api/client";
 import { type LookupParams, mappingConflictsQuery, mappingLookupQuery, overridesQuery, qk } from "../api/queries";
 import type { LookupResult, MappingOverride, OverrideInput, Segment } from "../api/types";
 import { refsText } from "../features/why";
-import { dateTime, epLabel, KIND_NAMES, KIND_ORDER, num } from "../lib/format";
+import { dateTime, epLabel, KIND_NAMES, KIND_ORDER, num, numberError } from "../lib/format";
 import type { MappingTab } from "../router";
 import { Dialog } from "../ui/Dialog";
 import { IconPlus, IconTrash } from "../ui/icons";
@@ -289,19 +289,22 @@ function Conflicts({ aid }: { aid: number | undefined }) {
   const [text, setText] = useState(aid ? String(aid) : "");
   const [offset, setOffset] = useState(0);
   const q = useQuery(mappingConflictsQuery(aid, CONFLICTS_PAGE, offset));
+  const wanted = text.trim();
+  const wrong = wanted !== "" && !/^[1-9]\d*$/.test(wanted);
   function submit(e: FormEvent) {
     e.preventDefault();
-    const n = Number(text);
     setOffset(0);
-    void navigate({ search: (prev) => ({ ...prev, aid: Number.isInteger(n) && n > 0 ? n : undefined }) });
+    void navigate({ search: (prev) => ({ ...prev, aid: wanted === "" ? undefined : Number(wanted) }) });
   }
   return (
     <div className="flex flex-col gap-3">
       <form onSubmit={submit} className="flex flex-wrap items-end gap-2" aria-label="Filter conflicts">
-        <Field label="AniDB anime ID" className="w-40">
+        <Field label="AniDB anime ID" className="w-40" error={wrong ? "A positive whole number." : undefined}>
           {(a) => <Input {...a} value={text} onChange={(e) => setText(e.target.value)} inputMode="numeric" placeholder="all anime" />}
         </Field>
-        <Button type="submit">Filter</Button>
+        <Button type="submit" disabled={wrong}>
+          Filter
+        </Button>
         {q.data ? <span className="pb-2 text-sm text-muted tnum">{num(q.data.total)} conflicts</span> : null}
       </form>
       <p className="text-xs text-faint">Ranges on which the datasets disagree. Animap outranks Anime-Lists, except on TMDB TV episodes and absolute numbering, which Animap does not have; an override outranks both.</p>
@@ -360,7 +363,16 @@ function Conflicts({ aid }: { aid: number | undefined }) {
   );
 }
 
+const OBJECT_NAMES: Record<string, string> = { series: "Series", movie: "Movie", anime: "Anime entry" };
+
+/** The object a provider's IDs usually name. */
+function objectOf(provider: string): string {
+  return provider === "tvdb" || provider === "tmdb" ? "series" : provider === "imdb" ? "movie" : "anime";
+}
+
 interface SegmentDraft {
+  kind: string;
+  obj_kind: string;
   external_id: string;
   ordering: string;
   season: string;
@@ -368,16 +380,45 @@ interface SegmentDraft {
   src_end: string;
   tgt_start: string;
   tgt_end: string;
+  /** What the form does not show and must not lose. */
+  kept?: Pick<Segment, "state" | "src_per_step" | "tgt_per_step" | "note" | "provider_episode_ids">;
 }
 
-const emptySegment: SegmentDraft = { external_id: "", ordering: "aired", season: "1", src_start: "1", src_end: "0", tgt_start: "1", tgt_end: "0" };
+/** Changing one of these points at other provider episodes, so stored episode IDs no longer hold. */
+const TARGET_FIELDS = ["obj_kind", "external_id", "ordering", "season", "tgt_start"] as const;
+
+function withoutEpisodeIDs(s: SegmentDraft): SegmentDraft {
+  return s.kept ? { ...s, kept: { ...s.kept, provider_episode_ids: undefined } } : s;
+}
+
+/** A film or an entry is addressed as a whole; a series by season and episode. */
+function objectChange(obj_kind: string): Pick<SegmentDraft, "obj_kind" | "ordering"> {
+  return { obj_kind, ordering: obj_kind === "series" ? "aired" : "entry" };
+}
+
+const emptySegment = { external_id: "", season: "1", src_start: "1", src_end: "0", tgt_start: "1", tgt_end: "0" };
 
 function draftOf(s: Segment): SegmentDraft {
-  return { external_id: s.external_id, ordering: s.ordering || "aired", season: String(s.season), src_start: String(s.src_start), src_end: String(s.src_end), tgt_start: String(s.tgt_start), tgt_end: String(s.tgt_end) };
+  return {
+    kind: s.kind,
+    obj_kind: s.obj_kind || objectOf(s.provider),
+    external_id: s.external_id,
+    ordering: s.ordering || "aired",
+    season: s.ordering === "aired" && !s.has_season ? "" : String(s.season),
+    src_start: String(s.src_start),
+    src_end: String(s.src_end),
+    tgt_start: String(s.tgt_start),
+    tgt_end: String(s.tgt_end),
+    kept: { state: s.state, src_per_step: s.src_per_step, tgt_per_step: s.tgt_per_step, note: s.note, provider_episode_ids: s.provider_episode_ids },
+  };
+}
+
+function newSegment(provider: string, kind: string): SegmentDraft {
+  return { ...emptySegment, kind: kind || "R", ...objectChange(objectOf(provider)) };
 }
 
 /** Creates an override, or with `override` changes one: every field, and whether it is in force. */
-function OverrideForm({ override, onDone }: { override?: MappingOverride | undefined; onDone: () => void }) {
+export function OverrideForm({ override, onDone }: { override?: MappingOverride | undefined; onDone: () => void }) {
   const client = useQueryClient();
   const [action, setAction] = useState<OverrideInput["action"]>(override?.action ?? "replace");
   const [aid, setAid] = useState(override ? String(override.aid) : "");
@@ -387,23 +428,26 @@ function OverrideForm({ override, onDone }: { override?: MappingOverride | undef
   const [srcEnd, setSrcEnd] = useState(override ? String(override.src_end) : "0");
   const [reason, setReason] = useState(override?.reason ?? "");
   const [enabled, setEnabled] = useState(override?.enabled ?? true);
-  const [segments, setSegments] = useState<SegmentDraft[]>(override?.segments && override.segments.length > 0 ? override.segments.map(draftOf) : [emptySegment]);
+  const [segments, setSegments] = useState<SegmentDraft[]>(override?.segments && override.segments.length > 0 ? override.segments.map(draftOf) : [newSegment(provider, kind)]);
 
   const create = useMutation({
     mutationFn: () => {
       const body: OverrideInput = { action, aid: Number(aid), kind, provider, src_start: Number(srcStart), src_end: Number(srcEnd), reason: reason.trim() };
       if (action !== "suppress") {
         body.segments = segments.map((s) => ({
+          ...s.kept,
+          kind: s.kind,
+          obj_kind: s.obj_kind,
           external_id: s.external_id.trim(),
           ordering: s.ordering,
           season: Number(s.season),
-          has_season: s.ordering === "aired",
+          has_season: s.ordering === "aired" && s.season.trim() !== "",
           src_start: Number(s.src_start),
           src_end: Number(s.src_end),
           tgt_start: Number(s.tgt_start),
           tgt_end: Number(s.tgt_end),
         }));
-      }
+      } else body.segments = []; // left out of an edit, the stored ones would stay
       if (override) return api.patch<MappingOverride>("/mapping/overrides/{id}", { params: { id: override.id }, body: { ...body, enabled } });
       return api.post<MappingOverride>("/mapping/overrides", { body });
     },
@@ -417,7 +461,19 @@ function OverrideForm({ override, onDone }: { override?: MappingOverride | undef
   const fields = create.error instanceof ApiError ? create.error.fields : {};
   const segmentErrors = Object.entries(fields).filter(([k]) => k.startsWith("segments"));
   const other = create.error && Object.keys(fields).length === 0 ? create.error : null;
-  const patch = (i: number, change: Partial<SegmentDraft>) => setSegments(segments.map((s, j) => (j === i ? { ...s, ...change } : s)));
+  const numbers = [aid, srcStart, srcEnd, ...(action === "suppress" ? [] : segments.flatMap((s) => [s.ordering === "aired" ? s.season : "", s.src_start, s.src_end, s.tgt_start, s.tgt_end]))];
+  const invalid = numbers.some((v) => numberError(v) !== undefined);
+  const patch = (i: number, change: Partial<SegmentDraft>) =>
+    setSegments(segments.map((s, j) => (j !== i ? s : { ...(TARGET_FIELDS.some((k) => k in change) ? withoutEpisodeIDs(s) : s), ...change })));
+  function changeProvider(next: OverrideInput["provider"]) {
+    const object = objectOf(next);
+    setSegments(segments.map((s) => ({ ...withoutEpisodeIDs(s), ...(object === objectOf(provider) ? {} : objectChange(object)) })));
+    setProvider(next);
+  }
+  function changeKind(next: string) {
+    if (next !== "") setSegments(segments.map((s) => ({ ...s, kind: next })));
+    setKind(next);
+  }
 
   return (
     <form
@@ -441,28 +497,28 @@ function OverrideForm({ override, onDone }: { override?: MappingOverride | undef
             </Select>
           )}
         </Field>
-        <Field label="AniDB anime ID" error={fields.aid}>
+        <Field label="AniDB anime ID" error={numberError(aid) ?? fields.aid}>
           {(a) => <Input {...a} value={aid} onChange={(e) => setAid(e.target.value)} inputMode="numeric" required data-autofocus="" />}
         </Field>
         <Field label="Provider" error={fields.provider}>
           {(a) => (
-            <Select {...a} value={provider} onChange={(e) => setProvider(e.target.value as OverrideInput["provider"])}>
+            <Select {...a} value={provider} onChange={(e) => changeProvider(e.target.value as OverrideInput["provider"])}>
               <Options values={PROVIDERS} />
             </Select>
           )}
         </Field>
         <Field label="Kind" error={fields.kind}>
           {(a) => (
-            <Select {...a} value={kind} onChange={(e) => setKind(e.target.value)}>
+            <Select {...a} value={kind} onChange={(e) => changeKind(e.target.value)}>
               <option value="">Every kind</option>
               <Options values={KIND_ORDER} names={KIND_NAMES} />
             </Select>
           )}
         </Field>
-        <Field label="From episode" error={fields.src_start}>
+        <Field label="From episode" error={numberError(srcStart) ?? fields.src_start}>
           {(a) => <Input {...a} value={srcStart} onChange={(e) => setSrcStart(e.target.value)} inputMode="numeric" />}
         </Field>
-        <Field label="To episode" hint="0 is open ended.">
+        <Field label="To episode" hint="0 is open ended." error={numberError(srcEnd)}>
           {(a) => <Input {...a} value={srcEnd} onChange={(e) => setSrcEnd(e.target.value)} inputMode="numeric" />}
         </Field>
       </div>
@@ -472,7 +528,23 @@ function OverrideForm({ override, onDone }: { override?: MappingOverride | undef
           <legend className="text-sm font-semibold">Segments</legend>
           <p className="text-xs text-faint">Each maps a run of AniDB episodes onto a run of provider episodes. An end of 0 is open ended.</p>
           {segments.map((s, i) => (
-            <div key={i} className="grid grid-cols-2 items-end gap-2 rounded-md border border-line p-2 sm:grid-cols-4 lg:grid-cols-[1.3fr_1fr_0.7fr_0.8fr_0.8fr_0.8fr_0.8fr_auto]">
+            <div key={i} className="grid grid-cols-2 items-end gap-2 rounded-md border border-line p-2 sm:grid-cols-4 lg:grid-cols-5">
+              {kind === "" || s.kind !== kind ? (
+                <Field label="Kind">
+                  {(a) => (
+                    <Select {...a} value={s.kind} onChange={(e) => patch(i, { kind: e.target.value })}>
+                      <Options values={KIND_ORDER} names={KIND_NAMES} />
+                    </Select>
+                  )}
+                </Field>
+              ) : null}
+              <Field label="Object">
+                {(a) => (
+                  <Select {...a} value={s.obj_kind} onChange={(e) => patch(i, objectChange(e.target.value))}>
+                    <Options values={Object.keys(OBJECT_NAMES)} names={OBJECT_NAMES} />
+                  </Select>
+                )}
+              </Field>
               <Field label="Provider ID">{(a) => <Input {...a} value={s.external_id} onChange={(e) => patch(i, { external_id: e.target.value })} required />}</Field>
               <Field label="Ordering">
                 {(a) => (
@@ -481,11 +553,11 @@ function OverrideForm({ override, onDone }: { override?: MappingOverride | undef
                   </Select>
                 )}
               </Field>
-              <Field label="Season">{(a) => <Input {...a} value={s.season} onChange={(e) => patch(i, { season: e.target.value })} inputMode="numeric" disabled={s.ordering !== "aired"} />}</Field>
-              <Field label="AniDB from">{(a) => <Input {...a} value={s.src_start} onChange={(e) => patch(i, { src_start: e.target.value })} inputMode="numeric" />}</Field>
-              <Field label="AniDB to">{(a) => <Input {...a} value={s.src_end} onChange={(e) => patch(i, { src_end: e.target.value })} inputMode="numeric" />}</Field>
-              <Field label="Provider from">{(a) => <Input {...a} value={s.tgt_start} onChange={(e) => patch(i, { tgt_start: e.target.value })} inputMode="numeric" />}</Field>
-              <Field label="Provider to">{(a) => <Input {...a} value={s.tgt_end} onChange={(e) => patch(i, { tgt_end: e.target.value })} inputMode="numeric" />}</Field>
+              <Field label="Season" error={s.ordering === "aired" ? numberError(s.season) : undefined}>{(a) => <Input {...a} value={s.season} onChange={(e) => patch(i, { season: e.target.value })} inputMode="numeric" disabled={s.ordering !== "aired"} />}</Field>
+              <Field label="AniDB from" error={numberError(s.src_start)}>{(a) => <Input {...a} value={s.src_start} onChange={(e) => patch(i, { src_start: e.target.value })} inputMode="numeric" />}</Field>
+              <Field label="AniDB to" error={numberError(s.src_end)}>{(a) => <Input {...a} value={s.src_end} onChange={(e) => patch(i, { src_end: e.target.value })} inputMode="numeric" />}</Field>
+              <Field label="Provider from" error={numberError(s.tgt_start)}>{(a) => <Input {...a} value={s.tgt_start} onChange={(e) => patch(i, { tgt_start: e.target.value })} inputMode="numeric" />}</Field>
+              <Field label="Provider to" error={numberError(s.tgt_end)}>{(a) => <Input {...a} value={s.tgt_end} onChange={(e) => patch(i, { tgt_end: e.target.value })} inputMode="numeric" />}</Field>
               <IconButton label={`Remove segment ${i + 1}`} disabled={segments.length === 1} onClick={() => setSegments(segments.filter((_, j) => j !== i))}>
                 <IconTrash />
               </IconButton>
@@ -497,7 +569,7 @@ function OverrideForm({ override, onDone }: { override?: MappingOverride | undef
             </p>
           ))}
           <div>
-            <Button size="sm" icon={<IconPlus />} onClick={() => setSegments([...segments, emptySegment])}>
+            <Button size="sm" icon={<IconPlus />} onClick={() => setSegments([...segments, newSegment(provider, kind)])}>
               Add segment
             </Button>
           </div>
@@ -512,7 +584,7 @@ function OverrideForm({ override, onDone }: { override?: MappingOverride | undef
         <Button variant="ghost" onClick={onDone}>
           Cancel
         </Button>
-        <Button type="submit" variant="primary" busy={create.isPending}>
+        <Button type="submit" variant="primary" busy={create.isPending} disabled={invalid}>
           {override ? "Save override" : "Create override"}
         </Button>
       </div>

@@ -1,6 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { profilesQuery } from "../api/queries";
 import type { AniListSettings, AniListSuggestion, AniListSyncReport, QualityProfile } from "../api/types";
 import { type Call, refusal, renderWithQuery, stubApi } from "../test/server";
 import { toast } from "../ui/Toast";
@@ -188,6 +189,27 @@ describe("OAuth callback outcome", () => {
   });
 });
 
+describe("AniList without the quality profiles", () => {
+  it("says that they could not be loaded, not that none exists", async () => {
+    stubApi((c) => (c.path === "/settings/anilist" ? { status: 200, body: settings() } : c.path === "/quality-profiles" ? refusal(500, "internal", "broken") : undefined));
+    renderWithQuery(<AniListScreen />);
+    expect(await screen.findAllByText("The quality profiles could not be loaded")).toHaveLength(2);
+    expect(screen.queryByText(/No quality profile exists yet/)).toBeNull();
+  });
+
+  it("keeps the rules on screen when only a later refresh fails", async () => {
+    let broken = false;
+    stubApi((c) => (c.path === "/settings/anilist" ? { status: 200, body: settings() } : c.path === "/quality-profiles" ? (broken ? refusal(500, "internal", "broken") : { status: 200, body: { items: [], total: 0 } }) : undefined));
+    const { client } = renderWithQuery(<AniListScreen />);
+    const inbound = await screen.findByTestId("anilist-inbound");
+    broken = true;
+    await client.refetchQueries({ queryKey: profilesQuery.queryKey });
+    await waitFor(() => expect(client.getQueryState(profilesQuery.queryKey)?.status).toBe("error"));
+    expect(inbound).toBeInTheDocument();
+    expect(screen.queryByText("The quality profiles could not be loaded")).toBeNull();
+  });
+});
+
 describe("AniList rules", () => {
   it("lists status lists first, then custom lists, with entry counts and the stated semantics", () => {
     stubApi(() => undefined);
@@ -310,6 +332,16 @@ describe("AniList sync", () => {
     expect(await screen.findByTestId("anilist-sync-job")).toHaveTextContent("Job 51");
     expect(screen.getByTestId("anilist-sync-job")).toHaveTextContent("succeeded");
     expect(writes(calls).map((c) => c.body)).toEqual([{ dry_run: true }, {}]);
+  });
+
+  it("drops the error of a dry run when a sync follows", async () => {
+    stubApi((c) => (c.method === "POST" ? ((c.body as { dry_run?: boolean }).dry_run ? refusal(500, "internal", "the dry run broke") : { status: 202, body: { job_id: 51, created: true } }) : undefined));
+    const user = userEvent.setup();
+    renderWithQuery(<AniListSync settings={CONNECTED} />);
+    await user.click(screen.getByRole("button", { name: "Dry run" }));
+    expect(await screen.findByText("the dry run broke")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Sync now" }));
+    await waitFor(() => expect(screen.queryByText("the dry run broke")).not.toBeInTheDocument());
   });
 
   it("offers nothing without a connection, and explains a refused sync", async () => {

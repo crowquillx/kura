@@ -1,4 +1,4 @@
-import type { QueryClient, QueryKey } from "@tanstack/react-query";
+import { type QueryClient, type QueryKey, useQueryClient } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
 import { API_PREFIX } from "./client";
 import { setStreamOpen } from "./live";
@@ -161,6 +161,8 @@ export class EventStream {
   private timer: ReturnType<typeof setTimeout> | null = null;
   /** The highest event-log ID handled on this connection: a guard against a row delivered twice. */
   private lastId = 0;
+  /** The newest event when the event log was last told to read again. */
+  private logId = 0;
   /** The connection was lost since it last opened: events may have been missed. */
   private missed = false;
 
@@ -263,7 +265,14 @@ export class EventStream {
     if (this.pendingEvents.length > 0) {
       const fresh = this.pendingEvents.reverse();
       this.pendingEvents = [];
-      this.set({ recent: [...fresh, ...this.snapshot.recent].slice(0, RECENT_MAX) });
+      const recent = [...fresh, ...this.snapshot.recent];
+      this.set({ recent: recent.slice(0, RECENT_MAX) });
+      const dropped = recent[RECENT_MAX];
+      if (dropped && dropped.id > this.logId) {
+        // The log may have been read before this event, and `recent` no longer holds it.
+        this.logId = recent[0]?.id ?? 0;
+        keys.push(qk.eventLog);
+      }
     }
     for (const queryKey of keys) void this.client.invalidateQueries({ queryKey });
   }
@@ -276,11 +285,8 @@ export function getEventStream(client: QueryClient): EventStream {
   return current;
 }
 
-const idle: Snapshot = { state: "idle", recent: [] };
-
 export function useEventStream(): Snapshot {
-  return useSyncExternalStore(
-    (fn) => current?.subscribe(fn) ?? (() => undefined),
-    () => current?.getSnapshot() ?? idle,
-  );
+  // A child's effects run before the shell's, which starts the stream: whoever comes first creates it.
+  const stream = getEventStream(useQueryClient());
+  return useSyncExternalStore(stream.subscribe, stream.getSnapshot);
 }

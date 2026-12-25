@@ -369,6 +369,24 @@ func TestSetupToken(t *testing.T) {
 			t.Fatalf("status from %s: %s", lan, r.Raw)
 		}
 	}
+	// An address the client made up does not hide the one the proxy added.
+	for name, opts := range map[string][]reqOpt{
+		"appended":  {withHeader("X-Forwarded-For", "192.168.1.1, 203.0.113.9")},
+		"X-Real-Ip": {withHeader("X-Forwarded-For", "192.168.1.1"), withHeader("X-Real-Ip", "203.0.113.9")},
+		"Forwarded": {withHeader("X-Forwarded-For", "192.168.1.1"), withHeader("Forwarded", "for=203.0.113.9")},
+		"two Forwarded headers": {func(r *http.Request) {
+			r.Header["X-Forwarded-For"] = []string{"192.168.1.1"}
+			r.Header["Forwarded"] = []string{"", "for=203.0.113.9"}
+		}},
+		"X-Forwarded-Host alone": {withHeader("X-Forwarded-Host", "kura.example.net")},
+	} {
+		if r := h.want(h.do("GET", "/setup/status", nil, opts...), 200); r.Body["token_required"] != true {
+			t.Errorf("forged local address, %s: %s", name, r.Raw)
+		}
+	}
+	if r := h.want(h.do("GET", "/setup/status", nil, withHeader("X-Forwarded-For", "192.168.1.20, 172.17.0.1"), withHeader("X-Real-Ip", "192.168.1.20")), 200); r.Body["token_required"] != false {
+		t.Fatalf("status from the local network through two proxies: %s", r.Raw)
+	}
 	if r := h.do("POST", "/setup", creds, remote); r.Status != 403 || r.errCode() != "setup_token_required" {
 		t.Fatalf("setup without the token: %d %s", r.Status, r.Raw)
 	}

@@ -188,6 +188,30 @@ describe("Blocklist", () => {
   });
 });
 
+describe("Blocklist pages", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("goes back a page when the last entry of the last page is removed", async () => {
+    let entries = Array.from({ length: 51 }, (_, i) => ({ id: i + 1, key: `btih:${i}`, title: `Release ${i + 1}`, reason: "not_cached", detail: "", acquisition_id: null, created_at: "2026-12-01T00:00:00Z", expires_at: null, active: true }));
+    stubApi((c) => {
+      if (c.method === "DELETE") {
+        entries = entries.filter((e) => c.path !== `/blocklist/${e.id}`);
+        return { status: 204 };
+      }
+      if (c.path !== "/blocklist") return undefined;
+      const offset = Number(c.query.get("offset"));
+      return { status: 200, body: { items: entries.slice(offset, offset + 50), total: entries.length, limit: 50, offset } };
+    });
+    const user = userEvent.setup();
+    renderRouted(<Blocklist />);
+    await user.click(await screen.findByRole("button", { name: "Next" }));
+    await user.click(await screen.findByRole("button", { name: "Remove Release 51 from the blocklist" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Remove from the blocklist" }));
+    await waitFor(() => expect(screen.getAllByTestId("blocklist-row")).toHaveLength(50));
+    expect(screen.queryByText("The blocklist is empty")).not.toBeInTheDocument();
+  });
+});
+
 describe("NZB marks", () => {
   it("says an acquisition was a last resort, and nothing when it was not", () => {
     const { rerender } = render(

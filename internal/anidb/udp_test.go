@@ -1,6 +1,7 @@
 package anidb
 
 import (
+	"context"
 	"errors"
 	"reflect"
 	"strings"
@@ -433,5 +434,31 @@ func TestUDPDailyBudget(t *testing.T) {
 	}
 	if n := len(r.fake.Packets()); n != 3 {
 		t.Errorf("%d packets, want 3", n)
+	}
+}
+
+// TestUDPCancelEndsTheWait: a cancelled command returns at once and does not
+// count as silence.
+func TestUDPCancelEndsTheWait(t *testing.T) {
+	r := newUDPRig(t)
+	u := r.client(t, func(c *UDPConfig) { c.Timeout = 10 * time.Second })
+	r.fake.Script("")
+	cctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		for len(r.fake.Packets()) == 0 {
+			time.Sleep(time.Millisecond)
+		}
+		cancel()
+	}()
+	start := time.Now()
+	if err := u.Ping(cctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled: %v", err)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("the cancelled command took %s", d)
+	}
+	if err := u.Ping(ctx); err != nil {
+		t.Errorf("the next command: %v", err)
 	}
 }

@@ -2024,7 +2024,10 @@ func (q *Queries) SetAcquisitionBrokenStep(ctx context.Context, arg SetAcquisiti
 }
 
 const setAcquisitionCandidate = `-- name: SetAcquisitionCandidate :exec
-UPDATE acquisitions SET candidate_index = ?, uncached_tried = ?, info_hash = ?, title = ?, score = ?, backend_id = ?, job_id = ?, errors = 0, updated_at = ? WHERE id = ?
+UPDATE acquisitions SET errors = CASE WHEN candidate_index = ?1 THEN errors ELSE 0 END, candidate_index = ?1,
+    uncached_tried = ?2, info_hash = ?3, title = ?4, score = ?5, backend_id = ?6,
+    job_id = ?7, updated_at = ?8
+WHERE id = ?9
 `
 
 type SetAcquisitionCandidateParams struct {
@@ -2039,7 +2042,8 @@ type SetAcquisitionCandidateParams struct {
 	ID             int64
 }
 
-// Another candidate: its errors are its own.
+// Another candidate: its errors are its own. Selecting the same candidate
+// again keeps the count.
 func (q *Queries) SetAcquisitionCandidate(ctx context.Context, arg SetAcquisitionCandidateParams) error {
 	_, err := q.exec(ctx, q.setAcquisitionCandidateStmt, setAcquisitionCandidate,
 		arg.CandidateIndex,

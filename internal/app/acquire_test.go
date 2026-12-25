@@ -23,6 +23,7 @@ import (
 	"github.com/crowquillx/kura/internal/mediaserver"
 	"github.com/crowquillx/kura/internal/monitor"
 	"github.com/crowquillx/kura/internal/quality"
+	"github.com/crowquillx/kura/internal/release"
 	"github.com/crowquillx/kura/internal/seadex"
 	"github.com/crowquillx/kura/internal/store"
 	"github.com/crowquillx/kura/internal/store/db"
@@ -334,6 +335,100 @@ func eventKinds(t *testing.T, a *App, kind string) int {
 		}
 	}
 	return n
+}
+
+// TestUpgradeTargetUnderSonarrProfile: the SeaDex pick is grabbed over a
+// release at Sonarr's cutoff, ranks lower by Sonarr's rules, and is still
+// what the library publishes; a second search then grabs nothing. The stored
+// score of the replaced file is from another profile and does not count.
+func TestUpgradeTargetUnderSonarrProfile(t *testing.T) {
+	r := newAcqRig(t)
+	ctx, q := r.ctx, r.a.Store.Q()
+	p := quality.Default()
+	p.SeaDex = quality.SeaDexUpgradeTarget
+	p.Arr = &quality.Arr{UpgradeAllowed: true, Cutoff: 3, Qualities: []quality.ArrQualityItem{
+		{ID: 7, Name: "Bluray-1080p", Allowed: true, Qualities: []quality.ArrQuality{{ID: 7, Name: "Bluray-1080p", Source: "bluray", Resolution: 1080}}},
+		{ID: 3, Name: "TV and WEB", Allowed: true, Qualities: []quality.ArrQuality{{ID: 9, Name: "HDTV-1080p", Source: "television", Resolution: 1080},
+			{ID: 3, Name: "WEBDL-1080p", Source: "web", Resolution: 1080}, {ID: 15, Name: "WEBRip-1080p", Source: "webRip", Resolution: 1080}}}}}
+	doc, _ := json.Marshal(p)
+	_, err := q.UpdateQualityProfile(ctx, db.UpdateQualityProfileParams{Name: "sonarr", SchemaVersion: quality.SchemaVersion, Document: string(doc), UpdatedAt: r.a.Store.Now(), ID: r.profile})
+	r.must(err)
+	rep, err := r.engine().RunMonitorSearch(ctx, r.monitor, false)
+	r.must(err)
+	r.must(r.drive())
+	if _, target := linkFor(r.links(), "S01E03"); len(rep.Grabbed) != 1 || !strings.Contains(target, relSubs) {
+		t.Fatalf("first grab %+v, link %q", rep, target)
+	}
+	assets, err := q.ListAssetsOfAcquisition(ctx, sql.NullInt64{Int64: rep.Grabbed[0], Valid: true})
+	r.must(err)
+	for _, as := range assets {
+		r.must(q.SetAssetQualityScore(ctx, db.SetAssetQualityScoreParams{QualityScore: sql.NullInt64{Int64: 9_000_000_000_000, Valid: true}, ID: as.ID}))
+	}
+
+	r.prow.Add(nyaa(relBatch, 'c', 103, 4, 4_000_000_010))
+	files := map[string]int64{}
+	for _, f := range batchFiles() {
+		files[f.Name] = f.Size
+	}
+	r.sea.Set(testfakes.AniListShiro, testfakes.SeaDexTorrent{InfoHash: h40('c'), Tracker: "Nyaa", Group: "Kulot", IsBest: true, Files: files})
+	r.must(r.a.SetSeaDexConfig(ctx, seadex.Config{Enabled: true, BaseURL: r.sea.Server.URL}))
+	rep, err = r.engine().RunMonitorSearch(ctx, r.monitor, true)
+	r.must(err)
+	if len(rep.Grabbed) != 1 {
+		t.Fatalf("the pick was not grabbed: %+v", rep)
+	}
+	r.must(r.drive())
+	if _, target := linkFor(r.links(), "S01E03"); !strings.Contains(target, relBatch) {
+		t.Errorf("episode 3 is published from %q, want the pick", target)
+	}
+	m, err := q.GetMonitor(ctx, r.monitor)
+	r.must(err)
+	if wants, _, _, err := r.engine().WantedOf(ctx, m); err != nil || len(wants) != 0 {
+		t.Errorf("wanted with the pick in the library: %+v %v", wants, err)
+	}
+}
+
+// TestUpgradeInFlightAcrossScoreScales: an upgrade whose stored score is from
+// an older scale is published when it arrives, and a custom format that only
+// the indexer's title matches still counts for it.
+func TestUpgradeInFlightAcrossScoreScales(t *testing.T) {
+	const web = "[Web] Kura no Shiro - 02 [WEB-DL 1080p].mkv"
+	for _, tc := range []struct{ name, title, file string }{
+		{"a better quality", "[Disc] Kura no Shiro - 02 [BD 1080p].mkv", "[Disc] Kura no Shiro - 02 [BD 1080p].mkv"},
+		{"a format in the title only", "[Dual] Kura no Shiro - 02 [WEB-DL 1080p] (Both Dubs)", "[Dual] Kura no Shiro - 02 [WEB-DL 1080p].mkv"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newAcqRig(t)
+			p := quality.Default()
+			p.Arr = &quality.Arr{UpgradeAllowed: true, Cutoff: 7, Qualities: []quality.ArrQualityItem{
+				{ID: 1, Name: "SDTV", Allowed: true, Qualities: []quality.ArrQuality{{ID: 1, Name: "SDTV", Source: "television", Resolution: 480}}},
+				{ID: 9, Name: "HDTV-1080p", Allowed: true, Qualities: []quality.ArrQuality{{ID: 9, Name: "HDTV-1080p", Source: "television", Resolution: 1080}}},
+				{ID: 3, Name: "WEBDL-1080p", Allowed: true, Qualities: []quality.ArrQuality{{ID: 3, Name: "WEBDL-1080p", Source: "web", Resolution: 1080}}},
+				{ID: 7, Name: "Bluray-1080p", Allowed: true, Qualities: []quality.ArrQuality{{ID: 7, Name: "Bluray-1080p", Source: "bluray", Resolution: 1080}}}},
+				Formats: []quality.ArrFormat{{ID: 1, Name: "Both dubs", Score: 100, Specifications: []quality.ArrSpec{
+					{Name: "title", Implementation: quality.ArrSpecTitle, Pattern: "Both Dubs", Required: true}}}}}
+			doc, _ := json.Marshal(p)
+			_, err := r.a.Store.Q().UpdateQualityProfile(r.ctx, db.UpdateQualityProfileParams{Name: "sonarr", SchemaVersion: quality.SchemaVersion, Document: string(doc), UpdatedAt: r.a.Store.Now(), ID: r.profile})
+			r.must(err)
+			grab := func(title, file string, hash byte, size int64, score int) {
+				t.Helper()
+				rel := release.Release{Title: title, Size: size, Protocol: release.Torrent}
+				rel.Normalize()
+				r.dec.Torrent(h40(hash), title, true, testfakes.FakeFile{Name: file, Size: size})
+				eps := []domain.EpisodeRef{{AID: testfakes.AIDShiro, Kind: domain.KindRegular, Number: 2}}
+				_, err := r.engine().Grab(r.ctx, acquire.GrabInput{AID: testfakes.AIDShiro, ProfileID: r.profile, Claims: eps, Cause: "test",
+					Candidates: []acquire.Candidate{{Title: title, Protocol: release.Torrent, InfoHash: h40(hash), Magnet: "magnet:?xt=urn:btih:" + h40(hash),
+						Size: size, Attrs: rel.Attrs, Coverage: eps, Score: score}}})
+				r.must(err)
+				r.must(r.drive())
+			}
+			grab(web, web, '1', 700_000_000, 3_000_000_000)
+			grab(tc.title, tc.file, '2', 600_000_000, 4_000_000_000)
+			if _, target := linkFor(r.links(), "S01E02"); !strings.HasSuffix(target, "/"+tc.file) {
+				t.Errorf("episode 2 is published from %q, want the upgrade", target)
+			}
+		})
+	}
 }
 
 // TestAcquisitionEndToEnd: monitor, wanted, search, decision, submit, the

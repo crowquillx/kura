@@ -146,8 +146,8 @@ export interface paths {
          *     to `<data dir>/setup-token`: in the body as `setup_token`, or in the
          *     `X-Setup-Token` header. The local network is loopback, private,
          *     link-local and carrier-grade NAT addresses. A request that a proxy
-         *     which is not a configured trusted proxy passed on is judged by the
-         *     first address of its `X-Forwarded-For`. `GET /setup/status` says
+         *     which is not a configured trusted proxy passed on is local only when
+         *     every address in its `X-Forwarded-For` is. `GET /setup/status` says
          *     whether this caller needs the token.
          *
          *     Any non-empty password of at most 1024 bytes is accepted.
@@ -3284,8 +3284,9 @@ export interface paths {
         put?: never;
         /**
          * Queue a publish.
-         * @description `force` lifts the gate that refuses a plan removing more than a fifth of
-         *     the published links. It must be confirmed with
+         * @description When the plan removes more than a fifth of the published links, its
+         *     removals are held back and everything else is applied. `force` lifts
+         *     that gate. It must be confirmed with
          *     `confirm` = `force publish <presentation name>`.
          */
         post: {
@@ -4641,6 +4642,7 @@ export interface paths {
                         "application/json": components["schemas"]["MediaServer"];
                     };
                 };
+                409: components["responses"]["Error"];
                 422: components["responses"]["Error"];
             };
         };
@@ -4763,6 +4765,7 @@ export interface paths {
                         "application/json": components["schemas"]["AniDBSettings"];
                     };
                 };
+                409: components["responses"]["Error"];
                 422: components["responses"]["Error"];
             };
         };
@@ -5365,6 +5368,7 @@ export interface paths {
                         "application/json": components["schemas"]["TMDBSettings"];
                     };
                 };
+                409: components["responses"]["Error"];
                 422: components["responses"]["Error"];
             };
         };
@@ -6263,7 +6267,7 @@ export interface paths {
         put?: never;
         /**
          * Sync a quality profile from its Arr source now.
-         * @description Replaces the `arr` section of the profile with the current quality profile and custom formats of the instance. Every typed field of the profile keeps its value. The first sync of a profile names the source (and optionally the instance's profile) and links the two; later syncs need no body. A failure is a 502 with a code `arr_auth`, `arr_unavailable`, `arr_bad_response`, `arr_blocked_address` or `arr_not_found`; the stored section stays as it was.
+         * @description Replaces the `arr` section of the profile with the current quality profile and custom formats of the instance. Every typed field of the profile keeps its value. The first sync of a profile names the source (and optionally the instance's profile) and links the two; later syncs need no body. A failure is a 502 with a code `arr_auth`, `arr_unavailable`, `arr_bad_response`, `arr_blocked_address` or `arr_not_found`; the stored section stays as it was. A 409 `arr_link_changed` means the profile was unlinked or linked to something else during the sync; nothing was stored.
          */
         post: {
             parameters: {
@@ -6290,6 +6294,7 @@ export interface paths {
                     };
                 };
                 404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
                 422: components["responses"]["Error"];
                 502: components["responses"]["Error"];
             };
@@ -8985,6 +8990,8 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
+                    /** @description The first page is 1, which 0 also means. */
+                    page?: components["parameters"]["compatPage"];
                     pageSize?: components["parameters"]["pageSize"];
                 };
                 header?: never;
@@ -9703,6 +9710,8 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
+                    /** @description The first page is 1, which 0 also means. */
+                    page?: components["parameters"]["compatPage"];
                     pageSize?: components["parameters"]["pageSize"];
                 };
                 header?: never;
@@ -11000,8 +11009,8 @@ export interface components {
             secret?: string;
             /** @description pushover the user or group key, telegram the chat ID. Stored encrypted. */
             recipient?: string;
-            /** @description ntfy 1 to 5, gotify 0 to 10, pushover -2 to 1. */
-            priority?: number;
+            /** @description ntfy 1 to 5, gotify 0 to 10, pushover -2 to 1. Null goes back to the service's default. */
+            priority?: number | null;
             generate_secret?: boolean;
             /**
              * @default generic
@@ -12315,6 +12324,8 @@ export interface components {
         term: string;
         tvdbIdQuery: number;
         seriesId: number;
+        /** @description The first page is 1, which 0 also means. */
+        compatPage: number;
         pageSize: number;
         id: number;
         show_id: number;

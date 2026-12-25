@@ -87,6 +87,8 @@ func TestEvaluateRejections(t *testing.T) {
 			cand("[G] Kura no Shiro (01-04) [BD 1080p]", span(1, 4), func(c *Candidate) { c.Size = 40 << 20 }), []string{"size_too_small"}},
 		{"per-minute bounds apply when the runtime is known", func(p *Profile) { p.Size.MaxMBPerMinute = 20 },
 			cand("[G] Kura no Shiro - 03 [BD 1080p]", eps(3), func(c *Candidate) { c.RuntimeMinutes = 24 }), []string{"size_too_large"}},
+		{"per-episode bounds stay when no per-minute bound is set", func(p *Profile) { p.Size.MaxMBPerEpisode = 100 },
+			cand("[G] Kura no Shiro - 03 [BD 1080p]", eps(3), func(c *Candidate) { c.RuntimeMinutes = 24 }), []string{"size_too_large"}},
 		{"off target, blocklisted and uncovered are typed", nil,
 			cand("[G] Other Show - 03 [BD 1080p]", nil, func(c *Candidate) { c.OffTarget, c.Blocklisted, c.BlockReason = true, true, "not_cached" }),
 			[]string{"blocklisted", "off_target", "no_coverage"}},
@@ -219,6 +221,37 @@ func TestCompare(t *testing.T) {
 				t.Errorf("action %q reason %q, want %q containing %q", v.Action, v.Reason, c.action, c.reason)
 			}
 		})
+	}
+}
+
+// TestBandsOutweighTheOnesBelow: the least step of a band is larger than the
+// most the lower bands add, up to the nine group tiers a profile may have.
+func TestBandsOutweighTheOnesBelow(t *testing.T) {
+	for n := 1; n <= 9; n++ {
+		p := Default()
+		p.SeaDex = SeaDexPrefer
+		tiers := [][]string{{"Top"}}
+		for len(tiers) < n {
+			tiers = append(tiers, []string{"Tier" + string(rune('1'+len(tiers)))})
+		}
+		p.Groups.Tiers = map[string][][]string{"bd": tiers, "other": tiers}
+		if bad := p.Validate(); len(bad) > 0 {
+			t.Fatal(bad)
+		}
+		score := func(title, mark string) int {
+			return Evaluate(p, cand(title, eps(3), func(c *Candidate) { c.SeaDex = mark })).Score
+		}
+		perks := " [HEVC 10bit FLAC] [Dual Audio] [ASS] [Uncensored]"
+		for _, c := range []struct{ name, high, highMark, low, lowMark string }{
+			{"preferred height over allowed", "[Nobody] Show - 03 [BD 1080p]", "", "[Top] Show - 03v2 [BD 720p]" + perks, ""},
+			{"allowed height over unknown", "[Nobody] Show - 03 [BD 720p]", "", "[Top] Show - 03v2 [BD]" + perks, ""},
+			{"SeaDex alternative over no pick", "[Nobody] Show - 03", SeaDexAlt, "[Top] Show - 03v2 [BD Remux 1080p]" + perks, ""},
+			{"SeaDex best over alternative", "[Nobody] Show - 03", SeaDexBest, "[Top] Show - 03v2 [BD Remux 1080p]" + perks, SeaDexAlt},
+		} {
+			if high, low := score(c.high, c.highMark), score(c.low, c.lowMark); high <= low {
+				t.Errorf("%d tiers, %s: %d against %d", n, c.name, high, low)
+			}
+		}
 	}
 }
 

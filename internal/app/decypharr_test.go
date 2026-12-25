@@ -9,6 +9,8 @@ import (
 
 	"github.com/crowquillx/kura/internal/acquire"
 	"github.com/crowquillx/kura/internal/domain"
+	"github.com/crowquillx/kura/internal/quality"
+	"github.com/crowquillx/kura/internal/store/db"
 	"github.com/crowquillx/kura/internal/testfakes"
 	"github.com/crowquillx/kura/internal/worker"
 )
@@ -285,5 +287,134 @@ func TestRemoveWithoutQueueEntry(t *testing.T) {
 	// Nothing left: the answer says so.
 	if err := b.Remove(ctx, acquire.JobID(h40('a')), cfg.Category); err == nil || !strings.Contains(err.Error(), "job not found") {
 		t.Fatalf("second removal: %v", err)
+	}
+}
+
+// TestRefusedUsenetMovesOn is TestRefusedMovesOn for usenet, where a
+// candidate has no info hash that says it was selected before.
+func TestRefusedUsenetMovesOn(t *testing.T) {
+	r := newAcqRig(t)
+	r.addUsenetBackend()
+	const link = "http://indexer.invalid/unknown.nzb"
+	id := r.grab3(acquire.Candidate{Key: "u", Title: relUsenet, Protocol: "usenet", DownloadURL: link, Coverage: ep3}, torrentCand("a", relSubs, 'a'))
+	for i := 1; i <= 2; i++ {
+		if err := r.runAdvance(id); err == nil || !strings.Contains(err.Error(), "refused") {
+			t.Fatalf("run %d: %v", i, err)
+		}
+		if st, n, _ := r.acq(id); st != acquire.StSearching || n != int64(i) {
+			t.Fatalf("after run %d: %s, errors %d", i, st, n)
+		}
+	}
+	r.must(r.runAdvance(id))
+	r.must(r.drive())
+	if a, err := r.a.Store.Q().GetAcquisition(r.ctx, id); err != nil || a.State != acquire.StAvailable || a.InfoHash != h40('a') {
+		t.Fatalf("state %s hash %s: %v", a.State, a.InfoHash, err)
+	}
+	if r.dec.Adds[link] != 3 {
+		t.Fatalf("refused release added %d times, want 3", r.dec.Adds[link])
+	}
+}
+
+// uncachedRig adds a second Decypharr marked uncached that knows the
+// releases of episode 3, and sets the profile's uncached policy.
+func (r *acqRig) uncachedRig(policy string) *testfakes.Decypharr {
+	r.t.Helper()
+	second := testfakes.NewDecypharr(acqToken, r.mem, "/downloads-uncached", "/mnt/debrid")
+	second.DownloadUncached = true
+	r.t.Cleanup(second.Close)
+	for _, c := range "123" {
+		r.dec.Torrent(h40(byte(c)), string(c), false, testfakes.FakeFile{Name: string(c) + ".mkv", Size: 700 << 20})
+		second.Torrent(h40(byte(c)), string(c), false, testfakes.FakeFile{Name: string(c) + ".mkv", Size: 700 << 20})
+	}
+	q, now := r.a.Store.Q(), r.a.Store.Now()
+	_, err := q.InsertBackend(r.ctx, db.InsertBackendParams{Name: "decypharr-uncached", Kind: acquire.KindDecypharrTorrent, BaseUrl: second.Server.URL, Secret: acqToken,
+		Category: "kura", DownloadDir: "/downloads-uncached", Enabled: 1, Uncached: 1, CreatedAt: now, UpdatedAt: now})
+	r.must(err)
+	p := quality.Default()
+	p.Uncached = policy
+	doc, _ := json.Marshal(p)
+	_, err = q.UpdateQualityProfile(r.ctx, db.UpdateQualityProfileParams{Name: "default", SchemaVersion: quality.SchemaVersion, Document: string(doc), UpdatedAt: now, ID: r.profile})
+	r.must(err)
+	return second
+}
+
+// TestUncachedFallbackIsRepeated: an uncached backend that is busy when the
+// fallback reaches it is asked again for the same release.
+func TestUncachedFallbackIsRepeated(t *testing.T) {
+	r := newAcqRig(t)
+	second := r.uncachedRig(quality.UncachedFallback)
+	second.AddStatus = 503
+	id := r.grab3(torrentCand("x", "x", '1'), torrentCand("y", "y", '2'))
+	for i := 0; i < 2; i++ {
+		if err := r.runAdvance(id); err == nil {
+			t.Fatalf("run %d: no error while the backend is busy", i)
+		}
+		if st, _, _ := r.acq(id); st != acquire.StNotCached {
+			t.Fatalf("run %d: %s", i, st)
+		}
+	}
+	second.AddStatus = 0
+	r.must(r.runAdvance(id))
+	a, err := r.a.Store.Q().GetAcquisition(r.ctx, id)
+	r.must(err)
+	if a.State != acquire.StProcessing || a.InfoHash != h40('1') || a.Title != "x" || a.CandidateIndex != 0 || second.Adds[h40('1')] != 1 {
+		t.Fatalf("state %s hash %s title %q index %d adds %v", a.State, a.InfoHash, a.Title, a.CandidateIndex, second.Adds)
+	}
+}
+
+// TestUncachedFallbackSkipsBlocklisted: the fallback downloads the best
+// release that missed the cache, not one that was left for another reason.
+func TestUncachedFallbackSkipsBlocklisted(t *testing.T) {
+	r := newAcqRig(t)
+	second := r.uncachedRig(quality.UncachedFallback)
+	_, err := r.a.Store.Q().InsertBlock(r.ctx, db.InsertBlockParams{Key: "btih:" + h40('1'), Title: "x", Reason: "manual", CreatedAt: r.a.Store.Now()})
+	r.must(err)
+	id := r.grab3(torrentCand("x", "x", '1'), torrentCand("y", "y", '2'), torrentCand("z", "z", '3'))
+	r.must(r.drive())
+	a, err := r.a.Store.Q().GetAcquisition(r.ctx, id)
+	r.must(err)
+	if a.State != acquire.StProcessing || a.InfoHash != h40('2') || a.CandidateIndex != 1 || second.Adds[h40('1')] != 0 {
+		t.Fatalf("state %s hash %s index %d adds %v", a.State, a.InfoHash, a.CandidateIndex, second.Adds)
+	}
+}
+
+// TestAuthFailureBeforeSubmission: a backend that refuses the credential at
+// the first submission has no job and is not recorded; the acquisition
+// still resumes when the credential is right.
+func TestAuthFailureBeforeSubmission(t *testing.T) {
+	for _, c := range []struct {
+		resume, hash string
+		backend      int // which backend's token is wrong
+	}{
+		{acquire.StSearching, h40('a'), 0},
+		{acquire.StNotCached, h40('1'), 1},
+	} {
+		t.Run(c.resume, func(t *testing.T) {
+			r := newAcqRig(t)
+			fakes := []*testfakes.Decypharr{r.dec, r.uncachedRig(quality.UncachedFallback)}
+			cands := []acquire.Candidate{torrentCand("a", relSubs, 'a')}
+			if c.resume == acquire.StNotCached {
+				cands = []acquire.Candidate{torrentCand("x", "x", '1'), torrentCand("y", "y", '2')}
+			}
+			fakes[c.backend].Token = "another-token"
+			id := r.grab3(cands...)
+			r.must(r.drive())
+			a, err := r.a.Store.Q().GetAcquisition(r.ctx, id)
+			r.must(err)
+			if a.State != acquire.StAuthFailure || a.ResumeState != c.resume || a.BackendID.Valid {
+				t.Fatalf("state %s resume %q backend %v", a.State, a.ResumeState, a.BackendID)
+			}
+			if rep, err := r.engine().Reconcile(r.ctx); err != nil || rep.AuthRestored != 0 {
+				t.Fatalf("reconcile with the bad token: %+v %v", rep, err)
+			}
+			fakes[c.backend].Token = acqToken
+			if rep, err := r.engine().Reconcile(r.ctx); err != nil || rep.AuthRestored != 1 {
+				t.Fatalf("reconcile with the good token: %+v %v", rep, err)
+			}
+			r.must(r.drive())
+			if a, err = r.a.Store.Q().GetAcquisition(r.ctx, id); err != nil || a.InfoHash != c.hash || fakes[c.backend].Adds[c.hash] != 1 {
+				t.Fatalf("after the return: %s hash %s adds %v: %v", a.State, a.InfoHash, fakes[c.backend].Adds, err)
+			}
+		})
 	}
 }

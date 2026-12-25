@@ -6,7 +6,7 @@ LINT ?= $(shell command -v golangci-lint 2>/dev/null || echo "nix shell nixpkgs\
 
 # The version the binary reports. A tag gives "1.2.3"; anything else gives
 # the `git describe` form, or "dev" outside a checkout.
-VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null | sed 's/^v//' || echo dev)
+VERSION ?= $(or $(shell git describe --tags --always --dirty 2>/dev/null | sed 's/^v//'),dev)
 # The short commit hash and the build time in UTC, reported beside the
 # version. Set DATE to a fixed value for a reproducible binary.
 COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)

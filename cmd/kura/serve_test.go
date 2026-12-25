@@ -112,6 +112,15 @@ func TestServe(t *testing.T) {
 		t.Errorf("healthcheck with a wildcard address: exit %d", code)
 	}
 
+	// Global flags may come before the command, and no database is opened.
+	absent := filepath.Join(t.TempDir(), "absent")
+	if out := (cli{t, []string{"--data-dir", absent}}).run(0, "healthcheck", "--addr", addr); out != "" {
+		t.Errorf("healthcheck after a global flag printed %q", out)
+	}
+	if _, err := os.Stat(absent); !os.IsNotExist(err) {
+		t.Errorf("healthcheck created the data directory: %v", err)
+	}
+
 	get := func(path string) (int, string, http.Header) {
 		res, err := http.Get("http://" + addr + path)
 		if err != nil {
@@ -222,6 +231,27 @@ func TestServe(t *testing.T) {
 	}
 	if _, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
 		t.Error("the port is still open after shutdown")
+	}
+}
+
+// TestServeAddressInUse: a second server that cannot listen leaves the
+// first one's setup token alone and starts no work.
+func TestServeAddressInUse(t *testing.T) {
+	srv := startServe(t)
+	tokenPath := filepath.Join(srv.dataDir, setupTokenFile)
+	before, err := os.ReadFile(tokenPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := (cli{t, []string{"--data-dir", srv.dataDir}}).run(1, "serve", "--listen", srv.addr, "--no-scheduler"); !strings.Contains(out, "address already in use") {
+		t.Errorf("a second server: %s", out)
+	}
+	if after, err := os.ReadFile(tokenPath); err != nil || !bytes.Equal(after, before) {
+		t.Errorf("the second server replaced the setup token: %v", err)
+	}
+	srv.cancel()
+	if code := <-srv.exit; code != 0 {
+		t.Errorf("serve exited with %d", code)
 	}
 }
 

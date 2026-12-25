@@ -99,6 +99,8 @@ const (
 	finishedRefreshAge = 30 * 24 * time.Hour
 	failedRefreshAge   = 6 * time.Hour
 	imageMaxAttempts   = 3
+	// imagesPage is how many pending images are read at a time.
+	imagesPage = 50
 )
 
 func init() {
@@ -1005,22 +1007,50 @@ type ImageDownloads struct {
 // DownloadImages downloads queued images: posters, backdrops and banners
 // first, then stills, at most maxThumbs of the stills (negative means no
 // limit). A failure never blocks anything: the image is tried again on a
-// later run, three times in all.
+// later run, three times in all. The outcome also covers a run that ctx
+// ended early.
 func (a *App) DownloadImages(ctx context.Context, maxThumbs int, beat func(context.Context) error) (ImageDownloads, error) {
 	defer a.imgIdx.Store(nil)
 	res := ImageDownloads{AIDs: []int{}}
 	if !a.SettingBool(ctx, SettingMetadataImages) {
 		return res, nil
 	}
+	aids, lost := map[int]bool{}, map[int]bool{}
+	err := a.downloadPending(ctx, maxThumbs, beat, &res, aids, lost)
+	res.AIDs = append(res.AIDs, slices.Sorted(maps.Keys(aids))...)
+	// What was downloaded and lost is settled in the database whether or
+	// not there was time for the rest.
+	ctx = context.WithoutCancel(ctx)
+	// A poster that failed for good gives way to the next source's.
+	if len(lost) > 0 {
+		ext, lerr := a.loadExternal(ctx)
+		if lerr != nil {
+			return res, errors.Join(err, lerr)
+		}
+		data, _, _ := a.Data(ctx) // nil when no dataset is loaded
+		if _, qerr := a.queueStoredImages(ctx, ext, data, slices.Sorted(maps.Keys(lost))); qerr != nil {
+			return res, errors.Join(err, qerr)
+		}
+	}
+	n, cerr := a.Store.Q().CountPendingMetadataImages(ctx)
+	res.Remaining = n
+	return res, errors.Join(err, cerr)
+}
+
+// downloadPending is the loop of DownloadImages. It adds to aids the anime
+// that got an image and to lost those whose poster failed for good.
+func (a *App) downloadPending(ctx context.Context, maxThumbs int, beat func(context.Context) error, res *ImageDownloads, aids, lost map[int]bool) error {
 	cache := a.metaClients(ctx).images
 	q := a.Store.Q()
 	tried := map[string]bool{}
-	aids, lost := map[int]bool{}, map[int]bool{}
 	thumbs := 0
+	// Images that failed and stay pending keep their place at the head of
+	// the list, so the page grows by them.
+	kept := 0
 	for {
-		rows, err := q.ListPendingMetadataImages(ctx, 50)
+		rows, err := q.ListPendingMetadataImages(ctx, int64(imagesPage+kept))
 		if err != nil {
-			return res, err
+			return err
 		}
 		progress := false
 		for _, r := range rows {
@@ -1028,7 +1058,7 @@ func (a *App) DownloadImages(ctx context.Context, maxThumbs int, beat func(conte
 				continue
 			}
 			if err := ctx.Err(); err != nil {
-				return res, err
+				return err
 			}
 			tried[r.Url], progress = true, true
 			if r.Kind == "thumb" {
@@ -1041,10 +1071,10 @@ func (a *App) DownloadImages(ctx context.Context, maxThumbs int, beat func(conte
 				set.State, set.Error = "refused", err.Error()
 				res.Failed++
 			case errors.Is(err, artwork.ErrDisabled):
-				return res, nil
+				return nil
 			case err != nil:
 				if ctx.Err() != nil {
-					return res, ctx.Err()
+					return ctx.Err()
 				}
 				set.State, set.Error = "pending", err.Error()
 				if r.Attempts+1 >= imageMaxAttempts {
@@ -1061,33 +1091,20 @@ func (a *App) DownloadImages(ctx context.Context, maxThumbs int, beat func(conte
 			if r.Kind == "poster" && (set.State == "failed" || set.State == "refused") {
 				lost[int(r.Aid)] = true
 			}
+			if set.State == "pending" {
+				kept++
+			}
 			if err := q.SetMetadataImage(ctx, set); err != nil {
-				return res, err
+				return err
 			}
 			if beat != nil {
 				_ = beat(ctx)
 			}
 		}
 		if !progress {
-			break
+			return nil
 		}
 	}
-	res.AIDs = append(res.AIDs, slices.Sorted(maps.Keys(aids))...)
-	// A poster that failed for good gives way to the next source's.
-	if len(lost) > 0 {
-		list := slices.Sorted(maps.Keys(lost))
-		if ext, err := a.loadExternal(ctx); err != nil {
-			return res, err
-		} else {
-			data, _, _ := a.Data(ctx) // nil when no dataset is loaded
-			if _, err := a.queueStoredImages(ctx, ext, data, list); err != nil {
-				return res, err
-			}
-		}
-	}
-	n, err := q.CountPendingMetadataImages(ctx)
-	res.Remaining = n
-	return res, err
 }
 
 // LibraryAIDs lists the AniDB IDs of the anime the library holds a
@@ -1199,7 +1216,8 @@ func (a *App) EnqueueMetadata(ctx context.Context, aid int, force bool) (int64, 
 // metadataBeforePublish queues a refresh of the library anime that have no
 // metadata yet, to be followed by an automatic publish, and reports whether
 // it did. It does nothing when no source may be asked or nothing is new:
-// the caller then publishes at once.
+// the caller then publishes at once. The job has a key of its own: the
+// scheduled refresh ends without a publish.
 func (a *App) metadataBeforePublish(ctx context.Context) (bool, error) {
 	if al, az := a.MetadataSources(ctx); !al && !az {
 		return false, nil
@@ -1208,7 +1226,7 @@ func (a *App) metadataBeforePublish(ctx context.Context) (bool, error) {
 	if err != nil || len(due) == 0 {
 		return false, err
 	}
-	_, _, err = a.enqueue(ctx, KindMetadataRefresh, KindMetadataRefresh, metadataPayload{Publish: true}, store.EnqueueOptions{MaxAttempts: 1})
+	_, _, err = a.enqueue(ctx, KindMetadataRefresh, KindMetadataRefresh+":publish", metadataPayload{Publish: true}, store.EnqueueOptions{MaxAttempts: 1, FollowRunning: true})
 	return err == nil, err
 }
 

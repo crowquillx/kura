@@ -77,10 +77,10 @@ A tie between anime (several episode sets in different anime survive the consens
 A year in the release name counts only together with such a title match:
 
 - it is the year of the anime the title names: the evidence says `year_agrees: true`;
-- it is the year of another candidate and not of the named one: the name contradicts itself, the evidence says `year_conflict`, and the tie stays for a person;
+- it is the year of another candidate and not of the named one: the name contradicts itself, the evidence says `year_conflict`, and the tie stays for a person (the hints of a search or a catalogue do not settle it either);
 - otherwise it says nothing.
 
-A year alone never breaks a tie (`TestTitleTieBreak`, nine cases). Breaking the tie decides the anime, not the confidence: the claim then gets the confidence its positional evidence gives (one name: 0.70, less the mapping penalty), so it can still end as `below_threshold`.
+A year alone never breaks a tie (`TestTitleTieBreak`, ten cases). Breaking the tie decides the anime, not the confidence: the claim then gets the confidence its positional evidence gives (one name: 0.70, less the mapping penalty), so it can still end as `below_threshold`.
 
 The one `ambiguous_anime` file of the reference library (a film whose release title is its English title, linked as `S00E26`, candidates aid 16176 and aid 19433) cannot be settled from dataset titles: the merged datasets hold `Eiga Black Clover: Mahoutei no Ken` and `Black Clover 2nd Season`. It needs the film's English title, which only a metadata source has. The application fetches metadata for the candidates of such a tie and identifies the file again (`internal/app`, `ties.go`). The tests of this package have no metadata, so `TestRealLibrary` still counts that file as a review.
 

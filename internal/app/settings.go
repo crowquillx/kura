@@ -344,11 +344,15 @@ func (a *App) SetMediaServer(ctx context.Context, cfg mediaserver.Config) error 
 		cfg.Kind = "silo"
 	}
 	if err := cfg.Validate(); err != nil {
-		return err
+		return &ErrInvalidSetting{Key: mediaserver.SettingKey, Reason: err.Error()}
 	}
 	// Stored sealed; the caller's copy stays as it was.
-	var err error
-	if cfg.APIKey, err = a.SealSecret(UseMediaServerKey, cfg.APIKey); err != nil {
+	var old mediaserver.Config
+	_, err := a.Store.Setting(ctx, mediaserver.SettingKey, &old)
+	if err != nil {
+		return err
+	}
+	if cfg.APIKey, err = a.resealSecret(UseMediaServerKey, cfg.APIKey, old.APIKey, false); err != nil {
 		return err
 	}
 	if err := a.Store.SetSetting(ctx, mediaserver.SettingKey, cfg); err != nil {

@@ -109,6 +109,18 @@ func TestManualImportThroughTheAPI(t *testing.T) {
 		t.Errorf("second import: %s", r.Raw)
 	}
 
+	// Two links to one file are one file: nothing is left out.
+	linked := "__all__/linked"
+	h.must(h.mem.AddDir(mountRoot + "/" + linked))
+	for _, n := range []string{"a.mkv", "b.mkv"} {
+		h.must(h.mem.AddSymlink(mountRoot+"/"+linked+"/"+n, mountRoot+"/"+folder+"/"+ep1))
+	}
+	r = h.want(h.do("POST", fmt.Sprintf("/storage/roots/%v/import", mountID), M{"path": linked, "publish": false, "files": []M{
+		{"content_path": byName[ep1]["content_path"], "episodes": []M{{"aid": testfakes.AIDShiro, "number": 1}}}}}), 200)
+	if r.Body["left_out"] != float64(0) {
+		t.Errorf("two links to one file: %s", r.Raw)
+	}
+
 	// A reference root is listed, never imported from.
 	h.must(h.mem.AddDir("/shelf/Show [anidb-800001]"))
 	h.must(h.mem.AddFile("/shelf/Show [anidb-800001]/Show - 01.mkv", 5))

@@ -42,6 +42,10 @@ var ErrArrProfileName = errors.New("the Sonarr profile's name cannot be used as 
 // none, or more than one, is registered.
 var ErrArrNoSource = errors.New("name the Arr source to sync from")
 
+// ErrArrLinkChanged reports that a profile was unlinked, or linked to
+// something else, while its sync waited for the instance.
+var ErrArrLinkChanged = errors.New("the profile's Arr link changed during the sync; nothing was stored")
+
 // ArrConfig turns a stored row into a client configuration. The key is
 // still sealed.
 func ArrConfig(r db.ArrSource) arr.Config {
@@ -177,6 +181,31 @@ func (a *App) SyncArrProfile(ctx context.Context, profileID int64, opt ArrSyncOp
 	}
 	stamp := sql.NullString{String: a.Store.Now(), Valid: true}
 	err = a.Store.Tx(ctx, func(q *db.Queries) error {
+		// Read again: the fetch may have taken a while, and the profile may
+		// have been unlinked or edited under it. The SeaDex mapping is
+		// Kura's own.
+		if link != nil && opt.Source == "" && opt.ArrProfile == "" {
+			l, err := q.GetArrLink(ctx, profileID)
+			if errors.Is(err, sql.ErrNoRows) || (err == nil && (l.SourceID != link.SourceID || l.ArrProfile != link.ArrProfile)) {
+				return ErrArrLinkChanged
+			}
+			if err != nil {
+				return err
+			}
+		}
+		row, err := q.GetQualityProfile(ctx, profileID)
+		if err != nil {
+			return err
+		}
+		p, err := quality.ParseProfile([]byte(row.Document))
+		if err != nil {
+			return fmt.Errorf("the stored profile is not valid: %w", err)
+		}
+		if p.Arr != nil {
+			section.SeaDex = p.Arr.SeaDex
+		}
+		res.Profile = row.Name
+		arrResult(&res, p.Arr, section)
 		if err := q.UpsertArrLink(ctx, db.UpsertArrLinkParams{ProfileID: profileID, SourceID: src.ID, ArrProfile: stored}); err != nil {
 			return err
 		}
@@ -397,6 +426,8 @@ func (a *App) runArrSync(ctx context.Context, _ worker.Job) (any, error) {
 		wasFailing := l.LastError != ""
 		res, err := a.SyncArrProfile(ctx, l.ProfileID, ArrSyncOptions{})
 		switch {
+		case errors.Is(err, ErrArrLinkChanged):
+			// A person unlinked it meanwhile: not a failure.
 		case err != nil:
 			rep.Failed++
 			rep.Errors = append(rep.Errors, fmt.Sprintf("%s: %v", strings.TrimSpace(res.Profile+" (profile "+fmt.Sprint(l.ProfileID)+")"), err))

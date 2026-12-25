@@ -391,6 +391,8 @@ func (c *Files) ByED2K(ctx context.Context, ed2k string) (*FileRecord, error) {
 		// semi-private may close, and asking again at once would not help.
 		wait, ok := netguard.RetryAfter(res.Header, c.HTTP.Clock())
 		return fail(fmt.Sprintf("HTTP %d", res.Status), wait, ok)
+	case err != nil:
+		return fail("an incomplete answer", 0, false)
 	}
 	if st.Failures > 0 {
 		st.Failures = 0

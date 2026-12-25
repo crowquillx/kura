@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/crowquillx/kura/internal/library"
 	"github.com/crowquillx/kura/internal/monitor"
@@ -53,7 +54,7 @@ func (x libraryExtras) airing(aid int64) string {
 	switch {
 	case m.StartDate != "" && m.StartDate > x.today:
 		return "upcoming"
-	case m.EndDate != "" && m.EndDate <= x.today:
+	case library.Ended(m.EndDate, x.today):
 		return "finished"
 	case m.StartDate != "":
 		return "airing"
@@ -117,7 +118,7 @@ func readLibraryFilter(r *http.Request) (libraryFilter, error) {
 	}
 	f.profileID, f.hasProfile = int64(n), ok
 	f.typ = strings.TrimSpace(r.URL.Query().Get("type"))
-	if len(f.typ) > 100 {
+	if utf8.RuneCountInString(f.typ) > 100 {
 		return f, errField("type", "at most 100 characters")
 	}
 	f.airing = r.URL.Query().Get("airing")

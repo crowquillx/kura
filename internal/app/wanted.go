@@ -303,9 +303,11 @@ func (a *App) runWantedSweep(ctx context.Context, j worker.Job) (any, error) {
 		if stop != "" {
 			res.Stopped, res.Remaining = stop, len(rest)
 			if p.Manual {
+				// A continuation that stops before its first monitor asks
+				// for its own key again.
 				next := wantedSweepPayload{Kind: p.Kind, Manual: true, Monitors: append([]int64(nil), rest...)}
 				id, _, err := a.enqueue(ctx, KindWantedSweep, fmt.Sprintf("%s:rest:%d", manualSweepKey(p.Kind), rest[0]), next,
-					store.EnqueueOptions{MaxAttempts: 1, Delay: wait})
+					store.EnqueueOptions{MaxAttempts: 1, Delay: wait, FollowRunning: true})
 				if err != nil {
 					return nil, err
 				}

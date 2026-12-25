@@ -458,6 +458,25 @@ func TestDumpIsStable(t *testing.T) {
 	}
 }
 
+// TestDumpReportsReadError: a read that fails after the first row is an
+// error, not a shorter dump.
+func TestDumpReportsReadError(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	for _, q := range []string{
+		`CREATE TABLE broken_rows (id INTEGER PRIMARY KEY, n INTEGER)`,
+		`INSERT INTO broken_rows VALUES (1, 1), (2, -9223372036854775808)`,
+		`CREATE VIEW broken AS SELECT id, abs(n) AS n FROM broken_rows`, // abs overflows on the second row
+	} {
+		if _, err := s.w.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if d, err := s.Dump(ctx, "broken"); err == nil {
+		t.Errorf("a dump cut short gave no error: %q", d)
+	}
+}
+
 // TestEventRetention: the event log refuses every change except a prune
 // through the retention mark, and the mark only rises.
 func TestEventRetention(t *testing.T) {

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/crowquillx/kura/internal/acquire"
 	"github.com/crowquillx/kura/internal/domain"
@@ -324,7 +325,7 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request) error {
 	if len(in.Files) == 0 || len(in.Files) > maxImportFiles {
 		fields["files"] = fmt.Sprintf("1 to %d files", maxImportFiles)
 	}
-	if len(in.Note) > 2000 {
+	if utf8.RuneCountInString(in.Note) > 2000 {
 		fields["note"] = "at most 2000 characters"
 	}
 	if len(fields) > 0 {
@@ -395,5 +396,5 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request) error {
 		imported[i] = M{"asset_id": a.AssetID, "content_path": a.Path, "new": a.New, "episodes": refsDTO(a.Refs)}
 	}
 	return writeJSON(w, http.StatusOK, M{"root": rootBrief(root), "path": rel, "imported": imported, "created": created,
-		"left_out": len(targets) - len(assets), "publish_job_ids": jobs})
+		"left_out": len(byPath) - len(assets), "publish_job_ids": jobs})
 }

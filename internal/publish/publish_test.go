@@ -1384,6 +1384,80 @@ func TestRecoverRollsForwardAndFails(t *testing.T) {
 	}
 }
 
+// TestRecoverParentReplacedByFile: a pending op beneath a path that is now a
+// file did not happen, and does not stay pending.
+func TestRecoverParentReplacedByFile(t *testing.T) {
+	for _, op := range []Op{
+		{Kind: OpMkdir, RelPath: "Show/Season 01"},
+		{Kind: OpWriteFile, RelPath: "Show/tvshow.nfo", Size: 1},
+	} {
+		t.Run(string(op.Kind), func(t *testing.T) {
+			e := newEnv(t)
+			must(t, os.WriteFile(filepath.Join(e.root, "Show"), []byte("x"), 0o644))
+			op.Root = e.root
+			_, err := e.j.Begin([]Op{op})
+			must(t, err)
+			rep, err := e.pub.Recover(bg, e.j)
+			must(t, err)
+			if pending, _ := e.j.Pending(); len(pending) != 0 || len(rep.Failed) != 1 {
+				t.Errorf("pending %v, report %+v", pending, rep)
+			}
+			diffSnap(t, snapshot(t, e.root), map[string]string{"Show": "F:x"})
+		})
+	}
+}
+
+// TestRemoveBeneathReplacedParent: a tracked file or directory beneath a path
+// that is now a file is gone, so its removal is settled and not a failure.
+func TestRemoveBeneathReplacedParent(t *testing.T) {
+	e := newEnv(t)
+	must(t, os.WriteFile(filepath.Join(e.root, "Show"), []byte("x"), 0o644))
+	plan := Plan{Root: e.root, Ops: []Op{
+		{Kind: OpRemoveFile, Root: e.root, RelPath: "Show/tvshow.nfo", Size: 1},
+		{Kind: OpRmdirEmpty, Root: e.root, RelPath: "Show/Season 01"},
+	}}
+	res, err := e.pub.Apply(bg, plan, e.j, Options{})
+	must(t, err)
+	if res.Counts.Failed != 0 || len(e.j.Committed()) != 2 {
+		t.Errorf("counts %+v, committed %v", res.Counts, e.j.Committed())
+	}
+	diffSnap(t, snapshot(t, e.root), map[string]string{"Show": "F:x"})
+}
+
+// failOnce is a journal whose first Commit fails.
+type failOnce struct {
+	*MemJournal
+	failed bool
+}
+
+func (j *failOnce) Commit(ops []Op) error {
+	if !j.failed {
+		j.failed = true
+		return errors.New("database is locked")
+	}
+	return j.MemJournal.Commit(ops)
+}
+
+// TestFailedCommitStaysPending: ops whose commit failed are reported as
+// failed and left for Recover; the last flush does not commit them after all.
+func TestFailedCommitStaysPending(t *testing.T) {
+	e := newEnv(t)
+	d := Desired{Links: []Link{e.link("a.mkv", "a", "ep:1"), e.link("b.mkv", "b", "ep:2"), e.link("c.mkv", "c", "ep:3")}}
+	j := &failOnce{MemJournal: e.j}
+	res, err := e.pub.Apply(bg, e.plan(d), j, Options{JournalBatch: 2})
+	if err == nil || res.Counts.Failed != 2 || len(e.j.Committed()) != 0 {
+		t.Fatalf("err %v, counts %+v, committed %v", err, res.Counts, e.j.Committed())
+	}
+	if pending, _ := e.j.Pending(); len(pending) != 2 {
+		t.Errorf("pending %v", pending)
+	}
+	rep, err := e.pub.Recover(bg, e.j)
+	must(t, err)
+	if len(rep.Committed) != 2 {
+		t.Errorf("Recover committed %v", rep.Committed)
+	}
+}
+
 func TestMissingRoot(t *testing.T) {
 	e := newEnv(t)
 	must(t, os.Remove(e.root))
@@ -1393,6 +1467,19 @@ func TestMissingRoot(t *testing.T) {
 	must(t, os.WriteFile(e.root, nil, 0o644))
 	if _, err := e.pub.Plan(bg, Desired{}, NewOwned()); !errors.Is(err, ErrRootUnavailable) {
 		t.Errorf("Plan on a file = %v", err)
+	}
+	// Only a library that is yet to be created is planned without a root.
+	must(t, os.Remove(e.root))
+	cfg := e.pub.cfg
+	cfg.NewRoot = true
+	pub, err := New(cfg)
+	must(t, err)
+	pl, err := pub.Plan(bg, scenario.first(e), NewOwned())
+	if err != nil || len(pl.Ops) == 0 {
+		t.Errorf("Plan of a new root = %d operations, %v", len(pl.Ops), err)
+	}
+	if _, err := os.Lstat(e.root); !os.IsNotExist(err) {
+		t.Errorf("Plan created the root: %v", err)
 	}
 }
 

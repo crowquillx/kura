@@ -62,15 +62,19 @@ func (a *App) SetTMDBSettings(ctx context.Context, cfg TMDBSettings, clear bool)
 	cfg.APIKey = strings.TrimSpace(cfg.APIKey)
 	switch {
 	case clear && cfg.APIKey != "":
-		return errors.New("a new key cannot be set and cleared at once")
+		return &ErrInvalidSetting{Key: SettingKeyTMDB, Reason: "a new key cannot be set and cleared at once"}
 	case clear:
 	case cfg.APIKey == "":
 		cfg.APIKey = cur.APIKey
 	case len(cfg.APIKey) > 1024 || strings.ContainsAny(cfg.APIKey, " \t\r\n\"'"):
-		return errors.New("api_key: not a TMDB API key or read access token")
+		return &ErrInvalidSetting{Key: SettingKeyTMDB, Reason: "api_key: not a TMDB API key or read access token"}
 	}
 	starts := cfg.Enabled && cfg.APIKey != "" && (!cur.Enabled || cur.APIKey != cfg.APIKey)
-	if cfg.APIKey, err = a.SealSecret(UseTMDBKey, cfg.APIKey); err != nil {
+	var old TMDBSettings
+	if _, err := a.Store.Setting(ctx, SettingKeyTMDB, &old); err != nil {
+		return err
+	}
+	if cfg.APIKey, err = a.resealSecret(UseTMDBKey, cfg.APIKey, old.APIKey, clear); err != nil {
 		return err
 	}
 	if err := a.Store.SetSetting(ctx, SettingKeyTMDB, cfg); err != nil {

@@ -31,20 +31,26 @@ function SeaDexForm({ initial }: { initial: SeaDexConfig }) {
     },
   });
   const test = useMutation({
-    mutationFn: () => api.post<SeaDexTest>("/settings/seadex/test", { body: /^[1-9]\d*$/.test(anilist) ? { anilist_id: Number(anilist) } : {} }),
+    mutationFn: () => api.post<SeaDexTest>("/settings/seadex/test", { body: anilist.trim() ? { anilist_id: Number(anilist) } : {} }),
+    onMutate: () => {
+      setResult(null);
+      if (save.isError) save.reset();
+    },
     onSuccess: setResult,
   });
   const failed = save.error ?? test.error;
   const fields = failed instanceof ApiError ? failed.fields : {};
+  const wrongId = /^([1-9]\d*)?$/.test(anilist.trim()) ? undefined : "A whole number, 1 or more.";
   const other = failed && Object.keys(fields).length === 0 ? failed : null;
 
   function submit(e: FormEvent) {
     e.preventDefault();
+    if (test.isError) test.reset();
     save.mutate();
   }
 
   return (
-    <form onSubmit={submit} className="flex flex-col gap-3" aria-label="SeaDex">
+    <form onSubmit={submit} className="flex flex-col gap-3" aria-label="SeaDex" inert={save.isPending}>
       <Checkbox
         label="Ask SeaDex which releases it recommends"
         hint="Used by profiles whose SeaDex mode is not “ignore”. A release is a pick by info hash, or by an exact file list when SeaDex hides the hash."
@@ -80,10 +86,10 @@ function SeaDexForm({ initial }: { initial: SeaDexConfig }) {
       {other ? <ErrorState error={other} title="The request failed" /> : null}
 
       <div className="flex flex-wrap items-end justify-end gap-2">
-        <Field label="AniList ID to ask for" className="mr-auto w-40" error={fields.anilist_id}>
+        <Field label="AniList ID to ask for" className="mr-auto w-40" error={wrongId ?? fields.anilist_id}>
           {(a) => <Input {...a} value={anilist} onChange={(e) => setAnilist(e.target.value)} inputMode="numeric" placeholder="1" className="tnum" />}
         </Field>
-        <Button busy={test.isPending} disabled={dirty} title={dirty ? "Save first: the test uses the saved settings" : undefined} onClick={() => test.mutate()}>
+        <Button busy={test.isPending} disabled={dirty || wrongId !== undefined} title={dirty ? "Save first: the test uses the saved settings" : undefined} onClick={() => test.mutate()}>
           Test connection
         </Button>
         <Button type="submit" variant="primary" busy={save.isPending}>

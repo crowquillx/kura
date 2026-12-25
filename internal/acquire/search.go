@@ -321,7 +321,9 @@ type SearchResult struct {
 	Candidates []Found             `json:"candidates"`
 	Plan       quality.Plan        `json:"plan"`
 	Failures   []indexer.Failure   `json:"failures"`
-	SeaDex     SeaDexStatus        `json:"seadex"`
+	// partial: some indexers were left out of the search.
+	partial bool
+	SeaDex  SeaDexStatus `json:"seadex"`
 	// OwnedElsewhere is set when a reference library holds the anime or a
 	// member of its franchise; OwnedPolicy is the setting that applies.
 	OwnedElsewhere *library.Ownership `json:"owned_elsewhere"`
@@ -332,6 +334,21 @@ type SearchResult struct {
 type SeaDexStatus struct {
 	Used   bool `json:"used"`
 	Listed bool `json:"listed"`
+}
+
+// averageRuntime is the average length of the episodes of a coverage whose
+// length is known, rounded to the minute; 0 when none is.
+func averageRuntime(runtimes map[domain.EpisodeRef]int, coverage []domain.EpisodeRef) int {
+	sum, n := 0, 0
+	for _, ref := range coverage {
+		if m := runtimes[ref]; m > 0 {
+			sum, n = sum+m, n+1
+		}
+	}
+	if n == 0 {
+		return 0
+	}
+	return max((sum+n/2)/n, 1)
 }
 
 // Judge evaluates search results for one anime against a profile and the
@@ -357,6 +374,10 @@ func (e *Engine) Judge(ctx context.Context, aid int, results []indexer.Result, w
 	year := 0
 	if e.Facts != nil {
 		year, _ = e.Facts(ctx, aid)
+	}
+	var runtimes map[domain.EpisodeRef]int
+	if e.Runtimes != nil && p.Size.PerMinute() {
+		runtimes = e.Runtimes(ctx, aid)
 	}
 	// Ownership of every anime a result resolves to, asked once each.
 	ownedOf := map[int]*library.Ownership{aid: out.OwnedElsewhere}
@@ -390,7 +411,11 @@ func (e *Engine) Judge(ctx context.Context, aid int, results []indexer.Result, w
 		// only as far as the title index knew the year (an RSS item is
 		// resolved with no search context). A SeaDex pick is the anime.
 		if mark == "" && !res.OffTarget && (res.AID == 0 || res.AID == aid) {
-			indexer.Recheck(&res, &rel, year)
+			seriesYear := 0
+			if e.Facts != nil && res.SeriesAID != 0 && rel.Parsed.Year > 0 {
+				seriesYear, _ = e.Facts(ctx, res.SeriesAID)
+			}
+			indexer.Recheck(&res, &rel, year, seriesYear)
 			// A web release taken to be the whole run on the strength of
 			// its title needs somebody to vouch for it.
 			indexer.WebBatchPolicy(&res, &rel, p.Groups.Known(rel.Attrs.Group.Value), false)
@@ -414,7 +439,7 @@ func (e *Engine) Judge(ctx context.Context, aid int, results []indexer.Result, w
 			matchTitles = append(matchTitles, rel.FileName)
 		}
 		qc := quality.Candidate{Key: f.Key, Title: shown, MatchTitles: matchTitles, Attrs: rel.Attrs, Size: rel.Size, Indexer: rel.Indexer,
-			Coverage: res.Coverage, SeaDex: mark, SeaDexListed: out.SeaDex.Listed}
+			Coverage: res.Coverage, SeaDex: mark, SeaDexListed: out.SeaDex.Listed, RuntimeMinutes: averageRuntime(runtimes, res.Coverage)}
 		switch mark {
 		case seadex.MarkBest:
 			f.Flags = append(f.Flags, "seadex_best")
@@ -562,6 +587,7 @@ func (e *Engine) search(ctx context.Context, aid int, wanted []domain.EpisodeRef
 	if failures != nil {
 		out.Failures = failures
 	}
+	out.partial = len(clients) < len(all)
 	return out, err
 }
 
@@ -946,7 +972,11 @@ func (e *Engine) RunMonitorSearchWith(ctx context.Context, monitorID int64, opt 
 		for _, ch := range res.Plan.Chosen {
 			found = found || len(ch.Covers) > 1
 		}
-		rep.Pack = &PackSearch{At: e.Store.Now(), Found: found}
+		// An indexer that was left out or did not answer may list one: only
+		// a search that every indexer answered says there is no pack.
+		if found || (len(res.Failures) == 0 && !res.partial) {
+			rep.Pack = &PackSearch{At: e.Store.Now(), Found: found}
+		}
 		// What the pack search left: single episodes, or, after a pack,
 		// the usual plan for the few it did not cover.
 		if rest := res.Plan.Uncovered; len(rest) > 0 {

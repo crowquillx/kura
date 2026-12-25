@@ -24,6 +24,8 @@ export const qk = {
   datasets: ["datasets"] as const,
   jobs: ["jobs"] as const,
   events: ["events"] as const,
+  /** The paged event log, outside "events" on purpose: the stream adds live events, and events.ts says when to read it again. */
+  eventLog: ["event-log"] as const,
   settings: ["settings"] as const,
   mediaServer: ["media-server"] as const,
   tmdb: ["tmdb-settings"] as const,

@@ -127,8 +127,8 @@ paths:
         to `<data dir>/setup-token`: in the body as `setup_token`, or in the
         `X-Setup-Token` header. The local network is loopback, private,
         link-local and carrier-grade NAT addresses. A request that a proxy
-        which is not a configured trusted proxy passed on is judged by the
-        first address of its `X-Forwarded-For`. `GET /setup/status` says
+        which is not a configured trusted proxy passed on is local only when
+        every address in its `X-Forwarded-For` is. `GET /setup/status` says
         whether this caller needs the token.
 
         Any non-empty password of at most 1024 bytes is accepted.
@@ -2362,8 +2362,9 @@ paths:
       tags: [presentations]
       summary: Queue a publish.
       description: |
-        `force` lifts the gate that refuses a plan removing more than a fifth of
-        the published links. It must be confirmed with
+        When the plan removes more than a fifth of the published links, its
+        removals are held back and everything else is applied. `force` lifts
+        that gate. It must be confirmed with
         `confirm` = `force publish <presentation name>`.
       parameters:
         - $ref: "#/components/parameters/id"
@@ -3365,6 +3366,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/MediaServer"
+        "409":
+          $ref: "#/components/responses/Error"
         "422":
           $ref: "#/components/responses/Error"
   /settings/media-server/test:
@@ -3436,6 +3439,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AniDBSettings"
+        "409":
+          $ref: "#/components/responses/Error"
         "422":
           $ref: "#/components/responses/Error"
   /settings/anidb/test:
@@ -3843,6 +3848,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/TMDBSettings"
+        "409":
+          $ref: "#/components/responses/Error"
         "422":
           $ref: "#/components/responses/Error"
   /settings/seadex/test:
@@ -4274,7 +4281,7 @@ paths:
       tags: [acquisition]
       summary: "Sync a quality profile from its Arr source now."
       description: |
-        Replaces the `arr` section of the profile with the current quality profile and custom formats of the instance. Every typed field of the profile keeps its value. The first sync of a profile names the source (and optionally the instance's profile) and links the two; later syncs need no body. A failure is a 502 with a code `arr_auth`, `arr_unavailable`, `arr_bad_response`, `arr_blocked_address` or `arr_not_found`; the stored section stays as it was.
+        Replaces the `arr` section of the profile with the current quality profile and custom formats of the instance. Every typed field of the profile keeps its value. The first sync of a profile names the source (and optionally the instance's profile) and links the two; later syncs need no body. A failure is a 502 with a code `arr_auth`, `arr_unavailable`, `arr_bad_response`, `arr_blocked_address` or `arr_not_found`; the stored section stays as it was. A 409 `arr_link_changed` means the profile was unlinked or linked to something else during the sync; nothing was stored.
       parameters:
         - $ref: "#/components/parameters/id"
       requestBody:
@@ -4291,6 +4298,8 @@ paths:
               schema:
                 $ref: "#/components/schemas/ArrSyncResponse"
         "404":
+          $ref: "#/components/responses/Error"
+        "409":
           $ref: "#/components/responses/Error"
         "422":
           $ref: "#/components/responses/Error"
@@ -5949,6 +5958,7 @@ paths:
         - apiKey: []
         - apiKeyQuery: []
       parameters:
+        - $ref: "#/components/parameters/compatPage"
         - $ref: "#/components/parameters/pageSize"
       responses:
         "200":
@@ -6445,6 +6455,7 @@ paths:
         - apiKey: []
         - apiKeyQuery: []
       parameters:
+        - $ref: "#/components/parameters/compatPage"
         - $ref: "#/components/parameters/pageSize"
       responses:
         "200":
@@ -6596,6 +6607,14 @@ components:
       required: true
       schema:
         type: integer
+    compatPage:
+      name: page
+      in: query
+      description: The first page is 1, which 0 also means.
+      schema:
+        type: integer
+        minimum: 0
+        maximum: 1000000
     pageSize:
       name: pageSize
       in: query
@@ -8691,8 +8710,8 @@ components:
           writeOnly: true
           description: pushover the user or group key, telegram the chat ID. Stored encrypted.
         priority:
-          type: integer
-          description: ntfy 1 to 5, gotify 0 to 10, pushover -2 to 1.
+          type: [integer, "null"]
+          description: ntfy 1 to 5, gotify 0 to 10, pushover -2 to 1. Null goes back to the service's default.
         generate_secret:
           type: boolean
         format:

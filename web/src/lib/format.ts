@@ -17,6 +17,11 @@ export function bytes(n: number | null | undefined): string {
   return `${u === 0 ? v : v.toFixed(v >= 100 ? 0 : 1)} ${UNITS[u]}`;
 }
 
+/** What is wrong with the text of a number field; nothing when it is empty or a whole number. */
+export function numberError(text: string): string | undefined {
+  return /^\d*$/.test(text.trim()) ? undefined : "A whole number, in digits only.";
+}
+
 export function percent(fraction: number): string {
   return `${Math.round(fraction * 100)}%`;
 }

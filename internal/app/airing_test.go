@@ -122,6 +122,14 @@ func TestAiringSchedule(t *testing.T) {
 			// No AniList record: AniDB's end date, which has passed, says
 			// the anime has finished.
 			[]string{"R1 day 12-05"}, true},
+		{"AniDB's end date is only a month, and past",
+			func(t *testing.T, a *App) {
+				if err := a.Store.Q().UpsertAniDBAnime(ctx, db.UpsertAniDBAnimeParams{Aid: aid, Type: "TV Series", EpisodeCount: 1, StartDate: "2002-10-03", EndDate: "2007-02",
+					Ratings: "{}", Tags: "[]", Source: "http", FetchedAt: a.Store.Now(), ChangedAt: a.Store.Now()}); err != nil {
+					t.Fatal(err)
+				}
+			},
+			[]string{}, true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -133,6 +141,28 @@ func TestAiringSchedule(t *testing.T) {
 				t.Errorf("got %v finished %v\nwant %v finished %v", got, s.Finished, c.want, c.finished)
 			}
 		})
+	}
+}
+
+// TestEpisodeRuntimes: AniDB's length, ani.zip's (24 in the fake) where AniDB
+// has none, and nothing for an episode neither knows.
+func TestEpisodeRuntimes(t *testing.T) {
+	ctx := context.Background()
+	const aid = 900001
+	a := open(t)
+	putAniZip(t, a, aid, false, testfakes.AniZipEpisode{Label: "1"}, testfakes.AniZipEpisode{Label: "2"})
+	q, now := a.Store.Q(), a.Store.Now()
+	if err := q.UpsertAniDBAnime(ctx, db.UpsertAniDBAnimeParams{Aid: aid, Type: "TV Series", Ratings: "{}", Tags: "[]", Source: "http", FetchedAt: now, ChangedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	for n, length := range map[int64]int64{1: 50, 2: 0, 3: 0} {
+		if err := q.InsertAniDBEpisode(ctx, db.InsertAniDBEpisodeParams{Eid: n, Aid: aid, Kind: "R", Number: n, LengthMinutes: length, Source: "http", FetchedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ref := func(n int) domain.EpisodeRef { return domain.EpisodeRef{AID: aid, Kind: domain.KindRegular, Number: n} }
+	if got, want := a.EpisodeRuntimes(ctx, aid), (map[domain.EpisodeRef]int{ref(1): 50, ref(2): 24}); !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }
 

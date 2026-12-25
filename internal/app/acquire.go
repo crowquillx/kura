@@ -262,7 +262,7 @@ func (a *App) SeaDexConfig(ctx context.Context) (seadex.Config, error) {
 func (a *App) SetSeaDexConfig(ctx context.Context, cfg seadex.Config) error {
 	cfg.Normalize()
 	if err := cfg.Validate(); err != nil {
-		return err
+		return &ErrInvalidSetting{Key: seadex.SettingKey, Reason: err.Error()}
 	}
 	if err := a.Store.SetSetting(ctx, seadex.SettingKey, cfg); err != nil {
 		return err
@@ -403,6 +403,7 @@ func (a *App) AcquireEngine(ctx context.Context) (*acquire.Engine, error) {
 	// Download links are sealed where they are stored and opened where
 	// they are submitted.
 	e.Facts = a.AnimeFacts
+	e.Runtimes = a.EpisodeRuntimes
 	e.Airing = a.AiringSchedule
 	e.SealPayload = func(v string) (string, error) { return a.SealSecret(UseAcquisitionPayload, v) }
 	e.OpenPayload = func(v string) string { return a.OpenSecret(UseAcquisitionPayload, v) }
@@ -748,6 +749,10 @@ type InteractiveSearch struct {
 // SearchTTL is how long an interactive search can be grabbed from.
 const SearchTTL = 15 * time.Minute
 
+// maxKeptSearches bounds the interactive searches kept at once; one more
+// pushes out the oldest.
+const maxKeptSearches = 32
+
 // KeepSearch stores an interactive search and returns its ID.
 func (a *App) KeepSearch(profileID int64, res acquire.SearchResult, lib acquire.Library) string {
 	var b [12]byte
@@ -758,9 +763,18 @@ func (a *App) KeepSearch(profileID int64, res acquire.SearchResult, lib acquire.
 	defer st.mu.Unlock()
 	now := time.Now()
 	for k, s := range st.searches {
-		if now.Sub(s.At) > SearchTTL || len(st.searches) >= 32 {
+		if now.Sub(s.At) > SearchTTL {
 			delete(st.searches, k)
 		}
+	}
+	for len(st.searches) >= maxKeptSearches {
+		oldest := ""
+		for k, s := range st.searches {
+			if oldest == "" || s.At.Before(st.searches[oldest].At) {
+				oldest = k
+			}
+		}
+		delete(st.searches, oldest)
 	}
 	st.searches[id] = &InteractiveSearch{ID: id, At: now, ProfileID: profileID, Result: res, Library: lib}
 	return id

@@ -8,9 +8,11 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/crowquillx/kura/internal/acquire"
 	"github.com/crowquillx/kura/internal/app"
+	"github.com/crowquillx/kura/internal/datasets"
 	"github.com/crowquillx/kura/internal/domain"
 	"github.com/crowquillx/kura/internal/indexer"
 	"github.com/crowquillx/kura/internal/monitor"
@@ -30,6 +32,28 @@ func (s *Server) seal(use, plain string) (string, error) {
 		return "", errConflict("secrets_locked", err.Error())
 	}
 	return sealed, err
+}
+
+// settingsError maps the error of a configuration setter: only a value the
+// setter refused is reported on the field.
+func settingsError(field string, err error) error {
+	var bad *app.ErrInvalidSetting
+	switch {
+	case errors.As(err, &bad):
+		return errField(field, bad.Reason)
+	case errors.Is(err, app.ErrSecretsLocked):
+		return errConflict("secrets_locked", err.Error())
+	}
+	return err
+}
+
+// noDatasets turns "no dataset imported yet" into a 409 with msg; any other
+// error stays what it is.
+func noDatasets(err error, msg string) error {
+	if errors.Is(err, datasets.ErrNoActive) {
+		return errConflict("no_datasets", msg)
+	}
+	return err
 }
 
 func isUniqueErr(err error) bool {
@@ -712,7 +736,7 @@ func (s *Server) handleExplainRelease(w http.ResponseWriter, r *http.Request) er
 		return err
 	}
 	fields := map[string]string{}
-	if strings.TrimSpace(in.Title) == "" || len(in.Title) > 1024 {
+	if strings.TrimSpace(in.Title) == "" || utf8.RuneCountInString(in.Title) > 1024 {
 		fields["title"] = "1 to 1024 characters"
 	}
 	if in.Episodes < 0 || in.Episodes > 2000 || in.Size < 0 {
@@ -841,7 +865,7 @@ func (s *Server) createMonitor(ctx context.Context, in monitorInput) (db.Monitor
 	}
 	data, _, err := s.app.Data(ctx)
 	if err != nil {
-		return db.Monitor{}, errConflict("no_datasets", "no mapping dataset is loaded; a monitor needs the anime's titles and episode counts")
+		return db.Monitor{}, noDatasets(err, "no mapping dataset is loaded; a monitor needs the anime's titles and episode counts")
 	}
 	rec, known := data.Index.Anime(int(*in.AID))
 	if !known {
@@ -943,7 +967,7 @@ func (s *Server) handleMonitorWanted(w http.ResponseWriter, r *http.Request) err
 	}
 	wants, _, lib, err := e.WantedOf(ctx, m)
 	if err != nil {
-		return errConflict("no_datasets", "no mapping dataset is loaded")
+		return noDatasets(err, "no mapping dataset is loaded")
 	}
 	items := make([]M, 0, len(wants))
 	missing, upgrades, flying := 0, 0, 0
@@ -1042,7 +1066,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) error {
 	}
 	data, _, err := s.app.Data(ctx)
 	if err != nil {
-		return errConflict("no_datasets", "no mapping dataset is loaded")
+		return noDatasets(err, "no mapping dataset is loaded")
 	}
 	if _, known := data.Index.Anime(int(in.AID)); !known {
 		return errField("aid", "the datasets do not know this AniDB anime")
@@ -1283,8 +1307,8 @@ func (s *Server) handleCreateAcquisition(w http.ResponseWriter, r *http.Request)
 	if in.AID <= 0 {
 		fields["aid"] = "the AniDB anime ID is required"
 	}
-	if in.Directory == "" || len(in.Directory) > 1024 || strings.Contains(in.Directory, "..") {
-		fields["directory"] = "a directory inside the manual backend's folder, without .."
+	if in.Directory == "" || len(in.Directory) > 1024 || slices.Contains(strings.Split(in.Directory, "/"), "..") {
+		fields["directory"] = "a directory inside the manual backend's folder, without a .. element"
 	}
 	if _, err := s.app.Store.Q().GetBackend(ctx, in.BackendID); errors.Is(err, sql.ErrNoRows) {
 		fields["backend_id"] = "no such backend"
@@ -1322,7 +1346,7 @@ func (s *Server) acquisitionAction(w http.ResponseWriter, r *http.Request, statu
 	if err := decodeOptional(r, &in); err != nil {
 		return err
 	}
-	if len(in.Reason) > 500 {
+	if utf8.RuneCountInString(in.Reason) > 500 {
 		return errField("reason", "at most 500 characters")
 	}
 	e, err := s.app.AcquireEngine(ctx)
@@ -1383,7 +1407,7 @@ func (s *Server) handleRemoveAcquisition(w http.ResponseWriter, r *http.Request)
 	if err := decodeOptional(r, &in); err != nil {
 		return err
 	}
-	if len(in.Reason) > 500 {
+	if utf8.RuneCountInString(in.Reason) > 500 {
 		return errField("reason", "at most 500 characters")
 	}
 	res, err := s.app.RemoveAcquisition(ctx, a.ID, acquire.RemoveOptions{Blocklist: in.Blocklist, Reason: in.Reason})
@@ -1481,7 +1505,7 @@ func (s *Server) handlePutSeaDex(w http.ResponseWriter, r *http.Request) error {
 		return errBadRequest("a field is too long")
 	}
 	if err := s.app.SetSeaDexConfig(r.Context(), cfg); err != nil {
-		return errInvalid(map[string]string{"seadex": err.Error()})
+		return settingsError("seadex", err)
 	}
 	cfg, err := s.app.SeaDexConfig(r.Context())
 	if err != nil {

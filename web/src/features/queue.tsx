@@ -5,7 +5,7 @@ import { api } from "../api/client";
 import { acquisitionsQuery, backendsQuery, qk } from "../api/queries";
 import type { Acquisition, AcquisitionState, BulkAcquisitionAction, BulkAcquisitionResult, StuckReason } from "../api/types";
 import { ACQUISITION_STATES } from "../api/types";
-import { bytes, cx, dateTime, episodeText, humanize, num, percent, relative } from "../lib/format";
+import { age, bytes, cx, dateTime, episodeText, humanize, num, percent } from "../lib/format";
 import { reasonInfo } from "../lib/reasons";
 import { Dialog } from "../ui/Dialog";
 import { IconPlus } from "../ui/icons";
@@ -287,7 +287,7 @@ export function Queue({ filter, onFilter, status }: { filter: QueueFilter; onFil
                         <AcquisitionStateBadge state={a.state} />
                         {a.state_since ? (
                           <span className="mt-0.5 block text-xs text-faint" title={dateTime(a.state_since)}>
-                            for {relative(a.state_since).replace(" ago", "")}
+                            for {age(a.state_since)}
                           </span>
                         ) : null}
                         {a.candidates_total > 1 ? (
@@ -302,7 +302,7 @@ export function Queue({ filter, onFilter, status }: { filter: QueueFilter; onFil
                     </td>
                     <td data-label="Backend">{backendName(a.backend_id)}</td>
                     <td data-label="Age" title={dateTime(a.created_at)} className="whitespace-nowrap">
-                      {relative(a.created_at).replace(" ago", "")}
+                      {age(a.created_at)}
                     </td>
                   </tr>
                 );

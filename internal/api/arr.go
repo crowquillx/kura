@@ -204,6 +204,9 @@ func arrError(err error) error {
 	if errors.As(err, &ae) {
 		return &Error{Status: http.StatusBadGateway, Code: "arr_" + ae.Code, Message: ae.Detail}
 	}
+	if errors.Is(err, app.ErrArrLinkChanged) {
+		return errConflict("arr_link_changed", err.Error())
+	}
 	if errors.Is(err, app.ErrArrNoSource) || (err != nil && strings.HasPrefix(err.Error(), "no Arr source named")) {
 		return errField("source", err.Error())
 	}

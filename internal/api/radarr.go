@@ -190,8 +190,11 @@ func (s *Server) movieView(ctx context.Context, data *datasets.Loaded, st movieS
 
 func (s *Server) radarrData(ctx context.Context) (*datasets.Loaded, error) {
 	data, _, err := s.app.Data(ctx)
-	if err != nil {
+	if errors.Is(err, datasets.ErrNoActive) {
 		return nil, &Error{Status: http.StatusServiceUnavailable, Code: "no_datasets", Message: "no mapping dataset is loaded; Kura cannot map a TMDB movie to AniDB anime yet"}
+	}
+	if err != nil {
+		return nil, err
 	}
 	return data, nil
 }
@@ -403,10 +406,8 @@ type movieInput struct {
 func (s *Server) requestMovie(ctx context.Context, st movieState, in movieInput, search bool) ([]app.MonitorOutcome, error) {
 	profile := in.QualityProfileID
 	if profile == 0 {
-		for _, m := range st.monitors {
-			profile = m.ProfileID
-			break
-		}
+		// The profile the movie is shown with.
+		_, profile, _ = compatAnime(st.movie.AIDs, st.titles, st.monitors)
 	}
 	outcomes, err := s.app.RequestMonitors(ctx, app.MonitorRequest{AIDs: st.movie.AIDs, Mode: s.app.SonarrCompatMode(ctx), ProfileID: profile,
 		Origin: app.OriginRadarrCompat, OriginRef: app.MovieOriginRef(st.movie.TMDBID), Search: search})
@@ -550,7 +551,7 @@ func (s *Server) handleRadarrQueueDetails(w http.ResponseWriter, r *http.Request
 		}
 		movie = n
 	}
-	records, err := s.radarrQueue(r.Context(), movie, 0)
+	records, err := s.radarrQueue(r.Context(), movie)
 	if err != nil {
 		return err
 	}
@@ -558,10 +559,10 @@ func (s *Server) handleRadarrQueueDetails(w http.ResponseWriter, r *http.Request
 }
 
 // radarrQueue lists the acquisitions under way as Radarr queue records,
-// of one TMDB movie when movieID is set, at most limit of them (0: all).
+// of one TMDB movie when movieID is set.
 // An acquisition belongs to the movie whose episodes it covers, or to the
 // first movie of its anime.
-func (s *Server) radarrQueue(ctx context.Context, movieID, limit int) ([]M, error) {
+func (s *Server) radarrQueue(ctx context.Context, movieID int) ([]M, error) {
 	data, err := s.radarrData(ctx)
 	if err != nil {
 		return nil, err
@@ -596,9 +597,6 @@ func (s *Server) radarrQueue(ctx context.Context, movieID, limit int) ([]M, erro
 		}
 		if movieID > 0 && !slices.Contains(movies, movieID) {
 			continue
-		}
-		if limit > 0 && len(records) >= limit {
-			break
 		}
 		movie := movies[0]
 		if movieID > 0 {

@@ -63,9 +63,7 @@ func (a *App) AiringSchedule(ctx context.Context, aid int) monitor.Schedule {
 				base.Episodes[library.EpisodeKey{Kind: domain.EpKind(e.Kind), Number: int(e.Number)}] = library.EpisodeMeta{AirDate: e.AirDate}
 			}
 		}
-		if end, ok := parseDay(row.EndDate); ok && end.Add(24*time.Hour).Before(now) {
-			aniDBEnded = true
-		}
+		aniDBEnded = library.Ended(row.EndDate, now.UTC().Format("2006-01-02"))
 	}
 	var zip *anizip.Mapping
 	zipFinished := false

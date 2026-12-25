@@ -80,6 +80,9 @@ type Resolution struct {
 	Assumed bool   `json:"coverage_assumed"`
 	Reason  string `json:"reason,omitempty"`
 	Summary string `json:"summary"`
+	// SeriesAID is the anime of the series' first season when the title
+	// names a later one: the year in the title may be that anime's.
+	SeriesAID int `json:"-"`
 }
 
 // Resolve places a release on AniDB coordinates with the same machinery
@@ -135,21 +138,27 @@ func Resolve(r *release.Release, sc *identify.Context, ix *mapping.Index, titles
 	default:
 		return out
 	}
-	// A year in the title that is not the anime's names another work of the
-	// same name: a remake, a live-action series.
-	if y, ay := r.Parsed.Year, animeYear(ix, titles, sc, aid); y > 0 && ay > 0 && (y-ay > 1 || ay-y > 1) {
-		out.Reason = ReasonYearMismatch
-		out.Summary = fmt.Sprintf("the title names no episode and carries the year %d; aid %d first aired in %d, so it is not taken to be a batch of it", y, aid, ay)
-		return out
-	}
+	first, season := aid, aid
 	if r.Parsed.HasSeason && r.Parsed.Season > 1 {
 		// "S02" names a provider season. It resolves only when that season
 		// is exactly one AniDB anime.
-		aid = seasonAnime(ix, aid, r.Parsed.Season)
-		if aid == 0 {
-			out.Reason = "season_batch_unmapped"
-			return out
+		season = seasonAnime(ix, aid, r.Parsed.Season)
+		if a := seasonAnime(ix, aid, 1); a != 0 {
+			first = a
 		}
+		out.SeriesAID = first
+	}
+	// A year in the title that is not the anime's names another work of the
+	// same name: a remake, a live-action series. The title of a later season
+	// may carry the year the series began or the season's own.
+	if y, ay := r.Parsed.Year, animeYear(ix, titles, sc, first); otherYear(y, ay) && !sameYear(y, animeYear(ix, titles, sc, season)) {
+		out.Reason = ReasonYearMismatch
+		out.Summary = fmt.Sprintf("the title names no episode and carries the year %d; aid %d first aired in %d, so it is not taken to be a batch of it", y, first, ay)
+		return out
+	}
+	if aid = season; aid == 0 {
+		out.Reason = "season_batch_unmapped"
+		return out
 	}
 	rec, ok := ix.Anime(aid)
 	last := rec.Last[domain.KindRegular]
@@ -270,16 +279,28 @@ func otherWork(out *Resolution, r *release.Release, year int) {
 	out.Summary += fmt.Sprintf("; a web release in %s of an anime that first aired in %d is probably another work of the same name", strings.Join(signs, ", "), year)
 }
 
+// sameYear reports whether a title's year is the year an anime first aired,
+// give or take one; otherYear, whether it is not. Neither holds when one of
+// them is unknown (0).
+func sameYear(y, aired int) bool {
+	return y > 0 && aired > 0 && y-aired <= 1 && aired-y <= 1
+}
+
+func otherYear(y, aired int) bool {
+	return y > 0 && aired > 0 && !sameYear(y, aired)
+}
+
 // Recheck applies the guards that need the anime's year to a result that
 // was resolved without one: the year guard of a title without numbers, and
 // otherWork. year is the year the anime the result resolves to first aired;
-// 0 changes nothing. It is for a caller that knows the year from stored
-// metadata when the title index did not, and it is harmless to repeat.
-func Recheck(res *Resolution, r *release.Release, year int) {
+// 0 changes nothing. seriesYear is that of res.SeriesAID, 0 when unknown.
+// It is for a caller that knows the years from stored metadata when the
+// title index did not, and it is harmless to repeat.
+func Recheck(res *Resolution, r *release.Release, year, seriesYear int) {
 	if year <= 0 || len(res.Coverage) == 0 {
 		return
 	}
-	if y := r.Parsed.Year; res.Assumed && y > 0 && (y-year > 1 || year-y > 1) {
+	if y := r.Parsed.Year; res.Assumed && otherYear(y, year) && !sameYear(y, seriesYear) {
 		res.Coverage, res.Confidence, res.Assumed = []domain.EpisodeRef{}, 0, false
 		res.Reason = ReasonYearMismatch
 		res.Summary = fmt.Sprintf("the title names no episode and carries the year %d; the anime first aired in %d, so it is not taken to be a batch of it", y, year)

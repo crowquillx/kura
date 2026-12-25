@@ -133,8 +133,10 @@ export function WebhookForm({ webhook, onSaved, onCancel }: WebhookFormProps) {
   const [enabled, setEnabled] = useState(webhook?.enabled ?? true);
   const [every, setEvery] = useState((webhook?.kinds.length ?? 0) === 0);
   const [kinds, setKinds] = useState<string[]>(webhook?.kinds ?? []);
-  // A stored secret is kept unless asked otherwise; without one, the server generates it.
-  const [choice, setChoice] = useState<SecretChoice>(webhook?.secret_set ? "keep" : "generate");
+  // An empty list is stored as every kind, so it is not sent for a choice of none.
+  const noKinds = !every && kinds.length === 0;
+  const [refusedKinds, setRefusedKinds] = useState(false);
+  const [picked, setPicked] = useState<SecretChoice>("keep");
   const [secret, setSecret] = useState("");
   const [recipient, setRecipient] = useState("");
   const [priority, setPriority] = useState<string>(webhook?.priority == null ? "" : String(webhook.priority));
@@ -142,6 +144,11 @@ export function WebhookForm({ webhook, onSaved, onCancel }: WebhookFormProps) {
   const push = format !== "generic" && format !== "discord";
   // A changed format forgets the stored secret and recipient on the server.
   const formatChanged = webhook !== undefined && webhook.format !== format;
+  // Unless one is entered, a changed format with a public address takes that address.
+  const keepsUrl = !!webhook?.url_set && !(formatChanged && service.url === "defaulted");
+  // A stored secret is kept unless asked otherwise; without one, the server generates it.
+  const canKeep = !!webhook?.secret_set && !formatChanged;
+  const choice = picked === "keep" && !canKeep ? "generate" : picked;
 
   const save = useMutation({
     mutationFn: () => {
@@ -149,14 +156,15 @@ export function WebhookForm({ webhook, onSaved, onCancel }: WebhookFormProps) {
       // The URL is write-only: an empty value keeps the stored one.
       if (url.trim() !== "") body.url = url.trim();
       if (format === "generic") {
-        if (choice === "own" && secret !== "") body.secret = secret;
+        if (choice === "own") body.secret = secret;
         // On create the server generates a secret when none is given; a rotation has to be asked for.
         if (choice === "generate" && webhook) body.generate_secret = true;
       } else if (push) {
         // Secret and recipient are write-only: an empty value keeps the stored one.
         if (secret !== "" && service.secret !== "unused") body.secret = secret;
         if (recipient.trim() !== "" && service.recipient !== "unused") body.recipient = recipient.trim();
-        if (priority !== "" && service.priority) body.priority = Number(priority);
+        // An absent priority keeps the stored one; null is the service's default.
+        if (service.priority && (priority !== "" || webhook?.priority != null)) body.priority = priority === "" ? null : Number(priority);
       }
       return webhook ? api.patch<Webhook>("/webhooks/{id}", { params: { id: webhook.id }, body }) : api.post<Webhook>("/webhooks", { body });
     },
@@ -178,7 +186,8 @@ export function WebhookForm({ webhook, onSaved, onCancel }: WebhookFormProps) {
 
   function submit(e: FormEvent) {
     e.preventDefault();
-    save.mutate();
+    setRefusedKinds(noKinds);
+    if (!noKinds) save.mutate();
   }
   const toggle = (kind: string, on: boolean) => setKinds((prev) => (on ? [...new Set([...prev, kind])] : prev.filter((k) => k !== kind)));
 
@@ -190,7 +199,16 @@ export function WebhookForm({ webhook, onSaved, onCancel }: WebhookFormProps) {
         </Field>
         <Field label="Format" error={fields.format}>
           {(a) => (
-            <Select {...a} value={format} onChange={(e) => setFormat(e.target.value as WebhookFormat)}>
+            <Select
+              {...a}
+              value={format}
+              onChange={(e) => {
+                const next = e.target.value as WebhookFormat;
+                setFormat(next);
+                // The server forgets the priority of another format too.
+                setPriority(webhook?.format === next && webhook.priority != null ? String(webhook.priority) : "");
+              }}
+            >
               {FORMATS.map((f) => (
                 <option key={f} value={f}>
                   {FORMAT_NAME[f]}
@@ -213,8 +231,8 @@ export function WebhookForm({ webhook, onSaved, onCancel }: WebhookFormProps) {
         label={push ? service.url_label : "URL"}
         hint={
           <span data-testid="webhook-url-state">
-            {webhook?.url_set
-              ? `A URL on ${webhook.url_host || "an unnamed host"} is set. Leave empty to keep it.`
+            {keepsUrl
+              ? `A URL on ${webhook?.url_host || "an unnamed host"} is set. Leave empty to keep it.`
               : service.url === "defaulted"
                 ? `Leave empty for ${service.default_url ?? "the service's public address"}.`
                 : "The address messages are sent to: http or https, without credentials."}{" "}
@@ -232,17 +250,17 @@ export function WebhookForm({ webhook, onSaved, onCancel }: WebhookFormProps) {
             autoComplete="off"
             spellCheck={false}
             className="font-mono"
-            placeholder={webhook?.url_set ? "••••••••" : (service.default_url ?? "https://")}
+            placeholder={keepsUrl ? "••••••••" : (service.default_url ?? "https://")}
           />
         )}
       </Field>
       {push && service.secret !== "unused" ? (
         <Field
           label={`${service.secret_label ?? "Secret"}${service.secret === "optional" ? " (optional)" : ""}`}
-          hint={webhook?.secret_set && !formatChanged ? "One is stored. Leave empty to keep it. It is write-only: Kura never shows it again." : "It is stored encrypted and is write-only: Kura never shows it again."}
+          hint={canKeep ? "One is stored. Leave empty to keep it. It is write-only: Kura never shows it again." : "It is stored encrypted and is write-only: Kura never shows it again."}
           error={fields.secret}
         >
-          {(a) => <Input {...a} type="password" value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="new-password" required={service.secret === "required" && (!webhook?.secret_set || formatChanged)} />}
+          {(a) => <Input {...a} type="password" value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="new-password" required={service.secret === "required" && !canKeep} />}
         </Field>
       ) : null}
       {push && service.recipient !== "unused" ? (
@@ -273,19 +291,19 @@ export function WebhookForm({ webhook, onSaved, onCancel }: WebhookFormProps) {
           <legend className="mb-1 text-xs font-medium text-muted">Signing secret</legend>
           {(
             [
-              ...(webhook?.secret_set ? ([["keep", "Keep the stored secret"]] as const) : []),
-              ["generate", webhook?.secret_set ? "Generate a new one (shown once; the old one stops working)" : "Let Kura generate one (shown once after saving)"],
+              ...(canKeep ? ([["keep", "Keep the stored secret"]] as const) : []),
+              ["generate", canKeep ? "Generate a new one (shown once; the old one stops working)" : "Let Kura generate one (shown once after saving)"],
               ["own", "Enter my own"],
             ] as const
           ).map(([v, text]) => (
             <label key={v} className="flex items-center gap-2 text-sm">
-              <input type="radio" name="webhook-secret" className="size-4 accent-accent" checked={choice === v} onChange={() => setChoice(v)} />
+              <input type="radio" name="webhook-secret" className="size-4 accent-accent" checked={choice === v} onChange={() => setPicked(v)} />
               {text}
             </label>
           ))}
           {choice === "own" ? (
             <Field label="Secret" hint="16 to 256 characters. It is write-only: Kura never shows it again." error={fields.secret}>
-              {(a) => <Input {...a} type="password" value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="new-password" />}
+              {(a) => <Input {...a} type="password" value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="new-password" required />}
             </Field>
           ) : fields.secret ? (
             <p role="alert" className="text-xs text-danger">
@@ -310,9 +328,9 @@ export function WebhookForm({ webhook, onSaved, onCancel }: WebhookFormProps) {
             </div>
           )
         ) : null}
-        {fields.kinds ? (
+        {(refusedKinds && noKinds) || fields.kinds ? (
           <p role="alert" className="text-xs text-danger">
-            {fields.kinds}
+            {refusedKinds && noKinds ? "Choose at least one kind, or tick Every kind." : fields.kinds}
           </p>
         ) : null}
       </fieldset>

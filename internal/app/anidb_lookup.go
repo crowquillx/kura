@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -171,6 +172,9 @@ type AniDBLookupJobResult struct {
 	Found    int `json:"found"`
 	NotFound int `json:"not_found"`
 	NoRecord int `json:"no_record"`
+	// Unresolved counts file records whose episodes could not be
+	// determined; they are kept and tried again on a schedule.
+	Unresolved int `json:"unresolved"`
 	// Stopped names why the batch ended early; "" when it ran to its end.
 	Stopped   string  `json:"stopped,omitempty"`
 	Remaining int64   `json:"remaining"`
@@ -235,9 +239,11 @@ func (a *App) runAniDBFileLookups(ctx context.Context, j worker.Job) (any, error
 	}
 	var due []db.AnidbFileLookup
 	if udpOn {
-		if due, err = q.ListDueAniDBFileLookups(ctx, db.ListDueAniDBFileLookupsParams{Now: store.NullString(a.Store.Now()), AnizipFirst: store.Bool(zipOn), Max: anidbLookupBatch}); err != nil {
+		if due, err = q.ListDueAniDBFileLookups(ctx, db.ListDueAniDBFileLookupsParams{Now: store.NullString(a.Store.Now()), AnizipFirst: store.Bool(zipOn)}); err != nil {
 			return nil, err
 		}
+		due = usefulLookups(due, targets, manualOnly)
+		due = due[:min(len(due), anidbLookupBatch)]
 	} else {
 		res.Stopped = "udp_not_configured"
 	}
@@ -246,9 +252,6 @@ func (a *App) runAniDBFileLookups(ctx context.Context, j worker.Job) (any, error
 			return nil, err
 		}
 		k := lookupKey{row.Ed2k, row.Size}
-		if manualOnly[k] || len(targets[k]) == 0 {
-			continue // nothing left that the answer could change
-		}
 		now := store.NullString(a.Store.Now())
 		// A record fetched earlier whose episodes could not be resolved
 		// then is not asked for a second time.
@@ -292,15 +295,32 @@ func (a *App) runAniDBFileLookups(ctx context.Context, j worker.Job) (any, error
 			recJSON, _ := json.Marshal(rec)
 			match, merr := resolver.matchOf(ctx, c.udp, rec)
 			if merr != nil {
-				// Keep the record so FILE is not sent again for it.
-				if err := a.keepLookupRecord(ctx, row.Ed2k, row.Size, string(recJSON)); err != nil {
+				if err := ctx.Err(); err != nil {
 					return nil, err
 				}
-				if why, stop := anidbStop(merr); stop {
+				// Keep the record so FILE is not sent again for it.
+				why, stop := anidbStop(merr)
+				if !stop && !errors.Is(merr, anidb.ErrNotFound) && !errors.Is(merr, anidb.ErrProtocol) && !errors.Is(merr, anidb.ErrIllegalInput) {
+					// EPISODE was not answered, for example because the
+					// network is down: that says nothing about this record.
+					a.Log.Warn("AniDB episode lookup failed", "fid", rec.FID, "error", merr)
+					why, stop = "error", true
+				}
+				if stop {
+					if err := a.keepLookupRecord(ctx, row.Ed2k, row.Size, string(recJSON)); err != nil {
+						return nil, err
+					}
 					res.Stopped = why
 				} else {
 					a.Log.Warn("AniDB file record could not be mapped to episodes", "fid", rec.FID, "error", merr)
-					res.Stopped = "unresolved_episode"
+					// The schedule's last wait repeats: local metadata may
+					// learn the episode at any time.
+					wait := FileLookupSchedule[min(int(row.Attempts), len(FileLookupSchedule)-1)]
+					if err := q.SetAniDBFileLookupUnresolved(ctx, db.SetAniDBFileLookupUnresolvedParams{Now: now,
+						NextAttemptAt: store.NullString(store.FormatTime(a.Store.Clock().Add(wait))), Record: string(recJSON), Ed2k: row.Ed2k, Size: row.Size}); err != nil {
+						return nil, err
+					}
+					res.Unresolved++
 				}
 			} else {
 				matchJSON, _ := json.Marshal(match)
@@ -325,7 +345,7 @@ func (a *App) runAniDBFileLookups(ctx context.Context, j worker.Job) (any, error
 		}
 		_ = j.Beat(ctx)
 	}
-	if res.Remaining, err = a.dueFileLookups(ctx, udpOn, zipOn); err != nil {
+	if res.Remaining, err = a.dueFileLookups(ctx, udpOn, zipOn, targets, manualOnly); err != nil {
 		return nil, err
 	}
 	for id := range reident {
@@ -344,23 +364,32 @@ func (a *App) runAniDBFileLookups(ctx context.Context, j worker.Job) (any, error
 	return res, nil
 }
 
+// usefulLookups leaves out the lookups whose answer could change nothing:
+// every file of the pair is gone or was decided by a person.
+func usefulLookups(rows []db.AnidbFileLookup, targets map[lookupKey][]int64, manualOnly map[lookupKey]bool) []db.AnidbFileLookup {
+	return slices.DeleteFunc(rows, func(r db.AnidbFileLookup) bool {
+		k := lookupKey{r.Ed2k, r.Size}
+		return manualOnly[k] || len(targets[k]) == 0
+	})
+}
+
 // dueFileLookups counts the lookups a channel that is on may ask about now.
-func (a *App) dueFileLookups(ctx context.Context, udpOn, zipOn bool) (int64, error) {
+func (a *App) dueFileLookups(ctx context.Context, udpOn, zipOn bool, targets map[lookupKey][]int64, manualOnly map[lookupKey]bool) (int64, error) {
 	q, now := a.Store.Q(), store.NullString(a.Store.Now())
 	var n int64
 	if udpOn {
-		due, err := q.CountDueAniDBFileLookups(ctx, db.CountDueAniDBFileLookupsParams{Now: now, AnizipFirst: store.Bool(zipOn)})
+		due, err := q.ListDueAniDBFileLookups(ctx, db.ListDueAniDBFileLookupsParams{Now: now, AnizipFirst: store.Bool(zipOn)})
 		if err != nil {
 			return 0, err
 		}
-		n += due
+		n += int64(len(usefulLookups(due, targets, manualOnly)))
 	}
 	if zipOn {
-		due, err := q.CountDueAniZipFileLookups(ctx, now)
+		due, err := q.ListDueAniZipFileLookups(ctx, now)
 		if err != nil {
 			return 0, err
 		}
-		n += due
+		n += int64(len(usefulLookups(due, targets, manualOnly)))
 	}
 	return n, nil
 }

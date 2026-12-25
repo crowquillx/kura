@@ -358,12 +358,16 @@ func (a *App) runDatasets(ctx context.Context, j worker.Job) (any, error) {
 			}
 		}
 	}
-	if activated || !a.DataStatus().Loaded {
+	// After a failed reload (a damaged file this run may have put back) the
+	// old index is still in use, without what changed since.
+	st := a.DataStatus()
+	stale := st.Loaded && st.Error != ""
+	if activated || stale || !st.Loaded {
 		if err := a.Reload(ctx); err != nil {
 			return nil, err
 		}
 	}
-	if activated {
+	if activated || stale {
 		if _, _, err := a.EnqueueIdentifyRerun(ctx); err != nil {
 			return nil, err
 		}

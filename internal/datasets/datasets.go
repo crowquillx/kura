@@ -113,8 +113,22 @@ func findSource(name string) (Source, error) {
 
 func (m *Manager) filePath(source, sum string) string { return filepath.Join(m.Dir, source, sum) }
 
+// intact reports whether the stored file of an import is there and has its
+// checksum.
+func (m *Manager) intact(source, sum string) bool {
+	f, err := os.Open(m.filePath(source, sum)) //kura:allow-content-io reads Kura's own stored dataset file
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	h := sha256.New()
+	_, err = io.Copy(h, f)
+	return err == nil && hex.EncodeToString(h.Sum(nil)) == sum
+}
+
 // Update downloads a source and imports it. It sends If-None-Match with the
-// active import's ETag.
+// active import's ETag, unless the stored file of that import is damaged or
+// gone: the download then puts it back.
 func (m *Manager) Update(ctx context.Context, source string) (Result, error) {
 	src, err := findSource(source)
 	if err != nil {
@@ -143,7 +157,7 @@ func (m *Manager) Update(ctx context.Context, source string) (Result, error) {
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return Result{}, err
 	}
-	if hasActive && active.Etag != "" {
+	if hasActive && active.Etag != "" && m.intact(source, active.Sha256) {
 		req.Header.Set("If-None-Match", active.Etag)
 	}
 	client := m.Client
@@ -282,6 +296,11 @@ func (m *Manager) ingest(ctx context.Context, src Source, ref, etag, want string
 		err := m.record(ctx, src, ref, etag, &res, "checksum "+res.SHA256+" does not match the published "+want)
 		return res, err
 	}
+	// Also when the active import has these bytes: its file may be damaged.
+	final := m.filePath(src.Name, res.SHA256)
+	if err := os.Rename(tmpName, final); err != nil {
+		return res, err
+	}
 	if hasActive && active.Sha256 == res.SHA256 {
 		if etag == "" {
 			etag = active.Etag
@@ -291,10 +310,6 @@ func (m *Manager) ingest(ctx context.Context, src Source, ref, etag, want string
 		}
 		res.Outcome, res.ImportID = OutcomeUnchanged, active.ID
 		return res, nil
-	}
-	final := m.filePath(src.Name, res.SHA256)
-	if err := os.Rename(tmpName, final); err != nil {
-		return res, err
 	}
 
 	// Validate: the file must parse, and must not have shrunk.

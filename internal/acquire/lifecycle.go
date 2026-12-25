@@ -151,7 +151,8 @@ type Settings struct {
 	// PackMin is the number of missing regular episodes of a finished
 	// anime from which a search looks for packs first (default 3;
 	// negative: never). PackRetry is how long a pack search that found
-	// nothing is not repeated (default 7 days).
+	// nothing, with every indexer answering, is not repeated (default 7
+	// days).
 	PackMin   int
 	PackRetry time.Duration
 	// StallTimeout is how long a backend job's progress may stay the same
@@ -291,6 +292,9 @@ type Engine struct {
 	// of regular episodes from stored metadata; 0 for what is not known. It
 	// reads what is stored and sends nothing.
 	Facts func(ctx context.Context, aid int) (year, episodes int)
+	// Runtimes, when set, returns the length in minutes of the episodes of an
+	// anime whose length stored metadata knows. It sends nothing.
+	Runtimes func(ctx context.Context, aid int) map[domain.EpisodeRef]int
 	// Airing, when set, returns what stored metadata says about when the
 	// episodes of an anime air. It reads what is stored and sends nothing.
 	// Nil leaves the wanted set to the datasets' episode counts.

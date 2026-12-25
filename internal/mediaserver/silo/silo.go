@@ -217,9 +217,12 @@ func (c *Client) Check(ctx context.Context) (mediaserver.CheckResult, error) {
 	var capability struct {
 		State string `json:"state"`
 	}
-	_ = json.Unmarshal(answer, &capability)
+	if json.Unmarshal(answer, &capability) != nil || capability.State == "" {
+		res.Detail = "the answer is not Silo's scan capabilities document; check the base URL"
+		return res, nil
+	}
 	res.State = capability.State
-	res.OK = capability.State == "" || capability.State == "available"
+	res.OK = capability.State == "available"
 	if !res.OK {
 		res.Detail = "the server reports scan controls as " + capability.State
 	}

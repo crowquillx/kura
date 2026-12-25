@@ -1,6 +1,7 @@
 package api
 
 import (
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -476,5 +477,63 @@ func TestAutoPublishAndNotifyRetry(t *testing.T) {
 	}
 	if dash := h.want(h.do("GET", "/dashboard", nil), 200); dash.Body["jobs"].(map[string]any)["failed"] != float64(1) {
 		t.Errorf("dashboard failed jobs: %v", dash.Body["jobs"])
+	}
+}
+
+// TestReviewDecisionsPublish: with publish.auto on, a bulk confirm, a reject
+// and an ignore each queue a publish; a dry run does not.
+func TestReviewDecisionsPublish(t *testing.T) {
+	h := newHarness(t, harnessOptions{})
+	h.seed()
+	h.setupAndLogin()
+	libID, mountID := h.addRoots()
+	h.runJob(fmt.Sprintf("/storage/roots/%v/scan", libID), nil)
+	pubRoot := filepath.Join(t.TempDir(), "published")
+	h.must(os.Mkdir(pubRoot, 0o755))
+	h.want(h.do("POST", "/presentations", M{"name": "anidb", "root_path": pubRoot, "mode": "anidb"}), 201)
+	h.want(h.do("PATCH", "/settings", M{"publish.auto": true}), 200)
+	published := func(what string, n float64) {
+		t.Helper()
+		h.eventually("the publish after "+what, func() bool {
+			return h.want(h.do("GET", "/jobs?kind=publish&state=succeeded", nil), 200).Body["total"] == n
+		})
+	}
+
+	body := M{"root_id": mountID, "release_folder": releaseDir, "aid": 239, "offset": 10, "dry_run": true}
+	h.want(h.do("POST", "/identifications/bulk", body), 200)
+	if n := h.want(h.do("GET", "/jobs?kind=publish", nil), 200).Body["total"]; n != float64(0) {
+		t.Fatalf("the dry run queued %v publishes", n)
+	}
+	body["dry_run"] = false
+	// One that fails at its second file publishes the first.
+	raw, err := sql.Open("sqlite", h.rt.Store.Path())
+	h.must(err)
+	defer raw.Close()
+	_, err = raw.Exec(`PRAGMA busy_timeout = 10000; CREATE TRIGGER fail_second BEFORE INSERT ON identifications
+		WHEN NEW.status = 'confirmed' AND EXISTS (SELECT 1 FROM identifications WHERE status = 'confirmed')
+		BEGIN SELECT RAISE(ABORT, 'no more'); END`)
+	h.must(err)
+	h.want(h.do("POST", "/identifications/bulk", body), 500)
+	published("a bulk confirm that failed partway", 1)
+	_, err = raw.Exec(`DROP TRIGGER fail_second`)
+	h.must(err)
+	h.want(h.do("POST", "/identifications/bulk", body), 200)
+	published("a bulk confirm", 2)
+	link := filepath.Join(pubRoot, "Naruto [anidb-239]", "Season 01", "Naruto - S01E011.mkv")
+	if _, err := os.Readlink(link); err != nil {
+		t.Fatal(err)
+	}
+	confirmed := items(h.want(h.do("GET", "/identifications?status=confirmed", nil), 200))
+	h.want(h.do("POST", fmt.Sprintf("/identifications/%v/reject", confirmed[0]["id"]), nil), 200)
+	published("a reject", 3)
+	h.want(h.do("POST", fmt.Sprintf("/identifications/%v/ignore", confirmed[1]["id"]), nil), 200)
+	published("an ignore", 4)
+
+	// The confirms are stored, so a publish that cannot be queued does not
+	// make the request fail.
+	_, err = raw.Exec(`CREATE TRIGGER no_publish BEFORE INSERT ON jobs WHEN NEW.kind = 'publish' BEGIN SELECT RAISE(ABORT, 'disk full'); END`)
+	h.must(err)
+	if res := h.want(h.do("POST", "/identifications/bulk", body), 200); res.Body["confirmed"] == float64(0) {
+		t.Fatalf("bulk confirm: %s", res.Raw)
 	}
 }

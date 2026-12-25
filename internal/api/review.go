@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/crowquillx/kura/internal/datasets"
 	"github.com/crowquillx/kura/internal/domain"
@@ -117,7 +118,7 @@ func (s *Server) handleListIdentifications(w http.ResponseWriter, r *http.Reques
 		where, args = append(where, "i.status = ?"), append(args, v)
 	}
 	if v := q.Get("reason"); v != "" {
-		if len(v) > 100 {
+		if utf8.RuneCountInString(v) > 100 {
 			return errField("reason", "at most 100 characters")
 		}
 		where, args = append(where, "i.reason = ?"), append(args, v)
@@ -480,7 +481,7 @@ func (s *Server) releaseFolderOf(ctx context.Context, assetID int64) (string, db
 func provisionalEpisodes(p provisionalInput, eps []episodeInput, release parse.Result) (importer.Provisional, []importer.ProvisionalEpisode, error) {
 	fields := map[string]string{}
 	spec := importer.Provisional{Title: strings.TrimSpace(p.Title), Type: p.Type}
-	if spec.Title == "" || len(spec.Title) > 300 || parse.NormalizeTitle(spec.Title) == "" {
+	if spec.Title == "" || utf8.RuneCountInString(spec.Title) > 300 || parse.NormalizeTitle(spec.Title) == "" {
 		fields["provisional.title"] = "required, at most 300 characters"
 	}
 	if !slices.Contains(importer.AnimeTypes, p.Type) {
@@ -571,7 +572,7 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) error {
 	if err := decode(r, &in); err != nil {
 		return err
 	}
-	if len(in.Note) > 2000 {
+	if utf8.RuneCountInString(in.Note) > 2000 {
 		return errField("note", "at most 2000 characters")
 	}
 	ident, err := s.currentIdentification(r, true)
@@ -608,9 +609,7 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		if err := s.app.AutoPublish(ctx); err != nil {
-			return err
-		}
+		s.autoPublish(ctx, "a confirm")
 		return s.writeCurrent(w, r, ident.AssetID, M{"remembered": false, "provisional_anime_id": animeID})
 	}
 	refs, err := validateEpisodes(in.Episodes, data)
@@ -650,10 +649,18 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) error {
 	}
 	// The asset's links follow the decision: publish when asked to, as a
 	// reopen does. A re-identification from an anime's page relies on it.
-	if err := s.app.AutoPublish(ctx); err != nil {
-		return err
-	}
+	s.autoPublish(ctx, "a confirm")
 	return s.writeCurrent(w, r, ident.AssetID, extra)
+}
+
+// autoPublish queues the publish that follows a decision when publish.auto is
+// on. The decision is already stored and sending it again would publish
+// nothing, so a client that left does not cancel this, and a failure is
+// logged instead of returned.
+func (s *Server) autoPublish(ctx context.Context, after string) {
+	if err := s.app.AutoPublish(context.WithoutCancel(ctx)); err != nil {
+		s.log.Warn("queue a publish after "+after, "error", err)
+	}
 }
 
 // setPercents replaces the even split a confirm wrote with the explicit
@@ -721,7 +728,7 @@ func (s *Server) setStatus(w http.ResponseWriter, r *http.Request, status string
 	if err := decodeOptional(r, &in); err != nil {
 		return err
 	}
-	if len(in.Note) > 2000 {
+	if utf8.RuneCountInString(in.Note) > 2000 {
 		return errField("note", "at most 2000 characters")
 	}
 	ident, err := s.currentIdentification(r, true)
@@ -735,6 +742,8 @@ func (s *Server) setStatus(w http.ResponseWriter, r *http.Request, status string
 	if err := e.SetStatus(r.Context(), ident.AssetID, status, in.Note); err != nil {
 		return err
 	}
+	// The links of the asset are gone from the plan: publish when asked to.
+	s.autoPublish(r.Context(), "a reject or an ignore")
 	return s.writeCurrent(w, r, ident.AssetID, nil)
 }
 
@@ -747,7 +756,7 @@ func (s *Server) handleReopen(w http.ResponseWriter, r *http.Request) error {
 	if err := decodeOptional(r, &in); err != nil {
 		return err
 	}
-	if len(in.Note) > 2000 {
+	if utf8.RuneCountInString(in.Note) > 2000 {
 		return errField("note", "at most 2000 characters")
 	}
 	ident, err := s.currentIdentification(r, true)
@@ -767,9 +776,7 @@ func (s *Server) handleReopen(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	// The links of the asset are gone from the plan: publish when asked to.
-	if err := s.app.AutoPublish(r.Context()); err != nil {
-		return err
-	}
+	s.autoPublish(r.Context(), "a reopen")
 	return s.writeCurrent(w, r, ident.AssetID, M{"reopened_identification_id": ident.ID})
 }
 
@@ -817,7 +824,7 @@ func (s *Server) handleBulkIdentify(w http.ResponseWriter, r *http.Request) erro
 	if in.Offset < -100_000 || in.Offset > 100_000 {
 		fields["offset"] = "out of range"
 	}
-	if len(in.Note) > 2000 {
+	if utf8.RuneCountInString(in.Note) > 2000 {
 		fields["note"] = "at most 2000 characters"
 	}
 	if len(fields) > 0 {
@@ -896,7 +903,12 @@ func (s *Server) handleBulkIdentify(w http.ResponseWriter, r *http.Request) erro
 	for _, pl := range plan {
 		if !in.DryRun && pl.refs != nil {
 			if err := e.Confirm(ctx, pl.id, pl.refs, in.Note); err != nil {
-				return fmt.Errorf("confirm asset %d after %d were confirmed: %w", pl.id, confirmed, err)
+				err = fmt.Errorf("confirm asset %d after %d were confirmed: %w", pl.id, confirmed, err)
+				if confirmed > 0 {
+					// The files confirmed before the failure stay confirmed.
+					s.autoPublish(ctx, "a bulk confirm")
+				}
+				return err
 			}
 			confirmed++
 		}
@@ -908,6 +920,9 @@ func (s *Server) handleBulkIdentify(w http.ResponseWriter, r *http.Request) erro
 	if in.Remember && !in.DryRun {
 		// The files this request skipped are identified again under the rule.
 		out["rerun_job_id"] = s.queueFolderRerun(ctx, in.ReleaseFolder)
+	}
+	if confirmed > 0 {
+		s.autoPublish(ctx, "a bulk confirm")
 	}
 	return writeJSON(w, http.StatusOK, out)
 }
@@ -960,7 +975,7 @@ func (s *Server) handleCandidates(w http.ResponseWriter, r *http.Request) error 
 		return err
 	}
 	query := strings.TrimSpace(r.URL.Query().Get("q"))
-	if len(query) > 200 {
+	if utf8.RuneCountInString(query) > 200 {
 		return errField("q", "at most 200 characters")
 	}
 	var aids []int
@@ -1053,8 +1068,8 @@ func (s *Server) handleCandidates(w http.ResponseWriter, r *http.Request) error 
 func (s *Server) haveEpisodes(ctx context.Context) (map[domain.EpisodeRef]bool, error) {
 	rows, err := s.app.Store.ReadDB().QueryContext(ctx, `SELECT DISTINCT an.anidb_aid, e.kind, e.number
 		FROM asset_episodes ae JOIN episodes e ON e.id = ae.episode_id JOIN anime an ON an.id = e.anime_id
-		JOIN identifications i ON i.id = ae.identification_id
-		WHERE an.anidb_aid IS NOT NULL AND i.current = 1 AND i.status IN ('auto', 'confirmed')`)
+		JOIN identifications i ON i.id = ae.identification_id JOIN media_assets a ON a.id = ae.asset_id
+		WHERE a.state <> 'retired' AND an.anidb_aid IS NOT NULL AND i.current = 1 AND i.status IN ('auto', 'confirmed')`)
 	if err != nil {
 		return nil, err
 	}

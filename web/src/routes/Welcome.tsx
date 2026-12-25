@@ -14,7 +14,7 @@ import { cx, relative } from "../lib/format";
 import { LIBRARY_ONLY_PREF, readPref, writePref } from "../lib/prefs";
 import { WELCOME_STEPS, type WelcomeStep } from "../router";
 import { IconCheck, IconPlay } from "../ui/icons";
-import { Badge, Button, buttonClass, Card, Field, Loading, Select, StateBadge } from "../ui/primitives";
+import { Badge, Button, buttonClass, Card, ErrorState, Field, Loading, Select, StateBadge } from "../ui/primitives";
 
 const route = getRouteApi("/app/welcome");
 
@@ -296,6 +296,8 @@ function MonitorStep() {
   const createDefault = useCreateDefaultProfile();
   const [aid, setAid] = useState<number | null>(null);
   if (monitors.isPending || profiles.isPending || anime.isPending) return <Loading />;
+  const failed = [monitors, profiles, anime].find((q) => q.isLoadingError);
+  if (failed) return <ErrorState error={failed.error} retry={() => void failed.refetch()} />;
   const monitored = new Set((monitors.data?.items ?? []).map((m) => m.aid));
   const choices = (anime.data?.items ?? []).filter((a) => a.aid !== null && !monitored.has(a.aid));
   const list = profiles.data?.items ?? [];

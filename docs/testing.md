@@ -25,7 +25,7 @@ Rules for the standard suite: no network, no paid credentials, no dependence on 
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs on every pull request. A push to `main` runs it through `nightly.yml`, which calls it with every job on, builds the image beside it and moves the `nightly` tag when both pass, so `main`'s CI result is the Nightly run's `CI` job; a change to documents alone starts neither. It ran first on GitHub on 2026-12-03; before that every step below was run by hand on one machine, through `scripts/check.sh`.
+`.github/workflows/ci.yml` runs on every pull request. A push to `main` runs it through `nightly.yml`, which calls it with every job on, builds the image beside it and moves the `nightly` tag when both pass, so `main`'s CI result is the Nightly run's `CI` job; a push that changes documents alone starts nothing. It ran first on GitHub on 2026-12-03; before that every step below was run by hand on one machine, through `scripts/check.sh`.
 
 | Job | What it runs | Local equivalent |
 |---|---|---|
@@ -46,7 +46,7 @@ make check ARGS="go web"            # some groups
 make check ARGS="--skip e2e,docker"
 ```
 
-What keeps it cheap: a change to Markdown, `docs/`, `deploy/` or `LICENSE` alone starts no run; otherwise a first job looks at the changed paths, and the Go jobs are skipped for a change under `web/` only, the web job for a change to Go only. A newer push to a branch cancels the run of the older one. The Go module and build caches, the pnpm store, the Playwright browser and the image layers are cached.
+What keeps it cheap: a push to `main` that changes Markdown, `docs/`, `deploy/` or `LICENSE` alone starts no run. On a pull request a first job looks at the changed paths: such a change runs only that job and `CI result`, which must always report because it is the required check; the Go jobs are skipped for a change under `web/` only, the web job for a change to Go only. A newer push to a branch cancels the run of the older one. The Go module and build caches, the pnpm store, the Playwright browser and the image layers are cached.
 
 Things to know:
 

@@ -128,9 +128,13 @@ func (e *Engine) ConfirmProvisional(ctx context.Context, assetID int64, p Provis
 			if err := e.Store.Emit(ctx, q, "anime.provisional_created", map[string]any{"anime_id": id, "title": p.Title, "type": p.Type, "episode_count": p.EpisodeCount}); err != nil {
 				return err
 			}
+		} else if p.EpisodeCount > 0 {
+			if err := q.SetProvisionalEpisodeCount(ctx, db.SetProvisionalEpisodeCountParams{EpisodeCount: store.NullInt(int64(p.EpisodeCount)), UpdatedAt: now, ID: row.ID}); err != nil {
+				return err
+			}
 		} else if n := int(row.EpisodeCount.Int64); n > 0 {
 			for _, ep := range eps {
-				if ep.Kind == domain.KindRegular && ep.Number > n && p.EpisodeCount == 0 {
+				if ep.Kind == domain.KindRegular && ep.Number > n {
 					return fmt.Errorf("%w: episode %d is above the episode count %d stored for this provisional anime", ErrBadProvisional, ep.Number, n)
 				}
 			}
