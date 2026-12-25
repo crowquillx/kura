@@ -41,6 +41,7 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 - **An acquisition stopped by a wrong backend credential at its first submission resumes.** It stayed in `auth_failure` until a person cancelled it, although the credential had been corrected.
 - **The uncached policy `fallback` keeps to its choice.** When the uncached backend was busy at the first attempt, the download was given up. A release a person had blocklisted, or that was skipped for another reason, could be downloaded. Kura now takes the best release that missed the cache, and asks again for the same one.
 - **An indexer outage no longer suspends pack searches for a week.** A pack search that an indexer did not answer counted as one that found nothing.
+- **A short outage of AniDB's image server no longer stops posters for a day.** An HTTP 502, 503 or 504 is now a back-off of 15 minutes that doubles, not a ban.
 
 ## [0.2.1] - 2026-12-11
 

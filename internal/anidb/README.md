@@ -23,7 +23,7 @@ The reasons are in [ADR 0014](../../docs/adr/0014-anidb-politeness-in-code.md). 
 | Daily budget, per UTC day | HTTP 100, UDP 500, images 50 | `Limiter.DailyBudget` |
 | Re-fetch age of an anime | 7 days when finished, 1 day when airing | `HTTP.Anime` |
 | Floor of that age, for every caller and every setting | 24 h (`MinRefetch`) | `HTTP.minAge` |
-| Ban reply (`<error>banned</error>`, HTTP 500, UDP `555`, `504`) | 24 h back-off, never retried, lifted only by time | `Limiter.Backoff` |
+| Ban reply (`<error>banned</error>`, HTTP 500, UDP `555`, `504`; from the image CDN also HTTP 403 and 429) | 24 h back-off, never retried, lifted only by time | `Limiter.Backoff` |
 | Server error (UDP `600` to `602`, other HTTP 5xx) | back-off 5 min (UDP) or 15 min (HTTP), doubling | `Limiter.Fail` |
 | No reply to a UDP packet | back-off 10 min, doubling to 24 h; the session is dropped | `UDP.send` |
 | Refused login or client (`500`, `502`, `503`, an HTTP error document) | back-off 1 to 6 h, lifted by a configuration change | `Limiter.ClearSoft` |

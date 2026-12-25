@@ -145,8 +145,13 @@ func (i *Images) Poster(ctx context.Context, name string) (data []byte, ext stri
 	})
 	var se *netguard.StatusError
 	switch {
-	case errors.As(err, &se) || (err == nil && (res.Status == http.StatusForbidden || res.Status == http.StatusTooManyRequests)):
-		// A refusal from the CDN is treated like a ban: stop asking.
+	case errors.As(err, &se) && se.Status > http.StatusInternalServerError:
+		i.metrics.request("images", "error")
+		i.lim.Fail(ctx, BackoffServer, fmt.Sprintf("HTTP %d", se.Status), 15*time.Minute, 24*time.Hour)
+		return nil, "", &ServerError{Code: se.Status, Text: "HTTP status"}
+	case se != nil || (err == nil && res.Status == http.StatusForbidden):
+		// A refusal from the CDN (403, 429, or 500 as the HTTP API reports
+		// a ban) is treated like a ban: stop asking.
 		i.metrics.request("images", "banned")
 		return nil, "", i.lim.Backoff(ctx, BackoffBanned, fmt.Sprintf("HTTP %d", res.Status), i.cfg.BanBackoff)
 	case errors.Is(err, netguard.ErrBodyTooLarge):

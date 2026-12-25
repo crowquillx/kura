@@ -336,3 +336,28 @@ func TestParseAnimeLeavesOutWhatItCannotRead(t *testing.T) {
 		t.Errorf("%+v", a)
 	}
 }
+
+// TestImagesServerErrorIsNotABan: a gateway error of the image CDN is a short
+// back-off; a refusal stops the channel like a ban.
+func TestImagesServerErrorIsNotABan(t *testing.T) {
+	for status, want := range map[int]struct {
+		kind string
+		wait time.Duration
+	}{
+		http.StatusServiceUnavailable:  {BackoffServer, 15 * time.Minute},
+		http.StatusInternalServerError: {BackoffBanned, DefaultBanBackoff},
+		http.StatusTooManyRequests:     {BackoffBanned, DefaultBanBackoff},
+	} {
+		clock := testfakes.NewFakeClock()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }))
+		i := NewImages(ImagesConfig{Enabled: true, BaseURL: srv.URL, Dir: t.TempDir(), AllowPrivate: true}, Deps{State: &MemState{}, Clock: clock})
+		if _, _, err := i.Poster(ctx, "800001.jpg"); err == nil {
+			t.Errorf("HTTP %d: no error", status)
+		}
+		var be *BackoffError
+		if _, _, err := i.Poster(ctx, "800001.jpg"); !errors.As(err, &be) || be.Kind != want.kind || be.Until.Sub(clock.Now()) != want.wait {
+			t.Errorf("HTTP %d: %v", status, err)
+		}
+		srv.Close()
+	}
+}
