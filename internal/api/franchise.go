@@ -424,7 +424,7 @@ func serveImage(w http.ResponseWriter, r *http.Request, data []byte, ext, what s
 // handleAnimePoster serves the anime's poster from Kura's image cache. It
 // never fetches anything: 404 until the image was downloaded.
 func (s *Server) handleAnimePoster(w http.ResponseWriter, r *http.Request) error {
-	_, aid, err := s.animeAID(r)
+	aid, err := s.animeAID(r)
 	if err != nil {
 		return err
 	}

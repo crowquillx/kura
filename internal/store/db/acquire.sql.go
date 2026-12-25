@@ -1402,38 +1402,6 @@ func (q *Queries) ListAssetEpisodesOf(ctx context.Context, assetID int64) ([]Lis
 	return items, nil
 }
 
-const listAssetHints = `-- name: ListAssetHints :many
-SELECT id, ident_hints FROM media_assets WHERE ident_hints <> '{}'
-`
-
-type ListAssetHintsRow struct {
-	ID         int64
-	IdentHints string
-}
-
-func (q *Queries) ListAssetHints(ctx context.Context) ([]ListAssetHintsRow, error) {
-	rows, err := q.query(ctx, q.listAssetHintsStmt, listAssetHints)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListAssetHintsRow{}
-	for rows.Next() {
-		var i ListAssetHintsRow
-		if err := rows.Scan(&i.ID, &i.IdentHints); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listAssetsOfAcquisition = `-- name: ListAssetsOfAcquisition :many
 SELECT id, storage_root_id, rel_path, size, mtime, state, first_seen_at, last_seen_at, missing_since, "release", resolution, release_version, info_hash, acquisition_id, quality_score, ident_hints, unreferenced FROM media_assets WHERE acquisition_id = ? ORDER BY id
 `
@@ -1673,10 +1641,12 @@ func (q *Queries) ListBrokenReplacedAssets(ctx context.Context) ([]ListBrokenRep
 }
 
 const listEpisodeAssets = `-- name: ListEpisodeAssets :many
-SELECT a.id AS asset_id, a.storage_root_id, a.rel_path, a.state, a.size, a.release, a.quality_score, a.acquisition_id, a.info_hash,
-       i.manual, an.anidb_aid, e.kind, e.number
+SELECT a.id AS asset_id, a.storage_root_id, a.rel_path, a.state, a.size, a.release, a.quality_score, a.acquisition_id, a.info_hash, a.ident_hints,
+       i.manual, an.anidb_aid, e.kind, e.number,
+       EXISTS (SELECT 1 FROM published_links pl WHERE pl.target = r.media_path || '/' || a.rel_path) AS published
 FROM asset_episodes ae
 JOIN media_assets a ON a.id = ae.asset_id
+JOIN storage_roots r ON r.id = a.storage_root_id
 JOIN identifications i ON i.id = ae.identification_id
 JOIN episodes e ON e.id = ae.episode_id
 JOIN anime an ON an.id = e.anime_id
@@ -1694,12 +1664,16 @@ type ListEpisodeAssetsRow struct {
 	QualityScore  sql.NullInt64
 	AcquisitionID sql.NullInt64
 	InfoHash      string
+	IdentHints    string
 	Manual        int64
 	AnidbAid      sql.NullInt64
 	Kind          string
 	Number        int64
+	Published     bool
 }
 
+// published says whether a link points at the media path and the relative
+// path joined by a slash. That is importer.MediaPath for a clean path only.
 func (q *Queries) ListEpisodeAssets(ctx context.Context, anidbAid sql.NullInt64) ([]ListEpisodeAssetsRow, error) {
 	rows, err := q.query(ctx, q.listEpisodeAssetsStmt, listEpisodeAssets, anidbAid)
 	if err != nil {
@@ -1719,10 +1693,12 @@ func (q *Queries) ListEpisodeAssets(ctx context.Context, anidbAid sql.NullInt64)
 			&i.QualityScore,
 			&i.AcquisitionID,
 			&i.InfoHash,
+			&i.IdentHints,
 			&i.Manual,
 			&i.AnidbAid,
 			&i.Kind,
 			&i.Number,
+			&i.Published,
 		); err != nil {
 			return nil, err
 		}

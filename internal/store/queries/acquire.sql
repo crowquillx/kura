@@ -240,14 +240,15 @@ UPDATE media_assets SET state = ?, missing_since = ?, last_seen_at = ? WHERE id 
 -- name: GetAssetByPath :one
 SELECT * FROM media_assets WHERE storage_root_id = ? AND rel_path = ?;
 
--- name: ListAssetHints :many
-SELECT id, ident_hints FROM media_assets WHERE ident_hints <> '{}';
-
 -- name: ListEpisodeAssets :many
-SELECT a.id AS asset_id, a.storage_root_id, a.rel_path, a.state, a.size, a.release, a.quality_score, a.acquisition_id, a.info_hash,
-       i.manual, an.anidb_aid, e.kind, e.number
+-- published says whether a link points at the media path and the relative
+-- path joined by a slash. That is importer.MediaPath for a clean path only.
+SELECT a.id AS asset_id, a.storage_root_id, a.rel_path, a.state, a.size, a.release, a.quality_score, a.acquisition_id, a.info_hash, a.ident_hints,
+       i.manual, an.anidb_aid, e.kind, e.number,
+       EXISTS (SELECT 1 FROM published_links pl WHERE pl.target = r.media_path || '/' || a.rel_path) AS published
 FROM asset_episodes ae
 JOIN media_assets a ON a.id = ae.asset_id
+JOIN storage_roots r ON r.id = a.storage_root_id
 JOIN identifications i ON i.id = ae.identification_id
 JOIN episodes e ON e.id = ae.episode_id
 JOIN anime an ON an.id = e.anime_id

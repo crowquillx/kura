@@ -281,6 +281,16 @@ The five heaviest after the pass: the plan, the two list requests over `auto` id
 
 `GET /identifications?status=auto&limit=100` was measured at 64 ms before the tree was published and at 92 to 103 ms after, with and without the new indexes. In the `sqlite3` shell its query takes 23 to 25 ms with the old index and with the new one, so the index is not the cause; the cause was not found. A page cache of 16 MiB a connection was tried and changed nothing that could be measured, and was not kept.
 
+Since 2026-12-24 the two `auto` requests above no longer sort every match (`internal/api/identpage.go`): a page of a reason that many files share is read along `(storage_root_id, rel_path)`, merged over the storage roots. The walk is bounded: when it has read half as many files as the reason has matches and the page is not full, the matches are sorted as before. Medians of five interleaved pairs of runs, three requests each, on a synthetic library of 204,000 files (42,000 in review), on a machine with other load:
+
+| Route | Before | After |
+|---|---|---|
+| `status=auto&limit=100` | 340 ms | 51 ms |
+| The same, `offset=60000` | 582 ms | 178 ms |
+| The same, `offset=120000` (sorted) | 691 ms | 368 ms |
+| `status=review&limit=100` | 55 ms | 24 ms |
+| `status=review&limit=100`, every review at the end of the path order (the walk gives up) | 244 ms | 180 ms |
+
 **Decisions and small imports** (measured 2026-12-24 on two synthetic libraries, five interleaved pairs, other work on the machine; the importer call alone, not the HTTP request). Medians, before and after they stopped loading the library:
 
 | Operation | 73,000 files | 204,000 files |
@@ -294,6 +304,19 @@ The five heaviest after the pass: the plan, the two list requests over `auto` id
 | Confirm during a re-identification | 1,568 ms → 322 ms | 1,459 ms → 329 ms |
 
 `TestDecisionsDoNotReadTheLibrary` (allocations) and `TestPointLookupsUseAnIndex` (query plans) in `internal/importer` guard this without a clock.
+
+What the library of a monitored anime costs (`acquire.library`), before and after it stopped reading the hints of every asset and counting the links once per episode. Medians of five alternating runs on two cores of a busy machine (load 6 to 46), so the wall times are high and only the ratios mean something; synthetic libraries, offline, fakes for the feed:
+
+| Operation | 73,000 files | 204,000 files |
+|---|---|---|
+| `GET /wanted`, 899 monitors, processor time | 33.9 s → 7.2 s | |
+| `GET /calendar`, 899 monitors, processor time | 37.2 s → 6.6 s | |
+| `GET /wanted`, 50 monitors, processor time | 4.4 s → 2.6 s | 10.2 s → 5.3 s |
+| `GET /calendar`, 50 monitors, processor time | 5.0 s → 4.1 s | 14.8 s → 9.6 s |
+| RSS sync, 100 items, wall time | 5.2 s → 0.6 s | 10.5 s → 0.5 s |
+| Longest write transaction while monitors are read | 870 ms → 57 ms | 1,927 ms → 20 ms |
+
+`GET /anime/{id}` reads one anime's library and did not change measurably. `TestLibraryScansNoAssets` in `internal/acquire` guards this with the query plans and the number of queries, without a clock.
 
 What `EXPLAIN QUERY PLAN` showed, and what was done (migration `0015`, and three queries):
 
