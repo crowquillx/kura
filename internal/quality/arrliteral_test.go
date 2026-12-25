@@ -80,6 +80,76 @@ func TestArrLiteralsUnknownInstruction(t *testing.T) {
 	}
 }
 
+// TestArrLiteralsRepeatedZeroTimes: text that is repeated zero times is not
+// required, as a pattern and as the instruction of a compiled program.
+func TestArrLiteralsRepeatedZeroTimes(t *testing.T) {
+	for _, p := range []string{`k{0}`, `(Subs){0}`, `(?:Subs){0,0}\d`} {
+		if got := arrLiterals(p, regexp2.IgnoreCase); got != nil {
+			t.Errorf("%s: %q is required", p, got)
+		}
+	}
+	for count, want := range map[int]string{0: "", 1: "k", 3: "k"} {
+		steps, ok := arrProgram(&syntax.Code{Codes: []int{int(syntax.Onerep), 'k', count, syntax.Stop}})
+		if !ok || steps[0].literal != want {
+			t.Errorf("k repeated %d times: literal %q, %v; want %q", count, steps[0].literal, ok, want)
+		}
+	}
+}
+
+func arrSteps(t testing.TB, pattern string, opt regexp2.RegexOptions) map[int]arrStep {
+	t.Helper()
+	tree, err := syntax.Parse(pattern, syntax.RegexOptions(opt))
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := syntax.Write(tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps, ok := arrProgram(code)
+	if !ok {
+		t.Fatalf("%.80s: not analysed", pattern)
+	}
+	return steps
+}
+
+// everyLength is the rule arrLongestCover must keep: try every length from
+// the longest literal down, and take the first that covers every path.
+func everyLength(steps map[int]arrStep) []string {
+	longest := 0
+	for _, s := range steps {
+		longest = max(longest, len(s.literal))
+	}
+	for n := longest; n > 0; n-- {
+		if set := arrCover(steps, n); set != nil {
+			return set
+		}
+	}
+	return nil
+}
+
+// TestArrLiteralsBoundedWork: a large pattern is walked a few times, however
+// long its literals are and however many lengths they have, and one that is
+// too large is not analysed. It counts walks, not time.
+func TestArrLiteralsBoundedWork(t *testing.T) {
+	long := strings.Repeat("a", 5000)
+	steps := arrSteps(t, "(?:"+long+")?"+strings.Repeat(`\d\s`, 2000)+"x", regexp2.IgnoreCase)
+	if set, walks := arrLongestCover(steps); walks > 2 || !slices.Contains(set, "x") || !slices.Contains(set, long) {
+		t.Errorf("literals of two lengths: %d walks, %d literals", walks, len(set))
+	}
+	var many strings.Builder // 100 optional literals of 100 lengths
+	for n := range 100 {
+		many.WriteString("(?:" + long[:n+2] + ")?")
+	}
+	steps = arrSteps(t, many.String()+"x", regexp2.IgnoreCase)
+	if set, walks := arrLongestCover(steps); walks > 7 || !slices.Equal(set, everyLength(steps)) || len(set) != 101 {
+		t.Errorf("literals of 101 lengths: %d walks, %d literals", walks, len(set))
+	}
+	if got := arrLiterals(strings.Repeat(`\d`, maxArrProgram)+"x", regexp2.IgnoreCase); got != nil {
+		t.Errorf("a program above the limit was analysed: %q", got)
+	}
+}
+
 // ruledOut checks the literals of one pattern against the engine: a title
 // they rule out must not match. A match that runs out of time says nothing.
 func ruledOut(t testing.TB, re *regexp2.Regexp, literals []string, title string) (skipped, matched bool) {
@@ -253,6 +323,9 @@ func TestArrLiteralsRandom(t *testing.T) {
 		compiled++
 		re.MatchTimeout = 100 * time.Millisecond
 		literals := arrLiterals(p, opt)
+		if want := everyLength(arrSteps(t, p, opt)); !slices.Equal(literals, want) {
+			t.Fatalf("pattern %q: %q, want %q", p, literals, want)
+		}
 		for range 10 {
 			skipped, matched := ruledOut(t, re, literals, g.text(g.IntN(8)))
 			if skipped {

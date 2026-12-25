@@ -1,6 +1,7 @@
 package quality
 
 import (
+	"slices"
 	"strings"
 	"unicode"
 
@@ -41,22 +42,46 @@ func arrLiterals(pattern string, opt regexp2.RegexOptions) []string {
 	if err != nil {
 		return nil
 	}
+	if len(code.Codes) > maxArrProgram {
+		return nil
+	}
 	steps, ok := arrProgram(code)
 	if !ok {
 		return nil
 	}
-	// The longest literals say the most: take the greatest length at which
-	// the literals of at least that length still cover every path.
-	longest := 0
+	set, _ := arrLongestCover(steps)
+	return set
+}
+
+// maxArrProgram is the length of a program, in codes, above which it is not
+// analysed: the pattern is run on every title then. The programs of real
+// custom formats are far below it.
+const maxArrProgram = 20_000
+
+// arrLongestCover returns the literals that say the most: those of at least
+// the greatest length at which they still cover every path. If the literals
+// of some length cover every path, so do those of any smaller one, so the
+// lengths that occur are searched by halving. walks is the number of times
+// the program was walked.
+func arrLongestCover(steps map[int]arrStep) (set []string, walks int) {
+	var lengths []int
 	for _, s := range steps {
-		longest = max(longest, len(s.literal))
-	}
-	for n := longest; n > 0; n-- {
-		if set := arrCover(steps, n); set != nil {
-			return set
+		if s.literal != "" {
+			lengths = append(lengths, len(s.literal))
 		}
 	}
-	return nil
+	slices.Sort(lengths)
+	lengths = slices.Compact(lengths)
+	for low, high := 0, len(lengths); low < high; {
+		mid := (low + high) / 2
+		walks++
+		if found := arrCover(steps, lengths[mid]); found != nil {
+			set, low = found, mid+1
+		} else {
+			high = mid
+		}
+	}
+	return set, walks
 }
 
 // arrStep is one instruction: the literal it needs, if any, and where the
