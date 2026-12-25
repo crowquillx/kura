@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { refusal, renderWithQuery, stubApi } from "../test/server";
@@ -34,5 +34,24 @@ describe("SeaDex settings", () => {
     await user.click(screen.getByRole("button", { name: "Test connection" }));
     expect(await screen.findByTestId("seadex-test")).toBeInTheDocument();
     expect(screen.queryByText("from 1 to 720")).not.toBeInTheDocument();
+  });
+
+  it("tests the entry that was asked for, or the default one", async () => {
+    const calls = stubApi((c) => {
+      if (c.path === "/settings/seadex/test") return { status: 200, body: { ok: true, base_url: STORED.base_url, anilist_id: 12, found: true, torrents: 1 } };
+      return c.path === "/settings/seadex" ? { status: 200, body: STORED } : undefined;
+    });
+    const tests = () => calls.filter((c) => c.method === "POST").map((c) => c.body);
+    const user = userEvent.setup();
+    renderWithQuery(<SeaDexSettings />);
+    const id = await screen.findByLabelText("AniList ID to ask for");
+    const run = screen.getByRole("button", { name: "Test connection" });
+    await user.type(id, "12 ");
+    expect(id).toBeValid();
+    await user.click(run);
+    await waitFor(() => expect(tests()).toEqual([{ anilist_id: 12 }]));
+    await user.clear(id);
+    await user.click(run);
+    await waitFor(() => expect(tests()).toEqual([{ anilist_id: 12 }, {}]));
   });
 });
