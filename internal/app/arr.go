@@ -177,6 +177,21 @@ func (a *App) SyncArrProfile(ctx context.Context, profileID int64, opt ArrSyncOp
 	}
 	stamp := sql.NullString{String: a.Store.Now(), Valid: true}
 	err = a.Store.Tx(ctx, func(q *db.Queries) error {
+		// Read again: the fetch may have taken a while, and the profile may
+		// have been edited under it. The SeaDex mapping is Kura's own.
+		row, err := q.GetQualityProfile(ctx, profileID)
+		if err != nil {
+			return err
+		}
+		p, err := quality.ParseProfile([]byte(row.Document))
+		if err != nil {
+			return fmt.Errorf("the stored profile is not valid: %w", err)
+		}
+		if p.Arr != nil {
+			section.SeaDex = p.Arr.SeaDex
+		}
+		res.Profile = row.Name
+		arrResult(&res, p.Arr, section)
 		if err := q.UpsertArrLink(ctx, db.UpsertArrLinkParams{ProfileID: profileID, SourceID: src.ID, ArrProfile: stored}); err != nil {
 			return err
 		}
