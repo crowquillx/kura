@@ -109,7 +109,7 @@ func (q *Queries) GetAniZipCache(ctx context.Context, aid int64) (AnizipCache, e
 }
 
 const getMetadataImage = `-- name: GetMetadataImage :one
-SELECT url, aid, kind, state, ext, size, attempts, error, created_at, updated_at FROM metadata_images WHERE url = ?
+SELECT url, aid, kind, state, ext, size, attempts, error, created_at, updated_at, checksum FROM metadata_images WHERE url = ?
 `
 
 func (q *Queries) GetMetadataImage(ctx context.Context, url string) (MetadataImage, error) {
@@ -126,6 +126,7 @@ func (q *Queries) GetMetadataImage(ctx context.Context, url string) (MetadataIma
 		&i.Error,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Checksum,
 	)
 	return i, err
 }
@@ -429,7 +430,7 @@ func (q *Queries) ListLibraryAIDs(ctx context.Context) ([]sql.NullInt64, error) 
 }
 
 const listMetadataImages = `-- name: ListMetadataImages :many
-SELECT url, aid, kind, state, ext, size, attempts, error, created_at, updated_at FROM metadata_images ORDER BY url
+SELECT url, aid, kind, state, ext, size, attempts, error, created_at, updated_at, checksum FROM metadata_images ORDER BY url
 `
 
 func (q *Queries) ListMetadataImages(ctx context.Context) ([]MetadataImage, error) {
@@ -452,6 +453,7 @@ func (q *Queries) ListMetadataImages(ctx context.Context) ([]MetadataImage, erro
 			&i.Error,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Checksum,
 		); err != nil {
 			return nil, err
 		}
@@ -504,7 +506,7 @@ func (q *Queries) ListMetadataState(ctx context.Context) ([]MetadataState, error
 }
 
 const listPendingMetadataImages = `-- name: ListPendingMetadataImages :many
-SELECT url, aid, kind, state, ext, size, attempts, error, created_at, updated_at FROM metadata_images WHERE state = 'pending' ORDER BY CASE kind WHEN 'thumb' THEN 1 ELSE 0 END, aid, url LIMIT ?
+SELECT url, aid, kind, state, ext, size, attempts, error, created_at, updated_at, checksum FROM metadata_images WHERE state = 'pending' ORDER BY CASE kind WHEN 'thumb' THEN 1 ELSE 0 END, aid, url LIMIT ?
 `
 
 func (q *Queries) ListPendingMetadataImages(ctx context.Context, limit int64) ([]MetadataImage, error) {
@@ -527,6 +529,7 @@ func (q *Queries) ListPendingMetadataImages(ctx context.Context, limit int64) ([
 			&i.Error,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Checksum,
 		); err != nil {
 			return nil, err
 		}
@@ -751,7 +754,7 @@ func (q *Queries) MoveSeasonsOfShowAside(ctx context.Context, showID int64) erro
 }
 
 const setMetadataImage = `-- name: SetMetadataImage :exec
-UPDATE metadata_images SET state = ?, ext = ?, size = ?, attempts = attempts + 1, error = ?, updated_at = ? WHERE url = ?
+UPDATE metadata_images SET state = ?, ext = ?, size = ?, checksum = '', attempts = attempts + 1, error = ?, updated_at = ? WHERE url = ?
 `
 
 type SetMetadataImageParams struct {
@@ -763,6 +766,8 @@ type SetMetadataImageParams struct {
 	Url       string
 }
 
+// The checksum belongs to the file that was there before; the next plan
+// stores the new one.
 func (q *Queries) SetMetadataImage(ctx context.Context, arg SetMetadataImageParams) error {
 	_, err := q.exec(ctx, q.setMetadataImageStmt, setMetadataImage,
 		arg.State,
@@ -771,6 +776,28 @@ func (q *Queries) SetMetadataImage(ctx context.Context, arg SetMetadataImagePara
 		arg.Error,
 		arg.UpdatedAt,
 		arg.Url,
+	)
+	return err
+}
+
+const setMetadataImageChecksum = `-- name: SetMetadataImageChecksum :exec
+UPDATE metadata_images SET checksum = ? WHERE url = ? AND state = 'ok' AND ext = ? AND size = ?
+`
+
+type SetMetadataImageChecksumParams struct {
+	Checksum string
+	Url      string
+	Ext      string
+	Size     int64
+}
+
+// Only while the row still describes the file that was read.
+func (q *Queries) SetMetadataImageChecksum(ctx context.Context, arg SetMetadataImageChecksumParams) error {
+	_, err := q.exec(ctx, q.setMetadataImageChecksumStmt, setMetadataImageChecksum,
+		arg.Checksum,
+		arg.Url,
+		arg.Ext,
+		arg.Size,
 	)
 	return err
 }

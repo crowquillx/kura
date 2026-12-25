@@ -109,7 +109,7 @@ Playwright passed on the synthetic seed. Details under "Interface polish B, adde
 | `internal/mapping` | Anime-Lists and Animap parsers, merge with authority and conflicts, resolver | Fixtures, fuzz, round trip, optional real-file test |
 | `internal/fsmeta` | `FS`, `OSFS`, `Counting`, `PathMap`, `MountProbe`, `MemFS`, `AssertNoContentReads` | Unit |
 | `internal/publish` | Plan, apply, journal, recover for the symlink library | Unit, crash injection, benchmark |
-| `internal/store` | SQLite (WAL), migrations 0001 to 0028 (a migration may ask for foreign-key enforcement to be off while it rebuilds a table), sqlc queries, publish journal, fenced job leases, accounts, source findings, retention of jobs and events, mergeable delayed jobs | Unit |
+| `internal/store` | SQLite (WAL), migrations 0001 to 0029 (a migration may ask for foreign-key enforcement to be off while it rebuilds a table), sqlc queries, publish journal, fenced job leases, accounts, source findings, retention of jobs and events, mergeable delayed jobs | Unit |
 | `internal/datasets` | Download, raw store by SHA-256, validation, `dataset_imports`, load | Unit |
 | `internal/identify` | Evidence grouped by origin and the decision rule; source findings; size plausibility | Table-driven; optional real-data test with pinned counts |
 | `internal/importer` | Walk a library through `fsmeta`, record assets, claims and source findings; confirm, reject, ignore; scoped re-identification; provisional anime and their promotion | Unit on `MemFS`; a synthetic performance test |

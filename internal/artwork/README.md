@@ -18,6 +18,6 @@ The cache file is named after the SHA-256 of the URL. It is written to a tempora
 
 ## State
 
-The application keeps one row per URL in `metadata_images` (`pending`, `ok`, `failed` after three attempts, `refused`), so a refused or broken image is not asked for again and a failure never blocks a publish.
+The application keeps one row per URL in `metadata_images` (`pending`, `ok`, `failed` after three attempts, `refused`), so a refused or broken image is not asked for again and a failure never blocks a publish. The row also holds the file's size and, once a plan has needed the image, its SHA-256: a plan looks at the file's size (`Size`) and reads the file (`Load`) only to publish it. A file that is missing or no longer the one downloaded is not published, and a copy published before stays. Nothing downloads it again on its own.
 
 These files are images Kura fetched from metadata services. They are never media: this package reads nothing under a library or mount root, and its one file read carries the `//kura:allow-content-io` exception with that reason.

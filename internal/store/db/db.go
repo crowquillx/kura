@@ -1038,6 +1038,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.setMetadataImageStmt, err = db.PrepareContext(ctx, setMetadataImage); err != nil {
 		return nil, fmt.Errorf("error preparing query SetMetadataImage: %w", err)
 	}
+	if q.setMetadataImageChecksumStmt, err = db.PrepareContext(ctx, setMetadataImageChecksum); err != nil {
+		return nil, fmt.Errorf("error preparing query SetMetadataImageChecksum: %w", err)
+	}
 	if q.setMonitorEnabledStmt, err = db.PrepareContext(ctx, setMonitorEnabled); err != nil {
 		return nil, fmt.Errorf("error preparing query SetMonitorEnabled: %w", err)
 	}
@@ -2880,6 +2883,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing setMetadataImageStmt: %w", cerr)
 		}
 	}
+	if q.setMetadataImageChecksumStmt != nil {
+		if cerr := q.setMetadataImageChecksumStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setMetadataImageChecksumStmt: %w", cerr)
+		}
+	}
 	if q.setMonitorEnabledStmt != nil {
 		if cerr := q.setMonitorEnabledStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing setMonitorEnabledStmt: %w", cerr)
@@ -3502,6 +3510,7 @@ type Queries struct {
 	setIndexerAPIKeyStmt                   *sql.Stmt
 	setIndexerRSSStmt                      *sql.Stmt
 	setMetadataImageStmt                   *sql.Stmt
+	setMetadataImageChecksumStmt           *sql.Stmt
 	setMonitorEnabledStmt                  *sql.Stmt
 	setMonitorOriginStmt                   *sql.Stmt
 	setMonitorSearchedStmt                 *sql.Stmt
@@ -3895,6 +3904,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		setIndexerAPIKeyStmt:                   q.setIndexerAPIKeyStmt,
 		setIndexerRSSStmt:                      q.setIndexerRSSStmt,
 		setMetadataImageStmt:                   q.setMetadataImageStmt,
+		setMetadataImageChecksumStmt:           q.setMetadataImageChecksumStmt,
 		setMonitorEnabledStmt:                  q.setMonitorEnabledStmt,
 		setMonitorOriginStmt:                   q.setMonitorOriginStmt,
 		setMonitorSearchedStmt:                 q.setMonitorSearchedStmt,

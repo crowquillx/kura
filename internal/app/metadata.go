@@ -22,6 +22,7 @@ import (
 	"github.com/crowquillx/kura/internal/domain"
 	"github.com/crowquillx/kura/internal/library"
 	"github.com/crowquillx/kura/internal/monitor"
+	"github.com/crowquillx/kura/internal/publish"
 	"github.com/crowquillx/kura/internal/store"
 	"github.com/crowquillx/kura/internal/store/db"
 	"github.com/crowquillx/kura/internal/tmdb"
@@ -579,9 +580,14 @@ func (a *App) CachedImages(ctx context.Context) (map[string]bool, error) {
 	return out, nil
 }
 
-// addImages fills the images of the planner's inputs from the cache. Only
-// files already downloaded are read. A still is loaded only for an episode
-// the library has a file for.
+// addImages fills the images of the planner's inputs from the cache: the
+// checksum and size of each, and how to read it. A still is looked up only
+// for an episode the library has a file for.
+//
+// The checksum comes from the image's row, so nothing is read here but the
+// images whose row has none yet; theirs is stored for the next time. An
+// image the cache lost, or holds in another size than was downloaded, is
+// marked unreadable: a copy published earlier then stays.
 func (a *App) addImages(ctx context.Context, in *library.Inputs) {
 	if !a.SettingBool(ctx, SettingMetadataImages) {
 		return
@@ -590,20 +596,68 @@ func (a *App) addImages(ctx context.Context, in *library.Inputs) {
 	if err != nil || len(rows) == 0 {
 		return
 	}
-	ext := map[string]string{}
-	for _, r := range rows {
-		if r.State == "ok" {
-			ext[r.Url] = r.Ext
+	stored := make(map[string]*db.MetadataImage, len(rows))
+	for i := range rows {
+		if r := &rows[i]; r.State == "ok" && r.Ext != "" {
+			stored[r.Url] = r
 		}
 	}
 	cache := a.metaClients(ctx).images
+	var learned []db.SetMetadataImageChecksumParams
+	store := func() {
+		if len(learned) == 0 {
+			return
+		}
+		if err := a.Store.Tx(ctx, func(q *db.Queries) error {
+			for _, p := range learned {
+				if err := q.SetMetadataImageChecksum(ctx, p); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			a.Log.Warn("image checksums not stored; the next plan reads the images again", "error", err)
+		}
+		learned = learned[:0]
+	}
+	unreadable := 0
+	seen := map[string]library.Image{}
 	load := func(url string) library.Image {
-		if e := ext[url]; url != "" && e != "" {
-			if data, ok := cache.Load(url, e); ok {
-				return library.Image{Data: data, Ext: e}
+		r := stored[url]
+		if r == nil {
+			return library.Image{}
+		}
+		if img, ok := seen[url]; ok {
+			return img
+		}
+		img := library.Image{Ext: r.Ext, Sum: r.Checksum, Size: r.Size}
+		size, ok := cache.Size(url, r.Ext)
+		ok = ok && size == r.Size
+		if ok && img.Sum == "" {
+			var data []byte
+			if data, ok = cache.Load(url, r.Ext); ok && int64(len(data)) == r.Size {
+				img.Sum = publish.SumContent(data)
+				learned = append(learned, db.SetMetadataImageChecksumParams{Checksum: img.Sum, Url: url, Ext: r.Ext, Size: r.Size})
+				if len(learned) >= 500 {
+					store()
+				}
+			} else {
+				ok = false
 			}
 		}
-		return library.Image{}
+		if ok {
+			img.Load = func() ([]byte, error) {
+				if data, ok := cache.Load(url, img.Ext); ok {
+					return data, nil
+				}
+				return nil, errImageUnreadable
+			}
+		} else {
+			img.Unreadable = true
+			unreadable++
+		}
+		seen[url] = img
+		return img
 	}
 	thumbs := a.SettingBool(ctx, SettingEpisodeThumbnails)
 	have := map[int64]map[library.EpisodeKey]bool{}
@@ -624,8 +678,9 @@ func (a *App) addImages(ctx context.Context, in *library.Inputs) {
 		// first poster the cache holds is used, preferred source first.
 		if len(m.Poster) == 0 || m.Sources["poster"] != SourceAniDB {
 			for _, u := range posterURLs(m) {
-				if img := load(u); len(img.Data) > 0 {
-					m.Poster, m.PosterExt = img.Data, img.Ext
+				img := load(u)
+				m.PosterImage = m.PosterImage.Or(img)
+				if img.Load != nil {
 					break
 				}
 			}
@@ -642,7 +697,15 @@ func (a *App) addImages(ctx context.Context, in *library.Inputs) {
 			}
 		}
 	}
+	store()
+	if unreadable > 0 {
+		a.Log.Warn("cached images are missing or damaged; copies already published stay", "images", unreadable)
+	}
 }
+
+// errImageUnreadable reports a cached image that was there when the plan was
+// made and cannot be read now.
+var errImageUnreadable = errors.New("the cached image cannot be read")
 
 // PosterOf returns the cached poster of an anime: the preferred source's
 // when it is downloaded, else the first other source's that is.

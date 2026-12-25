@@ -474,8 +474,7 @@ func emit(a *Anime, pl place, sel selection, des *publish.Desired, rep *Report, 
 					Content: EpisodeNFO(season, first, em), Key: fmt.Sprintf("nfo:ep:%d:%s", a.AID, label)})
 			}
 			if em.Thumb.ok() {
-				des.Files = append(des.Files, publish.Sidecar{RelPath: stem + "-thumb." + em.Thumb.Ext,
-					Content: em.Thumb.Data, Key: fmt.Sprintf("thumb:ep:%d:%s", a.AID, label)})
+				des.Files = append(des.Files, em.Thumb.sidecar(stem+"-thumb", fmt.Sprintf("thumb:ep:%d:%s", a.AID, label)))
 			}
 		}
 		switch u.item.State {
@@ -669,8 +668,7 @@ func planAniDB(in Inputs, ids []int64, animeByID map[int64]*Anime, sels map[int6
 				img = a.Meta.SpecialsPoster
 			}
 			if img.ok() {
-				des.Files = append(des.Files, publish.Sidecar{RelPath: fmt.Sprintf("%s/Season %02d/poster.%s", folder, season, img.Ext),
-					Content: img.Data, Key: fmt.Sprintf("poster:%d:%d", a.AID, season)})
+				des.Files = append(des.Files, img.sidecar(fmt.Sprintf("%s/Season %02d/poster", folder, season), fmt.Sprintf("poster:%d:%d", a.AID, season)))
 			}
 		}
 		for _, art := range []struct {
@@ -678,8 +676,7 @@ func planAniDB(in Inputs, ids []int64, animeByID map[int64]*Anime, sels map[int6
 			img  Image
 		}{{"poster", a.Meta.poster()}, {"fanart", a.Meta.Fanart}, {"banner", a.Meta.Banner}, {"clearlogo", a.Meta.Logo}} {
 			if art.img.ok() {
-				des.Files = append(des.Files, publish.Sidecar{RelPath: folder + "/" + art.name + "." + art.img.Ext,
-					Content: art.img.Data, Key: fmt.Sprintf("%s:%d", art.name, a.AID)})
+				des.Files = append(des.Files, art.img.sidecar(folder+"/"+art.name, fmt.Sprintf("%s:%d", art.name, a.AID)))
 			}
 		}
 	}

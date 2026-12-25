@@ -26,7 +26,8 @@ const (
 	// the filesystem had to change or was already in the wanted state.
 	OutcomeDone Outcome = "done"
 	// OutcomeSkipped: nothing was done and nothing is wrong (dry run, gate,
-	// unhealthy mount, directory not empty, directory already exists).
+	// unhealthy mount, directory not empty, directory already exists, content
+	// that could not be read).
 	OutcomeSkipped Outcome = "skipped"
 	// OutcomeDrifted: the entry is not in the state Kura recorded, so it was
 	// left alone.
@@ -405,6 +406,12 @@ type applier struct {
 	doneAt []int
 	// discard are ops begun ahead that exec did not journal.
 	discard []int64
+	// unread holds the replaceKey of every write skipped because its content
+	// could not be read: the file it would have replaced stays. unreadWhy is
+	// the first reason.
+	unread    map[string]bool
+	unreadN   int
+	unreadWhy string
 }
 
 // stageable reports whether an op may be begun before its turn, together
@@ -603,7 +610,7 @@ func (p *Publisher) Apply(ctx context.Context, plan Plan, j Journal, opts Option
 	if batch <= 0 {
 		batch = defaultJournalBatch
 	}
-	a := &applier{p: p, ctx: ctx, j: j, m: m, health: p.newHealthCache(), res: &res, batch: batch, ahead: map[int]int64{}}
+	a := &applier{p: p, ctx: ctx, j: j, m: m, health: p.newHealthCache(), res: &res, batch: batch, ahead: map[int]int64{}, unread: map[string]bool{}}
 
 	scan := map[string]bool{}    // directories to report
 	syncs := map[string]bool{}   // directories to fsync
@@ -670,6 +677,9 @@ func (p *Publisher) Apply(ctx context.Context, plan Plan, j Journal, opts Option
 		}
 	}
 
+	if a.unreadN > 0 {
+		res.Warnings = append(res.Warnings, fmt.Sprintf("%d files were not written because their content could not be read as planned; the first: %s", a.unreadN, a.unreadWhy))
+	}
 	if !isAbort(fatal) {
 		// Ops begun ahead and never reached are discarded; a crash (an
 		// abort) leaves them pending for Recover, as a real crash would.
@@ -933,6 +943,16 @@ func (a *applier) exec(op Op) (OpResult, error) {
 		return a.journaled(op, "", func() error { return a.m.unlinkLink(op.RelPath, op.Target) })
 
 	case OpWriteFile:
+		// The content is read before anything is journaled or changed, and
+		// it is not kept in op: the Result holds every op.
+		content, err := op.content()
+		if err != nil {
+			a.unread[replaceKey(op.RelPath, op.Key)] = true
+			if a.unreadN++; a.unreadN == 1 {
+				a.unreadWhy = fmt.Sprintf("%s: %v", op.RelPath, err)
+			}
+			return result(op, OutcomeSkipped, err.Error()), nil
+		}
 		in, err := p.fs.Lstat(ctx, p.abs(op.RelPath))
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
@@ -949,7 +969,7 @@ func (a *applier) exec(op Op) (OpResult, error) {
 		}
 		return a.journaled(op, "", func() error {
 			tmp := tempName(op.RelPath)
-			if err := a.m.writeTemp(tmp, op.Content); err != nil {
+			if err := a.m.writeTemp(tmp, content); err != nil {
 				return a.dropTemp(tmp, err)
 			}
 			if err := a.m.rename(tmp, op.RelPath); err != nil {
@@ -959,6 +979,9 @@ func (a *applier) exec(op Op) (OpResult, error) {
 		})
 
 	case OpRemoveFile:
+		if a.unread[replaceKey(op.RelPath, op.Key)] {
+			return result(op, OutcomeSkipped, "the file that replaces it could not be read"), nil
+		}
 		in, err := p.fs.Lstat(ctx, p.abs(op.RelPath))
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
@@ -992,6 +1015,22 @@ func (a *applier) exec(op Op) (OpResult, error) {
 		return a.journaled(op, "", func() error { return a.m.rmdir(op.RelPath) })
 	}
 	return failed(op, fmt.Errorf("%w: unknown op kind %q", ErrInvalidPlan, op.Kind)), nil
+}
+
+// content returns the body of a write_file, which is exactly what the op's
+// size and checksum say or an error.
+func (op Op) content() ([]byte, error) {
+	if op.Load == nil {
+		return op.Content, nil // validateOp checked it
+	}
+	b, err := op.Load()
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) != op.Size || SumContent(b) != op.Sum {
+		return nil, ErrContent
+	}
+	return b, nil
 }
 
 func (a *applier) verifyLink(rel, want string) error {

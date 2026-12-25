@@ -104,7 +104,13 @@ INSERT INTO metadata_images (url, aid, kind, state, created_at, updated_at) VALU
 ON CONFLICT (url) DO NOTHING;
 
 -- name: SetMetadataImage :exec
-UPDATE metadata_images SET state = ?, ext = ?, size = ?, attempts = attempts + 1, error = ?, updated_at = ? WHERE url = ?;
+-- The checksum belongs to the file that was there before; the next plan
+-- stores the new one.
+UPDATE metadata_images SET state = ?, ext = ?, size = ?, checksum = '', attempts = attempts + 1, error = ?, updated_at = ? WHERE url = ?;
+
+-- name: SetMetadataImageChecksum :exec
+-- Only while the row still describes the file that was read.
+UPDATE metadata_images SET checksum = ? WHERE url = ? AND state = 'ok' AND ext = ? AND size = ?;
 
 -- name: ListLibraryAIDs :many
 -- The anime the library holds a publishable file of. EXISTS stops at the

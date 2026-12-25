@@ -202,15 +202,32 @@ func (p *Publisher) Plan(ctx context.Context, desired Desired, owned Owned) (Pla
 		}
 		dLinks[d.RelPath], byKey[d.Key] = d, d
 	}
-	for i := range desired.Files {
-		f := &desired.Files[i]
+	var keeps []*Sidecar
+	addFile := func(f *Sidecar) error {
 		if err := ValidRelPath(f.RelPath); err != nil {
-			return pl, err
+			return err
 		}
 		if dLinks[f.RelPath] != nil || dFiles[f.RelPath] != nil {
-			return pl, fmt.Errorf("%w: path %q appears twice", ErrInvalidDesired, f.RelPath)
+			return fmt.Errorf("%w: path %q appears twice", ErrInvalidDesired, f.RelPath)
+		}
+		if f.Load != nil && (f.Content != nil || !validSum(f.Sum) || f.Size < 0) {
+			return fmt.Errorf("%w: file %q needs either its content or a loader with a checksum and a size", ErrInvalidDesired, f.RelPath)
 		}
 		dFiles[f.RelPath] = f
+		return nil
+	}
+	for i := range desired.Files {
+		f := &desired.Files[i]
+		if err := addFile(f); err != nil {
+			return pl, err
+		}
+		if f.Keep {
+			keeps = append(keeps, f)
+		}
+	}
+	kept, err := settleKeeps(keeps, dFiles, owned, addFile)
+	if err != nil {
+		return pl, err
 	}
 	for rel := range dLinks {
 		for _, a := range ancestors(rel) {
@@ -218,6 +235,11 @@ func (p *Publisher) Plan(ctx context.Context, desired Desired, owned Owned) (Pla
 		}
 	}
 	for rel := range dFiles {
+		for _, a := range ancestors(rel) {
+			needed[a] = true
+		}
+	}
+	for rel := range kept {
 		for _, a := range ancestors(rel) {
 			needed[a] = true
 		}
@@ -328,6 +350,9 @@ func (p *Publisher) Plan(ctx context.Context, desired Desired, owned Owned) (Pla
 
 	// Owned and desired sidecars.
 	writeOp := func(f *Sidecar) Op {
+		if f.Load != nil {
+			return Op{Kind: OpWriteFile, RelPath: f.RelPath, Key: f.Key, Load: f.Load, Size: f.Size, Sum: f.Sum}
+		}
 		return Op{Kind: OpWriteFile, RelPath: f.RelPath, Key: f.Key, Content: f.Content, Size: int64(len(f.Content)), Sum: SumContent(f.Content)}
 	}
 	for _, rel := range sortedKeys(owned.Files) {
@@ -348,6 +373,8 @@ func (p *Publisher) Plan(ctx context.Context, desired Desired, owned Owned) (Pla
 		}
 		f := dFiles[rel]
 		switch {
+		case f == nil && kept[rel] && dLinks[rel] == nil && !needed[rel]:
+			// Its content cannot be read now; what is published stays.
 		case f != nil && st == stAbsent:
 			add(&cand{phase: phaseWrite, creates: rel, op: writeOp(f)})
 		case f != nil:
@@ -511,6 +538,57 @@ func (p *Publisher) Plan(ctx context.Context, desired Desired, owned Owned) (Pla
 	return pl, nil
 }
 
+// settleKeeps takes the files whose content cannot be read out of dFiles. It
+// returns the owned files that stay in their place, and adds to dFiles what
+// is wanted where there is none.
+func settleKeeps(keeps []*Sidecar, dFiles map[string]*Sidecar, owned Owned, add func(*Sidecar) error) (map[string]bool, error) {
+	if len(keeps) == 0 {
+		return nil, nil
+	}
+	for _, f := range keeps {
+		delete(dFiles, f.RelPath)
+	}
+	same := map[string][]string{} // replaceKey -> owned files
+	for rel, o := range owned.Files {
+		k := replaceKey(rel, o.Key)
+		same[k] = append(same[k], rel)
+	}
+	kept := map[string]bool{}
+	for _, f := range keeps {
+		for ; f != nil && f.Keep; f = f.Else {
+			if err := ValidRelPath(f.RelPath); err != nil {
+				return nil, err
+			}
+			if _, ok := owned.Files[f.RelPath]; ok {
+				kept[f.RelPath] = true
+				break
+			}
+			if rels := same[replaceKey(f.RelPath, f.Key)]; len(rels) > 0 {
+				for _, rel := range rels {
+					kept[rel] = true
+				}
+				break
+			}
+		}
+		if f != nil && !f.Keep {
+			if err := add(f); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return kept, nil
+}
+
+// replaceKey is the same for two files of which one replaces the other: a
+// poster.jpg and the poster.png that follows it. A file without a key is
+// replaced by no other.
+func replaceKey(rel, key string) string {
+	if key == "" {
+		return rel
+	}
+	return parentRel(rel) + "\x00" + key
+}
+
 func sortIssues(s []Issue) {
 	sort.Slice(s, func(i, j int) bool { return s[i].RelPath < s[j].RelPath })
 }
@@ -543,6 +621,13 @@ func (p *Publisher) validateOp(op Op) error {
 			return errors.Join(ErrInvalidPlan, err)
 		}
 	case OpWriteFile:
+		if op.Load != nil {
+			// exec checks the content once it is read.
+			if op.Content != nil || !validSum(op.Sum) || op.Size < 0 {
+				return fmt.Errorf("%w: write_file %q has a loader without a checksum and a size", ErrInvalidPlan, op.RelPath)
+			}
+			break
+		}
 		if int64(len(op.Content)) != op.Size || SumContent(op.Content) != op.Sum {
 			return fmt.Errorf("%w: write_file %q content does not match its size and checksum", ErrInvalidPlan, op.RelPath)
 		}

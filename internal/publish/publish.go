@@ -38,6 +38,7 @@ var (
 	ErrPendingJournal  = errors.New("publish: journal has pending operations; run Recover first")
 	ErrAborted         = errors.New("publish: apply aborted by step hook")
 	ErrDrifted         = errors.New("publish: on-disk state differs from what Kura recorded")
+	ErrContent         = errors.New("publish: content differs from the checksum in the plan")
 )
 
 // Link is one desired symlink.
@@ -51,7 +52,19 @@ type Link struct {
 type Sidecar struct {
 	RelPath string
 	Content []byte
-	Key     string // informational; need not be unique
+	Key     string // need not be unique; one file in a directory replaces another of the same key
+	// Load, when set, supplies the content instead of Content, and Sum and
+	// Size say what it must be. Apply calls it only for a file it is about to
+	// write, and writes nothing when the content is not that.
+	Load func() ([]byte, error)
+	Sum  string // SumContent of the content
+	Size int64
+	// Keep marks a file whose content cannot be read now. It is never
+	// written: what Kura already published at RelPath, or beside it with the
+	// same Key, stays as it is. Else, if set, is wanted instead when there is
+	// no such file.
+	Keep bool
+	Else *Sidecar
 }
 
 // Desired is the complete library tree the caller wants. Anything Kura owns
@@ -166,6 +179,8 @@ type Op struct {
 	Sum  string `json:"sum,omitempty"`
 	// Content is the sidecar body. A journal need not persist it.
 	Content []byte `json:"-"`
+	// Load supplies the body when Content is not set; see Sidecar.Load.
+	Load func() ([]byte, error) `json:"-"`
 	// Overwrite marks a write_file that replaces a file Kura owns; PrevSize
 	// is the size that file must still have.
 	Overwrite bool  `json:"overwrite,omitempty"`
@@ -358,6 +373,11 @@ func (h *healthCache) of(target string) fsmeta.Health {
 func SumContent(b []byte) string {
 	s := sha256.Sum256(b)
 	return hex.EncodeToString(s[:])
+}
+
+func validSum(s string) bool {
+	b, err := hex.DecodeString(s)
+	return err == nil && len(b) == sha256.Size
 }
 
 func parentRel(rel string) string {

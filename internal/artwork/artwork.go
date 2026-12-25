@@ -179,18 +179,26 @@ func (c *Cache) Fetch(ctx context.Context, raw string) (ext string, size int64, 
 	return ext, int64(len(res.Body)), nil
 }
 
-// Load reads a cached image. ok is false when the file is not there or is
-// larger than the cap.
-func (c *Cache) Load(raw, ext string) (data []byte, ok bool) {
+// Size returns the size of a cached image without reading it. ok is false
+// when the file is not there, is empty or is larger than the cap.
+func (c *Cache) Size(raw, ext string) (size int64, ok bool) {
 	if ext == "" {
-		return nil, false
+		return 0, false
 	}
-	p := c.Path(raw, ext)
-	info, err := os.Stat(p)
+	info, err := os.Stat(c.Path(raw, ext))
 	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > c.cfg.MaxBytes {
+		return 0, false
+	}
+	return info.Size(), true
+}
+
+// Load reads a cached image. ok is false when Size says so or the bytes are
+// not an image's.
+func (c *Cache) Load(raw, ext string) (data []byte, ok bool) {
+	if _, ok := c.Size(raw, ext); !ok {
 		return nil, false
 	}
-	data, err = os.ReadFile(p) //kura:allow-content-io reads an image from Kura's own cache, never media
+	data, err := os.ReadFile(c.Path(raw, ext)) //kura:allow-content-io reads an image from Kura's own cache, never media
 	if err != nil || Ext(data) == "" {
 		return nil, false
 	}

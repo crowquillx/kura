@@ -501,6 +501,7 @@ type MetadataImage struct {
 	Error     string
 	CreatedAt string
 	UpdatedAt string
+	Checksum  string
 }
 
 type MetadataState struct {

@@ -10,20 +10,58 @@ import (
 	"time"
 
 	"github.com/crowquillx/kura/internal/domain"
+	"github.com/crowquillx/kura/internal/publish"
 )
 
 // DefaultTitleOrder is the default of setting metadata.title_language_order:
 // English, then romanised Japanese, then Japanese.
 var DefaultTitleOrder = []string{"en", "x-jat", "ja"}
 
-// Image is one picture from Kura's image cache: its bytes and its
-// extension without the dot.
+// Image is one picture from Kura's image cache: its extension without the
+// dot and either its bytes, or how to read them (Load) with the checksum and
+// size they must have.
 type Image struct {
 	Data []byte
 	Ext  string
+	Load func() ([]byte, error)
+	Sum  string // publish.SumContent of what Load returns
+	Size int64
+	// Unreadable marks an image the cache should hold and does not hold
+	// intact. It is never written; a copy published earlier stays, and only
+	// where there is none does Else take its place.
+	Unreadable bool
+	Else       *Image
 }
 
-func (i Image) ok() bool { return len(i.Data) > 0 && i.Ext != "" }
+func (i Image) ok() bool {
+	return i.Ext != "" && (len(i.Data) > 0 || i.Load != nil || i.Unreadable)
+}
+
+// Or returns the image, or alt when there is none. Behind an unreadable
+// image alt is what to publish where no copy of it is published.
+func (i Image) Or(alt Image) Image {
+	switch {
+	case !i.ok():
+		return alt
+	case !i.Unreadable || !alt.ok():
+		return i
+	case i.Else != nil:
+		alt = i.Else.Or(alt)
+	}
+	i.Else = &alt
+	return i
+}
+
+// sidecar is the published file of an image; stem is its path without the
+// extension.
+func (i Image) sidecar(stem, key string) publish.Sidecar {
+	f := publish.Sidecar{RelPath: stem + "." + i.Ext, Key: key, Content: i.Data, Load: i.Load, Sum: i.Sum, Size: i.Size, Keep: i.Unreadable}
+	if i.Unreadable && i.Else != nil {
+		e := i.Else.sidecar(stem, key)
+		f.Else = &e
+	}
+	return f
+}
 
 // Meta is what Kura knows about an anime beyond its dataset record, reduced
 // to what the sidecar files state. It is merged from AniDB (when
@@ -55,8 +93,10 @@ type Meta struct {
 	// dot; empty unless the image is in Kura's cache.
 	Poster    []byte
 	PosterExt string
-	Fanart    Image
-	Banner    Image
+	// PosterImage goes before Poster when the image cache has one.
+	PosterImage Image
+	Fanart      Image
+	Banner      Image
 	// Logo is a transparent title logo, published as clearlogo.<ext>.
 	Logo Image
 	// SeasonPoster is the poster of the anime's own season at TMDB, and
@@ -89,7 +129,7 @@ func (m *Meta) poster() Image {
 	if m == nil {
 		return Image{}
 	}
-	return Image{Data: m.Poster, Ext: m.PosterExt}
+	return m.PosterImage.Or(Image{Data: m.Poster, Ext: m.PosterExt})
 }
 
 // fanart is the show's backdrop. A banner never stands in for it: a strip
@@ -115,10 +155,7 @@ func (m *Meta) seasonPoster() Image {
 	if m == nil {
 		return Image{}
 	}
-	if m.SeasonPoster.ok() {
-		return m.SeasonPoster
-	}
-	return m.poster()
+	return m.SeasonPoster.Or(m.poster())
 }
 
 // specialsPoster is the poster of a Season 00 this anime leads: the
@@ -127,10 +164,7 @@ func (m *Meta) specialsPoster() Image {
 	if m == nil {
 		return Image{}
 	}
-	if m.SpecialsPoster.ok() {
-		return m.SpecialsPoster
-	}
-	return m.poster()
+	return m.SpecialsPoster.Or(m.poster())
 }
 
 // logo is the show's title logo. Silo reads clearlogo.<ext> (or
