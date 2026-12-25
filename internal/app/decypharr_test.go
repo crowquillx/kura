@@ -287,3 +287,28 @@ func TestRemoveWithoutQueueEntry(t *testing.T) {
 		t.Fatalf("second removal: %v", err)
 	}
 }
+
+// TestRefusedUsenetMovesOn is TestRefusedMovesOn for usenet, where a
+// candidate has no info hash that says it was selected before.
+func TestRefusedUsenetMovesOn(t *testing.T) {
+	r := newAcqRig(t)
+	r.addUsenetBackend()
+	const link = "http://indexer.invalid/unknown.nzb"
+	id := r.grab3(acquire.Candidate{Key: "u", Title: relUsenet, Protocol: "usenet", DownloadURL: link, Coverage: ep3}, torrentCand("a", relSubs, 'a'))
+	for i := 1; i <= 2; i++ {
+		if err := r.runAdvance(id); err == nil || !strings.Contains(err.Error(), "refused") {
+			t.Fatalf("run %d: %v", i, err)
+		}
+		if st, n, _ := r.acq(id); st != acquire.StSearching || n != int64(i) {
+			t.Fatalf("after run %d: %s, errors %d", i, st, n)
+		}
+	}
+	r.must(r.runAdvance(id))
+	r.must(r.drive())
+	if a, err := r.a.Store.Q().GetAcquisition(r.ctx, id); err != nil || a.State != acquire.StAvailable || a.InfoHash != h40('a') {
+		t.Fatalf("state %s hash %s: %v", a.State, a.InfoHash, err)
+	}
+	if r.dec.Adds[link] != 3 {
+		t.Fatalf("refused release added %d times, want 3", r.dec.Adds[link])
+	}
+}

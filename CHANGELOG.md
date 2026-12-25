@@ -37,6 +37,7 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 - **Missing-episode counts.** An episode held under a number above the count the datasets know was subtracted from the missing episodes, so the anime list, the anime page and the dashboard showed too few missing. Only episodes within the count fill a gap now (`episodes_missing`).
 - **A Review confirm is one write.** The decision, the percent ranges and the "remember for this release folder" rule were written in two steps, and a failure between them left a decision without its rule. They are now written together or not at all.
 - **An open page catches up after a proxy error.** When a reverse proxy answered the event stream with an error such as 502, the browser gave the connection up, Kura made a new one five seconds later, and what had changed in between stayed out of the page until something else changed or it was reloaded. The page now reads everything again, as it did after a connection that merely dropped.
+- **A usenet release the backend keeps refusing no longer blocks its acquisition.** Its errors were forgotten at every attempt, so Kura asked for the same release for ever. After three refusals the next candidate is now tried, as for a torrent.
 
 ## [0.2.1] - 2026-12-11
 
