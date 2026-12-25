@@ -197,7 +197,7 @@ export function problemsOf(d: Dashboard, h: Health | undefined): Problem[] {
     });
   for (const r of d.storage_roots) {
     if (r.healthy || r.health === "unknown") continue;
-    out.push({ key: `root-${r.id}`, tone: "danger", text: <>Storage root <strong>{r.name}</strong> is {r.health}{r.reason ? `: ${r.reason}` : "."} Nothing that depends on it is removed while it is.</> });
+    out.push({ key: `root-${r.id}`, tone: "danger", text: <>Storage root <strong>{r.name}</strong> is {r.health}{r.reason ? `: ${r.reason}` : ""}. Nothing that depends on it is removed while it is.</> });
   }
   if (d.acquisitions.failed > 0)
     out.push({
