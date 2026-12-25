@@ -114,13 +114,13 @@ func (s *Server) handleAnimeHistory(w http.ResponseWriter, r *http.Request) erro
 		return err
 	}
 	ctx := r.Context()
-	a, err := s.animeByID(ctx, id)
+	row, err := s.animeRow(ctx, id)
 	if err != nil {
 		return err
 	}
 	aid := int64(-1)
-	if a.row.AnidbAid.Valid {
-		aid = a.row.AnidbAid.Int64
+	if row.AnidbAid.Valid {
+		aid = row.AnidbAid.Int64
 	}
 	rd := s.app.Store.ReadDB()
 	type entry struct {
