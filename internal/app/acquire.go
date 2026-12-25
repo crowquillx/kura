@@ -748,6 +748,10 @@ type InteractiveSearch struct {
 // SearchTTL is how long an interactive search can be grabbed from.
 const SearchTTL = 15 * time.Minute
 
+// maxKeptSearches bounds the interactive searches kept at once; one more
+// pushes out the oldest.
+const maxKeptSearches = 32
+
 // KeepSearch stores an interactive search and returns its ID.
 func (a *App) KeepSearch(profileID int64, res acquire.SearchResult, lib acquire.Library) string {
 	var b [12]byte
@@ -758,9 +762,18 @@ func (a *App) KeepSearch(profileID int64, res acquire.SearchResult, lib acquire.
 	defer st.mu.Unlock()
 	now := time.Now()
 	for k, s := range st.searches {
-		if now.Sub(s.At) > SearchTTL || len(st.searches) >= 32 {
+		if now.Sub(s.At) > SearchTTL {
 			delete(st.searches, k)
 		}
+	}
+	for len(st.searches) >= maxKeptSearches {
+		oldest := ""
+		for k, s := range st.searches {
+			if oldest == "" || s.At.Before(st.searches[oldest].At) {
+				oldest = k
+			}
+		}
+		delete(st.searches, oldest)
 	}
 	st.searches[id] = &InteractiveSearch{ID: id, At: now, ProfileID: profileID, Result: res, Library: lib}
 	return id

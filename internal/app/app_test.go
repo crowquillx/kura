@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crowquillx/kura/internal/acquire"
 	"github.com/crowquillx/kura/internal/datasets"
 	"github.com/crowquillx/kura/internal/fsmeta"
 	"github.com/crowquillx/kura/internal/mediaserver"
@@ -216,5 +217,20 @@ func TestSchedules(t *testing.T) {
 	}
 	if plan, _ = a.Schedules(ctx); len(plan) != 0 {
 		t.Fatalf("retention 0 must disable the prune schedule: %+v", plan)
+	}
+}
+
+// One interactive search too many pushes out the oldest, never a newer one.
+func TestKeepSearchDropsTheOldest(t *testing.T) {
+	a := open(t)
+	var ids []string
+	for n := 0; n < 3*maxKeptSearches; n++ {
+		ids = append(ids, a.KeepSearch(1, acquire.SearchResult{}, acquire.Library{}))
+	}
+	for n, id := range ids {
+		_, err := a.KeptSearch(id)
+		if kept := n >= len(ids)-maxKeptSearches; kept != (err == nil) {
+			t.Fatalf("search %d of %d: %v", n+1, len(ids), err)
+		}
 	}
 }

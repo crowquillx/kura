@@ -56,6 +56,7 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 - **"Only monitored anime" on the calendar leaves out switched-off monitors**, in the iCal address too.
 - **Server errors are reported as such.** A database error was answered as "no mapping dataset is loaded" on the wanted list, and as a bad value when saving the SeaDex, media-server or TMDB settings. A secret that cannot be stored because the secrets are locked is now `409 secrets_locked` there and in the AniDB settings.
 - **A manual directory whose name holds an ellipsis is accepted**, and two links to one file no longer count as a file left out of a manual import.
+- **A recent interactive search is no longer forgotten before older ones.** With 32 searches kept, a new one pushed out any of them, so a release could be refused with "the search has expired" seconds after it was found. The oldest goes now.
 
 ## [0.2.1] - 2026-12-11
 
