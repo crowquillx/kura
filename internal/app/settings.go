@@ -283,6 +283,9 @@ func (a *App) SetSettings(ctx context.Context, values map[string]json.RawMessage
 		if err := a.Store.SetSetting(ctx, k, typed[k]); err != nil {
 			return nil, err
 		}
+		if k == SettingSourceOrder {
+			a.imgIdx.Store(nil) // another source's images may come first
+		}
 	}
 	if len(keys) > 0 {
 		// Names only: a value is never written to the event log.

@@ -5,68 +5,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/crowquillx/kura/internal/domain"
 	"github.com/crowquillx/kura/internal/library"
 	"github.com/crowquillx/kura/internal/store"
 	"github.com/crowquillx/kura/internal/store/db"
 )
-
-// imageIndexTTL is how long the image index is reused. A refresh and an
-// image download drop it at once; the age bound covers every other change
-// (a setting, AniDB metadata).
-const imageIndexTTL = 15 * time.Second
-
-// imageIndex says which image URL belongs to which anime and episode. It
-// is what the image routes need from the merged metadata, kept so that a
-// page of fifty stills does not merge the whole library fifty times.
-type imageIndex struct {
-	at time.Time
-	// posters are an anime's poster URLs, preferred first.
-	posters map[int][]string
-	thumbs  map[int]map[library.EpisodeKey]string
-	// seasons and specials are an anime's TMDB season poster and the
-	// poster of its series' specials.
-	seasons, specials map[int]string
-}
-
-func (a *App) imageIndex(ctx context.Context) (*imageIndex, error) {
-	if idx := a.imgIdx.Load(); idx != nil && time.Since(idx.at) < imageIndexTTL {
-		return idx, nil
-	}
-	meta, err := a.MergedMeta(ctx)
-	if err != nil {
-		return nil, err
-	}
-	idx := &imageIndex{at: time.Now(), posters: map[int][]string{}, thumbs: map[int]map[library.EpisodeKey]string{},
-		seasons: map[int]string{}, specials: map[int]string{}}
-	for aid, m := range meta {
-		if m == nil {
-			continue
-		}
-		if m.SeasonPosterURL != "" {
-			idx.seasons[aid] = m.SeasonPosterURL
-		}
-		if m.SpecialsPosterURL != "" {
-			idx.specials[aid] = m.SpecialsPosterURL
-		}
-		if urls := posterURLs(m); len(urls) > 0 {
-			idx.posters[aid] = urls
-		}
-		for k, e := range m.Episodes {
-			if e.ThumbURL == "" {
-				continue
-			}
-			if idx.thumbs[aid] == nil {
-				idx.thumbs[aid] = map[library.EpisodeKey]string{}
-			}
-			idx.thumbs[aid][k] = e.ThumbURL
-		}
-	}
-	a.imgIdx.Store(idx)
-	return idx, nil
-}
 
 // posterURLs lists an anime's poster URLs, preferred first.
 func posterURLs(m *library.Meta) []string {

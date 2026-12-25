@@ -629,6 +629,21 @@ func (s *Server) handleAnimeEpisodes(w http.ResponseWriter, r *http.Request) err
 var assetStates = map[string]bool{"available": true, "missing": true, "mount_unavailable": true, "retired": true}
 var identStatuses = map[string]bool{"auto": true, "review": true, "confirmed": true, "rejected": true, "ignored": true}
 
+// assetCount is the count behind the total of the asset list, up to its
+// conditions. Every asset has its storage root and at most one current
+// identification, and every identification has its asset, so no join of the
+// list changes how many rows there are: the count reads only the tables its
+// filters are about.
+func assetCount(byStatus, byAsset bool) string {
+	switch {
+	case byStatus && byAsset:
+		return `SELECT COUNT(*) FROM media_assets a JOIN identifications i ON i.asset_id = a.id AND i.current = 1 WHERE `
+	case byStatus:
+		return `SELECT COUNT(*) FROM identifications i WHERE i.current = 1 AND `
+	}
+	return `SELECT COUNT(*) FROM media_assets a WHERE `
+}
+
 func (s *Server) handleListAssets(w http.ResponseWriter, r *http.Request) error {
 	p, err := pageOf(r)
 	if err != nil {
@@ -676,7 +691,10 @@ func (s *Server) handleListAssets(w http.ResponseWriter, r *http.Request) error 
 	cond := strings.Join(where, " AND ")
 	rd, ctx := s.app.Store.ReadDB(), r.Context()
 	var total int
-	if err := rd.QueryRowContext(ctx, `SELECT COUNT(*)`+from+cond, args...).Scan(&total); err != nil {
+	byStatus := q.Get("status") != ""
+	// Besides "1=1" and the status, every condition is on the asset.
+	byAsset := len(where) > 2 || !byStatus
+	if err := rd.QueryRowContext(ctx, assetCount(byStatus, byAsset)+cond, args...).Scan(&total); err != nil {
 		return err
 	}
 	rows, err := rd.QueryContext(ctx, `SELECT a.id, a.storage_root_id, r.name, a.rel_path, a.size, a.state, a.first_seen_at, a.last_seen_at, a.missing_since,

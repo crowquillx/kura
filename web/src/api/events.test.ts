@@ -91,6 +91,11 @@ class FakeEventSource {
     this.readyState = 1;
     this.onopen?.();
   }
+  /** An answer that is not a stream, such as a proxy's 502: the browser closes for good. */
+  refuse(): void {
+    this.readyState = 2;
+    this.onerror?.();
+  }
   /** What the server sends as `event: message`. */
   message(data: unknown): void {
     this.onmessage?.({ data: typeof data === "string" ? data : JSON.stringify(data) } as MessageEvent<string>);
@@ -220,6 +225,44 @@ describe("EventStream", () => {
     expect(streamIsOpen()).toBe(false);
     es.open();
     expect(invalidated).toEqual(["everything"]);
+  });
+
+  it("reads nothing again when the first connection of a page opens", () => {
+    vi.advanceTimersByTime(60_000);
+    expect(stream.getSnapshot().state).toBe("open");
+    expect(invalidated).toEqual([]);
+  });
+
+  it("reads everything again after the browser gave the connection up, as it does when a proxy answers 502", () => {
+    es.message({ id: 7, ts: "2026-12-01T10:00:00Z", kind: "scan.completed", payload: null });
+    vi.advanceTimersByTime(300);
+    invalidated.length = 0;
+    es.onerror?.(); // the connection drops, and the browser tries again
+    es.refuse(); // the proxy answers 502: the browser does not try a third time
+    expect(stream.getSnapshot().state).toBe("reconnecting");
+    vi.advanceTimersByTime(5000);
+    expect(FakeEventSource.instances).toHaveLength(2);
+    // Still refused: nothing to read yet, and the next attempt follows.
+    (FakeEventSource.instances[1] as FakeEventSource).refuse();
+    vi.advanceTimersByTime(5000);
+    expect(FakeEventSource.instances).toHaveLength(3);
+    expect(invalidated).toEqual([]);
+    (FakeEventSource.instances[2] as FakeEventSource).open();
+    expect(stream.getSnapshot().state).toBe("open");
+    // Once, and not again by a later message.
+    expect(invalidated).toEqual(["everything"]);
+    vi.advanceTimersByTime(60_000);
+    expect(invalidated).toEqual(["everything"]);
+  });
+
+  it("starts clean after a sign-out, also one made while the connection was refused", () => {
+    es.refuse();
+    stream.stop();
+    vi.advanceTimersByTime(60_000);
+    expect(FakeEventSource.instances).toHaveLength(1);
+    stream.start();
+    (FakeEventSource.instances[1] as FakeEventSource).open();
+    expect(invalidated).toEqual([]);
   });
 });
 

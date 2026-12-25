@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"net/http"
 	"strconv"
@@ -10,6 +11,7 @@ import (
 	"github.com/crowquillx/kura/internal/domain"
 	"github.com/crowquillx/kura/internal/identify"
 	"github.com/crowquillx/kura/internal/library"
+	"github.com/crowquillx/kura/internal/store/db"
 )
 
 // tierLabel is the fixed wording a tier is shown with. A "verified" claim
@@ -173,19 +175,32 @@ func (s *Server) handleAniDBStatus(w http.ResponseWriter, r *http.Request) error
 	return writeJSON(w, http.StatusOK, st)
 }
 
-func (s *Server) animeAID(r *http.Request) (animeAgg, int, error) {
+// animeRow reads the row of one anime: all a handler needs for the AniDB ID,
+// or to know that the anime exists. animeByID also adds up the anime's
+// episodes and reads the whole review queue, which is too much for a poster.
+func (s *Server) animeRow(ctx context.Context, id int64) (db.Anime, error) {
+	row, err := s.app.Store.R().GetAnime(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return db.Anime{}, errNotFound("anime")
+	}
+	return row, err
+}
+
+// animeAID returns the AniDB ID of the anime a request names. An unknown
+// anime is 404, one without an AniDB ID 409.
+func (s *Server) animeAID(r *http.Request) (int, error) {
 	id, err := pathID(r, "id")
 	if err != nil {
-		return animeAgg{}, 0, err
+		return 0, err
 	}
-	a, err := s.animeByID(r.Context(), id)
+	row, err := s.animeRow(r.Context(), id)
 	if err != nil {
-		return animeAgg{}, 0, err
+		return 0, err
 	}
-	if !a.row.AnidbAid.Valid {
-		return a, 0, errConflict("provisional_anime", "the anime has no AniDB ID yet; promote it first")
+	if !row.AnidbAid.Valid {
+		return 0, errConflict("provisional_anime", "the anime has no AniDB ID yet; promote it first")
 	}
-	return a, int(a.row.AnidbAid.Int64), nil
+	return int(row.AnidbAid.Int64), nil
 }
 
 // handleRefreshMetadata queues a metadata refresh of one anime: from
@@ -201,7 +216,7 @@ func (s *Server) handleRefreshMetadata(w http.ResponseWriter, r *http.Request) e
 	if err := decodeOptional(r, &in); err != nil {
 		return err
 	}
-	_, aid, err := s.animeAID(r)
+	aid, err := s.animeAID(r)
 	if err != nil {
 		return err
 	}
@@ -246,7 +261,7 @@ func (s *Server) handleRefreshMetadata(w http.ResponseWriter, r *http.Request) e
 
 func (s *Server) handleRelatedAnime(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
-	_, aid, err := s.animeAID(r)
+	aid, err := s.animeAID(r)
 	if err != nil {
 		return err
 	}
@@ -281,7 +296,7 @@ func (s *Server) handlePutFranchise(w http.ResponseWriter, r *http.Request) erro
 	if len(in.Note) > 500 {
 		return errField("note", "at most 500 characters")
 	}
-	_, aid, err := s.animeAID(r)
+	aid, err := s.animeAID(r)
 	if err != nil {
 		return err
 	}
@@ -296,7 +311,7 @@ func (s *Server) handlePutFranchise(w http.ResponseWriter, r *http.Request) erro
 }
 
 func (s *Server) handleDeleteFranchise(w http.ResponseWriter, r *http.Request) error {
-	_, aid, err := s.animeAID(r)
+	aid, err := s.animeAID(r)
 	if err != nil {
 		return err
 	}

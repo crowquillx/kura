@@ -99,6 +99,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.countJobsByStateStmt, err = db.PrepareContext(ctx, countJobsByState); err != nil {
 		return nil, fmt.Errorf("error preparing query CountJobsByState: %w", err)
 	}
+	if q.countLibraryAssetsStmt, err = db.PrepareContext(ctx, countLibraryAssets); err != nil {
+		return nil, fmt.Errorf("error preparing query CountLibraryAssets: %w", err)
+	}
 	if q.countMonitorsOfProfileStmt, err = db.PrepareContext(ctx, countMonitorsOfProfile); err != nil {
 		return nil, fmt.Errorf("error preparing query CountMonitorsOfProfile: %w", err)
 	}
@@ -677,9 +680,6 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listAssetEpisodesOfStmt, err = db.PrepareContext(ctx, listAssetEpisodesOf); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAssetEpisodesOf: %w", err)
-	}
-	if q.listAssetHintsStmt, err = db.PrepareContext(ctx, listAssetHints); err != nil {
-		return nil, fmt.Errorf("error preparing query ListAssetHints: %w", err)
 	}
 	if q.listAssetSourcesStmt, err = db.PrepareContext(ctx, listAssetSources); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAssetSources: %w", err)
@@ -1325,6 +1325,11 @@ func (q *Queries) Close() error {
 	if q.countJobsByStateStmt != nil {
 		if cerr := q.countJobsByStateStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing countJobsByStateStmt: %w", cerr)
+		}
+	}
+	if q.countLibraryAssetsStmt != nil {
+		if cerr := q.countLibraryAssetsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing countLibraryAssetsStmt: %w", cerr)
 		}
 	}
 	if q.countMonitorsOfProfileStmt != nil {
@@ -2292,11 +2297,6 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listAssetEpisodesOfStmt: %w", cerr)
 		}
 	}
-	if q.listAssetHintsStmt != nil {
-		if cerr := q.listAssetHintsStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing listAssetHintsStmt: %w", cerr)
-		}
-	}
 	if q.listAssetSourcesStmt != nil {
 		if cerr := q.listAssetSourcesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listAssetSourcesStmt: %w", cerr)
@@ -3221,6 +3221,7 @@ type Queries struct {
 	countFoundAniDBFileLookupsBySourceStmt *sql.Stmt
 	countIdentificationsByStatusTierStmt   *sql.Stmt
 	countJobsByStateStmt                   *sql.Stmt
+	countLibraryAssetsStmt                 *sql.Stmt
 	countMonitorsOfProfileStmt             *sql.Stmt
 	countOpenSourceFindingsStmt            *sql.Stmt
 	countOtherAssetsWithHashStmt           *sql.Stmt
@@ -3414,7 +3415,6 @@ type Queries struct {
 	listArrSourcesStmt                     *sql.Stmt
 	listAssetEpisodesStmt                  *sql.Stmt
 	listAssetEpisodesOfStmt                *sql.Stmt
-	listAssetHintsStmt                     *sql.Stmt
 	listAssetSourcesStmt                   *sql.Stmt
 	listAssetSourcesFullStmt               *sql.Stmt
 	listAssetSourcesOfAssetStmt            *sql.Stmt
@@ -3618,6 +3618,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		countFoundAniDBFileLookupsBySourceStmt: q.countFoundAniDBFileLookupsBySourceStmt,
 		countIdentificationsByStatusTierStmt:   q.countIdentificationsByStatusTierStmt,
 		countJobsByStateStmt:                   q.countJobsByStateStmt,
+		countLibraryAssetsStmt:                 q.countLibraryAssetsStmt,
 		countMonitorsOfProfileStmt:             q.countMonitorsOfProfileStmt,
 		countOpenSourceFindingsStmt:            q.countOpenSourceFindingsStmt,
 		countOtherAssetsWithHashStmt:           q.countOtherAssetsWithHashStmt,
@@ -3811,7 +3812,6 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listArrSourcesStmt:                     q.listArrSourcesStmt,
 		listAssetEpisodesStmt:                  q.listAssetEpisodesStmt,
 		listAssetEpisodesOfStmt:                q.listAssetEpisodesOfStmt,
-		listAssetHintsStmt:                     q.listAssetHintsStmt,
 		listAssetSourcesStmt:                   q.listAssetSourcesStmt,
 		listAssetSourcesFullStmt:               q.listAssetSourcesFullStmt,
 		listAssetSourcesOfAssetStmt:            q.listAssetSourcesOfAssetStmt,

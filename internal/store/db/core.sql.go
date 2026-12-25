@@ -115,7 +115,9 @@ func (q *Queries) CountEvents(ctx context.Context) (int64, error) {
 }
 
 const countIdentificationsByStatusTier = `-- name: CountIdentificationsByStatusTier :many
-SELECT status, tier, COUNT(*) AS n FROM identifications WHERE current = 1 GROUP BY status, tier ORDER BY status, tier
+SELECT status, tier, CAST(SUM(n) AS INTEGER) AS n
+FROM (SELECT status, reason, tier, COUNT(*) AS n FROM identifications WHERE current = 1 GROUP BY status, reason, tier)
+GROUP BY status, tier ORDER BY status, tier
 `
 
 type CountIdentificationsByStatusTierRow struct {
@@ -124,6 +126,8 @@ type CountIdentificationsByStatusTierRow struct {
 	N      int64
 }
 
+// The inner groups follow the index identifications_status, so SQLite counts
+// them as it reads it, and sorts only the few rows they give.
 func (q *Queries) CountIdentificationsByStatusTier(ctx context.Context) ([]CountIdentificationsByStatusTierRow, error) {
 	rows, err := q.query(ctx, q.countIdentificationsByStatusTierStmt, countIdentificationsByStatusTier)
 	if err != nil {

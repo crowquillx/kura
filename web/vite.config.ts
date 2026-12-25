@@ -47,5 +47,9 @@ export default defineConfig({
     setupFiles: ["./src/test/setup.ts"],
     include: ["src/**/*.test.{ts,tsx}"],
     css: false,
+    // Tests wait on events, not for a time. The limit only ends a test that
+    // hangs: on a busy machine a long form test takes more than the default
+    // of 5 s, and one that is cut off goes on typing into the next.
+    testTimeout: 60_000,
   },
 });
