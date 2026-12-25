@@ -41,6 +41,11 @@ func TestHandoffThroughTheAPI(t *testing.T) {
 		t.Fatalf("another anime's name: %s", dry.Raw)
 	}
 
+	// This route takes larger bodies than the others, and says so.
+	if r := h.do("POST", "/acquisitions/handoff", M{"aid": aid, "magnet": strings.Repeat("a", handoffMaxBody)}); r.Status != 413 || !strings.Contains(string(r.Raw), fmt.Sprintf("larger than %d bytes", handoffMaxBody)) {
+		t.Fatalf("an oversized body: %d %s", r.Status, r.Raw)
+	}
+
 	// Without a backend nothing is handed over, and a dry run says why.
 	ep1 := "[SubsPlease] Kura no Shiro - 01 (1080p) [ABCD1234].mkv"
 	magnet := "magnet:?xt=urn:btih:" + hx('f') + "&dn=" + strings.ReplaceAll(ep1, " ", "+") + "&tr=https%3A%2F%2Ftracker.invalid%2Fannounce"

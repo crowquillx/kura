@@ -320,7 +320,7 @@ func (s *Server) writeError(w http.ResponseWriter, r *http.Request, err error) {
 		var tooBig *http.MaxBytesError
 		switch {
 		case errors.As(err, &tooBig):
-			ae = &Error{Status: http.StatusRequestEntityTooLarge, Code: "body_too_large", Message: fmt.Sprintf("the request body is larger than %d bytes", MaxBodyBytes)}
+			ae = &Error{Status: http.StatusRequestEntityTooLarge, Code: "body_too_large", Message: fmt.Sprintf("the request body is larger than %d bytes", tooBig.Limit)}
 		case errors.Is(err, context.Canceled):
 			ae = &Error{Status: 499, Code: "cancelled", Message: "the request was cancelled"}
 		default:
