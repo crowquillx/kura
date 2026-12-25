@@ -103,12 +103,12 @@ func (e *Engine) ConfirmProvisional(ctx context.Context, assetID int64, p Provis
 	if err != nil {
 		return 0, err
 	}
-	if _, err := e.Store.Q().GetAsset(ctx, assetID); errors.Is(err, sql.ErrNoRows) {
-		return 0, fmt.Errorf("%w: %d", ErrNoAsset, assetID)
-	} else if err != nil {
-		return 0, err
-	}
 	err = e.Store.Tx(ctx, func(q *db.Queries) error {
+		if _, err := q.GetAsset(ctx, assetID); errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: %d", ErrNoAsset, assetID)
+		} else if err != nil {
+			return err
+		}
 		rows, err := q.ListProvisionalAnime(ctx)
 		if err != nil {
 			return err
@@ -146,7 +146,10 @@ func (e *Engine) ConfirmProvisional(ctx context.Context, assetID int64, p Provis
 		animeID = row.ID
 		var ids []int64
 		for _, ep := range eps {
-			id, ok := s.eps[[2]int64{row.ID, int64(ep.Number)}][ep.Kind]
+			id, ok, err := s.episodeID(ctx, q, row.ID, ep.Kind, int64(ep.Number))
+			if err != nil {
+				return err
+			}
 			if !ok {
 				if id, err = q.InsertEpisode(ctx, db.InsertEpisodeParams{AnimeID: row.ID, Kind: string(ep.Kind), Number: int64(ep.Number)}); err != nil {
 					return fmt.Errorf("insert episode %+v: %w", ep, err)

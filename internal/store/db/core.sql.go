@@ -457,6 +457,23 @@ func (q *Queries) GetCurrentIdentification(ctx context.Context, assetID int64) (
 	return i, err
 }
 
+const getEpisodeID = `-- name: GetEpisodeID :one
+SELECT id FROM episodes WHERE anime_id = ? AND kind = ? AND number = ?
+`
+
+type GetEpisodeIDParams struct {
+	AnimeID int64
+	Kind    string
+	Number  int64
+}
+
+func (q *Queries) GetEpisodeID(ctx context.Context, arg GetEpisodeIDParams) (int64, error) {
+	row := q.queryRow(ctx, q.getEpisodeIDStmt, getEpisodeID, arg.AnimeID, arg.Kind, arg.Number)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
 const getEventsPruneMark = `-- name: GetEventsPruneMark :one
 SELECT prune_before_id FROM events_retention WHERE id = 1
 `
@@ -1516,6 +1533,57 @@ func (q *Queries) ListAssetsInRoot(ctx context.Context, storageRootID int64) ([]
 	return items, nil
 }
 
+const listAssetsUnder = `-- name: ListAssetsUnder :many
+SELECT id, rel_path, size, state, ident_hints FROM media_assets
+WHERE storage_root_id = ?1 AND rel_path > ?2 AND rel_path < ?3 AND state <> 'retired'
+ORDER BY id
+`
+
+type ListAssetsUnderParams struct {
+	StorageRootID int64
+	After         string
+	Before        string
+}
+
+type ListAssetsUnderRow struct {
+	ID         int64
+	RelPath    string
+	Size       int64
+	State      string
+	IdentHints string
+}
+
+// The assets that are not retired whose path lies in a range: "dir/" to
+// "dir0" is everything below dir, because "0" follows "/".
+func (q *Queries) ListAssetsUnder(ctx context.Context, arg ListAssetsUnderParams) ([]ListAssetsUnderRow, error) {
+	rows, err := q.query(ctx, q.listAssetsUnderStmt, listAssetsUnder, arg.StorageRootID, arg.After, arg.Before)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAssetsUnderRow{}
+	for rows.Next() {
+		var i ListAssetsUnderRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.RelPath,
+			&i.Size,
+			&i.State,
+			&i.IdentHints,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listCurrentIdentifications = `-- name: ListCurrentIdentifications :many
 SELECT id, asset_id, status, tier, confidence, manual, reason, result_hash FROM identifications WHERE current = 1 ORDER BY asset_id
 `
@@ -1855,6 +1923,85 @@ func (q *Queries) ListOpenSourceFindings(ctx context.Context) ([]AssetSourceFind
 			&i.DetectedAt,
 			&i.ResolvedAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOpenSourceFindingsOfAsset = `-- name: ListOpenSourceFindingsOfAsset :many
+SELECT id, asset_source_id, asset_id, kind, claimed, actual, detected_at, resolved_at FROM asset_source_findings WHERE asset_id = ? AND resolved_at IS NULL ORDER BY id
+`
+
+func (q *Queries) ListOpenSourceFindingsOfAsset(ctx context.Context, assetID int64) ([]AssetSourceFinding, error) {
+	rows, err := q.query(ctx, q.listOpenSourceFindingsOfAssetStmt, listOpenSourceFindingsOfAsset, assetID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AssetSourceFinding{}
+	for rows.Next() {
+		var i AssetSourceFinding
+		if err := rows.Scan(
+			&i.ID,
+			&i.AssetSourceID,
+			&i.AssetID,
+			&i.Kind,
+			&i.Claimed,
+			&i.Actual,
+			&i.DetectedAt,
+			&i.ResolvedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPresentLinksUnder = `-- name: ListPresentLinksUnder :many
+SELECT s.asset_id, s.link_path
+FROM media_assets a CROSS JOIN asset_sources s ON s.asset_id = a.id
+WHERE a.storage_root_id = ?1 AND a.rel_path > ?2 AND a.rel_path < ?3 AND s.present = 1
+ORDER BY s.id
+`
+
+type ListPresentLinksUnderParams struct {
+	StorageRootID int64
+	After         string
+	Before        string
+}
+
+type ListPresentLinksUnderRow struct {
+	AssetID  int64
+	LinkPath string
+}
+
+// The present library links of the assets in such a range. CROSS JOIN keeps
+// the range as the outer loop.
+func (q *Queries) ListPresentLinksUnder(ctx context.Context, arg ListPresentLinksUnderParams) ([]ListPresentLinksUnderRow, error) {
+	rows, err := q.query(ctx, q.listPresentLinksUnderStmt, listPresentLinksUnder, arg.StorageRootID, arg.After, arg.Before)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPresentLinksUnderRow{}
+	for rows.Next() {
+		var i ListPresentLinksUnderRow
+		if err := rows.Scan(&i.AssetID, &i.LinkPath); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
