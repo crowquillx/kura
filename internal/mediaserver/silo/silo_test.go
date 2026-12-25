@@ -204,4 +204,13 @@ func TestCheck(t *testing.T) {
 	if err != nil || res.OK || res.Status != 401 || strings.Contains(res.Detail, key) || len(s.requests) != 1 {
 		t.Fatalf("check with a bad key: %+v %v", res, err)
 	}
+	// Another web server that answers every path with 200 is not Silo.
+	for _, body := range []string{"<!doctype html><title>App</title>", "", "[]", "{}"} {
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, body) }))
+		res, err = (&Client{BaseURL: ts.URL, APIKey: key, HTTP: ts.Client()}).Check(context.Background())
+		ts.Close()
+		if err != nil || res.OK || res.Status != 200 || res.Detail == "" {
+			t.Errorf("check answered with %q: %+v %v", body, res, err)
+		}
+	}
 }
