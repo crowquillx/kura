@@ -45,6 +45,11 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 - **An answer from ani.zip that breaks off is asked for again.** The file was marked as one ani.zip has no readable record for, and never looked up there again.
 - **A stop or a cancelled request no longer waits for an AniDB reply** that does not come (up to 20 s).
 - **A `.torrent` or `.nzb` whose sizes add up to more than a 64-bit number is refused** instead of shown with a negative size.
+- **The setup token cannot be skipped with a made-up address.** Behind a reverse proxy that is not listed in `--trusted-proxy`, first-run setup judged a visitor by the first address in `X-Forwarded-For`, which the visitor chooses. Now every address in it, and the one in `X-Real-IP`, must be local, and a request with a `Forwarded` header needs the token.
+- **A decision in Review or on the assignment page no longer fails when its publish cannot be queued.** The decision was already stored. The failure is now logged as a warning.
+- **"Only monitored anime" on the calendar leaves out switched-off monitors**, in the iCal address too.
+- **Server errors are reported as such.** A database error was answered as "no mapping dataset is loaded" on the wanted list, and as a bad value when saving the SeaDex, media-server or TMDB settings. A secret that cannot be stored because the secrets are locked is now `409 secrets_locked` there.
+- **A manual directory whose name holds an ellipsis is accepted**, and two links to one file no longer count as a file left out of a manual import.
 
 ## [0.2.1] - 2026-12-11
 
