@@ -188,6 +188,15 @@ describe("OAuth callback outcome", () => {
   });
 });
 
+describe("AniList without the quality profiles", () => {
+  it("says that they could not be loaded, not that none exists", async () => {
+    stubApi((c) => (c.path === "/settings/anilist" ? { status: 200, body: settings() } : c.path === "/quality-profiles" ? refusal(500, "internal", "broken") : undefined));
+    renderWithQuery(<AniListScreen />);
+    expect(await screen.findAllByText("The quality profiles could not be loaded")).toHaveLength(2);
+    expect(screen.queryByText(/No quality profile exists yet/)).toBeNull();
+  });
+});
+
 describe("AniList rules", () => {
   it("lists status lists first, then custom lists, with entry counts and the stated semantics", () => {
     stubApi(() => undefined);

@@ -81,6 +81,15 @@ describe("Wanted", () => {
     await waitFor(() => expect(calls.some((c) => c.query.get("kind") === "upgrades" && c.query.get("page") === "2")).toBe(true));
   });
 
+  it("says that the profiles could not be loaded, not that none exists", async () => {
+    const user = userEvent.setup();
+    stubApi((c) => (c.path === "/wanted" ? { status: 200, body: answer([item(SHIRO, 2, "missing")], [SHIRO]) } : c.path === "/quality-profiles" ? refusal(500, "internal", "broken") : undefined));
+    renderRouted(<WantedPage />);
+    await user.click(await screen.findByRole("button", { name: "By AniDB ID" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("This could not be loaded");
+    expect(screen.queryByRole("button", { name: "Create the default profile" })).toBeNull();
+  });
+
   it("searches every monitor after a confirmation, through POST /wanted/search", async () => {
     const user = userEvent.setup();
     const calls = stubApi((c) =>

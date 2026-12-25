@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LIBRARY_ONLY_PREF } from "../lib/prefs";
 import { createAppRouter, WELCOME_STEPS } from "../router";
-import { stubApi } from "../test/server";
+import { type Answer, refusal, stubApi } from "../test/server";
 import { STEP_KIND, stepsFor } from "./Welcome";
 
 describe("setup steps", () => {
@@ -31,9 +31,10 @@ function mountApp(url: string) {
   return router;
 }
 
-function serve() {
+function serve(over: Record<string, Answer> = {}) {
   const empty = { status: 200, body: { items: [], total: 0 } };
   return stubApi((c) => {
+    if (over[c.path]) return over[c.path];
     switch (c.path) {
       case "/auth/me":
         return { status: 200, body: { user: { id: 1, username: "admin" }, auth: "session" } };
@@ -104,6 +105,14 @@ describe("WelcomePage", () => {
     expect(window.localStorage.getItem(LIBRARY_ONLY_PREF)).toBe("1");
     await waitFor(() => expect(router.state.location.search).toEqual({ step: "presentation" }));
     expect(await screen.findByTestId("welcome-presentation")).toHaveTextContent("required");
+  });
+
+  it("says that the profiles could not be loaded, not that none exists", async () => {
+    serve({ "/quality-profiles": refusal(500, "internal", "broken") });
+    mountApp("/welcome?step=monitor");
+    const card = await screen.findByTestId("welcome-monitor");
+    expect(await within(card).findByRole("alert")).toHaveTextContent("This could not be loaded");
+    expect(within(card).queryByRole("button", { name: "Create the default profile" })).toBeNull();
   });
 
   it("keeps the shell's navigation to five places on a phone, with More holding the rest", async () => {
