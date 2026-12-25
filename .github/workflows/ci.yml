@@ -111,11 +111,11 @@ jobs:
           ./actionlint -color
 
   go:
-    name: Go (fmt, vet, test -race)
+    name: Go (fmt, vet)
     needs: changes
     if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -136,11 +136,6 @@ jobs:
         run: go mod tidy -diff
       - name: go vet
         run: go vet ./...
-      # The synthetic performance test skips itself under -race (it would
-      # take about fifteen times as long), and the optional local tests skip
-      # without their private files. About two minutes on a warm cache.
-      - name: go test -race
-        run: go test -race -timeout 15m ./...
       # A real YAML parser on the API document; the Go tests hold only a
       # line check of it. PyYAML comes with the runner image's python3; it
       # is installed when an image no longer has it.
@@ -148,6 +143,57 @@ jobs:
         run: |
           python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --user pyyaml
           python3 scripts/check-openapi.py --require
+      # A shard missing from the matrix below would silently not run.
+      - name: Every test shard is in the matrix
+        run: |
+          want=$(scripts/go-test-shard.sh --list | sort)
+          have=$(python3 -c 'import yaml; print("\n".join(yaml.safe_load(open(".github/workflows/ci.yml"))["jobs"]["go-test"]["strategy"]["matrix"]["shard"]))' | sort)
+          diff <(echo "$want") <(echo "$have")
+
+  # `go test -race ./...` in parts, each on its own machine. The synthetic
+  # performance test skips itself under -race (it would take about fifteen
+  # times as long), and the optional local tests skip without their private
+  # files.
+  go-test:
+    name: Go test -race (${{ matrix.shard }})
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [api-1, api-2, app, cli-importer, rest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        id: go
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
+          # Its cache is shared by every job and saved by the first to end,
+          # which is never one that compiled with -race. See the next step.
+          cache: false
+      - name: Restore the -race build cache
+        id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-race-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
+      - name: go test -race
+        run: scripts/go-test-shard.sh ${{ matrix.shard }}
+      # Saved once per go.sum and Go version, by the shard that compiles the
+      # most packages.
+      - name: Save the -race build cache
+        if: matrix.shard == 'rest' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ steps.cache.outputs.cache-primary-key }}
 
   lint:
     name: golangci-lint
@@ -311,7 +357,9 @@ jobs:
           push: false
           build-args: VERSION=ci-${{ github.sha }}
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # Only main's layers can be read by another branch. Saving a pull
+          # request's pushes the caches that are read out of the 10 GB limit.
+          cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max' || '' }}
       # From the cache of the step above; only the export is new work.
       - name: Load the linux/amd64 image
         uses: docker/build-push-action@v7
@@ -328,7 +376,7 @@ jobs:
   result:
     name: CI result
     if: always()
-    needs: [changes, meta, go, lint, generated, vuln, web, e2e, image]
+    needs: [changes, meta, go, go-test, lint, generated, vuln, web, e2e, image]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:

@@ -25,12 +25,13 @@ Rules for the standard suite: no network, no paid credentials, no dependence on 
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs on every pull request. A push to `main` runs it through `nightly.yml`, which calls it with every job on and then publishes the `nightly` image, so `main`'s CI result is the Nightly run's `CI` job; a change to documents alone starts neither. It ran first on GitHub on 2026-12-03; before that every step below was run by hand on one machine, through `scripts/check.sh`.
+`.github/workflows/ci.yml` runs on every pull request. A push to `main` runs it through `nightly.yml`, which calls it with every job on, builds the image beside it and moves the `nightly` tag when both pass, so `main`'s CI result is the Nightly run's `CI` job; a change to documents alone starts neither. It ran first on GitHub on 2026-12-03; before that every step below was run by hand on one machine, through `scripts/check.sh`.
 
 | Job | What it runs | Local equivalent |
 |---|---|---|
 | Workflows and scripts | `actionlint`, `shellcheck -x scripts/*.sh` | `scripts/check.sh meta` |
-| Go | `gofmt -l`, `go mod tidy -diff`, `go vet ./...`, `go test -race ./...` | `scripts/check.sh go` |
+| Go | `gofmt -l`, `go mod tidy -diff`, `go vet ./...`, a strict parse of `api/openapi.yaml` | `scripts/check.sh go` |
+| Go test -race | `go test -race ./...` in five parts on five machines (`scripts/go-test-shard.sh`); a package no shard names runs in `rest` | `scripts/check.sh go` |
 | golangci-lint | `golangci-lint run` with [`.golangci.yml`](../.golangci.yml) | `make lint` |
 | Generated code | `sqlc diff` (is `internal/store/db` what `sqlc generate` writes?), `sqlc vet` | `scripts/check.sh go` |
 | govulncheck | Known vulnerabilities in the code paths Kura calls. Needs the network | `scripts/check.sh go` |
