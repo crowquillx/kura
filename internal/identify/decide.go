@@ -174,7 +174,7 @@ func (d *identifier) decide() Result {
 			}
 		}
 	}
-	if len(left) > 1 {
+	if len(left) > 1 && !d.yearConflict {
 		// Second tie-breaker: the release title against the dataset titles of
 		// the candidate anime themselves, as a subtitle of the series.
 		if named := d.candidateTitles(left, refsOf); len(named) > 0 {
@@ -187,12 +187,13 @@ func (d *identifier) decide() Result {
 			}
 		}
 	}
-	if len(left) > 1 {
+	if len(left) > 1 && !d.yearConflict {
 		// Third tie-breaker: what else is known about the anime. The search
 		// that found the release, and a catalogue file list that holds this
 		// exact file, each name an anime. They break a tie between anime
 		// only: every reading inside the named anime stays, so two readings
-		// in one anime are still ambiguous_episode.
+		// in one anime are still ambiguous_episode. A name whose title and
+		// year contradict each other is left to a person.
 		for _, hint := range d.animeHints() {
 			in := keysWithin(left, refsOf, hint.aids)
 			if len(in) > 0 && len(in) < len(left) && follow(in) {
@@ -581,6 +582,7 @@ func (d *identifier) titleTie(winner string, left []string, refsOf map[string][]
 			e.Detail["year_agrees"] = false
 			e.Detail["year_conflict"] = "the year in the release name is the year of another candidate, not of the anime the title names"
 			d.ev = append(d.ev, e)
+			d.yearConflict = true
 			return "", false
 		default:
 			e.Detail["year_agrees"] = false

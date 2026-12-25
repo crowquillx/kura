@@ -440,6 +440,9 @@ type identifier struct {
 	series    []series
 	titleAIDs map[int]bool
 	offset    int
+	// yearConflict is set when the title names one candidate of a tie and
+	// the year another.
+	yearConflict bool
 	// title is the release title when the name carries one.
 	title string
 	// lent is the catalogue entry whose name stands in for the file's
