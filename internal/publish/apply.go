@@ -479,14 +479,16 @@ func (a *applier) flush() error {
 		if err := a.m.step(Step{Kind: StepJournalCommit}); err != nil {
 			return err
 		}
-		if err := a.j.Commit(a.done); err != nil {
-			for _, k := range a.doneAt {
+		err := a.j.Commit(a.done)
+		doneAt := a.doneAt
+		a.done, a.doneAt = a.done[:0], a.doneAt[:0]
+		if err != nil {
+			for _, k := range doneAt {
 				r := &a.res.Ops[k]
 				r.Outcome, r.Detail, r.Err = OutcomeFailed, "journal commit: "+err.Error(), err
 			}
 			return fmt.Errorf("publish: journal commit: %w", err)
 		}
-		a.done, a.doneAt = a.done[:0], a.doneAt[:0]
 	}
 	if len(a.discard) > 0 {
 		if err := a.m.step(Step{Kind: StepJournalDiscard}); err != nil {

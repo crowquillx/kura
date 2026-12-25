@@ -1407,6 +1407,40 @@ func TestRecoverParentReplacedByFile(t *testing.T) {
 	}
 }
 
+// failOnce is a journal whose first Commit fails.
+type failOnce struct {
+	*MemJournal
+	failed bool
+}
+
+func (j *failOnce) Commit(ops []Op) error {
+	if !j.failed {
+		j.failed = true
+		return errors.New("database is locked")
+	}
+	return j.MemJournal.Commit(ops)
+}
+
+// TestFailedCommitStaysPending: ops whose commit failed are reported as
+// failed and left for Recover; the last flush does not commit them after all.
+func TestFailedCommitStaysPending(t *testing.T) {
+	e := newEnv(t)
+	d := Desired{Links: []Link{e.link("a.mkv", "a", "ep:1"), e.link("b.mkv", "b", "ep:2"), e.link("c.mkv", "c", "ep:3")}}
+	j := &failOnce{MemJournal: e.j}
+	res, err := e.pub.Apply(bg, e.plan(d), j, Options{JournalBatch: 2})
+	if err == nil || res.Counts.Failed != 2 || len(e.j.Committed()) != 0 {
+		t.Fatalf("err %v, counts %+v, committed %v", err, res.Counts, e.j.Committed())
+	}
+	if pending, _ := e.j.Pending(); len(pending) != 2 {
+		t.Errorf("pending %v", pending)
+	}
+	rep, err := e.pub.Recover(bg, e.j)
+	must(t, err)
+	if len(rep.Committed) != 2 {
+		t.Errorf("Recover committed %v", rep.Committed)
+	}
+}
+
 func TestMissingRoot(t *testing.T) {
 	e := newEnv(t)
 	must(t, os.Remove(e.root))
