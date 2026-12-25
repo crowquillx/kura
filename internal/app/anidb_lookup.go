@@ -299,7 +299,14 @@ func (a *App) runAniDBFileLookups(ctx context.Context, j worker.Job) (any, error
 					return nil, err
 				}
 				// Keep the record so FILE is not sent again for it.
-				if why, stop := anidbStop(merr); stop {
+				why, stop := anidbStop(merr)
+				if !stop && !errors.Is(merr, anidb.ErrNotFound) && !errors.Is(merr, anidb.ErrProtocol) && !errors.Is(merr, anidb.ErrIllegalInput) {
+					// EPISODE was not answered, for example because the
+					// network is down: that says nothing about this record.
+					a.Log.Warn("AniDB episode lookup failed", "fid", rec.FID, "error", merr)
+					why, stop = "error", true
+				}
+				if stop {
 					if err := a.keepLookupRecord(ctx, row.Ed2k, row.Size, string(recJSON)); err != nil {
 						return nil, err
 					}

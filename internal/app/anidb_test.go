@@ -1258,3 +1258,25 @@ func TestMovedEpisodeFollowsTheNewerDocument(t *testing.T) {
 		t.Fatalf("an older document took the episode back to %d", got)
 	}
 }
+
+// TestUnansweredEpisodeStopsTheRun: a network failure says nothing about the
+// record, so it does not use up a retry.
+func TestUnansweredEpisodeStopsTheRun(t *testing.T) {
+	r := newAniDBRigWith(t, func(o *Options) {
+		tune := o.TuneAniDB
+		o.TuneAniDB = func(h *anidb.HTTPConfig, u *anidb.UDPConfig, i *anidb.ImagesConfig, d *anidb.Deps) {
+			tune(h, u, i, d)
+			u.Addr = "nowhere"
+		}
+	})
+	r.configure(nil)
+	r.acquire(shiro3, shiroSize, ed2kOf(3))
+	_, err := r.a.Store.Q().InsertAniDBFileLookup(r.ctx, db.InsertAniDBFileLookupParams{Ed2k: ed2kOf(3), Size: shiroSize, CreatedAt: r.a.Store.Now(), UpdatedAt: r.a.Store.Now()})
+	r.must(err)
+	rec, err := json.Marshal(anidb.FileRecord{FID: 9900003, EID: 8199999})
+	r.must(err)
+	r.must(r.a.keepLookupRecord(r.ctx, ed2kOf(3), shiroSize, string(rec)))
+	if res := r.lookups(); res.Stopped != "error" || res.Unresolved != 0 || res.Remaining != 1 {
+		t.Fatalf("without a network: %+v", res)
+	}
+}
