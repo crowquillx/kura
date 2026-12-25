@@ -161,6 +161,8 @@ export class EventStream {
   private timer: ReturnType<typeof setTimeout> | null = null;
   /** The highest event-log ID handled on this connection: a guard against a row delivered twice. */
   private lastId = 0;
+  /** The connection was lost since it last opened: events may have been missed. */
+  private missed = false;
 
   constructor(private readonly client: QueryClient) {}
 
@@ -183,12 +185,14 @@ export class EventStream {
     const es = new EventSource(`${API_PREFIX}/events/stream`);
     this.source = es;
     es.onopen = () => {
-      const wasReconnecting = this.snapshot.state === "reconnecting";
+      const missed = this.missed;
+      this.missed = false;
       this.set({ state: "open" });
       // The browser resumes with Last-Event-ID, but queries that failed
       // while the server was away are refreshed all the same. Job-state
       // messages are never replayed, so the job lists are read again too.
-      if (wasReconnecting) void this.client.invalidateQueries();
+      // A connection made anew after a refusal resumes nothing at all.
+      if (missed) void this.client.invalidateQueries();
     };
     es.onerror = () => {
       // EventSource reconnects by itself (the server sends retry: 3000)
@@ -202,6 +206,7 @@ export class EventStream {
       } else {
         this.set({ state: "reconnecting" });
       }
+      this.missed = true;
     };
     // One listener. The copies named after their kind have no listener and are dropped by the browser.
     es.onmessage = (msg: MessageEvent<string>) => this.receive(msg);
@@ -215,6 +220,7 @@ export class EventStream {
     this.pendingKeys.clear();
     this.pendingEvents = [];
     this.lastId = 0;
+    this.missed = false;
     this.set({ state: "idle" });
   }
 
