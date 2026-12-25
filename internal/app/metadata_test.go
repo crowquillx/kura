@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"net/url"
 	"os"
@@ -833,5 +834,57 @@ func TestScanPublishesBesideAScheduledRefresh(t *testing.T) {
 	m.run(KindPublish)
 	if links, _ := m.tree(); len(links) != 1 {
 		t.Fatalf("published: %v", keys(links))
+	}
+}
+
+// TestInterruptedImageDownload: a run that is out of time still reports the
+// anime it got images for, and queues the next poster for one that failed
+// for good.
+func TestInterruptedImageDownload(t *testing.T) {
+	m := newMetaRig(t, library.ModeFranchise)
+	m.acquire(shiro1, shiroSize+1, "")
+	_, err := m.a.RefreshMetadata(m.ctx, testfakes.AIDShiro, false)
+	m.must(err)
+	cover, next := m.img.URL+"/cover/shiro.jpg", m.img.URL+"/poster/zip.jpg"
+	delete(m.img.Files, "/cover/shiro.jpg")
+	for range imageMaxAttempts - 1 {
+		m.must(m.a.Store.Q().SetMetadataImage(m.ctx, db.SetMetadataImageParams{State: "pending", Error: "down", UpdatedAt: m.a.Store.Now(), Url: cover}))
+	}
+	ctx, cancel := context.WithCancel(m.ctx)
+	defer cancel()
+	done := 0
+	res, err := m.a.DownloadImages(ctx, -1, func(context.Context) error {
+		if done++; done == 2 { // the banner and the cover
+			cancel()
+		}
+		return nil
+	})
+	if !errors.Is(err, context.Canceled) || res.Downloaded != 1 || res.Failed != 1 || res.Remaining == 0 {
+		t.Fatalf("interrupted run: %+v, %v", res, err)
+	}
+	if !reflect.DeepEqual(res.AIDs, []int{testfakes.AIDShiro}) {
+		t.Errorf("anime with a new image: %v", res.AIDs)
+	}
+	if row, err := m.a.Store.Q().GetMetadataImage(m.ctx, next); err != nil || row.State != "pending" {
+		t.Errorf("the next source's poster: %+v, %v", row, err)
+	}
+}
+
+// TestFailingImagesDoNotBlockOthers: a page full of images that fail does
+// not keep the images behind it from being tried in the same run.
+func TestFailingImagesDoNotBlockOthers(t *testing.T) {
+	m := newMetaRig(t, library.ModeFranchise)
+	now := m.a.Store.Now()
+	queue := func(u string, aid int) {
+		m.must(m.a.Store.Q().InsertMetadataImage(m.ctx, db.InsertMetadataImageParams{Url: u, Aid: int64(aid), Kind: "poster", CreatedAt: now, UpdatedAt: now}))
+	}
+	for i := range 2 * imagesPage {
+		queue(fmt.Sprintf("%s/missing/%03d.jpg", m.img.URL, i), 1)
+	}
+	queue(m.img.Put("/good.jpg", testfakes.TinyJPEG), 2)
+	res, err := m.a.DownloadImages(m.ctx, -1, nil)
+	m.must(err)
+	if res.Downloaded != 1 || res.Failed != 2*imagesPage || res.Remaining != 2*imagesPage || !reflect.DeepEqual(res.AIDs, []int{2}) {
+		t.Fatalf("run behind failing images: %+v", res)
 	}
 }
