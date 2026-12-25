@@ -14,9 +14,11 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -44,6 +46,9 @@ type Store struct {
 	rq      *db.Queries
 	kq      *db.Queries
 	path    string
+	// walLimit is the size of the write-ahead log at which trimWAL acts.
+	walLimit int64
+	walNext  atomic.Int64 // when trimWAL may try again, Unix ms
 	// Clock returns the current time; tests replace it.
 	Clock func() time.Time
 }
@@ -70,7 +75,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		return nil, err
 	}
 	w.SetMaxOpenConns(1)
-	s := &Store{w: w, path: path, Clock: time.Now}
+	s := &Store{w: w, path: path, walLimit: 64 << 20, Clock: time.Now}
 	if err := w.PingContext(ctx); err != nil {
 		w.Close()
 		return nil, fmt.Errorf("store: open %s: %w", path, err)
@@ -161,7 +166,55 @@ func (s *Store) Tx(ctx context.Context, fn func(q *db.Queries) error) error {
 		_ = tx.Rollback()
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.trimWAL(ctx)
+	return nil
+}
+
+// trimWAL empties the write-ahead log once it is past its limit. SQLite
+// starts the log again by itself only at a moment when no read uses it, and
+// list reads that overlap without a gap leave no such moment: the log then
+// grows with every write. Here the writer is kept, so that nothing is added,
+// until the reads under way have ended; the ones that start meanwhile soon
+// read from the main file alone, which does not hold this up. It takes at
+// most a second and is tried at most every ten, so that writes go on; past
+// four times the limit it may take ten seconds.
+func (s *Store) trimWAL(ctx context.Context) {
+	st, err := os.Stat(s.path + "-wal")
+	if err != nil || st.Size() < s.walLimit {
+		return
+	}
+	start := time.Now()
+	now, next := start.UnixMilli(), s.walNext.Load()
+	if now < next || !s.walNext.CompareAndSwap(next, now+10_000) {
+		return
+	}
+	// The transaction is committed: nothing here is its error, and a caller
+	// that has gone away does not stop it.
+	ctx = context.WithoutCancel(ctx)
+	c, err := s.w.Conn(ctx)
+	if err != nil {
+		return
+	}
+	defer c.Close()
+	most := time.Second
+	if st.Size() >= 4*s.walLimit {
+		most = 10 * time.Second
+	}
+	// Many short attempts: one that waits long can keep waiting for a place
+	// in the log that new reads take over from each other.
+	if _, err := c.ExecContext(ctx, `PRAGMA busy_timeout = 50`); err != nil {
+		return
+	}
+	defer func() { _, _ = c.ExecContext(ctx, `PRAGMA busy_timeout = 10000`) }()
+	for busy := 1; busy != 0 && time.Since(start) < most; {
+		var frames, moved int
+		if err := c.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &frames, &moved); err != nil {
+			return
+		}
+	}
 }
 
 // Migration is one applied or pending schema step.
