@@ -395,5 +395,5 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request) error {
 		imported[i] = M{"asset_id": a.AssetID, "content_path": a.Path, "new": a.New, "episodes": refsDTO(a.Refs)}
 	}
 	return writeJSON(w, http.StatusOK, M{"root": rootBrief(root), "path": rel, "imported": imported, "created": created,
-		"left_out": len(targets) - len(assets), "publish_job_ids": jobs})
+		"left_out": len(byPath) - len(assets), "publish_job_ids": jobs})
 }
