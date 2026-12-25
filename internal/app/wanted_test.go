@@ -113,6 +113,19 @@ func TestWantedSweep(t *testing.T) {
 	if _, ok := r.runQueued(KindWantedSweep); ok {
 		t.Fatal("the rest of the sweep ran before the cap allowed it")
 	}
+	// While the cap holds, every continuation is followed by another.
+	for range 3 {
+		clock.Advance(time.Hour)
+		out, ok = r.runQueued(KindWantedSweep)
+		if !ok {
+			t.Fatal("the rest of the sweep was lost while the cap held")
+		}
+		if again := out.(WantedSweepResult); again.Remaining != 1 || again.Continued == 0 || again.Continued == manual.Continued {
+			t.Fatalf("a continuation at the cap: %+v", again)
+		} else {
+			manual = again
+		}
+	}
 	// The cap is lifted; the rest runs once its delay is over.
 	r.must(r.a.SetSettingText(ctx, SettingIndexerHourlyCap, "0"))
 	clock.Advance(time.Hour)
