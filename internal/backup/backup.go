@@ -79,6 +79,10 @@ var ErrInvalid = errors.New("backup: the archive is not valid")
 // before anything is written.
 const maxFile = 64 << 30
 
+// maxManifest bounds the manifest, which is read into memory: about 200
+// bytes for each file of the archive.
+const maxManifest = 512 << 20
+
 // CheckPath reports whether p is a name an archive may contain: the
 // database, the key, the manifest, or a clean relative path under one of
 // the allowed directories.
@@ -182,6 +186,9 @@ func Write(w io.Writer, m Manifest, sources []Source) (Manifest, error) {
 	if err != nil {
 		return m, err
 	}
+	if len(body) > maxManifest {
+		return m, fmt.Errorf("backup: %d files are too many for one archive", len(m.Files))
+	}
 	if err := tw.WriteHeader(&tar.Header{Name: ManifestName, Mode: 0o644, Size: int64(len(body)), ModTime: mod, Typeflag: tar.TypeReg, Format: tar.FormatPAX}); err != nil {
 		return m, err
 	}
@@ -223,7 +230,10 @@ func Extract(r io.Reader, dir string) (Manifest, error) {
 			return m, fmt.Errorf("%w: entry %q is not a regular file of a sane size", ErrInvalid, hdr.Name)
 		}
 		if hdr.Name == ManifestName {
-			body, err := io.ReadAll(io.LimitReader(tr, 16<<20)) //kura:allow-content-io reads the manifest entry of a backup archive, never media
+			if hdr.Size > maxManifest {
+				return m, fmt.Errorf("%w: the manifest is larger than %d bytes", ErrInvalid, maxManifest)
+			}
+			body, err := io.ReadAll(tr) //kura:allow-content-io reads the manifest entry of a backup archive, never media
 			if err != nil {
 				return m, fmt.Errorf("%w: %v", ErrInvalid, err)
 			}
