@@ -23,6 +23,7 @@ import (
 	"github.com/crowquillx/kura/internal/mediaserver"
 	"github.com/crowquillx/kura/internal/monitor"
 	"github.com/crowquillx/kura/internal/quality"
+	"github.com/crowquillx/kura/internal/release"
 	"github.com/crowquillx/kura/internal/seadex"
 	"github.com/crowquillx/kura/internal/store"
 	"github.com/crowquillx/kura/internal/store/db"
@@ -384,6 +385,49 @@ func TestUpgradeTargetUnderSonarrProfile(t *testing.T) {
 	r.must(err)
 	if wants, _, _, err := r.engine().WantedOf(ctx, m); err != nil || len(wants) != 0 {
 		t.Errorf("wanted with the pick in the library: %+v %v", wants, err)
+	}
+}
+
+// TestUpgradeInFlightAcrossScoreScales: an upgrade whose stored score is from
+// an older scale is published when it arrives, and a custom format that only
+// the indexer's title matches still counts for it.
+func TestUpgradeInFlightAcrossScoreScales(t *testing.T) {
+	const web = "[Web] Kura no Shiro - 02 [WEB-DL 1080p].mkv"
+	for _, tc := range []struct{ name, title, file string }{
+		{"a better quality", "[Disc] Kura no Shiro - 02 [BD 1080p].mkv", "[Disc] Kura no Shiro - 02 [BD 1080p].mkv"},
+		{"a format in the title only", "[Dual] Kura no Shiro - 02 [WEB-DL 1080p] (Both Dubs)", "[Dual] Kura no Shiro - 02 [WEB-DL 1080p].mkv"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newAcqRig(t)
+			p := quality.Default()
+			p.Arr = &quality.Arr{UpgradeAllowed: true, Cutoff: 7, Qualities: []quality.ArrQualityItem{
+				{ID: 1, Name: "SDTV", Allowed: true, Qualities: []quality.ArrQuality{{ID: 1, Name: "SDTV", Source: "television", Resolution: 480}}},
+				{ID: 9, Name: "HDTV-1080p", Allowed: true, Qualities: []quality.ArrQuality{{ID: 9, Name: "HDTV-1080p", Source: "television", Resolution: 1080}}},
+				{ID: 3, Name: "WEBDL-1080p", Allowed: true, Qualities: []quality.ArrQuality{{ID: 3, Name: "WEBDL-1080p", Source: "web", Resolution: 1080}}},
+				{ID: 7, Name: "Bluray-1080p", Allowed: true, Qualities: []quality.ArrQuality{{ID: 7, Name: "Bluray-1080p", Source: "bluray", Resolution: 1080}}}},
+				Formats: []quality.ArrFormat{{ID: 1, Name: "Both dubs", Score: 100, Specifications: []quality.ArrSpec{
+					{Name: "title", Implementation: quality.ArrSpecTitle, Pattern: "Both Dubs", Required: true}}}}}
+			doc, _ := json.Marshal(p)
+			_, err := r.a.Store.Q().UpdateQualityProfile(r.ctx, db.UpdateQualityProfileParams{Name: "sonarr", SchemaVersion: quality.SchemaVersion, Document: string(doc), UpdatedAt: r.a.Store.Now(), ID: r.profile})
+			r.must(err)
+			grab := func(title, file string, hash byte, size int64, score int) {
+				t.Helper()
+				rel := release.Release{Title: title, Size: size, Protocol: release.Torrent}
+				rel.Normalize()
+				r.dec.Torrent(h40(hash), title, true, testfakes.FakeFile{Name: file, Size: size})
+				eps := []domain.EpisodeRef{{AID: testfakes.AIDShiro, Kind: domain.KindRegular, Number: 2}}
+				_, err := r.engine().Grab(r.ctx, acquire.GrabInput{AID: testfakes.AIDShiro, ProfileID: r.profile, Claims: eps, Cause: "test",
+					Candidates: []acquire.Candidate{{Title: title, Protocol: release.Torrent, InfoHash: h40(hash), Magnet: "magnet:?xt=urn:btih:" + h40(hash),
+						Size: size, Attrs: rel.Attrs, Coverage: eps, Score: score}}})
+				r.must(err)
+				r.must(r.drive())
+			}
+			grab(web, web, '1', 700_000_000, 3_000_000_000)
+			grab(tc.title, tc.file, '2', 600_000_000, 4_000_000_000)
+			if _, target := linkFor(r.links(), "S01E02"); !strings.HasSuffix(target, "/"+tc.file) {
+				t.Errorf("episode 2 is published from %q, want the upgrade", target)
+			}
+		})
 	}
 }
 

@@ -1,6 +1,7 @@
 package acquire
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -957,7 +958,7 @@ func (e *Engine) stepImport(ctx context.Context, a db.Acquisition) (waiting bool
 		in.Context = &identify.Context{AID: int(a.AnidbAid), Wanted: refsOf(claims)}
 		if int(a.CandidateIndex) < len(cands) {
 			c := cands[a.CandidateIndex]
-			score := int64(c.Score)
+			score := e.importScore(ctx, a, c, targets)
 			in.Score, in.SeaDex = &score, c.SeaDex
 			in.Attrs, _ = json.Marshal(c.Attrs)
 		}
@@ -1102,6 +1103,22 @@ func (e *Engine) manifestFor(ctx context.Context, a db.Acquisition) (byName func
 		return out
 	}
 	return byName, bySize
+}
+
+// importScore scores the release of an import again, as the search did but
+// under the profile as it is now. The score stored with the candidate may be
+// from before an edit of the profile, or from an older version, and
+// scoreSiblings puts the rivals on today's scale.
+func (e *Engine) importScore(ctx context.Context, a db.Acquisition, c Candidate, targets []Target) int64 {
+	names := []string{c.Title}
+	if c.SeaDex != "" && len(targets) > 0 {
+		// A SeaDex pick was described from its largest file (seadexOverlay).
+		largest := slices.MaxFunc(targets, func(x, y Target) int { return cmp.Compare(x.Size, y.Size) })
+		names = append(names, path.Base(largest.Path))
+	}
+	d := quality.Evaluate(e.profileOf(ctx, a.ProfileID), quality.Candidate{Key: c.Key, Title: c.Title, MatchTitles: names, Attrs: c.Attrs, Size: c.Size,
+		Indexer: c.Indexer, Coverage: c.Coverage, SeaDex: c.SeaDex, SeaDexListed: c.SeaDexListed})
+	return int64(d.Score)
 }
 
 // scoreSiblings scores the other assets of the episodes this acquisition
