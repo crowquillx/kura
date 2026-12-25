@@ -92,8 +92,8 @@ export function MonitorForm({ aid, monitor, profiles, onSaved }: MonitorFormProp
     },
     onSuccess: (m) => {
       toast.ok(monitor ? "Monitor saved" : "Monitoring started", m.title || `AniDB ${m.aid}`);
-      void client.invalidateQueries({ queryKey: qk.monitors });
       onSaved?.(m);
+      return client.invalidateQueries({ queryKey: qk.monitors });
     },
   });
   const fields = save.error instanceof ApiError ? save.error.fields : {};
@@ -107,7 +107,7 @@ export function MonitorForm({ aid, monitor, profiles, onSaved }: MonitorFormProp
   }
 
   return (
-    <form onSubmit={submit} className="flex flex-col gap-3" aria-label={monitor ? "Monitor" : "Start monitoring"} data-testid="monitor-form">
+    <form onSubmit={submit} className="flex flex-col gap-3" aria-label={monitor ? "Monitor" : "Start monitoring"} data-testid="monitor-form" inert={save.isPending}>
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Monitor" hint={MODE[mode].hint} error={fields.mode}>
           {(a) => (
