@@ -82,64 +82,6 @@ type actual struct {
 	size   int64  // files that are owned
 }
 
-type tree struct {
-	entries map[string]*actual
-	nchild  map[string]int // directory -> entry count, temp files included
-}
-
-// scan lists the whole library tree with ReadDir, Readlink and Lstat. It
-// never follows a symlink and never looks at a target.
-func (p *Publisher) scan(ctx context.Context, needTarget, needSize func(rel string) bool) (*tree, error) {
-	ri, err := p.fs.Stat(ctx, p.root)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrRootUnavailable, err)
-	}
-	if ri.Type != fsmeta.TypeDir {
-		return nil, fmt.Errorf("%w: %s is not a directory", ErrRootUnavailable, p.root)
-	}
-	t := &tree{entries: map[string]*actual{}, nchild: map[string]int{}}
-	stack := []string{""}
-	for len(stack) > 0 {
-		dir := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		entries, err := p.fs.ReadDir(ctx, p.abs(dir))
-		if err != nil {
-			return nil, fmt.Errorf("publish: cannot list %s: %w", p.abs(dir), err)
-		}
-		t.nchild[dir] = len(entries)
-		for _, e := range entries {
-			if strings.HasPrefix(e.Name, TempPrefix) {
-				continue // Recover owns these
-			}
-			rel := e.Name
-			if dir != "" {
-				rel = dir + "/" + e.Name
-			}
-			a := &actual{typ: e.Type}
-			switch e.Type {
-			case fsmeta.TypeDir:
-				stack = append(stack, rel)
-			case fsmeta.TypeSymlink:
-				if needTarget(rel) {
-					if a.target, err = p.fs.Readlink(ctx, p.abs(rel)); err != nil {
-						return nil, fmt.Errorf("publish: cannot read link %s: %w", p.abs(rel), err)
-					}
-				}
-			case fsmeta.TypeFile:
-				if needSize(rel) {
-					in, err := p.fs.Lstat(ctx, p.abs(rel))
-					if err != nil {
-						return nil, fmt.Errorf("publish: cannot stat %s: %w", p.abs(rel), err)
-					}
-					a.size = in.Size
-				}
-			}
-			t.entries[rel] = a
-		}
-	}
-	return t, nil
-}
-
 const (
 	phaseEarly = iota
 	phaseMkdir

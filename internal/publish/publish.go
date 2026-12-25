@@ -198,7 +198,8 @@ type Config struct {
 	// overlap any of them.
 	AllowedTargets []string
 	// FS reads the library tree. Nil means an fsmeta.OSFS confined to Root,
-	// which cannot inspect a target even by mistake.
+	// which cannot inspect a target even by mistake. It is called from
+	// several goroutines at once.
 	FS fsmeta.FS
 	// TargetHealthy reports the health of the mount a target lives on. When
 	// it is set, a link operation whose target is on a mount that is not

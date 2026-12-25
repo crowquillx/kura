@@ -22,6 +22,10 @@ res, err := pub.Apply(ctx, plan, journal, publish.Options{})
 - **Mass-removal gate.** When a plan removes more than `MaxRemoveFraction` (default 0.2) of the owned links, `Apply` refuses the removals, unless `Force` is set. Since 2026-12-03 the gate is scoped to removals: every `remove_link` is skipped with the detail `remove-fraction gate`, and so is any op on a path one of them would have freed; creates, retargets, moves and sidecars are applied, and `Result.RemovalsRefused` counts what was held back. `WholePlanGate` restores the old behaviour, refusing the whole plan before any change with `ErrTooManyRemovals`; a presentation conversion uses it, since half a conversion is worse than none.
 - **Sidecars** are written to a temporary file, fsynced and renamed. Changed directories are fsynced at the end of `Apply` (`NoDirSync` turns that off).
 
+## Reading the tree
+
+`Plan` lists the whole tree, eight directories at a time (`scanWorkers`), with one call in flight per directory. The plan does not depend on which directory answers first, and an error is the one that reading them one after another would have stopped at. Eight is half of what `fsmeta.OSFS` allows in flight: a scan that meets a hung filesystem leaves at most eight calls stuck.
+
 ## What is and is not checked
 
 Checked: relative paths (clean, no `..`, not absolute, no reserved prefix), targets (clean, absolute, under an allowed prefix), duplicate paths and keys, a path used both as entry and as directory, the plan again before it runs, link targets by `readlink` after creation, and link or file identity before removal.
