@@ -75,7 +75,7 @@ func (s *Server) serveUI(w http.ResponseWriter, r *http.Request) {
 		if name == "" {
 			name = "index.html"
 		}
-		if info, err := fs.Stat(s.ui, name); err != nil || info.IsDir() {
+		if s.uiFiles[name] == nil {
 			name = "index.html"
 		}
 		if name == "index.html" {
@@ -84,7 +84,7 @@ func (s *Server) serveUI(w http.ResponseWriter, r *http.Request) {
 		} else if strings.HasPrefix(name, "assets/") {
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		}
-		http.ServeFileFS(w, r, s.ui, name)
+		s.serveUIFile(w, r, name)
 		return nil
 	})
 }

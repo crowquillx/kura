@@ -303,6 +303,8 @@ A quality profile carries `arr_sync` (`source`, `arr_profile`, the three times, 
 
 `web/dist` is embedded. When it holds an `index.html`, files are served from it and every other path outside `/api/` gets `index.html`. When it does not (the state of this tree), a small built-in page says the interface is not built.
 
+Text files of 1 kB or more are gzipped once, at the first request for each, and kept (`compress.go`). Every file has an `ETag` over its content, a different one for its compressed form, so a revalidation is a `304`.
+
 ## Not done, or weak
 
 - A web interface exists under `web/` (see `docs/development-status.md`, "Web interface") and uses the routes of both sessions of 2026-12-01.

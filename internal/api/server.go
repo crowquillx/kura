@@ -98,6 +98,7 @@ type Server struct {
 	limitID *limiter
 	hashSem chan struct{}
 	ui      fs.FS
+	uiFiles map[string]*uiFile // the files of ui by name
 	started time.Time
 	streams atomic.Int64 // open event streams
 	// assignPublishes counts the publishes an assignment of an
@@ -189,6 +190,7 @@ func New(cfg Config) *Server {
 	if s.ui == nil {
 		s.ui = embeddedUI()
 	}
+	s.uiFiles = uiFiles(s.ui)
 	s.hub = newHub(s.app.Store, s.log)
 	s.hosts = newHostPolicy(cfg)
 	// Retention asks the hub how far the slowest connected stream has read.
