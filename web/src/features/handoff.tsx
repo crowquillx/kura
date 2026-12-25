@@ -78,6 +78,7 @@ export function HandoffDialog({ aid, title, onClose }: { aid: number; title: str
   const [text, setText] = useState("");
   const [typed, setTyped] = useState("");
   const [file, setFile] = useState<PickedFile | null>(null);
+  const [readingFile, setReadingFile] = useState(false);
   const [fileError, setFileError] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [typedName, setTypedName] = useState("");
@@ -141,6 +142,7 @@ export function HandoffDialog({ aid, title, onClose }: { aid: number; title: str
   async function pick(f: File | undefined) {
     setFileError(null);
     if (!f) return;
+    setReadingFile(true);
     try {
       const p = await readFile(f);
       setFile(p);
@@ -149,6 +151,8 @@ export function HandoffDialog({ aid, title, onClose }: { aid: number; title: str
       setEdited(false);
     } catch (e) {
       setFileError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setReadingFile(false);
     }
   }
 
@@ -158,7 +162,7 @@ export function HandoffDialog({ aid, title, onClose }: { aid: number; title: str
   }
 
   // What is sent is what the server read, and that is what the form shows now.
-  const canSubmit = settled && !preview.isPlaceholderData && source !== null && read !== undefined && refs !== null && (read.coverage.length > 0 || (refs?.length ?? 0) > 0) && read.backends.length > 0 && (!ownedRefused || override);
+  const canSubmit = settled && !readingFile && !preview.isPlaceholderData && source !== null && read !== undefined && refs !== null && (read.coverage.length > 0 || (refs?.length ?? 0) > 0) && read.backends.length > 0 && (!ownedRefused || override);
 
   return (
     <Dialog
