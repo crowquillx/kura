@@ -535,12 +535,13 @@ func (s *Server) fromLocalNetwork(r *http.Request) bool {
 	if s.trusted(peer) {
 		return localAddr(s.clientIP(r))
 	}
-	fwd, realIP := strings.Join(r.Header.Values("X-Forwarded-For"), ","), strings.Join(r.Header.Values("X-Real-Ip"), ",")
-	if r.Header.Get("Forwarded") != "" || fwd == "" && realIP != "" {
+	header := func(name string) string { return strings.Join(r.Header.Values(name), ",") }
+	fwd, realIP := header("X-Forwarded-For"), header("X-Real-Ip")
+	if header("Forwarded") != "" {
 		return false
 	}
 	if fwd == "" {
-		return true
+		return realIP == "" && header("X-Forwarded-Host") == ""
 	}
 	if realIP != "" {
 		fwd += "," + realIP
