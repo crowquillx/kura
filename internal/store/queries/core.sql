@@ -241,7 +241,11 @@ SELECT COUNT(*) FROM media_assets WHERE unreferenced = 1 AND state = 'available'
 SELECT state, COUNT(*) AS n FROM media_assets GROUP BY state ORDER BY state;
 
 -- name: CountIdentificationsByStatusTier :many
-SELECT status, tier, COUNT(*) AS n FROM identifications WHERE current = 1 GROUP BY status, tier ORDER BY status, tier;
+-- The inner groups follow the index identifications_status, so SQLite counts
+-- them as it reads it, and sorts only the few rows they give.
+SELECT status, tier, CAST(SUM(n) AS INTEGER) AS n
+FROM (SELECT status, reason, tier, COUNT(*) AS n FROM identifications WHERE current = 1 GROUP BY status, reason, tier)
+GROUP BY status, tier ORDER BY status, tier;
 
 -- name: CountReviewReasons :many
 SELECT reason, COUNT(*) AS n FROM identifications WHERE current = 1 AND status = 'review' GROUP BY reason ORDER BY n DESC, reason;

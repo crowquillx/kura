@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	_ "modernc.org/sqlite"
+
+	"github.com/crowquillx/kura/internal/store/db"
 )
 
 // rawDB opens the harness's database a second time, to put rows into it
@@ -304,5 +306,37 @@ func TestAssetListTotals(t *testing.T) {
 	}
 	if plan := queryPlan(t, d, assetCount(true, true)+"1=1 AND i.status = 'review' AND a.state = 'available'"); strings.Contains(plan, "SCAN") {
 		t.Errorf("count of assets by status and state:\n%s", plan)
+	}
+}
+
+// TestIdentificationCounts: the counts by status and tier are those of a
+// plain GROUP BY, in its order, and the files are not sorted to get them.
+func TestIdentificationCounts(t *testing.T) {
+	h := newHarness(t, harnessOptions{noStart: true})
+	d := h.rawDB()
+	got, err := h.rt.Store.R().CountIdentificationsByStatusTier(h.ctx)
+	h.must(err)
+	if len(got) != 0 {
+		t.Fatalf("counts of an empty library: %v", got)
+	}
+	listFixture(t, d, 5, 300)
+	got, err = h.rt.Store.R().CountIdentificationsByStatusTier(h.ctx)
+	h.must(err)
+	rows, err := d.Query(`SELECT status, tier, COUNT(*) FROM identifications WHERE current = 1 GROUP BY status, tier ORDER BY status, tier`)
+	h.must(err)
+	defer rows.Close()
+	want := []db.CountIdentificationsByStatusTierRow{}
+	for rows.Next() {
+		var r db.CountIdentificationsByStatusTierRow
+		h.must(rows.Scan(&r.Status, &r.Tier, &r.N))
+		want = append(want, r)
+	}
+	h.must(rows.Err())
+	if len(want) < 8 || !slices.Equal(got, want) {
+		t.Errorf("counts: %v\nwant %v", got, want)
+	}
+	inner, _, _ := strings.Cut(queryPlan(t, d, namedQuery(t, "core.sql", "CountIdentificationsByStatusTier")), "SCAN (subquery")
+	if !strings.Contains(inner, "USING COVERING INDEX identifications_status") || strings.Contains(inner, "TEMP B-TREE") {
+		t.Errorf("CountIdentificationsByStatusTier sorts the files:\n%s", inner)
 	}
 }
