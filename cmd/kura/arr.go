@@ -172,11 +172,18 @@ func (a *env) cmdArr(args []string) error {
 			Profile string `json:"profile"`
 			Error   string `json:"error"`
 		}
-		synced, failures := []app.ArrSyncResult{}, []failure{}
+		type skip struct {
+			Profile string `json:"profile"`
+			Reason  string `json:"reason"`
+		}
+		synced, failures, skipped := []app.ArrSyncResult{}, []failure{}, []skip{}
 		for _, l := range links {
 			res, err := a.app.SyncArrProfile(ctx, l.ProfileID, app.ArrSyncOptions{})
 			if errors.Is(err, app.ErrArrLinkChanged) {
-				fmt.Fprintf(a.out, "%s: skipped: %v\n", l.Profile, err)
+				skipped = append(skipped, skip{l.Profile, err.Error()})
+				if !*asJSON {
+					fmt.Fprintf(a.out, "%s: skipped: %v\n", l.Profile, err)
+				}
 				continue
 			}
 			if err != nil {
@@ -192,7 +199,7 @@ func (a *env) cmdArr(args []string) error {
 			}
 		}
 		if *asJSON {
-			if err := a.printJSON(map[string]any{"synced": synced, "failed": failures}); err != nil {
+			if err := a.printJSON(map[string]any{"synced": synced, "failed": failures, "skipped": skipped}); err != nil {
 				return err
 			}
 		}

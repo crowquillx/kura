@@ -1,9 +1,11 @@
 package main
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/crowquillx/kura/internal/testfakes"
@@ -79,6 +81,27 @@ func TestArrCLI(t *testing.T) {
 	}
 	kura(1, "arr", "remove", "--name", "sonarr")
 	kuraJSON("profile", "unlink-arr", "--profile", "Anime")
+
+	// A profile unlinked while its sync is fetching is skipped, in the
+	// document with --json.
+	kura(0, "profile", "from-arr", "--source", "sonarr", "--name", "Second")
+	serve := fake.Server.Config.Handler
+	var once sync.Once
+	fake.Server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		once.Do(func() {
+			cli{t, []string{"--data-dir", dataDir}}.output(0, "profile", "unlink-arr", "--profile", "Second")
+		})
+		serve.ServeHTTP(w, r)
+	})
+	var res struct {
+		Synced, Failed []any
+		Skipped        []struct{ Profile, Reason string }
+	}
+	cli{t, []string{"--data-dir", dataDir}}.runJSON(&res, "arr", "sync", "--json")
+	if len(res.Synced) != 0 || len(res.Failed) != 0 || len(res.Skipped) != 1 || res.Skipped[0].Profile != "Second" || res.Skipped[0].Reason == "" {
+		t.Fatalf("arr sync of a profile unlinked meanwhile: %+v", res)
+	}
+
 	kuraJSON("arr", "remove", "--name", "sonarr")
 	if out := kura(0, "settings", "get", "arr.sync_interval_hours"); strings.TrimSpace(out) != "24" {
 		t.Fatalf("setting: %s", out)
