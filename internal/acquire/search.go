@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"sort"
 	"time"
 
@@ -43,6 +44,18 @@ type Library struct {
 	// ByAsset is every present asset, scored, the best one of an episode
 	// and the others alike.
 	ByAsset map[int64]quality.Existing
+}
+
+// replacedBy lists, each once, the acquisitions that the best assets of the
+// episodes came from.
+func (l Library) replacedBy(refs []domain.EpisodeRef) []int64 {
+	var ids []int64
+	for _, ref := range refs {
+		if id, ok := l.AcquisitionOf[ref]; ok && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 // attrsOfAsset returns the release attributes of an asset: the ones stored
@@ -87,13 +100,9 @@ func readLibrary(ctx context.Context, q *db.Queries, aid int, p quality.Profile,
 	if err != nil {
 		return lib, err
 	}
-	roots, err := q.ListStorageRoots(ctx)
+	rootOf, err := rootsByID(ctx, q)
 	if err != nil {
 		return lib, err
-	}
-	rootOf := map[int64]db.StorageRoot{}
-	for _, r := range roots {
-		rootOf[r.ID] = r
 	}
 	listed := listing.Listed()
 	// The files of an acquisition its backend still reports broken after a
@@ -354,9 +363,8 @@ func (e *Engine) Judge(ctx context.Context, aid int, results []indexer.Result, w
 	cands := make([]quality.Candidate, 0, len(results))
 	// The mapping data is read only when a SeaDex record has to be resolved.
 	var (
-		data     *datasets.Loaded
-		titles   *identify.TitleIndex
-		haveData bool
+		data   *datasets.Loaded
+		titles *identify.TitleIndex
 	)
 	for _, r := range results {
 		rel, res := r.Release, r.Resolution
@@ -367,11 +375,10 @@ func (e *Engine) Judge(ctx context.Context, aid int, results []indexer.Result, w
 			// described from the record's file list, not from what the
 			// indexer said about it.
 			if t, ok := listing.Record(rel.InfoHash); ok {
-				if !haveData {
+				if data == nil {
 					if data, titles, err = e.Data(ctx); err != nil {
 						return out, err
 					}
-					haveData = true
 				}
 				if over, ok := seadexOverlay(&rel, t, aid, wanted, data.Index, titles); ok {
 					res = over
@@ -679,13 +686,7 @@ func (e *Engine) GrabPlan(ctx context.Context, res SearchResult, monitorID, prof
 			in.Candidates = append(in.Candidates, res.Candidates[alt].cand)
 		}
 		in.Candidates = SameReleaseFirst(in.Candidates, lib.MissingHashes)
-		seen := map[int64]bool{}
-		for _, ref := range ch.Covers {
-			if id, ok := lib.AcquisitionOf[ref]; ok && !seen[id] {
-				seen[id] = true
-				in.Replaces = append(in.Replaces, id)
-			}
-		}
+		in.Replaces = lib.replacedBy(ch.Covers)
 		id, gerr := e.Grab(ctx, in)
 		switch {
 		case errors.Is(gerr, ErrDuplicate), errors.Is(gerr, ErrOwnedElsewhere):
@@ -710,10 +711,8 @@ func (e *Engine) GrabFound(ctx context.Context, res SearchResult, key string, pr
 		if f.Key != key {
 			continue
 		}
-		for _, flag := range f.Flags {
-			if flag == "in_library" {
-				return 0, fmt.Errorf("%w: the release is in the library, or on its way, already", ErrNotAllowed)
-			}
+		if slices.Contains(f.Flags, "in_library") {
+			return 0, fmt.Errorf("%w: the release is in the library, or on its way, already", ErrNotAllowed)
 		}
 		// The search may be minutes old: look again.
 		if f.cand.InfoHash != "" {
@@ -732,13 +731,7 @@ func (e *Engine) GrabFound(ctx context.Context, res SearchResult, key string, pr
 		aid := f.cand.Coverage[0].AID
 		in := GrabInput{AID: aid, ProfileID: profileID, Candidates: []Candidate{f.cand}, Claims: f.cand.Coverage, Action: "manual", Cause: "grabbed by a person",
 			OverrideOwned: overrideOwned}
-		seen := map[int64]bool{}
-		for _, ref := range f.cand.Coverage {
-			if id, ok := lib.AcquisitionOf[ref]; ok && !seen[id] {
-				seen[id] = true
-				in.Replaces = append(in.Replaces, id)
-			}
-		}
+		in.Replaces = lib.replacedBy(f.cand.Coverage)
 		return e.Grab(ctx, in)
 	}
 	return 0, fmt.Errorf("%w: no such search result", ErrNotAllowed)

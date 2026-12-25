@@ -274,14 +274,11 @@ func (e *Engine) Handoff(ctx context.Context, in HandoffInput) (HandoffResult, e
 			return res, fmt.Errorf("%w: no enabled backend takes %s releases", ErrNotAllowed, rel.Protocol)
 		}
 	}
-	if len(coverage) == 0 {
-		if in.DryRun {
-			return res, nil
-		}
-		return res, ErrNeedEpisodes
-	}
 	if in.DryRun {
 		return res, nil
+	}
+	if len(coverage) == 0 {
+		return res, ErrNeedEpisodes
 	}
 
 	c := f.cand
@@ -296,13 +293,7 @@ func (e *Engine) Handoff(ctx context.Context, in HandoffInput) (HandoffResult, e
 	}
 	grab := GrabInput{AID: in.AID, MonitorID: monitorID, ProfileID: profileID, Candidates: []Candidate{c}, Claims: coverage,
 		Action: "manual", Cause: "handed over by a person", OverrideOwned: in.OverrideOwned}
-	seen := map[int64]bool{}
-	for _, ref := range coverage {
-		if id, ok := lib.AcquisitionOf[ref]; ok && !seen[id] {
-			seen[id] = true
-			grab.Replaces = append(grab.Replaces, id)
-		}
-	}
+	grab.Replaces = lib.replacedBy(coverage)
 	id, err := e.Grab(ctx, grab)
 	if err != nil {
 		return res, err

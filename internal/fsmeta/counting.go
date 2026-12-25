@@ -68,8 +68,6 @@ func (c *opCounters) snapshot() OpStats {
 type Counting struct {
 	fs                             FS
 	readdir, lstat, stat, readlink opCounters
-	// Never written. See Stats.ContentOpens.
-	contentOpens, contentBytesRead atomic.Uint64
 }
 
 // NewCounting wraps inner.
@@ -78,12 +76,10 @@ func NewCounting(inner FS) *Counting { return &Counting{fs: inner} }
 // Snapshot returns a copy of the counters.
 func (c *Counting) Snapshot() Stats {
 	return Stats{
-		ReadDir:          c.readdir.snapshot(),
-		Lstat:            c.lstat.snapshot(),
-		Stat:             c.stat.snapshot(),
-		Readlink:         c.readlink.snapshot(),
-		ContentOpens:     c.contentOpens.Load(),
-		ContentBytesRead: c.contentBytesRead.Load(),
+		ReadDir:  c.readdir.snapshot(),
+		Lstat:    c.lstat.snapshot(),
+		Stat:     c.stat.snapshot(),
+		Readlink: c.readlink.snapshot(),
 	}
 }
 

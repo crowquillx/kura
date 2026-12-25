@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -133,7 +134,7 @@ func TestTorznabAndRSS(t *testing.T) {
 	c := New(Config{ID: 5, Name: "direct", Kind: KindTorznab, BaseURL: tz.Server.URL, APIKey: "tz-key-0123456789", RatePerMinute: -1}, true)
 	ctx := context.Background()
 	caps, err := c.Caps(ctx)
-	if err != nil || !reflect.DeepEqual(caps.TVSearchParams, []string{"q", "season", "ep"}) || caps.LimitMax != 100 || !has(caps.Categories, 5070) {
+	if err != nil || !reflect.DeepEqual(caps.TVSearchParams, []string{"q", "season", "ep"}) || caps.LimitMax != 100 || !slices.Contains(caps.Categories, 5070) {
 		t.Fatalf("caps %+v err %v", caps, err)
 	}
 	rs, err := c.Search(ctx, Query{Text: "Kura no Shiro", Type: "tvsearch", Season: 1, Episode: 3})
@@ -338,7 +339,7 @@ func TestPlanWithRicherTitles(t *testing.T) {
 		rec, _ := ix.Anime(aid)
 		records = append(records, rec)
 	}
-	rich := identify.NewTitleIndexWith(records, extra)
+	rich := identify.NewTitleIndexMeta(records, extra, nil)
 	const title = "[SubsPlease] The Storehouse Castle - 03 (1080p) [ABCD1234].mkv"
 	if res := identify.Identify(identify.Input{Release: parse.Parse(title), HasRelease: true}, ix, plain, identify.Options{}); res.Status != identify.StatusReview {
 		t.Fatalf("resolved without the richer titles: %s", res.Summary)

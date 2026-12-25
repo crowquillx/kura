@@ -153,16 +153,10 @@ func (st *layoutState) members(showID int64) ([]*library.Anime, []db.Presentatio
 	return anime, rows
 }
 
-// bySeason returns the anime of a show that still exist, by season number.
-func (st *layoutState) bySeason(showID int64) []*library.Anime {
-	out, _ := st.bySeasonNumbered(showID)
-	return out
-}
-
-// bySeasonNumbered is bySeason with each member's stored season number.
+// bySeasonNumbered returns the anime of a show that still exist, by season
+// number, and each one's stored season number.
 func (st *layoutState) bySeasonNumbered(showID int64) ([]*library.Anime, []int) {
 	_, rows := st.members(showID)
-	rows = append([]db.PresentationSeason(nil), rows...)
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].Season < rows[j].Season })
 	var out []*library.Anime
 	var seasons []int

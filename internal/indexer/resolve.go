@@ -3,6 +3,7 @@ package indexer
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -99,30 +100,20 @@ func Resolve(r *release.Release, sc *identify.Context, ix *mapping.Index, titles
 	res := identify.Identify(in, ix, titles, identify.Options{MaxRange: MaxBatchRange, AutoThreshold: 0.01})
 	out := Resolution{Coverage: []domain.EpisodeRef{}, Summary: res.Summary, Reason: res.Reason}
 	other := func(aids []int) bool {
-		if sc == nil || sc.AID == 0 || len(aids) == 0 {
-			return false
-		}
-		for _, a := range aids {
-			if a == sc.AID {
-				return false
-			}
-		}
-		return true
+		return sc != nil && sc.AID != 0 && len(aids) > 0 && !slices.Contains(aids, sc.AID)
 	}
 	if res.Status == identify.StatusAuto && len(res.Refs) > 0 {
 		out.Coverage, out.Confidence = res.Refs, res.Confidence
-		aids := map[int]bool{}
+		var aids []int
 		for _, ref := range res.Refs {
-			aids[ref.AID] = true
+			if !slices.Contains(aids, ref.AID) {
+				aids = append(aids, ref.AID)
+			}
 		}
 		if len(aids) == 1 {
 			out.AID = res.Refs[0].AID
 		}
-		list := make([]int, 0, len(aids))
-		for a := range aids {
-			list = append(list, a)
-		}
-		out.OffTarget = other(list)
+		out.OffTarget = other(aids)
 		if out.AID != 0 && !out.OffTarget {
 			otherWork(&out, r, animeYear(ix, titles, sc, out.AID))
 		}
@@ -137,7 +128,7 @@ func Resolve(r *release.Release, sc *identify.Context, ix *mapping.Index, titles
 	marked := r.Attrs.Batch.Value || r.Attrs.Complete.Value || r.Files > 1 || r.Parsed.HasSeason
 	aid := 0
 	switch {
-	case sc != nil && has(match.AIDs, sc.AID):
+	case sc != nil && slices.Contains(match.AIDs, sc.AID):
 		aid = sc.AID
 	case len(match.AIDs) == 1:
 		aid = match.AIDs[0]
@@ -356,15 +347,6 @@ func animeYear(ix *mapping.Index, titles *identify.TitleIndex, sc *identify.Cont
 	return 0
 }
 
-func has[T comparable](list []T, v T) bool {
-	for _, x := range list {
-		if x == v {
-			return true
-		}
-	}
-	return false
-}
-
 // seasonAnime returns the one AniDB anime that provider season `season` of
 // the series of anime aid maps to, or 0.
 func seasonAnime(ix *mapping.Index, aid, season int) int {
@@ -453,7 +435,7 @@ func Merge(byKey map[string]*Result, order *[]string, r release.Release, query s
 		*order = append(*order, k)
 		return
 	}
-	if !has(cur.Queries, query) {
+	if !slices.Contains(cur.Queries, query) {
 		cur.Queries = append(cur.Queries, query)
 	}
 	seeders := max(cur.Release.Seeders, r.Seeders)

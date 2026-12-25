@@ -338,12 +338,6 @@ func (a *App) closeAniDB() {
 	}
 }
 
-// AniDBMetrics returns the request, cache-hit and back-off counters since
-// start-up.
-func (a *App) AniDBMetrics() (requests, cacheHits, backoffs []anidb.Count) {
-	return a.anidbSt.metrics.Snapshot()
-}
-
 // AniDBStatus is the state of the AniDB integration.
 type AniDBStatus struct {
 	Enabled        bool `json:"enabled"`
@@ -462,7 +456,7 @@ func (a *App) AniDBStatus(ctx context.Context) (AniDBStatus, error) {
 	}
 	out.FileLookups["due"] = due
 	out.QueueLength = out.Metadata.Due + due + out.AniZipFiles.Lookups["due"]
-	out.Requests, out.CacheHits, out.Backoffs = a.AniDBMetrics()
+	out.Requests, out.CacheHits, out.Backoffs = a.anidbSt.metrics.Snapshot()
 	return out, nil
 }
 

@@ -70,17 +70,14 @@ func TestAniZipFileRecordVerifies(t *testing.T) {
 	f.file(9900003, shiroSize, ed2kOf(3), shiroRecord(8100003, "03"))
 
 	sched := f.a.anidbSchedules(f.ctx)
-	if n := 0; len(sched) == 0 {
-		t.Fatal("no schedules")
-	} else {
-		for _, s := range sched {
-			if s.Kind == KindAniDBFileLookups {
-				n++
-			}
+	n := 0
+	for _, s := range sched {
+		if s.Kind == KindAniDBFileLookups {
+			n++
 		}
-		if n != 1 {
-			t.Fatalf("file-lookup schedules: %d in %+v", n, sched)
-		}
+	}
+	if n != 1 {
+		t.Fatalf("file-lookup schedules: %d in %+v", n, sched)
 	}
 	res := f.lookups()
 	if res.AniZip.Asked != 1 || res.AniZip.Found != 1 || res.Asked != 0 || res.Found != 0 || len(res.Assets) != 1 {

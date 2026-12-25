@@ -388,15 +388,19 @@ func NewAniZip() *AniZip {
 	return f
 }
 
+func sumHits[K comparable](m map[K]int) int {
+	n := 0
+	for _, v := range m {
+		n += v
+	}
+	return n
+}
+
 // Total is the number of requests the fake has seen.
 func (f *AniZip) Total() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	n := 0
-	for _, v := range f.Hits {
-		n += v
-	}
-	return n
+	return sumHits(f.Hits)
 }
 
 // TinyJPEG, TinyPNG and TinyWebP start with the bytes of their format; they
@@ -446,11 +450,7 @@ func NewImageHost() *ImageHost {
 func (f *ImageHost) Total() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	n := 0
-	for _, v := range f.Hits {
-		n += v
-	}
-	return n
+	return sumHits(f.Hits)
 }
 
 // Put stores a file and returns its URL.
@@ -574,11 +574,7 @@ func (f *AniZipFiles) Set(status int, retryAfter string) {
 func (f *AniZipFiles) Total() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	n := 0
-	for _, v := range f.Hits {
-		n += v
-	}
-	return n
+	return sumHits(f.Hits)
 }
 
 // LastUserAgent returns the User-Agent of the last request.

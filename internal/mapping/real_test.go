@@ -147,13 +147,7 @@ func TestRealDatasets(t *testing.T) {
 	}
 
 	// Conflicts between the two datasets.
-	tvdbConflicts := 0
-	for _, c := range eff.Conflicts {
-		if c.Provider == "tvdb" {
-			tvdbConflicts++
-		}
-	}
-	t.Logf("conflicts between anime-lists and animap: %d in total, %d on TVDB episodes; ten examples:", len(eff.Conflicts), tvdbConflicts)
+	t.Logf("conflicts between anime-lists and animap: %d in total, %d on TVDB episodes; ten examples:", len(eff.Conflicts), eff.Stats["conflicts.tvdb"])
 	shown := 0
 	step := len(eff.Conflicts)/10 + 1
 	for i := 0; i < len(eff.Conflicts) && shown < 10; i += step {
@@ -164,27 +158,6 @@ func TestRealDatasets(t *testing.T) {
 	}
 
 	// Real lookups.
-	type lookup struct {
-		name   string
-		got    []Match
-		aid    int
-		number int
-	}
-	lookups := []lookup{
-		{"TVDB 78857 S01E03 (Naruto)", ix.FromProvider("tvdb", "78857", 1, 3), 239, 3},
-		{"TVDB 78857 absolute 103 (Naruto)", ix.FromAbsolute("tvdb", "78857", 103), 239, 103},
-		{"TVDB 79824 absolute 250 (Naruto Shippuden)", ix.FromAbsolute("tvdb", "79824", 250), 4880, 250},
-		{"TVDB 331753 S01E44 (Black Clover)", ix.FromProvider("tvdb", "331753", 1, 44), 12665, 44},
-		{"TVDB 321285 absolute 200 (Boruto)", ix.FromAbsolute("tvdb", "321285", 200), 12661, 200},
-		{"TVDB 71361 S02E01 (InuYasha)", ix.FromProvider("tvdb", "71361", 2, 1), 144, 28},
-	}
-	for _, l := range lookups {
-		t.Logf("%s -> %s", l.name, refsOf(l.got))
-		if !hasRef(l.got, l.aid, domain.KindRegular, l.number) {
-			t.Errorf("%s: want aid %d R%d among the matches", l.name, l.aid, l.number)
-		}
-	}
-	// Worked examples from the research notes, on the real data.
 	type example struct {
 		name   string
 		got    []Match
@@ -193,6 +166,13 @@ func TestRealDatasets(t *testing.T) {
 		number int
 	}
 	for _, e := range []example{
+		{"TVDB 78857 S01E03 (Naruto)", ix.FromProvider("tvdb", "78857", 1, 3), 239, "R", 3},
+		{"TVDB 78857 absolute 103 (Naruto)", ix.FromAbsolute("tvdb", "78857", 103), 239, "R", 103},
+		{"TVDB 79824 absolute 250 (Naruto Shippuden)", ix.FromAbsolute("tvdb", "79824", 250), 4880, "R", 250},
+		{"TVDB 331753 S01E44 (Black Clover)", ix.FromProvider("tvdb", "331753", 1, 44), 12665, "R", 44},
+		{"TVDB 321285 absolute 200 (Boruto)", ix.FromAbsolute("tvdb", "321285", 200), 12661, "R", 200},
+		{"TVDB 71361 S02E01 (InuYasha)", ix.FromProvider("tvdb", "71361", 2, 1), 144, "R", 28},
+		// Worked examples from the research notes, on the real data.
 		{"TVDB 267440 S04E17 (Attack on Titan Final Season part 2)", ix.FromProvider("tvdb", "267440", 4, 17), 16177, "R", 1},
 		{"TVDB 267440 S04E29 (Attack on Titan Final Season finale)", ix.FromProvider("tvdb", "267440", 4, 29), 17303, "R", 1},
 		{"TVDB 70863 S00E01 (Rurouni Kenshin Requiem, 3:1)", ix.FromProvider("tvdb", "70863", 0, 1), 422, "R", 3},

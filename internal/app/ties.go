@@ -64,7 +64,7 @@ func (a *App) TieCandidates(ctx context.Context) (aids []int, assets []int64, er
 	}
 	// A library anime's metadata is refreshed without this; only a tie
 	// hurries it.
-	lib, err := a.libraryAIDs(ctx)
+	lib, err := a.LibraryAIDs(ctx)
 	if err != nil {
 		return nil, nil, err
 	}

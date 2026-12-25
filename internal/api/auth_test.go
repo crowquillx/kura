@@ -150,7 +150,7 @@ func TestAPIKeys(t *testing.T) {
 	h.setupAndLogin()
 	created := h.want(h.do("POST", "/auth/api-keys", M{"name": "script"}), 201)
 	key := created.Body["key"].(string)
-	if !strings.HasPrefix(key, apiKeyPrefix) || len(key) < 40 {
+	if !strings.HasPrefix(key, store.APIKeyPrefix) || len(key) < 40 {
 		t.Fatalf("key: %q", key)
 	}
 	list := h.want(h.do("GET", "/auth/api-keys", nil), 200)

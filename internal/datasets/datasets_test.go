@@ -16,6 +16,7 @@ import (
 	"github.com/crowquillx/kura/internal/domain"
 	"github.com/crowquillx/kura/internal/fsmeta"
 	"github.com/crowquillx/kura/internal/store"
+	"github.com/crowquillx/kura/internal/store/db"
 	"github.com/crowquillx/kura/internal/store/storetest"
 )
 
@@ -121,7 +122,7 @@ func TestImportFileActivateRejectLoad(t *testing.T) {
 	}
 
 	// A mapping override from SQL is applied on load and changes the version.
-	if _, err := m.Store.Q().InsertMappingOverride(ctx, overrideSuppressNaruto(m.Store.Now())); err != nil {
+	if _, err := m.Store.Q().InsertMappingOverride(ctx, db.InsertMappingOverrideParams{Action: "suppress", AnidbAid: 239, Provider: "tvdb", Segments: "[]", Reason: "test", CreatedAt: m.Store.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	l2, err := m.Load(ctx)

@@ -168,9 +168,6 @@ UPDATE anidb_file_lookups SET state = sqlc.arg(state), attempts = attempts + 1, 
     next_attempt_at = sqlc.arg(next_attempt_at), updated_at = sqlc.arg(now)
 WHERE ed2k = sqlc.arg(ed2k) AND size = sqlc.arg(size);
 
--- name: SetAnimeMainTitle :exec
-UPDATE anime SET main_title = ?, updated_at = ? WHERE id = ?;
-
 -- name: ListAssetsWithHints :many
 SELECT a.id, a.size, a.ident_hints, CAST(COALESCE(i.manual, 0) AS INTEGER) AS manual
 FROM media_assets a LEFT JOIN identifications i ON i.asset_id = a.id AND i.current = 1

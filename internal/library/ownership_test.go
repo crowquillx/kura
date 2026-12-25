@@ -2,6 +2,7 @@ package library
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -31,9 +32,9 @@ func TestOwnedElsewhere(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got := OwnedElsewhere(c.aid, groups, entries)
+			got := NewOwnershipIndex(groups, entries).Of(c.aid)
 			if !reflect.DeepEqual(got, c.want) {
-				t.Errorf("OwnedElsewhere(%d) = %+v, want %+v", c.aid, got, c.want)
+				t.Errorf("Of(%d) = %+v, want %+v", c.aid, got, c.want)
 			}
 		})
 	}
@@ -45,11 +46,9 @@ func TestOwnedElsewhere(t *testing.T) {
 		t.Error("a nil index must answer nothing")
 	}
 	// The answer does not depend on the order of the entries.
-	rev := make([]ReferenceEntry, 0, len(entries))
-	for i := len(entries) - 1; i >= 0; i-- {
-		rev = append(rev, entries[i])
-	}
-	if a, b := OwnedElsewhere(30, groups, entries), OwnedElsewhere(30, groups, rev); !reflect.DeepEqual(a, b) {
+	rev := slices.Clone(entries)
+	slices.Reverse(rev)
+	if a, b := NewOwnershipIndex(groups, entries).Of(30), NewOwnershipIndex(groups, rev).Of(30); !reflect.DeepEqual(a, b) {
 		t.Errorf("order dependent: %+v and %+v", a, b)
 	}
 }

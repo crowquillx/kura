@@ -111,15 +111,7 @@ func TestManifestEvidenceRecordsTheHash(t *testing.T) {
 	in.Manifest = []ManifestEntry{{Provider: "animetosho", Name: "n", Size: 500_000_000, AIDs: []int{1}, ED2K: "6B75DB98", CRC32: "93B33EBD"}}
 	in.Context = &Context{AID: 1}
 	res := Identify(in, ix, titles, Options{})
-	var manifest, context *Evidence
-	for i := range res.Evidence {
-		switch res.Evidence[i].Kind {
-		case KindManifestMatch:
-			manifest = &res.Evidence[i]
-		case KindSearchContext:
-			context = &res.Evidence[i]
-		}
-	}
+	manifest, context := evidenceOf(res, KindManifestMatch), evidenceOf(res, KindSearchContext)
 	if manifest == nil || context == nil {
 		t.Fatalf("evidence missing: %+v", res.Evidence)
 	}

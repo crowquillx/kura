@@ -2177,33 +2177,6 @@ func (q *Queries) ListReview(ctx context.Context) ([]ListReviewRow, error) {
 	return items, nil
 }
 
-const listSettings = `-- name: ListSettings :many
-SELECT key, value, updated_at FROM settings ORDER BY key
-`
-
-func (q *Queries) ListSettings(ctx context.Context) ([]Setting, error) {
-	rows, err := q.query(ctx, q.listSettingsStmt, listSettings)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []Setting{}
-	for rows.Next() {
-		var i Setting
-		if err := rows.Scan(&i.Key, &i.Value, &i.UpdatedAt); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listStorageRoots = `-- name: ListStorageRoots :many
 SELECT id, name, kind, path, media_path, managed, sentinel, allow_same_device, last_scan_at, created_at FROM storage_roots ORDER BY id
 `

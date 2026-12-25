@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -45,15 +46,6 @@ var (
 	ErrBadProvisional = errors.New("importer: invalid provisional anime")
 )
 
-func validAnimeType(t string) bool {
-	for _, k := range AnimeTypes {
-		if k == t {
-			return true
-		}
-	}
-	return false
-}
-
 func episodesLabel(eps []ProvisionalEpisode) string {
 	var parts []string
 	for _, e := range eps {
@@ -74,7 +66,7 @@ func (e *Engine) ConfirmProvisional(ctx context.Context, assetID int64, p Provis
 	switch {
 	case p.Title == "" || norm == "":
 		return 0, fmt.Errorf("%w: a title is required", ErrBadProvisional)
-	case !validAnimeType(p.Type):
+	case !slices.Contains(AnimeTypes, p.Type):
 		return 0, fmt.Errorf("%w: type must be one of %s", ErrBadProvisional, strings.Join(AnimeTypes, ", "))
 	case p.EpisodeCount < 0:
 		return 0, fmt.Errorf("%w: episode_count must not be negative", ErrBadProvisional)

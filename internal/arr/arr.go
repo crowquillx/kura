@@ -34,8 +34,7 @@ type Config struct {
 	Kind    string
 	BaseURL string
 	// APIKey is sent in the X-Api-Key header, never in a URL.
-	APIKey  string
-	Timeout time.Duration
+	APIKey string
 }
 
 // Validate checks a configuration before it is stored.
@@ -75,11 +74,8 @@ type Client struct {
 
 // New builds a client. allowPrivate is the network.allow_private setting.
 func New(cfg Config, allowPrivate bool) *Client {
-	if cfg.Timeout <= 0 {
-		cfg.Timeout = 30 * time.Second
-	}
 	cfg.BaseURL = strings.TrimRight(cfg.BaseURL, "/")
-	return &Client{cfg: cfg, http: &netguard.Client{HTTP: netguard.NewHTTPClient(allowPrivate, cfg.Timeout), UserAgent: "kura (anime library manager)",
+	return &Client{cfg: cfg, http: &netguard.Client{HTTP: netguard.NewHTTPClient(allowPrivate, 30*time.Second), UserAgent: "kura (anime library manager)",
 		MaxBody: 32 << 20, Retries: 2}}
 }
 
@@ -216,7 +212,6 @@ type Series struct {
 	ID               int            `json:"id"`
 	Title            string         `json:"title"`
 	TVDBID           int            `json:"tvdbId"`
-	Year             int            `json:"year"`
 	SeriesType       string         `json:"seriesType"`
 	Monitored        bool           `json:"monitored"`
 	QualityProfileID int            `json:"qualityProfileId"`

@@ -4,17 +4,12 @@ import type { Candidate, Evidence, EpisodeRef, Identification, ParsedName } from
 import { anidbFileUrl } from "../lib/anidb";
 import { bytes, dateTime, epLabel, episodeText } from "../lib/format";
 import { confidenceText, evidenceKindName, identificationSentence, originName, TIER_WORDS, viaText } from "../lib/identification";
-import { reasonInfo } from "../lib/reasons";
 import { Dialog } from "../ui/Dialog";
 import { ExternalLink } from "../ui/ExternalLink";
 import { Badge, Button, DefList, ErrorState, Loading, StateBadge } from "../ui/primitives";
 import { ReasonBadge, ReasonLine } from "../ui/Reason";
 import { Term } from "../ui/Term";
 import { TokenLegend, TokenText } from "../ui/TokenText";
-
-export function refText(r: EpisodeRef): string {
-  return `aid ${r.aid} ep ${epLabel(r.kind, r.number)}`;
-}
 
 /** Many references as short text, grouped by anime: "aid 144 ep 1–26". */
 export function refsText(refs: readonly EpisodeRef[]): string {
@@ -35,16 +30,6 @@ export function splitProvenance(p: string): [origin: string, path: string] {
   const i = p.indexOf(":");
   if (i <= 0 || i > 12) return ["", p];
   return [p.slice(0, i), p.slice(i + 1)];
-}
-
-/** The sentence of an identification or review reason, or "" (lib/reasons). */
-export function reasonSentence(code: string): string {
-  return code ? reasonInfo(code, "identification").text : "";
-}
-
-/** What a kind of evidence is, in words (lib/identification). */
-export function evidenceName(kind: string): string {
-  return evidenceKindName(kind);
 }
 
 const n = (v: unknown): number => (typeof v === "number" ? v : Number(v) || 0);
@@ -117,7 +102,7 @@ export function EvidenceTable({ evidence }: { evidence: Evidence[] }) {
           return (
             <tr key={e.id}>
               <td data-label="Kind" className="font-medium" data-evidence-kind={e.kind}>
-                {evidenceName(e.kind)}
+                {evidenceKindName(e.kind)}
               </td>
               <td data-label="Verdict">
                 <StateBadge value={e.verdict} />

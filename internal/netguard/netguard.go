@@ -138,8 +138,6 @@ type Response struct {
 // StatusError reports a response whose status the caller did not accept.
 type StatusError struct {
 	Status int
-	// Retryable is true for 429 and 5xx.
-	Retryable bool
 }
 
 func (e *StatusError) Error() string { return fmt.Sprintf("unexpected HTTP status %d", e.Status) }
@@ -163,14 +161,16 @@ func (c *Client) defaults() (maxBody int64, retries int, base, limit time.Durati
 	return
 }
 
-func (c *Client) now() time.Time {
+// Clock returns the time, from Now when it is set.
+func (c *Client) Clock() time.Time {
 	if c.Now != nil {
 		return c.Now()
 	}
 	return time.Now()
 }
 
-func (c *Client) sleep(ctx context.Context, d time.Duration) error {
+// Pause waits for d or until ctx ends, through Sleep when it is set.
+func (c *Client) Pause(ctx context.Context, d time.Duration) error {
 	if d <= 0 {
 		return ctx.Err()
 	}
@@ -193,18 +193,18 @@ func (c *Client) wait(ctx context.Context) error {
 		return ctx.Err()
 	}
 	c.mu.Lock()
-	now := c.now()
+	now := c.Clock()
 	at := c.next
 	if at.Before(now) {
 		at = now
 	}
 	c.next = at.Add(c.MinInterval)
 	c.mu.Unlock()
-	return c.sleep(ctx, at.Sub(now))
+	return c.Pause(ctx, at.Sub(now))
 }
 
-// retryAfter reads a Retry-After header: seconds, or an HTTP date.
-func retryAfter(h http.Header, now time.Time) (time.Duration, bool) {
+// RetryAfter reads a Retry-After header: seconds, or an HTTP date.
+func RetryAfter(h http.Header, now time.Time) (time.Duration, bool) {
 	v := strings.TrimSpace(h.Get("Retry-After"))
 	if v == "" {
 		return 0, false
@@ -275,8 +275,8 @@ func (c *Client) Do(ctx context.Context, build func(ctx context.Context) (*http.
 				}
 				return last, fmt.Errorf("%w (%d bytes)", ErrBodyTooLarge, maxBody)
 			case res.StatusCode == http.StatusTooManyRequests || res.StatusCode >= 500:
-				lastErr = &StatusError{Status: res.StatusCode, Retryable: true}
-				if d, ok := retryAfter(res.Header, c.now()); ok {
+				lastErr = &StatusError{Status: res.StatusCode}
+				if d, ok := RetryAfter(res.Header, c.Clock()); ok {
 					wait = d
 				}
 			default:
@@ -295,7 +295,7 @@ func (c *Client) Do(ctx context.Context, build func(ctx context.Context) (*http.
 		if wait > limit {
 			wait = limit
 		}
-		if err := c.sleep(ctx, wait); err != nil {
+		if err := c.Pause(ctx, wait); err != nil {
 			return last, err
 		}
 	}

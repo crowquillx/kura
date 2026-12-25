@@ -2,6 +2,7 @@ package quality
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/crowquillx/kura/internal/domain"
@@ -150,26 +151,11 @@ func (e *eval) requirement(rule, attr string, prov release.Provenance, satisfied
 
 func hasAll(have []string, want []string) (missing string, ok bool) {
 	for _, w := range want {
-		found := false
-		for _, h := range have {
-			if h == w || strings.HasPrefix(h, w+"-") {
-				found = true
-			}
-		}
-		if !found {
+		if !slices.ContainsFunc(have, func(h string) bool { return h == w || strings.HasPrefix(h, w+"-") }) {
 			return w, false
 		}
 	}
 	return "", true
-}
-
-func sourceRank(sources []string, tier string) int {
-	for i, s := range sources {
-		if s == tier {
-			return i
-		}
-	}
-	return -1
 }
 
 // meetsCutoff evaluates the cutoff predicate on attributes alone.
@@ -179,13 +165,13 @@ func meetsCutoff(p Profile, a release.Attrs, seadex string, listed bool) bool {
 		// the pick is, whatever its source.
 		return seadex == SeaDexBest
 	}
-	rank := sourceRank(p.Sources, a.SourceTier())
+	rank := slices.Index(p.Sources, a.SourceTier())
 	if rank < 0 || !a.Source.Provenance.Known() {
 		return false
 	}
 	want := 0
 	if p.Cutoff.Source != "" {
-		want = sourceRank(p.Sources, p.Cutoff.Source)
+		want = slices.Index(p.Sources, p.Cutoff.Source)
 	}
 	if want < 0 || rank > want {
 		return false
@@ -203,7 +189,7 @@ func (e *eval) native(c Candidate) {
 	p, a := e.p, c.Attrs
 	// Source.
 	tier := a.SourceTier()
-	rank := sourceRank(p.Sources, tier)
+	rank := slices.Index(p.Sources, tier)
 	switch {
 	case tier == "" || !a.Source.Provenance.Known():
 		if p.SourceStrict {

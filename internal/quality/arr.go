@@ -622,14 +622,12 @@ func (f ArrFormat) matches(in foldedInput) (bool, error) {
 		return true, nil
 	}
 	type group struct{ any, requiredFailed bool }
-	var order []string
 	groups := map[string]*group{}
 	for _, s := range f.Specifications {
 		g := groups[s.Implementation]
 		if g == nil {
 			g = &group{}
 			groups[s.Implementation] = g
-			order = append(order, s.Implementation)
 		}
 		if g.requiredFailed || (g.any && !s.Required) {
 			continue // the group is decided as far as this one can change it
@@ -644,8 +642,8 @@ func (f ArrFormat) matches(in foldedInput) (bool, error) {
 			g.requiredFailed = true
 		}
 	}
-	for _, k := range order {
-		if g := groups[k]; g.requiredFailed || !g.any {
+	for _, g := range groups {
+		if g.requiredFailed || !g.any {
 			return false, nil
 		}
 	}
@@ -669,10 +667,13 @@ func (a *Arr) Match(in ArrInput) (matched []ArrFormatMatch, timedOut []string) {
 	return matched, timedOut
 }
 
-func (a *Arr) formatByName(name string) (ArrFormat, bool) {
-	for _, f := range a.Formats {
-		if strings.EqualFold(f.Name, name) {
-			return f, true
+// firstFormat returns the format of the first name that exists.
+func (a *Arr) firstFormat(names []string) (ArrFormat, bool) {
+	for _, n := range names {
+		for _, f := range a.Formats {
+			if strings.EqualFold(f.Name, n) {
+				return f, true
+			}
 		}
 	}
 	return ArrFormat{}, false
@@ -688,10 +689,8 @@ func (a *Arr) addMarked(matched []ArrFormatMatch, names []string) []ArrFormatMat
 			}
 		}
 	}
-	for _, n := range names {
-		if f, ok := a.formatByName(n); ok {
-			return append(matched, ArrFormatMatch{Name: f.Name, Score: f.Score, Via: "seadex_mark"})
-		}
+	if f, ok := a.firstFormat(names); ok {
+		return append(matched, ArrFormatMatch{Name: f.Name, Score: f.Score, Via: "seadex_mark"})
 	}
 	return matched
 }
@@ -700,12 +699,8 @@ func (a *Arr) addMarked(matched []ArrFormatMatch, names []string) []ArrFormatMat
 // section; "" when none of the configured names exists.
 func (a *Arr) SeaDexFormats() (best, alt, remux string) {
 	first := func(names []string) string {
-		for _, n := range names {
-			if f, ok := a.formatByName(n); ok {
-				return f.Name
-			}
-		}
-		return ""
+		f, _ := a.firstFormat(names)
+		return f.Name
 	}
 	return first(a.SeaDex.Best), first(a.SeaDex.Alt), first(a.SeaDex.Remux)
 }

@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -539,10 +541,7 @@ func (a *App) MergedMeta(ctx context.Context) (map[int]*library.Meta, error) {
 	if err != nil {
 		return nil, err
 	}
-	var data *datasets.Loaded
-	if d, _, derr := a.Data(ctx); derr == nil {
-		data = d
-	}
+	data, _, _ := a.Data(ctx) // nil when no dataset is loaded
 	aids := map[int]bool{}
 	for aid := range base {
 		aids[aid] = true
@@ -727,10 +726,7 @@ func (a *App) refreshMetadata(ctx context.Context, aid int, force, own bool) (So
 			res.AniZip = "fetched"
 		}
 	}
-	var data *datasets.Loaded
-	if d, _, err := a.Data(ctx); err == nil {
-		data = d
-	}
+	data, _, _ := a.Data(ctx) // nil when no dataset is loaded
 	ids, source := animeLinks(data, aid), "animap"
 	if len(ids) == 0 && zip != nil && zip.AniListID > 0 {
 		ids, source = []int{zip.AniListID}, SourceAniZip
@@ -943,17 +939,11 @@ func (a *App) queueImages(ctx context.Context, aid int, layers []library.Facts) 
 // metadata.episode_thumbnails, leaves images nobody asked for; this asks
 // for them, from what is stored. It sends nothing.
 func (a *App) QueueMissingImages(ctx context.Context) (int, error) {
-	if !a.SettingBool(ctx, SettingMetadataImages) {
-		return 0, nil
-	}
 	ext, err := a.loadExternal(ctx)
 	if err != nil {
 		return 0, err
 	}
-	var data *datasets.Loaded
-	if d, _, derr := a.Data(ctx); derr == nil {
-		data = d
-	}
+	data, _, _ := a.Data(ctx) // nil when no dataset is loaded
 	aids := map[int]bool{}
 	for aid := range ext.states {
 		aids[aid] = true
@@ -961,12 +951,7 @@ func (a *App) QueueMissingImages(ctx context.Context) (int, error) {
 	for aid := range ext.zip {
 		aids[aid] = true
 	}
-	list := make([]int, 0, len(aids))
-	for aid := range aids {
-		list = append(list, aid)
-	}
-	sort.Ints(list)
-	return a.queueStoredImages(ctx, ext, data, list)
+	return a.queueStoredImages(ctx, ext, data, slices.Sorted(maps.Keys(aids)))
 }
 
 // queueStoredImages queues the images of the anime given from what the
@@ -1018,10 +1003,10 @@ type ImageDownloads struct {
 }
 
 // DownloadImages downloads queued images: posters, backdrops and banners
-// first, then stills, at most limit of them (0 means no limit) and at most
-// maxThumbs stills (negative means no limit). A failure never blocks
-// anything: the image is tried again on a later run, three times in all.
-func (a *App) DownloadImages(ctx context.Context, limit, maxThumbs int, beat func(context.Context) error) (ImageDownloads, error) {
+// first, then stills, at most maxThumbs of the stills (negative means no
+// limit). A failure never blocks anything: the image is tried again on a
+// later run, three times in all.
+func (a *App) DownloadImages(ctx context.Context, maxThumbs int, beat func(context.Context) error) (ImageDownloads, error) {
 	defer a.imgIdx.Store(nil)
 	res := ImageDownloads{AIDs: []int{}}
 	if !a.SettingBool(ctx, SettingMetadataImages) {
@@ -1032,7 +1017,7 @@ func (a *App) DownloadImages(ctx context.Context, limit, maxThumbs int, beat fun
 	tried := map[string]bool{}
 	aids, lost := map[int]bool{}, map[int]bool{}
 	thumbs := 0
-	for limit <= 0 || res.Downloaded+res.Failed < limit {
+	for {
 		rows, err := q.ListPendingMetadataImages(ctx, 50)
 		if err != nil {
 			return res, err
@@ -1041,9 +1026,6 @@ func (a *App) DownloadImages(ctx context.Context, limit, maxThumbs int, beat fun
 		for _, r := range rows {
 			if tried[r.Url] || (r.Kind == "thumb" && maxThumbs >= 0 && thumbs >= maxThumbs) {
 				continue
-			}
-			if limit > 0 && res.Downloaded+res.Failed >= limit {
-				break
 			}
 			if err := ctx.Err(); err != nil {
 				return res, err
@@ -1090,24 +1072,14 @@ func (a *App) DownloadImages(ctx context.Context, limit, maxThumbs int, beat fun
 			break
 		}
 	}
-	for aid := range aids {
-		res.AIDs = append(res.AIDs, aid)
-	}
-	sort.Ints(res.AIDs)
+	res.AIDs = append(res.AIDs, slices.Sorted(maps.Keys(aids))...)
 	// A poster that failed for good gives way to the next source's.
 	if len(lost) > 0 {
-		list := make([]int, 0, len(lost))
-		for aid := range lost {
-			list = append(list, aid)
-		}
-		sort.Ints(list)
+		list := slices.Sorted(maps.Keys(lost))
 		if ext, err := a.loadExternal(ctx); err != nil {
 			return res, err
 		} else {
-			var data *datasets.Loaded
-			if d, _, derr := a.Data(ctx); derr == nil {
-				data = d
-			}
+			data, _, _ := a.Data(ctx) // nil when no dataset is loaded
 			if _, err := a.queueStoredImages(ctx, ext, data, list); err != nil {
 				return res, err
 			}
@@ -1118,9 +1090,9 @@ func (a *App) DownloadImages(ctx context.Context, limit, maxThumbs int, beat fun
 	return res, err
 }
 
-// libraryAIDs lists the AniDB IDs of the anime the library holds a
+// LibraryAIDs lists the AniDB IDs of the anime the library holds a
 // publishable file of.
-func (a *App) libraryAIDs(ctx context.Context) ([]int, error) {
+func (a *App) LibraryAIDs(ctx context.Context) ([]int, error) {
 	rows, err := a.Store.Q().ListLibraryAIDs(ctx)
 	if err != nil {
 		return nil, err
@@ -1135,7 +1107,7 @@ func (a *App) libraryAIDs(ctx context.Context) ([]int, error) {
 // DueMetadata lists the library anime whose metadata was never fetched or
 // is due again, never-fetched first.
 func (a *App) DueMetadata(ctx context.Context) ([]int, error) {
-	aids, err := a.libraryAIDs(ctx)
+	aids, err := a.LibraryAIDs(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -1145,7 +1117,7 @@ func (a *App) DueMetadata(ctx context.Context) ([]int, error) {
 // dueRefresh is DueMetadata with the monitored anime the library does not
 // hold yet: their air dates decide when an episode is wanted.
 func (a *App) dueRefresh(ctx context.Context) ([]int, error) {
-	aids, err := a.libraryAIDs(ctx)
+	aids, err := a.LibraryAIDs(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -1316,7 +1288,7 @@ func (a *App) runMetadataRefresh(ctx context.Context, j worker.Job) (res any, er
 	}
 	// Posters and backdrops now; stills are left to the image job, which
 	// can take minutes for a long show.
-	img, err := a.DownloadImages(ctx, 0, 0, j.Beat)
+	img, err := a.DownloadImages(ctx, 0, j.Beat)
 	if err != nil {
 		a.Log.Warn("image download stopped", "error", err)
 	}
@@ -1345,7 +1317,7 @@ func (a *App) runMetadataRefresh(ctx context.Context, j worker.Job) (res any, er
 func (a *App) runMetadataImages(ctx context.Context, j worker.Job) (any, error) {
 	ctx2, cancel := context.WithTimeout(ctx, imagesBudget)
 	defer cancel()
-	res, err := a.DownloadImages(ctx2, 0, -1, j.Beat)
+	res, err := a.DownloadImages(ctx2, -1, j.Beat)
 	if err != nil && ctx.Err() != nil {
 		return nil, err
 	}
@@ -1383,10 +1355,6 @@ func (a *App) metadataSchedules(ctx context.Context) []worker.Schedule {
 	return out
 }
 
-// LibraryAIDs lists the AniDB IDs of the anime the library holds a
-// publishable file of.
-func (a *App) LibraryAIDs(ctx context.Context) ([]int, error) { return a.libraryAIDs(ctx) }
-
 // MetadataStatus is what the metadata sources hold.
 type MetadataStatus struct {
 	AniList           bool `json:"anilist_enabled"`
@@ -1408,7 +1376,7 @@ func (a *App) MetadataStatus(ctx context.Context) (MetadataStatus, error) {
 	var st MetadataStatus
 	st.AniList, st.AniZip = a.MetadataSources(ctx)
 	st.Images, st.EpisodeThumbnails = a.SettingBool(ctx, SettingMetadataImages), a.SettingBool(ctx, SettingEpisodeThumbnails)
-	aids, err := a.libraryAIDs(ctx)
+	aids, err := a.LibraryAIDs(ctx)
 	if err != nil {
 		return st, err
 	}
@@ -1423,10 +1391,7 @@ func (a *App) MetadataStatus(ctx context.Context) (MetadataStatus, error) {
 		return st, err
 	}
 	st.AniListRecords, st.AniZipReplies = len(ext.media), len(ext.zip)
-	var data *datasets.Loaded
-	if d, _, err := a.Data(ctx); err == nil {
-		data = d
-	}
+	data, _, _ := a.Data(ctx) // nil when no dataset is loaded
 	st.SourceOrder = a.sourceOrder(ctx)
 	for _, aid := range aids {
 		if before, after := ext.layers(data, aid, st.SourceOrder); len(before)+len(after) > 0 {

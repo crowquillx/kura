@@ -1,9 +1,9 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LayoutPreview, Presentation, PresentationShow } from "../api/types";
-import { toast, Toaster } from "../ui/Toast";
+import { renderWithQuery } from "../test/server";
+import { toast } from "../ui/Toast";
 import { DeletePresentationDialog, ShowsView } from "./presentations";
 
 const PRESENTATION: Presentation = { id: 3, name: "main", root_path: "/srv/lib", mode: "franchise", show_id_mode: "none", season_order: "release", naming_options: {}, created_at: "2026-01-01T00:00:00Z" };
@@ -131,22 +131,13 @@ function server(opts: ServerOptions = {}) {
 const real = (calls: Call[]) => calls.filter((c) => (c.body as { dry_run?: boolean } | undefined)?.dry_run !== true);
 const dry = (calls: Call[]) => calls.filter((c) => (c.body as { dry_run?: boolean } | undefined)?.dry_run === true);
 
-function wrap(ui: React.ReactNode) {
-  return render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      {ui}
-      <Toaster />
-    </QueryClientProvider>,
-  );
-}
-
 beforeEach(() => toast.clear());
 afterEach(() => vi.unstubAllGlobals());
 
 describe("ShowsView", () => {
   it("lists the stored shows and seasons, with frozen names, season posters and out-of-order seasons flagged", async () => {
     server();
-    wrap(<ShowsView presentation={PRESENTATION} />);
+    renderWithQuery(<ShowsView presentation={PRESENTATION} />);
     const shows = await screen.findAllByTestId("stored-show");
     expect(shows).toHaveLength(2);
     const [naruto, bleach] = shows as [HTMLElement, HTMLElement];
@@ -177,7 +168,7 @@ describe("ShowsView", () => {
   it("renumbers behind the server's dry run: the preview is the server's answer, the confirmation the same call without dry_run", async () => {
     const calls = server();
     const user = userEvent.setup();
-    wrap(<ShowsView presentation={PRESENTATION} />);
+    renderWithQuery(<ShowsView presentation={PRESENTATION} />);
     await user.click(await screen.findByRole("button", { name: "Renumber Naruto" }));
     const dialog = screen.getByRole("dialog", { name: "Renumber the seasons of Naruto?" });
     expect(dialog).toHaveTextContent("Nothing moves on disk now: the links move at the next publish.");
@@ -209,7 +200,7 @@ describe("ShowsView", () => {
     const renamed: PresentationShow = { ...NARUTO, title: "NARUTO", folder_name: "NARUTO (2002) [anidb-239]", title_changed: false, seasons: NARUTO.seasons.map((s) => ({ ...s, title: s.current_title })) };
     const calls = server({ preview: () => previewOf(renamed) });
     const user = userEvent.setup();
-    wrap(<ShowsView presentation={PRESENTATION} />);
+    renderWithQuery(<ShowsView presentation={PRESENTATION} />);
     await user.click(await screen.findByRole("button", { name: "Rename Naruto from metadata" }));
     const dialog = screen.getByRole("dialog", { name: "Take the names of Naruto from metadata?" });
     const preview = await within(dialog).findByTestId("layout-preview");
@@ -226,7 +217,7 @@ describe("ShowsView", () => {
       preview: (_path, b) => previewOf({ ...NARUTO, title: String(b.title), year: Number(b.year) || null, folder_name: `${String(b.title)} [anidb-239]` }),
     });
     const user = userEvent.setup();
-    wrap(<ShowsView presentation={PRESENTATION} />);
+    renderWithQuery(<ShowsView presentation={PRESENTATION} />);
     await user.click(await screen.findByRole("button", { name: "Rename Naruto" }));
     const dialog = screen.getByRole("dialog", { name: "Rename Naruto" });
     const confirm = within(dialog).getByRole("button", { name: "Rename show" });
@@ -255,7 +246,7 @@ describe("ShowsView", () => {
       preview: (_path, b) => (b.title === "Bleach" ? { status: 409, code: "folder_taken", message: "another show has the folder Bleach (2004)" } : b.year === 99 ? { status: 422, code: "validation_failed", message: "invalid", fields: { year: "a year has four digits" } } : previewOf(NARUTO)),
     });
     const user = userEvent.setup();
-    wrap(<ShowsView presentation={PRESENTATION} />);
+    renderWithQuery(<ShowsView presentation={PRESENTATION} />);
     await user.click(await screen.findByRole("button", { name: "Rename Naruto" }));
     const dialog = screen.getByRole("dialog", { name: "Rename Naruto" });
     const confirm = within(dialog).getByRole("button", { name: "Rename show" });
@@ -280,7 +271,7 @@ describe("ShowsView", () => {
   it("says why the publish plan is missing when the server could not compute it", async () => {
     server({ preview: () => previewOf(RENUMBERED, { plan: { available: false, reason: "no storage root can hold link targets; run an import first", op_counts: {}, ops_total: 0, removals: 0, moves: [], moves_total: 0 } }) });
     const user = userEvent.setup();
-    wrap(<ShowsView presentation={PRESENTATION} />);
+    renderWithQuery(<ShowsView presentation={PRESENTATION} />);
     await user.click(await screen.findByRole("button", { name: "Renumber Naruto" }));
     const dialog = screen.getByRole("dialog");
     expect(await within(dialog).findByTestId("layout-preview-unavailable")).toHaveTextContent("The publish plan is not available: no storage root can hold link targets; run an import first");
@@ -300,7 +291,7 @@ describe("ShowsView", () => {
             : previewOf(RENUMBERED),
     });
     const user = userEvent.setup();
-    wrap(<ShowsView presentation={PRESENTATION} />);
+    renderWithQuery(<ShowsView presentation={PRESENTATION} />);
     const place = async () => {
       await user.click((await screen.findAllByRole("button", { name: "Place Shippuuden" }))[0] as HTMLElement);
       return screen.getByRole("dialog", { name: "Place Naruto Shippuden" });
@@ -365,7 +356,7 @@ describe("ShowsView", () => {
     };
     const calls = server({ shows: [NARUTO, BLEACH, STRAY], preview: () => previewOf({ ...BLEACH, seasons: [...BLEACH.seasons, { ...STRAY.seasons[0]!, season: 2 }] }, { before: BLEACH }) });
     const user = userEvent.setup();
-    wrap(<ShowsView presentation={PRESENTATION} />);
+    renderWithQuery(<ShowsView presentation={PRESENTATION} />);
     expect((await screen.findAllByTestId("season-franchise-show"))[0]).toHaveTextContent("Its franchise is in Bleach (2004) [anidb-2369]");
     // Only the flagged season offers the move.
     expect(screen.getAllByRole("button", { name: /^Move .* to / })).toHaveLength(screen.getAllByTestId("season-franchise-show").length);
@@ -384,7 +375,7 @@ describe("ShowsView", () => {
   it("keeps the dialog open, explains a taken season from the dry run, and sends nothing", async () => {
     const calls = server({ preview: (_path, b) => (b.season === 1 ? { status: 409, code: "season_taken", message: "season 1 of the show is taken" } : previewOf(NARUTO)) });
     const user = userEvent.setup();
-    wrap(<ShowsView presentation={PRESENTATION} />);
+    renderWithQuery(<ShowsView presentation={PRESENTATION} />);
     await user.click((await screen.findAllByRole("button", { name: "Place Shippuuden" }))[0] as HTMLElement);
     const dialog = screen.getByRole("dialog");
     const number = within(dialog).getByLabelText("Season number");
@@ -399,7 +390,7 @@ describe("ShowsView", () => {
   it("explains the three show ID modes with what each costs, and sets the presentation's mode", async () => {
     const calls = server();
     const user = userEvent.setup();
-    wrap(<ShowsView presentation={PRESENTATION} />);
+    renderWithQuery(<ShowsView presentation={PRESENTATION} />);
     await screen.findAllByTestId("stored-show");
     const card = screen.getByTestId("show-id-mode");
     // Two sentences per mode: what it does, and its risk.
@@ -425,7 +416,7 @@ describe("ShowsView", () => {
   it("sets one show's own show ID mode, shows the ID its tvshow.nfo carries, and does not offer TMDB where it is refused", async () => {
     const calls = server();
     const user = userEvent.setup();
-    wrap(<ShowsView presentation={PRESENTATION} />);
+    renderWithQuery(<ShowsView presentation={PRESENTATION} />);
     const [naruto, bleach] = (await screen.findAllByTestId("stored-show")) as [HTMLElement, HTMLElement];
     const own = within(naruto).getByLabelText("Show ID mode of Naruto");
     expect(own).toHaveValue("inherit");
@@ -444,7 +435,7 @@ describe("ShowsView", () => {
   it("orders the seasons by hand with the arrow buttons, by dragging, or by release date, behind the server's dry run", async () => {
     const calls = server();
     const user = userEvent.setup();
-    wrap(<ShowsView presentation={PRESENTATION} />);
+    renderWithQuery(<ShowsView presentation={PRESENTATION} />);
     await user.click(await screen.findByRole("button", { name: "Reorder Naruto" }));
     const dialog = screen.getByRole("dialog", { name: "Order the seasons of Naruto" });
     const names = () => within(dialog).getAllByTestId("season-order-item").map((li) => Number(li.dataset.animeId));
@@ -481,7 +472,7 @@ describe("ShowsView", () => {
     const kept: PresentationShow = { ...BLEACH, automatic_order: true, reordered_at: "2026-12-02T08:00:00Z", seasons: [{ ...BLEACH.seasons[0]!, start_date_source: "first_episode" }] };
     const calls = server({ shows: [manual, kept] });
     const user = userEvent.setup();
-    wrap(<ShowsView presentation={PRESENTATION} />);
+    renderWithQuery(<ShowsView presentation={PRESENTATION} />);
     const [naruto, bleach] = (await screen.findAllByTestId("stored-show")) as [HTMLElement, HTMLElement];
     expect(naruto).toHaveAttribute("data-season-order", "manual");
     expect(within(naruto).getByText("manual order")).toBeInTheDocument();
@@ -503,7 +494,7 @@ describe("ShowsView", () => {
   it("says the next publish renumbers a show kept in release order, and sets the presentation's season order", async () => {
     const calls = server({ shows: [{ ...NARUTO, automatic_order: true }] });
     const user = userEvent.setup();
-    wrap(<ShowsView presentation={PRESENTATION} />);
+    renderWithQuery(<ShowsView presentation={PRESENTATION} />);
     const naruto = await screen.findByTestId("stored-show");
     expect(naruto).toHaveTextContent("The next publish puts the seasons in release order.");
     const card = screen.getByTestId("season-order-mode");
@@ -515,11 +506,11 @@ describe("ShowsView", () => {
 
   it("says why a presentation in AniDB mode has no shows, and when nothing is stored yet", async () => {
     server({ notFranchise: true });
-    const { unmount } = wrap(<ShowsView presentation={{ ...PRESENTATION, mode: "anidb" }} />);
+    const { unmount } = renderWithQuery(<ShowsView presentation={{ ...PRESENTATION, mode: "anidb" }} />);
     expect(await screen.findByText("This presentation has no stored shows")).toBeInTheDocument();
     unmount();
     server({ shows: [] });
-    wrap(<ShowsView presentation={PRESENTATION} />);
+    renderWithQuery(<ShowsView presentation={PRESENTATION} />);
     expect(await screen.findByText("No shows are stored yet")).toBeInTheDocument();
   });
 });
@@ -529,7 +520,7 @@ describe("DeletePresentationDialog", () => {
     const calls = server();
     const user = userEvent.setup();
     const onClose = vi.fn();
-    wrap(<DeletePresentationDialog presentation={PRESENTATION} onClose={onClose} />);
+    renderWithQuery(<DeletePresentationDialog presentation={PRESENTATION} onClose={onClose} />);
     await user.click(screen.getByRole("button", { name: "Delete presentation" }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(calls).toEqual([{ method: "DELETE", path: "/presentations/3", body: undefined }]);
@@ -539,7 +530,7 @@ describe("DeletePresentationDialog", () => {
     const calls = server({ inUse: true });
     const user = userEvent.setup();
     const onClose = vi.fn();
-    wrap(<DeletePresentationDialog presentation={PRESENTATION} onClose={onClose} />);
+    renderWithQuery(<DeletePresentationDialog presentation={PRESENTATION} onClose={onClose} />);
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Delete presentation" }));
     const counts = await screen.findByTestId("in-use-counts");

@@ -108,9 +108,5 @@ func NewTMDB() *TMDB {
 func (f *TMDB) Total() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	n := 0
-	for _, v := range f.Hits {
-		n += v
-	}
-	return n
+	return sumHits(f.Hits)
 }

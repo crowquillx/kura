@@ -280,7 +280,7 @@ A symlink stores a path as text. Whoever follows the link resolves that text in 
 
 > **A link target must be a path that is valid inside the media server's container.**
 
-Kura may see the same mount at a different path. Each storage root therefore has two paths (`storage_roots.path` and `storage_roots.media_path`), and `fsmeta.PathMap` translates between the namespaces, longest prefix first, in both directions. It is lexical, and it rejects relative paths, any `..` component and paths under no mapping.
+Kura may see the same mount at a different path. Each storage root therefore has two paths (`storage_roots.path` and `storage_roots.media_path`), and `fsmeta.PathMap` translates between the namespaces, longest prefix first. It is lexical, and it rejects relative paths, any `..` component and paths under no mapping.
 
 | | Kura's view | Media server's view |
 |---|---|---|

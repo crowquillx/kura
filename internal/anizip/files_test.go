@@ -36,12 +36,12 @@ func (s *memState) SaveFilesState(_ context.Context, v []byte) error {
 	return nil
 }
 
-func filesSetup(t *testing.T, budget int) (*testfakes.AniZipFiles, *Files, *clock, *memState) {
+func filesSetup(t *testing.T, budget int) (*testfakes.AniZipFiles, *Files, *testfakes.FakeClock, *memState) {
 	t.Helper()
 	fake := testfakes.NewAniZipFiles()
 	t.Cleanup(fake.Close)
 	st := &memState{}
-	ck := &clock{now: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)}
+	ck := testfakes.NewFakeClock()
 	c := NewFiles(FilesConfig{BaseURL: fake.URL + "/", AllowPrivate: true, Version: "1.2.3", DailyBudget: budget}, st)
 	c.HTTP.Now, c.HTTP.Sleep = ck.Now, ck.Sleep
 	return fake, c, ck, st
@@ -150,13 +150,13 @@ func TestFilesSpacingAndBudget(t *testing.T) {
 		}
 	}
 	// One second between requests: the second and the third waited.
-	if len(ck.slept) != 2 || ck.slept[0] != FilesInterval || ck.slept[1] != FilesInterval {
-		t.Errorf("waits %v", ck.slept)
+	if len(ck.Sleeps) != 2 || ck.Sleeps[0] != FilesInterval || ck.Sleeps[1] != FilesInterval {
+		t.Errorf("waits %v", ck.Sleeps)
 	}
 	if _, err := c.ByED2K(ctx, sampleED2K); !errors.Is(err, ErrFilesBudget) || fake.Total() != 3 {
 		t.Fatalf("over the budget: %v (%d requests)", err, fake.Total())
 	}
-	ck.advance(14 * time.Hour) // the next UTC day
+	ck.Advance(14 * time.Hour) // the next UTC day
 	if _, err := c.ByED2K(ctx, sampleED2K); err != nil || fake.Total() != 4 {
 		t.Fatalf("next day: %v (%d requests)", err, fake.Total())
 	}
@@ -193,30 +193,30 @@ func TestFilesBackoff(t *testing.T) {
 	}
 	// 5xx without Retry-After: fifteen minutes, doubling with each failure
 	// in a row (this is the second).
-	ck.advance(11 * time.Minute)
+	ck.Advance(11 * time.Minute)
 	fake.Set(http.StatusBadGateway, "")
 	if _, err := c.ByED2K(ctx, sampleED2K); !errors.As(err, &be) || until() != 30*time.Minute {
 		t.Fatalf("502: %v, back-off %v", err, until())
 	}
 	// A Retry-After far in the future is capped, a tiny one raised.
-	ck.advance(31 * time.Minute)
+	ck.Advance(31 * time.Minute)
 	fake.Set(http.StatusServiceUnavailable, "999999999")
 	if _, err := c.ByED2K(ctx, sampleED2K); !errors.As(err, &be) || until() != 24*time.Hour {
 		t.Fatalf("503 with a huge Retry-After: back-off %v", until())
 	}
-	ck.advance(25 * time.Hour)
+	ck.Advance(25 * time.Hour)
 	fake.Set(http.StatusTooManyRequests, "0")
 	if _, err := c.ByED2K(ctx, sampleED2K); !errors.As(err, &be) || until() != time.Minute {
 		t.Fatalf("429 with Retry-After 0: back-off %v", until())
 	}
 	// A refusal is a reason to stop as well: the API may have closed.
-	ck.advance(2 * time.Minute)
+	ck.Advance(2 * time.Minute)
 	fake.Set(http.StatusForbidden, "")
 	if _, err := c.ByED2K(ctx, sampleED2K); !errors.As(err, &be) || be.Reason != "HTTP 403" {
 		t.Fatalf("403: %v", err)
 	}
 	// A success ends the doubling.
-	ck.advance(25 * time.Hour)
+	ck.Advance(25 * time.Hour)
 	fake.Set(0, "")
 	if _, err := c.ByED2K(ctx, sampleED2K); err != nil {
 		t.Fatal(err)
@@ -232,7 +232,7 @@ func TestFilesBodyCapAndUnreachable(t *testing.T) {
 		_, _ = w.Write([]byte(`{"id":1,"notes":"` + strings.Repeat("x", MaxFilesBody) + `"}`))
 	}))
 	defer big.Close()
-	ck := &clock{now: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)}
+	ck := testfakes.NewFakeClock()
 	c := NewFiles(FilesConfig{BaseURL: big.URL, AllowPrivate: true}, &memState{})
 	c.HTTP.Now, c.HTTP.Sleep = ck.Now, ck.Sleep
 	var be *FilesBackoffError

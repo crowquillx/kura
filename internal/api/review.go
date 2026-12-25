@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/crowquillx/kura/internal/datasets"
@@ -30,7 +32,7 @@ type candidate struct {
 
 // candidatesOf gathers the distinct readings of the evidence rows.
 func candidatesOf(evidence []db.IdentificationEvidence) []candidate {
-	var out []candidate
+	out := []candidate{}
 	index := map[string]int{}
 	for _, ev := range evidence {
 		var readings []identify.Reading
@@ -48,18 +50,10 @@ func candidatesOf(evidence []db.IdentificationEvidence) []candidate {
 				index[key] = i
 				out = append(out, candidate{Refs: rd.Refs, Label: identify.RefsLabel(rd.Refs), Via: []string{}})
 			}
-			via := ev.Kind + ":" + rd.Via
-			seen := false
-			for _, v := range out[i].Via {
-				seen = seen || v == via
-			}
-			if !seen {
+			if via := ev.Kind + ":" + rd.Via; !slices.Contains(out[i].Via, via) {
 				out[i].Via = append(out[i].Via, via)
 			}
 		}
-	}
-	if out == nil {
-		out = []candidate{}
 	}
 	return out
 }
@@ -489,11 +483,7 @@ func provisionalEpisodes(p provisionalInput, eps []episodeInput, release parse.R
 	if spec.Title == "" || len(spec.Title) > 300 || parse.NormalizeTitle(spec.Title) == "" {
 		fields["provisional.title"] = "required, at most 300 characters"
 	}
-	okType := false
-	for _, t := range importer.AnimeTypes {
-		okType = okType || t == p.Type
-	}
-	if !okType {
+	if !slices.Contains(importer.AnimeTypes, p.Type) {
 		fields["provisional.type"] = "one of " + strings.Join(importer.AnimeTypes, ", ")
 	}
 	if p.EpisodeCount != nil {
@@ -702,16 +692,11 @@ func (s *Server) setPercents(ctx context.Context, q *db.Queries, assetID int64, 
 }
 
 func (s *Server) aidOf(ctx context.Context, q *db.Queries, animeID int64) int64 {
-	all, err := q.ListAnime(ctx)
+	a, err := q.GetAnime(ctx, animeID)
 	if err != nil {
 		return 0
 	}
-	for _, a := range all {
-		if a.ID == animeID {
-			return a.AnidbAid.Int64
-		}
-	}
-	return 0
+	return a.AnidbAid.Int64
 }
 
 func (s *Server) writeCurrent(w http.ResponseWriter, r *http.Request, assetID int64, extra M) error {
@@ -1002,7 +987,7 @@ func (s *Server) handleCandidates(w http.ResponseWriter, r *http.Request) error 
 					best = max(best, 1)
 				}
 			}
-			if aid, err := parseAID(query); err == nil && aid == rec.AID {
+			if query == strconv.Itoa(rec.AID) {
 				best = 4
 			}
 			if best > 0 {
@@ -1062,14 +1047,6 @@ func (s *Server) handleCandidates(w http.ResponseWriter, r *http.Request) error 
 		}
 	}
 	return writeJSON(w, http.StatusOK, out)
-}
-
-func parseAID(s string) (int, error) {
-	var n int
-	if _, err := fmt.Sscanf(s, "%d", &n); err != nil || fmt.Sprint(n) != s {
-		return 0, errors.New("not a number")
-	}
-	return n, nil
 }
 
 // haveEpisodes returns the episodes that a usable asset is linked to.

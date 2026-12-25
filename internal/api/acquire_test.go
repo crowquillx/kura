@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -47,12 +48,7 @@ func kulotFiles() []testfakes.FakeFile {
 // has reports whether a JSON list holds a string.
 func has(list any, want string) bool {
 	l, _ := list.([]any)
-	for _, v := range l {
-		if v == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(l, any(want))
 }
 
 func rejectionCodes(decision any) []string {
@@ -95,17 +91,7 @@ func TestAcquisitionThroughTheAPI(t *testing.T) {
 			o.TuneIndexer = func(c *indexer.Config) { c.RatePerMinute, c.CacheTTL = -1, -1 }
 			o.TuneSeaDex = func(c *seadex.Client) { c.HTTP().Sleep = func(context.Context, time.Duration) error { return nil } }
 		},
-		datasets: func(rt *app.App) error {
-			lists, animap, err := testfakes.WriteDatasets(t.TempDir())
-			if err != nil {
-				return err
-			}
-			if _, err := rt.Datasets().ImportFile(context.Background(), "anime-lists", lists); err != nil {
-				return err
-			}
-			_, err = rt.Datasets().ImportFile(context.Background(), "animap", animap)
-			return err
-		}})
+		datasets: syntheticDatasets(t)})
 	h.rt.SetAcquireHook(nil, func(s *acquire.Settings) { s.PollInterval, s.Polls = 5*time.Millisecond, 3 })
 	h.setupAndLogin()
 	h.addRoots()
@@ -263,13 +249,7 @@ func TestAcquisitionThroughTheAPI(t *testing.T) {
 		t.Fatalf("search job: %v", j["result"])
 	}
 	acqID := int64(grabbed[0].(float64))
-	settled := func(id int64) func() bool {
-		return func() bool {
-			a := h.want(h.do("GET", fmt.Sprintf("/acquisitions/%d", id), nil), 200).Body
-			return a["state"] == "available" && a["import_step"] == "settled"
-		}
-	}
-	h.eventually("the acquisition to be imported", settled(acqID))
+	h.waitImported("the acquisition to be imported", acqID)
 	detail := h.want(h.do("GET", fmt.Sprintf("/acquisitions/%d", acqID), nil), 200)
 	for _, secret := range []string{e2eKey, e2eToken, "magnet:", "apikey"} {
 		if strings.Contains(string(detail.Raw), secret) {
@@ -354,7 +334,7 @@ func TestAcquisitionThroughTheAPI(t *testing.T) {
 	}
 	g := h.want(h.do("POST", "/search/grab", M{"search_id": search.Body["search_id"], "key": cands[relZoku]["key"]}), 201)
 	zokuID := int64(g.Body["acquisition_id"].(float64))
-	h.eventually("the manual grab to be imported", settled(zokuID))
+	h.waitImported("the manual grab to be imported", zokuID)
 	if a := h.want(h.do("GET", fmt.Sprintf("/acquisitions/%d", zokuID), nil), 200).Body; a["aid"] != float64(testfakes.AIDShiroZoku) || a["action"] != "manual" {
 		t.Fatalf("manual grab: %v", a)
 	}
@@ -387,7 +367,7 @@ func TestAcquisitionThroughTheAPI(t *testing.T) {
 		t.Fatalf("upgrade search job: %v", j["result"])
 	}
 	upID := int64(grabbed[0].(float64))
-	h.eventually("the upgrade to be imported", settled(upID))
+	h.waitImported("the upgrade to be imported", upID)
 	newPath, newTarget := epLink()
 	if newPath != linkPath || newTarget != "/media/remote/__all__/"+relBatch+"/[Kulot] Kura no Shiro - 03 [BD 1080p HEVC FLAC].mkv" {
 		t.Fatalf("episode 3 after the upgrade: %q -> %q (was %q)", newPath, newTarget, linkPath)

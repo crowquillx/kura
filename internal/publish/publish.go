@@ -13,7 +13,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io/fs"
+	"maps"
 	"path/filepath"
 	"strings"
 
@@ -24,6 +24,12 @@ import (
 // creates. Names with this prefix are reserved inside the library root:
 // Recover and CleanTemps delete them.
 const TempPrefix = ".kura-tmp-"
+
+// Permissions of the directories and sidecar files the publisher creates.
+const (
+	dirMode  = 0o755
+	fileMode = 0o644
+)
 
 var (
 	ErrConfig          = errors.New("publish: invalid configuration")
@@ -91,15 +97,9 @@ func NewOwned() Owned {
 // Clone returns a deep copy.
 func (o Owned) Clone() Owned {
 	c := NewOwned()
-	for k, v := range o.Links {
-		c.Links[k] = v
-	}
-	for k, v := range o.Files {
-		c.Files[k] = v
-	}
-	for k := range o.Dirs {
-		c.Dirs[k] = struct{}{}
-	}
+	maps.Copy(c.Links, o.Links)
+	maps.Copy(c.Files, o.Files)
+	maps.Copy(c.Dirs, o.Dirs)
 	return c
 }
 
@@ -216,9 +216,6 @@ type Config struct {
 	// size. Without it such entries are reported in Plan.Drifted and left
 	// alone. Use it after a power loss or a database restore.
 	RepairDrift bool
-	// DirMode and FileMode default to 0o755 and 0o644.
-	DirMode  fs.FileMode
-	FileMode fs.FileMode
 }
 
 // Publisher plans and applies changes to one library root. It is safe for
@@ -246,12 +243,6 @@ func New(cfg Config) (*Publisher, error) {
 			return nil, fmt.Errorf("%w: root %q and allowed target prefix %q overlap", ErrConfig, cfg.Root, a)
 		}
 	}
-	if cfg.DirMode == 0 {
-		cfg.DirMode = 0o755
-	}
-	if cfg.FileMode == 0 {
-		cfg.FileMode = 0o644
-	}
 	cfg.AllowedTargets = append([]string(nil), cfg.AllowedTargets...)
 	p := &Publisher{cfg: cfg, root: cfg.Root, fs: cfg.FS}
 	if p.fs == nil {
@@ -259,9 +250,6 @@ func New(cfg Config) (*Publisher, error) {
 	}
 	return p, nil
 }
-
-// Root returns the library root.
-func (p *Publisher) Root() string { return p.root }
 
 func (p *Publisher) abs(rel string) string {
 	if rel == "" {

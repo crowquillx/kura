@@ -361,18 +361,12 @@ func (e *Engine) stalled(ctx context.Context, a db.Acquisition, st Status) (bool
 		start = e.submittedAt(ctx, a) // a row from before progress was stored
 	}
 	q := e.Store.Q()
-	switch {
-	case a.Progress >= 0 && st.Progress != a.Progress:
-		// It moved: the clock starts again.
-		start = store.FormatTime(now)
-		if err := q.SetAcquisitionProgress(ctx, db.SetAcquisitionProgressParams{Progress: st.Progress, ProgressAt: start, ID: a.ID}); err != nil {
-			return false, 0, err
-		}
-	case a.Progress < 0 || a.ProgressAt == "":
-		// The first report since the submission.
-		if start == "" {
-			start = store.FormatTime(now)
-		}
+	moved := a.Progress >= 0 && st.Progress != a.Progress
+	if moved || start == "" {
+		start = store.FormatTime(now) // the clock starts, or starts again
+	}
+	// a.Progress < 0: the first report since the submission.
+	if moved || a.Progress < 0 || a.ProgressAt == "" {
 		if err := q.SetAcquisitionProgress(ctx, db.SetAcquisitionProgressParams{Progress: st.Progress, ProgressAt: start, ID: a.ID}); err != nil {
 			return false, 0, err
 		}

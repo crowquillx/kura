@@ -242,25 +242,18 @@ func TestArrOptimiserMargins(t *testing.T) {
 	}
 	p := arrProfile(tier(1, 1600), tier(2, 1500), tier(3, 1400), tier(9, 500))
 	p.Batch = BatchNeutral
-	eps := func(n int) []domain.EpisodeRef {
-		var out []domain.EpisodeRef
-		for i := 1; i <= n; i++ {
-			out = append(out, domain.EpisodeRef{AID: 1, Kind: domain.KindRegular, Number: i})
-		}
-		return out
-	}
 	single := func(tag string, n int) Candidate {
 		c := arrCand("[" + tag + "] Show - 0" + string(rune('0'+n)) + " [BD 1080p]")
-		c.Coverage = eps(n)[n-1:]
+		c.Coverage = span(1, n)[n-1:]
 		return c
 	}
 	batch := func(tag string) Candidate {
 		c := arrCand("[" + tag + "] Show [BD 1080p] [Batch]")
-		c.Coverage = eps(3)
+		c.Coverage = span(1, 3)
 		return c
 	}
 	chosen := func(cands ...Candidate) string {
-		plan := Optimise(p, cands, eps(3), nil)
+		plan := Optimise(p, cands, span(1, 3), nil)
 		var out []string
 		for _, ch := range plan.Chosen {
 			out = append(out, cands[ch.Index].Title[:4])
@@ -269,7 +262,7 @@ func TestArrOptimiserMargins(t *testing.T) {
 	}
 	part := func(tag string) Candidate {
 		c := arrCand("[" + tag + "] Show - 01-02 [BD 1080p]")
-		c.Coverage = eps(2)
+		c.Coverage = span(1, 2)
 		return c
 	}
 	singles := []Candidate{single("T1", 1), single("T1", 2), single("T1", 3)}
@@ -291,7 +284,7 @@ func TestArrOptimiserMargins(t *testing.T) {
 	}
 	// A lower quality item is a whole band whatever the format score.
 	web := arrCand("[T1] Show [WEB-DL 1080p] [Batch]")
-	web.Coverage = eps(3)
+	web.Coverage = span(1, 3)
 	if got := chosen(append([]Candidate{single("T9", 1), single("T9", 2), single("T9", 3)}, web)...); got != "[T9] [T9] [T9]" {
 		t.Errorf("a complete release of a lower quality item: chose %q, want the singles", got)
 	}

@@ -40,9 +40,6 @@ SELECT COUNT(*) FROM webhook_deliveries WHERE status = 'pending';
 -- name: FinishWebhookDelivery :exec
 UPDATE webhook_deliveries SET status = ?, attempts = ?, http_status = ?, last_error = ?, next_attempt_at = ?, updated_at = ?, delivered_at = ? WHERE id = ?;
 
--- name: GetWebhookDelivery :one
-SELECT * FROM webhook_deliveries WHERE id = ?;
-
 -- name: PruneWebhookDeliveries :execrows
 DELETE FROM webhook_deliveries WHERE status <> 'pending' AND updated_at < ?;
 

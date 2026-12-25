@@ -1,27 +1,20 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { api, ApiError } from "../../api/client";
 import { candidatesQuery, qk } from "../../api/queries";
 import { type BulkInput, type BulkResult, type CandidateAnime, type ConfirmBody, type EpisodeKind, type IdentificationListItem, PROVISIONAL_TYPES, type ProvisionalType } from "../../api/types";
 import { anidbAnimeUrl } from "../../lib/anidb";
 import { basename, cx, epLabel, KIND_NAMES, KIND_ORDER, num } from "../../lib/format";
+import { useDebounced } from "../../lib/useDebounced";
 import { Dialog } from "../../ui/Dialog";
 import { ExternalLink } from "../../ui/ExternalLink";
 import { IconSearch, IconX } from "../../ui/icons";
 import { Badge, Button, Checkbox, ErrorState, Field, Input, Loading, Select, StateBadge, Textarea } from "../../ui/primitives";
+import { Segmented } from "../../ui/Segmented";
 import { Term } from "../../ui/Term";
 import { toast } from "../../ui/Toast";
 import { refsText } from "../why";
 import { manualEpisodes, type PickedEpisode } from "./logic";
-
-function useDebounced<T>(value: T, ms: number): T {
-  const [v, setV] = useState(value);
-  useEffect(() => {
-    const t = setTimeout(() => setV(value), ms);
-    return () => clearTimeout(t);
-  }, [value, ms]);
-  return v;
-}
 
 function lastText(a: CandidateAnime): string {
   if (!a.episode_count_known) return "episode count unknown";
@@ -247,27 +240,18 @@ export function ManualAssignDialog({ item, busy, onClose, onConfirm }: ManualAss
         </>
       }
     >
-      <div className="mb-4 flex rounded-md border border-line bg-raised p-0.5 sm:w-fit" role="group" aria-label="Where the anime comes from">
-        {(
-          [
-            ["datasets", "An anime in the datasets"],
-            ["provisional", "Not in the datasets"],
-          ] as const
-        ).map(([v, label]) => (
-          <button
-            key={v}
-            type="button"
-            aria-pressed={mode === v}
-            onClick={() => {
-              setMode(v);
-              setError(null);
-            }}
-            className={cx("h-7 flex-1 rounded-sm px-3 text-sm", mode === v ? "bg-surface font-medium text-fg shadow-pop" : "text-muted hover:text-fg")}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+      <Segmented
+        label="Where the anime comes from"
+        items={[
+          ["datasets", "An anime in the datasets"],
+          ["provisional", "Not in the datasets"],
+        ]}
+        value={mode}
+        onChange={(v) => {
+          setMode(v);
+          setError(null);
+        }}
+      />
       {mode === "provisional" ? (
         <ProvisionalForm formId="provisional-form" setError={setError} onSubmit={onConfirm} />
       ) : (

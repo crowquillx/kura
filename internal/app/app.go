@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"github.com/crowquillx/kura/internal/arr"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"sync"
@@ -418,11 +419,7 @@ func (a *App) CountOutbound(integration, outcome string) {
 func (a *App) Outbound() map[[2]string]uint64 {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	out := make(map[[2]string]uint64, len(a.outbound))
-	for k, v := range a.outbound {
-		out[k] = v
-	}
-	return out
+	return maps.Clone(a.outbound)
 }
 
 func (a *App) newNotifier(cfg mediaserver.Config, allowPrivate bool, onAttempt func(mediaserver.Attempt)) mediaserver.Notifier {

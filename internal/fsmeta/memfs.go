@@ -36,7 +36,6 @@ type MemFS struct {
 	root        *memNode
 	nextIno     uint64
 	faults      map[string]error
-	treeFaults  map[string]error
 	latency     time.Duration
 	pathLatency map[string]time.Duration
 	down        map[string]DownMode
@@ -57,7 +56,6 @@ type memNode struct {
 func NewMemFS() *MemFS {
 	m := &MemFS{
 		faults:      map[string]error{},
-		treeFaults:  map[string]error{},
 		pathLatency: map[string]time.Duration{},
 		down:        map[string]DownMode{},
 		hangFor:     50 * time.Millisecond,
@@ -180,20 +178,15 @@ func (m *MemFS) Remove(path string) error {
 
 // SetError makes every call on exactly this path fail with err. A nil err
 // clears the fault.
-func (m *MemFS) SetError(path string, err error) { m.setFault(m.faults, path, err) }
-
-// SetErrorUnder makes every call on root or anything beneath it fail with err.
-func (m *MemFS) SetErrorUnder(root string, err error) { m.setFault(m.treeFaults, root, err) }
-
-func (m *MemFS) setFault(set map[string]error, path string, err error) {
+func (m *MemFS) SetError(path string, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	path = filepath.Clean(path)
 	if err == nil {
-		delete(set, path)
+		delete(m.faults, path)
 		return
 	}
-	set[path] = err
+	m.faults[path] = err
 }
 
 // SetLatency delays every call by d.
@@ -307,14 +300,6 @@ func (m *MemFS) do(ctx context.Context, op, path string, followLast bool, fn fun
 	delay := m.latency + m.pathLatency[clean]
 	hangFor := m.hangFor
 	fault := m.faults[clean]
-	if fault == nil {
-		for root, err := range m.treeFaults {
-			if within(clean, root) {
-				fault = err
-				break
-			}
-		}
-	}
 	m.mu.Unlock()
 
 	if delay > 0 {

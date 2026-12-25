@@ -166,7 +166,7 @@ Limits: the session is per process; a lookup whose files were all decided by a p
 | Function | What it does |
 |---|---|
 | `RefreshMetadata(aid, force)` | ani.zip for the episodes; AniList for the anime and, over the relation types of `metadata.franchise_relations`, everything reachable from it; queues the images; records when the anime is due again: a month when finished, six hours after a failure, and while airing a day or two hours after its next known episode airs, whichever is sooner, never inside twelve hours. A source that is off or down is skipped |
-| `DownloadImages(limit, maxThumbs, beat)` | Posters, backdrops and banners first, then stills; a failure is recorded and tried again later, three times in all |
+| `DownloadImages(maxThumbs, beat)` | Posters, backdrops and banners first, then stills; a failure is recorded and tried again later, three times in all |
 | `QueueMissingImages()` | Queues, from stored replies only, the images the current settings want that were never queued; the scheduler runs it once per process and after a change of the image settings. One poster per anime is downloaded; one refused or failed for good gives way to the next source's |
 | `queueLinkedImages(aids)` (`publish.go`) | After a publish that created or retargeted episode links, queues the images of those anime from stored replies and starts `metadata_images`. A refresh queues stills only for the episodes the library holds then, and an anime with fresh metadata is not refreshed when a file arrives, so without this a later episode's still waited for the next refresh or restart |
 | `PosterOf(aid)` | The first cached poster of the anime's sources, preferred source first |

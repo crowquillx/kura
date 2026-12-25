@@ -95,11 +95,9 @@ func (c *Client) Exchange(ctx context.Context, o OAuth, code string) (Token, err
 		return Token{}, fmt.Errorf("anilist: %w", err)
 	}
 	var reply struct {
-		TokenType   string `json:"token_type"`
 		ExpiresIn   int64  `json:"expires_in"`
 		AccessToken string `json:"access_token"`
 		Error       string `json:"error"`
-		Hint        string `json:"hint"`
 	}
 	_ = json.Unmarshal(res.Body, &reply)
 	if res.Status != http.StatusOK || reply.AccessToken == "" {
@@ -114,7 +112,7 @@ func (c *Client) Exchange(ctx context.Context, o OAuth, code string) (Token, err
 	if reply.ExpiresIn <= 0 {
 		reply.ExpiresIn = 365 * 24 * 3600
 	}
-	return Token{AccessToken: reply.AccessToken, ExpiresAt: c.now().Add(time.Duration(reply.ExpiresIn) * time.Second)}, nil
+	return Token{AccessToken: reply.AccessToken, ExpiresAt: c.HTTP.Clock().Add(time.Duration(reply.ExpiresIn) * time.Second)}, nil
 }
 
 // graphql sends one authenticated query.

@@ -47,15 +47,9 @@ func (s *Server) handleCatalogSearch(w http.ResponseWriter, r *http.Request) err
 	if err != nil {
 		return err
 	}
-	inLibrary := map[int64]int64{}
-	rows, err := s.app.Store.R().ListAnime(ctx)
+	inLibrary, err := s.libraryAnimeByAID(ctx)
 	if err != nil {
 		return err
-	}
-	for _, a := range rows {
-		if a.AnidbAid.Valid {
-			inLibrary[a.AnidbAid.Int64] = a.ID
-		}
 	}
 	monitored := map[int64]int64{}
 	mons, err := s.app.Store.Q().ListMonitors(ctx)

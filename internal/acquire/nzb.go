@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -59,11 +60,8 @@ func ObfuscatedVideos(files []NZBFile) (videos, scrambled int) {
 			continue
 		}
 		videos++
-		for _, flag := range parse.Parse(base).Flags {
-			if flag == "Obfuscated" {
-				scrambled++
-				break
-			}
+		if slices.Contains(parse.Parse(base).Flags, "Obfuscated") {
+			scrambled++
 		}
 	}
 	return videos, scrambled

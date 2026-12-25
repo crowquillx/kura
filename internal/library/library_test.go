@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -128,7 +129,7 @@ func TestPlanShape(t *testing.T) {
 }
 
 func TestTVShowNFO(t *testing.T) {
-	nfo := string(TVShowNFO(Anime{AID: 12661, Title: "Boruto: Naruto <Next> & Generations", OriginalTitle: "BORUTO", Year: 2017}))
+	nfo := string(tvShowNFO(Anime{AID: 12661, Title: "Boruto: Naruto <Next> & Generations", OriginalTitle: "BORUTO", Year: 2017}, time.Time{}))
 	for _, want := range []string{"<title>Boruto: Naruto &lt;Next&gt; &amp; Generations</title>", "<originaltitle>BORUTO</originaltitle>", "<year>2017</year>", `<uniqueid type="anidb" default="true">12661</uniqueid>`} {
 		if !strings.Contains(nfo, want) {
 			t.Errorf("nfo lacks %s:\n%s", want, nfo)
@@ -140,7 +141,7 @@ func TestTVShowNFO(t *testing.T) {
 			t.Errorf("nfo contains %q:\n%s", bad, nfo)
 		}
 	}
-	if strings.Contains(string(TVShowNFO(Anime{AID: 1, Title: "X"})), "<year>") {
+	if strings.Contains(string(tvShowNFO(Anime{AID: 1, Title: "X"}, time.Time{})), "<year>") {
 		t.Error("year written when unknown")
 	}
 }
@@ -210,9 +211,7 @@ func TestAlternatesAndPreference(t *testing.T) {
 	}
 	// input order does not matter
 	items = base()
-	for i, j := 0, len(items)-1; i < j; i, j = i+1, j-1 {
-		items[i], items[j] = items[j], items[i]
-	}
+	slices.Reverse(items)
 	if target, _ := pick(items); target != "/media/remote/d1080v2big.mkv" {
 		t.Errorf("reversed input: picked %s", target)
 	}
@@ -416,12 +415,11 @@ func TestReferenceAndReplacement(t *testing.T) {
 	oldItem := Item{AssetID: 1, AnimeID: 1, Kind: "R", Number: 5, Target: old, State: "available", Resolution: 1080, Version: 4, Size: 900, Score: 50, HasScore: true}
 	newItem := Item{AssetID: 2, AnimeID: 1, Kind: "R", Number: 5, Target: repl, State: "available", Resolution: 480, Size: 100, Score: 10, HasScore: true}
 	cases := []struct {
-		name            string
-		edit            func(o, n *Item)
-		want            string
-		alternates      int
-		kept, replaced  int
-		unavailableKept int
+		name           string
+		edit           func(o, n *Item)
+		want           string
+		alternates     int
+		kept, replaced int
 	}{
 		{name: "both referenced: the release decides", edit: func(o, n *Item) {}, want: old, alternates: 1},
 		{name: "unreferenced loses to referenced", edit: func(o, n *Item) { o.Unreferenced = true }, want: repl, alternates: 1},

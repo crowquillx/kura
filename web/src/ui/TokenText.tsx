@@ -1,18 +1,16 @@
 import type { ParserToken } from "../api/types";
-import { cx } from "../lib/format";
 import { tokenFamily, tokenSpans } from "../lib/tokens";
 
 export interface TokenTextProps {
   raw: string;
   tokens: readonly ParserToken[] | null | undefined;
-  className?: string;
 }
 
 /** A release or link name with the parser's tokens highlighted by class. */
-export function TokenText({ raw, tokens, className }: TokenTextProps) {
+export function TokenText({ raw, tokens }: TokenTextProps) {
   const spans = tokenSpans(raw, tokens);
   return (
-    <p className={cx("font-mono text-sm leading-7 wrap-anywhere", className)} data-testid="token-text">
+    <p className="font-mono text-sm leading-7 wrap-anywhere" data-testid="token-text">
       {spans.map((s, i) =>
         s.token ? (
           <span

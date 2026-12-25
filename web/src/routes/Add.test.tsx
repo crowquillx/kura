@@ -83,14 +83,12 @@ describe("Add anime", () => {
     await waitFor(() => expect(searches).toEqual(["/monitors/12/search"]));
     expect(calls.find((c) => c.path === "/monitors" && c.method === "POST")?.body).toMatchObject({ aid: 239, mode: "all", profile_id: 4 });
     // Without the online flag AniList is not asked.
-    expect(calls.filter((c) => c.path === "/catalog/search").length).toBeGreaterThan(0);
+    expect(calls.some((c) => c.path === "/catalog/search" && c.query.get("online") !== null)).toBe(false);
   });
 
   it("asks AniList only on request, and lists what it cannot tie to AniDB", async () => {
-    const asked: string[] = [];
-    stubApi((c) => {
+    const calls = stubApi((c) => {
       if (c.path === "/catalog/search") {
-        asked.push(c.path);
         return {
           status: 200,
           body: catalogAnswer([item(9977, "Kakusareta", { via: "anilist", anilist_id: 19603, matched_title: "Hidden English Name", rank: 2 })], {
@@ -101,12 +99,15 @@ describe("Add anime", () => {
       }
       return undefined;
     });
+    const onlineAsked = () => calls.filter((c) => c.path === "/catalog/search").map((c) => c.query.get("online"));
     const router = renderAt("/add?q=hidden+english");
     await screen.findAllByTestId("add-result");
+    expect(onlineAsked()).toEqual([null]);
     expect(router.state.location.search).toEqual({ q: "hidden english" });
     const user = userEvent.setup();
     await user.click(screen.getAllByRole("button", { name: "Search AniList too" })[0]!);
     await waitFor(() => expect(router.state.location.search).toEqual({ q: "hidden english", online: true }));
+    await waitFor(() => expect(onlineAsked()).toEqual([null, "true"]));
     expect(await screen.findByText("AniList asked")).toBeTruthy();
     expect(screen.getByText(/Matched “Hidden English Name”/)).toBeTruthy();
     expect(screen.getByText(/1 AniList result is not tied to an AniDB anime/)).toBeTruthy();

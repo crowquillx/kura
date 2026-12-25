@@ -181,20 +181,6 @@ export const assetQuery = (id: number) =>
     queryFn: ({ signal }) => api.get<T.AssetDetail>("/assets/{id}", { params: { id }, signal }),
   });
 
-export interface IdentificationListParams {
-  status?: T.IdentificationStatus;
-  reason?: string;
-  limit: number;
-  offset: number;
-}
-
-export const identificationListQuery = (p: IdentificationListParams) =>
-  queryOptions({
-    queryKey: [...qk.identifications, "list", p] as const,
-    queryFn: ({ signal }) => api.get<T.IdentificationPage>("/identifications", { query: { ...p }, signal }),
-    placeholderData: keepPreviousData,
-  });
-
 export interface ReviewQueueParams {
   reason?: string | undefined;
   /** With `root_id`: only the files of one release folder. */

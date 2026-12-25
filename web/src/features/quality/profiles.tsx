@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { api, ApiError } from "../../api/client";
 import { monitorsQuery, profileDefaultQuery, profilesQuery, qk } from "../../api/queries";
 import type { ArrSyncResponse, ProfileDocument, ProfileValidation, QualityProfile } from "../../api/types";
 import { num, relative } from "../../lib/format";
+import { useDebounced } from "../../lib/useDebounced";
 import { Dialog } from "../../ui/Dialog";
 import { IconCheck, IconChevronLeft, IconPlus, IconTrash } from "../../ui/icons";
 import { Badge, Button, Card, CardHeader, EmptyState, ErrorState, Field, Input, Loading, Spinner } from "../../ui/primitives";
@@ -14,15 +15,6 @@ import { documentErrors, normalizeDocument, SOURCE_NAMES } from "./logic";
 import { ProfileEditor } from "./ProfileEditor";
 
 export type ProfileView = "rules" | "explain";
-
-function useDebounced<T>(value: T, ms: number): T {
-  const [v, setV] = useState(value);
-  useEffect(() => {
-    const t = setTimeout(() => setV(value), ms);
-    return () => clearTimeout(t);
-  }, [value, ms]);
-  return v;
-}
 
 /**
  * The typed part of a document: the editor's state. The Sonarr section is

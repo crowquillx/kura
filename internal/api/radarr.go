@@ -165,21 +165,7 @@ func (s *Server) movieView(ctx context.Context, data *datasets.Loaded, st movieS
 		rec, _ := data.Index.Anime(first)
 		year = rec.Year
 	}
-	anime := make([]M, 0, len(st.movie.AIDs))
-	profile, added := int64(0), ""
-	for _, aid := range st.movie.AIDs {
-		a := M{"aid": aid, "title": st.titles[aid], "monitor_id": nil, "mode": nil, "enabled": false, "origin": nil}
-		if m, ok := st.monitors[aid]; ok {
-			a["monitor_id"], a["mode"], a["enabled"], a["origin"] = m.ID, m.Mode, m.Enabled != 0, m.Origin
-			if profile == 0 {
-				profile = m.ProfileID
-			}
-			if added == "" || m.CreatedAt < added {
-				added = m.CreatedAt
-			}
-		}
-		anime = append(anime, a)
-	}
+	anime, profile, added := compatAnime(st.movie.AIDs, st.titles, st.monitors)
 	episodes := make([]M, 0, len(st.movie.Refs))
 	for _, ref := range st.movie.Refs {
 		episodes = append(episodes, M{"aid": ref.AID, "kind": string(ref.Kind), "number": ref.Number, "has_file": st.have[ref]})
@@ -197,11 +183,7 @@ func (s *Server) movieView(ctx context.Context, data *datasets.Loaded, st movieS
 	if st.inLibrary() {
 		out["id"] = st.movie.TMDBID
 		out["added"] = added
-		if rows, err := s.app.Store.Q().ListPresentations(ctx); err == nil && len(rows) > 0 {
-			out["rootFolderPath"] = rootFolderPath(rows[0].Name)
-		} else {
-			out["rootFolderPath"] = "/kura"
-		}
+		out["rootFolderPath"] = s.compatRootFolder(ctx)
 	}
 	return out
 }
@@ -554,19 +536,7 @@ func (s *Server) handleRadarrDeleteMovie(w http.ResponseWriter, r *http.Request)
 // A record holds the release title, the state, the protocol and the
 // backend's name: never a magnet, a download URL, a path or a secret.
 func (s *Server) handleRadarrQueue(w http.ResponseWriter, r *http.Request) error {
-	pageSize, _, err := queryInt(r, "pageSize", 1, 1000)
-	if err != nil {
-		return err
-	}
-	if pageSize == 0 {
-		pageSize = 1000
-	}
-	records, err := s.radarrQueue(r.Context(), 0, pageSize)
-	if err != nil {
-		return err
-	}
-	return writeJSON(w, http.StatusOK, M{"page": 1, "pageSize": pageSize, "sortKey": "timeleft", "sortDirection": "ascending",
-		"totalRecords": len(records), "records": records})
+	return writeCompatQueue(w, r, s.radarrQueue)
 }
 
 // handleRadarrQueueDetails answers Radarr's unpaged queue, optionally of
@@ -677,25 +647,5 @@ func (s *Server) handleRadarrCommand(w http.ResponseWriter, r *http.Request) err
 	default:
 		return radarrError(http.StatusBadRequest, "Name", "Kura runs MoviesSearch; it accepts RefreshMonitoredDownloads, RefreshMovie and RescanMovie", nil)
 	}
-	var jobs []int64
-	for _, aid := range aids {
-		m, err := s.app.Store.Q().GetMonitorByAID(ctx, int64(aid))
-		if errors.Is(err, sql.ErrNoRows) || (err == nil && !monitorOn(m)) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		id, _, err := s.app.EnqueueMonitorSearch(ctx, m.ID, true)
-		if err != nil {
-			return err
-		}
-		jobs = append(jobs, id)
-	}
-	var first int64
-	if len(jobs) > 0 {
-		first = jobs[0]
-	}
-	return writeJSON(w, http.StatusCreated, M{"id": first, "name": in.Name, "commandName": in.Name, "status": "queued", "queued": s.app.Store.Now(),
-		"trigger": "manual", "kura": M{"jobs": orEmpty(jobs)}})
+	return s.runSearchCommand(ctx, w, in.Name, aids)
 }

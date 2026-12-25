@@ -198,11 +198,7 @@ func TestRememberedRuleTakesEffectAtOnce(t *testing.T) {
 		}
 	}
 	six := h.want(h.do("GET", fmt.Sprintf("/assets/%v", byPath()["NRT - 006.mkv"]["id"]), nil), 200).Body["identification"].(map[string]any)
-	hasRule := false
-	for _, ev := range six["evidence"].([]any) {
-		hasRule = hasRule || ev.(map[string]any)["kind"] == "match_rule"
-	}
-	if eps := six["episodes"].([]any); !hasRule || len(eps) != 1 || eps[0].(map[string]any)["number"] != float64(6) || eps[0].(map[string]any)["aid"] != float64(239) {
+	if eps := six["episodes"].([]any); !hasRuleEvidence(h, byPath()["NRT - 006.mkv"]["id"]) || len(eps) != 1 || eps[0].(map[string]any)["number"] != float64(6) || eps[0].(map[string]any)["aid"] != float64(239) {
 		t.Fatalf("file 006 after the rerun: %v", six)
 	}
 

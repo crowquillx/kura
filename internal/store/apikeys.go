@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/crowquillx/kura/internal/store/db"
@@ -99,15 +100,6 @@ func ParseAPIKeyScopes(raw string) []string {
 	return list
 }
 
-func knownScope(scope string) bool {
-	for _, s := range APIKeyScopes {
-		if s == scope {
-			return true
-		}
-	}
-	return false
-}
-
 // CreateAPIKey stores a new API key and returns it together with the key
 // itself, which is not stored and cannot be read again. userID 0 makes a
 // system key, one without an owning user. Without scopes the key has no
@@ -120,14 +112,10 @@ func (s *Store) CreateAPIKey(ctx context.Context, userID int64, name string, sco
 	}
 	held := []string{}
 	for _, sc := range scopes {
-		if !knownScope(sc) {
+		if !slices.Contains(APIKeyScopes, sc) {
 			return APIKey{}, "", fmt.Errorf("%w %q; the scopes are: %s", ErrAPIKeyScope, sc, strings.Join(APIKeyScopes, ", "))
 		}
-		dup := false
-		for _, h := range held {
-			dup = dup || h == sc
-		}
-		if !dup {
+		if !slices.Contains(held, sc) {
 			held = append(held, sc)
 		}
 	}

@@ -21,6 +21,7 @@ import (
 	"github.com/crowquillx/kura/internal/app"
 	"github.com/crowquillx/kura/internal/fsmeta"
 	"github.com/crowquillx/kura/internal/store/storetest"
+	"github.com/crowquillx/kura/internal/testfakes"
 	"github.com/crowquillx/kura/internal/worker"
 )
 
@@ -88,10 +89,9 @@ type harnessOptions struct {
 	// to 100 ms). A test that acts while a job waits for its retry sets a long
 	// one, and starts the retry itself.
 	backoff time.Duration
-	// setupToken, allowedHosts and allowIPHosts go to the server's Config.
+	// setupToken and allowedHosts go to the server's Config.
 	setupToken   string
 	allowedHosts []string
-	allowIPHosts bool
 	// baseURL is the server's public origin (Config.BaseURL).
 	baseURL string
 	// appOptions adjusts the application options before it is opened.
@@ -99,6 +99,22 @@ type harnessOptions struct {
 	// datasets, when set, imports the mapping datasets instead of the
 	// fixtures under internal/mapping/testdata.
 	datasets func(rt *app.App) error
+}
+
+// syntheticDatasets imports the synthetic datasets of testfakes, for
+// harnessOptions.datasets.
+func syntheticDatasets(t *testing.T) func(*app.App) error {
+	return func(rt *app.App) error {
+		lists, animap, err := testfakes.WriteDatasets(t.TempDir())
+		if err != nil {
+			return err
+		}
+		if _, err := rt.Datasets().ImportFile(context.Background(), "anime-lists", lists); err != nil {
+			return err
+		}
+		_, err = rt.Datasets().ImportFile(context.Background(), "animap", animap)
+		return err
+	}
 }
 
 func newHarness(t *testing.T, o harnessOptions) *harness {
@@ -147,9 +163,9 @@ func newHarness(t *testing.T, o harnessOptions) *harness {
 		h.must(h.worker.Start(h.ctx))
 	}
 	cfg := Config{App: rt, Log: log, Argon2: Argon2Params{MemoryKiB: 64, Time: 1, Threads: 1}, Heartbeat: 50 * time.Millisecond, StreamWriteTimeout: 300 * time.Millisecond, Version: "test", Commit: "abc1234", BuildDate: "2026-12-01T00:00:00Z",
-		SetupToken: o.setupToken, BaseURL: o.baseURL, AllowedHosts: o.allowedHosts, AllowIPHosts: o.allowIPHosts, OnSetup: func() { h.setupDone.Add(1) }}
+		SetupToken: o.setupToken, BaseURL: o.baseURL, AllowedHosts: o.allowedHosts, OnSetup: func() { h.setupDone.Add(1) }}
 	if o.trusted {
-		cfg.TrustedProxies = mustPrefixes(t, "127.0.0.0/8", "::1/128")
+		cfg.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128")}
 	}
 	h.srv = New(cfg)
 	h.ts = httptest.NewServer(h.srv.Handler())
@@ -289,7 +305,12 @@ func (h *harness) setupAndLogin() {
 // waitJob polls a job until it leaves the queue and returns it.
 func (h *harness) waitJob(id float64) map[string]any {
 	h.t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
+	return h.waitJobWithin(id, 30*time.Second, 15*time.Millisecond)
+}
+
+func (h *harness) waitJobWithin(id float64, timeout, poll time.Duration) map[string]any {
+	h.t.Helper()
+	deadline := time.Now().Add(timeout)
 	for {
 		j := h.want(h.do("GET", fmt.Sprintf("/jobs/%d", int64(id)), nil), 200).Body
 		switch j["state"] {
@@ -299,15 +320,20 @@ func (h *harness) waitJob(id float64) map[string]any {
 		if time.Now().After(deadline) {
 			h.t.Fatalf("job %v did not finish: %v", id, j)
 		}
-		time.Sleep(15 * time.Millisecond)
+		time.Sleep(poll)
 	}
 }
 
 // runJob posts to an enqueueing route and waits for the job to succeed.
 func (h *harness) runJob(path string, body any) map[string]any {
 	h.t.Helper()
+	return h.runJobWithin(path, body, 30*time.Second, 15*time.Millisecond)
+}
+
+func (h *harness) runJobWithin(path string, body any, timeout, poll time.Duration) map[string]any {
+	h.t.Helper()
 	r := h.want(h.do("POST", path, body), 202)
-	j := h.waitJob(r.Body["job_id"].(float64))
+	j := h.waitJobWithin(r.Body["job_id"].(float64), timeout, poll)
 	if j["state"] != "succeeded" {
 		h.t.Fatalf("job from %s: %v", path, j)
 	}
@@ -340,6 +366,15 @@ func (h *harness) eventually(what string, cond func() bool) {
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
+}
+
+// waitImported waits until an acquisition is available and its import settled.
+func (h *harness) waitImported(what string, id any) {
+	h.t.Helper()
+	h.eventually(what, func() bool {
+		a := h.want(h.do("GET", fmt.Sprintf("/acquisitions/%v", id), nil), 200).Body
+		return a["state"] == "available" && a["import_step"] == "settled"
+	})
 }
 
 // fakeSilo records the scan requests it receives.
@@ -403,19 +438,6 @@ func (f *fakeSilo) scans() []siloRequest {
 		if r.Path == "/api/v2/scan" {
 			out = append(out, r)
 		}
-	}
-	return out
-}
-
-func mustPrefixes(t *testing.T, list ...string) []netip.Prefix {
-	t.Helper()
-	var out []netip.Prefix
-	for _, s := range list {
-		p, err := netip.ParsePrefix(s)
-		if err != nil {
-			t.Fatal(err)
-		}
-		out = append(out, p)
 	}
 	return out
 }

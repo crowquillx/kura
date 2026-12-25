@@ -623,30 +623,15 @@ func (s *Server) handlePlan(w http.ResponseWriter, r *http.Request) error {
 	for _, h := range out.Plan.Held[:min(len(out.Plan.Held), sample)] {
 		held = append(held, M{"kind": h.Op.Kind, "rel_path": h.Op.RelPath, "target": h.Target, "health": h.Health})
 	}
-	issues := func(list []struct{ RelPath, Key, Reason string }) []M {
+	issues := func(list []publish.Issue) []M {
 		items := []M{}
 		for _, i := range list[:min(len(list), sample)] {
 			items = append(items, M{"rel_path": i.RelPath, "key": i.Key, "reason": i.Reason})
 		}
 		return items
 	}
-	conflicts := make([]struct{ RelPath, Key, Reason string }, 0, len(out.Plan.Conflicts))
-	for _, c := range out.Plan.Conflicts {
-		conflicts = append(conflicts, struct{ RelPath, Key, Reason string }{c.RelPath, c.Key, c.Reason})
-	}
-	drifted := make([]struct{ RelPath, Key, Reason string }, 0, len(out.Plan.Drifted))
-	for _, c := range out.Plan.Drifted {
-		drifted = append(drifted, struct{ RelPath, Key, Reason string }{c.RelPath, c.Key, c.Reason})
-	}
 	lib := out.Library
-	alternates := lib.Alternates[:min(len(lib.Alternates), sample)]
-	if alternates == nil {
-		alternates = []library.Alternate{}
-	}
-	notes := lib.Notes
-	if notes == nil {
-		notes = []library.Note{}
-	}
+	alternates := orEmpty(lib.Alternates[:min(len(lib.Alternates), sample)])
 	return writeJSON(w, http.StatusOK, M{
 		"presentation": presentationDTO(p), "dry_run": true,
 		"desired":   M{"shows": lib.Shows, "links": lib.Links, "sidecars": lib.Sidecars, "new_folder_names": len(lib.NewFolderNames) + len(lib.NewShows)},
@@ -654,11 +639,11 @@ func (s *Server) handlePlan(w http.ResponseWriter, r *http.Request) error {
 		"removals": out.Plan.Removals(), "remove_fraction": out.Plan.RemoveFraction(), "owned_links": out.Plan.OwnedLinks,
 		"foreign_total": len(out.Plan.Foreign), "foreign_sample": foreign,
 		"held_total": len(out.Plan.Held), "held_sample": held,
-		"conflicts_total": len(out.Plan.Conflicts), "conflicts": issues(conflicts),
-		"drifted_total": len(out.Plan.Drifted), "drifted": issues(drifted),
+		"conflicts_total": len(out.Plan.Conflicts), "conflicts": issues(out.Plan.Conflicts),
+		"drifted_total": len(out.Plan.Drifted), "drifted": issues(out.Plan.Drifted),
 		"alternates_total": len(lib.Alternates), "alternates": alternates,
 		"unpublished_kinds": lib.UnpublishedKinds, "missing_kept": lib.MissingKept, "missing_expired": lib.MissingExpired, "missing_replaced": lib.MissingReplaced,
-		"mount_unavailable_kept": lib.MountUnavailableKept, "provisional_anime_skipped": lib.Provisional, "notes": notes,
+		"mount_unavailable_kept": lib.MountUnavailableKept, "provisional_anime_skipped": lib.Provisional, "notes": orEmpty(lib.Notes),
 		"mounts": out.Mounts,
 		// Mode "franchise": what this plan would assign, and what a person
 		// may want to act on (renumber a show, rename a show).

@@ -8,14 +8,14 @@ import { IconCheck, IconPlus, IconTrash, IconX } from "../ui/icons";
 import { Badge, Button, Checkbox, ErrorState, Field, IconButton, Input, Loading } from "../ui/primitives";
 import { toast } from "../ui/Toast";
 
-export function MediaServerSettings({ onSaved }: { onSaved?: () => void }) {
+export function MediaServerSettings() {
   const q = useQuery(mediaServerQuery);
   if (q.isPending) return <Loading />;
   if (q.isError) return <ErrorState error={q.error} retry={() => void q.refetch()} />;
-  return <MediaServerForm key={JSON.stringify(q.data)} initial={q.data} onSaved={onSaved} />;
+  return <MediaServerForm key={JSON.stringify(q.data)} initial={q.data} />;
 }
 
-function MediaServerForm({ initial, onSaved }: { initial: MediaServer; onSaved?: (() => void) | undefined }) {
+function MediaServerForm({ initial }: { initial: MediaServer }) {
   const client = useQueryClient();
   const [enabled, setEnabled] = useState(initial.enabled);
   const [baseUrl, setBaseUrl] = useState(initial.base_url);
@@ -44,7 +44,6 @@ function MediaServerForm({ initial, onSaved }: { initial: MediaServer; onSaved?:
       toast.ok("Media server settings saved");
       setApiKey("");
       void client.invalidateQueries({ queryKey: qk.mediaServer });
-      onSaved?.();
     },
   });
   const test = useMutation({

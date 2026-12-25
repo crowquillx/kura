@@ -1,6 +1,7 @@
 package mapping
 
 import (
+	"slices"
 	"sort"
 
 	"github.com/crowquillx/kura/internal/domain"
@@ -108,14 +109,8 @@ func NewIndex(e *Effective) *Index {
 }
 
 func sortUnique(l []int) []int {
-	sort.Ints(l)
-	out := l[:0]
-	for i, v := range l {
-		if i == 0 || v != l[i-1] {
-			out = append(out, v)
-		}
-	}
-	return out
+	slices.Sort(l)
+	return slices.Compact(l)
 }
 
 // ToProvider returns where an AniDB episode sits at a provider. An empty

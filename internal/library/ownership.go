@@ -98,9 +98,3 @@ func (ix *OwnershipIndex) Of(aid int) *Ownership {
 
 // Empty reports whether no reference library holds anything.
 func (ix *OwnershipIndex) Empty() bool { return ix == nil || len(ix.byAID) == 0 }
-
-// OwnedElsewhere is the ownership check as one call: is the anime, or any
-// member of its franchise, present in a reference library?
-func OwnedElsewhere(aid int, groups map[int]int, entries []ReferenceEntry) *Ownership {
-	return NewOwnershipIndex(groups, entries).Of(aid)
-}

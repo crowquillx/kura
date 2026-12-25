@@ -3,7 +3,7 @@
 Kura's two AniDB clients and the rules they keep.
 
 - `HTTP`: the HTTP API, `request=anime`, for anime and episode metadata.
-- `UDP`: the UDP API, for file records by exact size and ED2K (`FILE`), plus `AUTH`, `LOGOUT`, `PING`, `EPISODE` and a minimal `ANIME`.
+- `UDP`: the UDP API, for file records by exact size and ED2K (`FILE`), plus `AUTH`, `LOGOUT`, `PING` and `EPISODE`.
 - `Images`: poster download from AniDB's image host, off unless the operator turns it on.
 - `Limiter`: the one queue of a channel. Every request of every client goes through it.
 
@@ -70,7 +70,6 @@ Kura's source for AniDB's rules is `docs/research/anidb-identification.md`. That
 - The syntax of the "other episodes" field, `eid,percent'eid,percent`, and of language lists separated by `'`.
 - That a compressed packet starts with two zero bytes.
 - That the server ends a session after about 35 idle minutes (Kura uses 30).
-- The `ANIME` command, its 7-byte mask and its replies `230` and `330`. Kura's flows do not use it.
 - In the HTTP document: `<titles>` with `xml:lang` and `type`, `<relatedanime>`, `<ratings>`, `<picture>`, `<tags>` with `weight`, `<description>`, `<startdate>`, `<enddate>`, `<type>`, `<episodecount>`, `<summary>` in an episode; the `code` attribute of `<error>`; the text of the not-found error.
 
 ## Known gaps

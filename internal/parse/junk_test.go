@@ -1,6 +1,9 @@
 package parse
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // TestSiteJunk: site banners and tracker tags are not part of a release
 // name. The titles are from the first live search (2026-12-01).
@@ -46,8 +49,10 @@ func TestSiteJunk(t *testing.T) {
 		if want == "" {
 			want = c.in
 		}
-		if got := StripSiteJunk(c.in); got != want {
-			t.Errorf("StripSiteJunk(%q)\n got  %q\n want %q", c.in, got, want)
+		// junkSpans reads a name without its extension.
+		base, want := strings.TrimSuffix(c.in, ".mkv"), strings.TrimSuffix(want, ".mkv")
+		if lead, trail := junkSpans(base); base[lead:trail] != want {
+			t.Errorf("junkSpans(%q)\n keeps %q\n want  %q", base, base[lead:trail], want)
 		}
 		r := Parse(c.in)
 		checkInvariants(t, c.in, r)

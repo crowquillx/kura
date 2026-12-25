@@ -53,10 +53,19 @@ func TestParsePrefixes(t *testing.T) {
 	}
 }
 
-// TestServe starts the real server on a free port, checks it through the
-// healthcheck subcommand and plain HTTP, and stops it with a cancelled
-// context, as SIGTERM does.
-func TestServe(t *testing.T) {
+// testServer is a `kura serve` that startServe started.
+type testServer struct {
+	addr, dataDir string
+	out, errOut   *lockedBuffer
+	cancel        context.CancelFunc
+	exit          chan int
+}
+
+// startServe runs `kura serve` on a free port with a new data directory and
+// returns once the healthcheck subcommand, which must fail before the start,
+// reports it healthy.
+func startServe(t *testing.T, extraArgs ...string) testServer {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -64,25 +73,20 @@ func TestServe(t *testing.T) {
 	addr := ln.Addr().String()
 	ln.Close()
 
-	devnull, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer devnull.Close()
-	if code := healthcheck([]string{"--addr", addr}, devnull); code != 1 {
+	if code := healthcheck([]string{"--addr", addr}, io.Discard); code != 1 {
 		t.Fatalf("healthcheck against a closed port: exit %d", code)
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	dataDir := filepath.Join(t.TempDir(), "data")
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
 	out, errOut := &lockedBuffer{}, &lockedBuffer{}
 	exit := make(chan int, 1)
 	go func() {
-		exit <- run(ctx, []string{"--data-dir", dataDir, "--log-format", "json", "serve", "--listen", addr, "--no-scheduler", "--allowed-host", "kura.test"}, out, errOut)
+		exit <- run(ctx, append([]string{"--data-dir", dataDir, "--log-format", "json", "serve", "--listen", addr, "--no-scheduler"}, extraArgs...), out, errOut)
 	}()
 	deadline := time.Now().Add(15 * time.Second)
-	for healthcheck([]string{"--addr", addr}, devnull) != 0 {
+	for healthcheck([]string{"--addr", addr}, io.Discard) != 0 {
 		select {
 		case code := <-exit:
 			t.Fatalf("serve exited with %d: %s", code, errOut.String())
@@ -93,9 +97,18 @@ func TestServe(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+	return testServer{addr, dataDir, out, errOut, cancel, exit}
+}
+
+// TestServe starts the real server on a free port, checks it through the
+// healthcheck subcommand and plain HTTP, and stops it with a cancelled
+// context, as SIGTERM does.
+func TestServe(t *testing.T) {
+	srv := startServe(t, "--allowed-host", "kura.test")
+	addr, dataDir, errOut := srv.addr, srv.dataDir, srv.errOut
 	// A wildcard address is checked through loopback.
 	_, port, _ := net.SplitHostPort(addr)
-	if code := healthcheck([]string{"--addr", "0.0.0.0:" + port}, devnull); code != 0 {
+	if code := healthcheck([]string{"--addr", "0.0.0.0:" + port}, io.Discard); code != 0 {
 		t.Errorf("healthcheck with a wildcard address: exit %d", code)
 	}
 
@@ -189,9 +202,9 @@ func TestServe(t *testing.T) {
 		t.Errorf("openapi: %d %.40s", code, body)
 	}
 
-	cancel()
+	srv.cancel()
 	select {
-	case code := <-exit:
+	case code := <-srv.exit:
 		if code != 0 {
 			t.Fatalf("serve exited with %d: %s", code, errOut.String())
 		}

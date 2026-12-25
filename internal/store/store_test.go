@@ -94,7 +94,16 @@ func TestMigrationsFromEmptyAndIdempotent(t *testing.T) {
 func TestConstraints(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
-	now := s.Now()
+	// The identification below refers to asset 1; without it the foreign key,
+	// not the CHECK, would refuse the row.
+	for _, stmt := range []string{
+		`INSERT INTO storage_roots (id, name, kind, path, media_path, created_at) VALUES (1, 'ok', 'library', '/ok', '/ok', 'a')`,
+		`INSERT INTO media_assets (id, storage_root_id, rel_path, state, first_seen_at, last_seen_at) VALUES (1, 1, 'x', 'available', 'a', 'a')`,
+	} {
+		if _, err := s.w.ExecContext(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
 	bad := []struct{ name, sql string }{
 		{"foreign key", `INSERT INTO media_assets (storage_root_id, rel_path, state, first_seen_at, last_seen_at) VALUES (99, 'x', 'available', 'a', 'a')`},
 		{"storage root kind", `INSERT INTO storage_roots (name, kind, path, media_path, created_at) VALUES ('r', 'elsewhere', '/a', '/a', 'a')`},
@@ -115,7 +124,6 @@ func TestConstraints(t *testing.T) {
 			t.Errorf("%s: err = %v, want append-only refusal", stmt, err)
 		}
 	}
-	_ = now
 }
 
 func TestSettingsRoundTrip(t *testing.T) {

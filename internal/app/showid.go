@@ -159,7 +159,8 @@ func (a *App) SetShowIDModeOfShow(ctx context.Context, pres db.Presentation, sho
 		return ShowView{}, ErrNoSuchShow
 	}
 	if mode == library.ShowIDTMDB {
-		if _, problem := library.TMDBShowID(st.bySeason(showID)); problem != "" {
+		members, _ := st.bySeasonNumbered(showID)
+		if _, problem := library.TMDBShowID(members); problem != "" {
 			return ShowView{}, &ShowIDRefused{Reason: problem}
 		}
 	}

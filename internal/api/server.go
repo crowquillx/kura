@@ -201,29 +201,20 @@ func New(cfg Config) *Server {
 		}
 		s.mux.Handle(rt.Method+" "+rt.fullPath(), s.wrap(rt))
 	}
-	s.mux.HandleFunc(SonarrPrefix+"/", func(w http.ResponseWriter, r *http.Request) {
-		s.observe(w, r, "unmatched", func(w http.ResponseWriter, r *http.Request) error {
-			return &Error{Status: http.StatusNotFound, Code: "not_found", Message: "Kura's Sonarr-compatible API has no such route or method"}
+	unmatched := func(pattern, msg string) {
+		s.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			s.observe(w, r, "unmatched", func(http.ResponseWriter, *http.Request) error {
+				return &Error{Status: http.StatusNotFound, Code: "not_found", Message: msg}
+			})
 		})
-	})
-	s.mux.HandleFunc(RadarrPrefix+"/", func(w http.ResponseWriter, r *http.Request) {
-		s.observe(w, r, "unmatched", func(w http.ResponseWriter, r *http.Request) error {
-			return &Error{Status: http.StatusNotFound, Code: "not_found", Message: "Kura's Radarr-compatible API has no such route or method"}
-		})
-	})
+	}
+	unmatched(SonarrPrefix+"/", "Kura's Sonarr-compatible API has no such route or method")
+	unmatched(RadarrPrefix+"/", "Kura's Radarr-compatible API has no such route or method")
 	// Sonarr v5's API, which Kura does not have. A client tells Sonarr v4
 	// from v5 by asking it (Silo's request plugin reads
 	// /api/v5/settings/metadata) and needs a 404, not the web interface.
-	s.mux.HandleFunc("/api/v5/", func(w http.ResponseWriter, r *http.Request) {
-		s.observe(w, r, "unmatched", func(w http.ResponseWriter, r *http.Request) error {
-			return &Error{Status: http.StatusNotFound, Code: "not_found", Message: "Kura answers Sonarr's v3 API only"}
-		})
-	})
-	s.mux.HandleFunc(Prefix+"/", func(w http.ResponseWriter, r *http.Request) {
-		s.observe(w, r, "unmatched", func(w http.ResponseWriter, r *http.Request) error {
-			return &Error{Status: http.StatusNotFound, Code: "not_found", Message: "no such API route or method"}
-		})
-	})
+	unmatched("/api/v5/", "Kura answers Sonarr's v3 API only")
+	unmatched(Prefix+"/", "no such API route or method")
 	s.mux.HandleFunc("/", s.serveUI)
 	return s
 }
@@ -351,14 +342,20 @@ func (s *Server) writeError(w http.ResponseWriter, r *http.Request, err error) {
 
 // decode reads one JSON value into dst. Unknown fields, trailing data, a
 // wrong content type and an oversized body are errors.
-func decode(r *http.Request, dst any) error {
+func decode(r *http.Request, dst any) error { return decodeBody(r, dst, true) }
+
+// decodeBody is decode, or decodeLenient when strict is false: it then
+// accepts unknown fields and trailing data.
+func decodeBody(r *http.Request, dst any, strict bool) error {
 	if ct := r.Header.Get("Content-Type"); ct != "" {
 		if base, _, _ := strings.Cut(ct, ";"); !strings.EqualFold(strings.TrimSpace(base), "application/json") {
 			return &Error{Status: http.StatusUnsupportedMediaType, Code: "unsupported_media_type", Message: "the body must be application/json"}
 		}
 	}
 	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
+	if strict {
+		dec.DisallowUnknownFields()
+	}
 	if err := dec.Decode(dst); err != nil {
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
@@ -369,8 +366,10 @@ func decode(r *http.Request, dst any) error {
 		}
 		return errBadRequest("invalid JSON body: " + err.Error())
 	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return errBadRequest("the body must hold exactly one JSON value")
+	if strict {
+		if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+			return errBadRequest("the body must hold exactly one JSON value")
+		}
 	}
 	return nil
 }
@@ -756,7 +755,7 @@ func (s *Server) table() []Route {
 		auth(get, "/settings/anidb", s.handleGetAniDB),
 		auth(put, "/settings/anidb", s.handlePutAniDB),
 		auth(post, "/settings/anidb/test", s.handleTestAniDB),
-		auth(get, "/settings/anilist", s.handleGetAniList),
+		auth(get, "/settings/anilist", s.aniListStatus),
 		auth(put, "/settings/anilist", s.handlePutAniList),
 		auth(post, "/settings/anilist/connect", s.handleAniListConnect),
 		auth(post, "/settings/anilist/disconnect", s.handleAniListDisconnect),

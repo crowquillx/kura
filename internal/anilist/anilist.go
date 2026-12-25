@@ -6,7 +6,7 @@
 // The API is official and documented; reads need no authentication. Its
 // rate limit is per minute (the documentation states 90 requests, lowered
 // to 30 while the API is degraded), so the client keeps well below it: one
-// request at a time, a minimum spacing, at most Config.PerMinute requests
+// request at a time, a minimum spacing, at most DefaultPerMinute requests
 // in any minute, up to 50 anime per request, and every answer cached by the
 // caller's store. A 429 is answered by waiting for Retry-After once.
 //
@@ -211,8 +211,6 @@ type Config struct {
 	// Endpoint is the GraphQL URL; "" disables the client.
 	Endpoint     string
 	AllowPrivate bool
-	PerMinute    int
-	Interval     time.Duration
 	// OnRequest, when set, is told the outcome of each request.
 	OnRequest func(status int, err error)
 }
@@ -230,47 +228,20 @@ type Client struct {
 
 // New builds a client.
 func New(cfg Config, cache Cache) *Client {
-	if cfg.PerMinute <= 0 {
-		cfg.PerMinute = DefaultPerMinute
-	}
-	if cfg.Interval <= 0 {
-		cfg.Interval = DefaultInterval
-	}
 	return &Client{cfg: cfg, cache: cache, HTTP: &netguard.Client{HTTP: netguard.NewHTTPClient(cfg.AllowPrivate, 30*time.Second),
-		UserAgent: "kura (anime library manager)", MinInterval: cfg.Interval, MaxBody: 4 << 20, Retries: 1,
+		UserAgent: "kura (anime library manager)", MinInterval: DefaultInterval, MaxBody: 4 << 20, Retries: 1,
 		BackoffBase: 5 * time.Second, BackoffCap: 70 * time.Second, OnAttempt: cfg.OnRequest}}
 }
 
 // Enabled reports whether the client may send requests.
 func (c *Client) Enabled() bool { return c != nil && c.cfg.Endpoint != "" }
 
-func (c *Client) now() time.Time {
-	if c.HTTP.Now != nil {
-		return c.HTTP.Now()
-	}
-	return time.Now()
-}
-
-func (c *Client) sleep(ctx context.Context, d time.Duration) error {
-	if c.HTTP.Sleep != nil {
-		return c.HTTP.Sleep(ctx, d)
-	}
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-t.C:
-		return nil
-	}
-}
-
-// minuteGate blocks until fewer than PerMinute requests started in the
+// minuteGate blocks until fewer than DefaultPerMinute requests started in the
 // last minute, then records this one.
 func (c *Client) minuteGate(ctx context.Context) error {
 	for {
 		c.mu.Lock()
-		now := c.now()
+		now := c.HTTP.Clock()
 		keep := c.recent[:0]
 		for _, t := range c.recent {
 			if now.Sub(t) < time.Minute {
@@ -278,29 +249,27 @@ func (c *Client) minuteGate(ctx context.Context) error {
 			}
 		}
 		c.recent = keep
-		if len(c.recent) < c.cfg.PerMinute {
+		if len(c.recent) < DefaultPerMinute {
 			c.recent = append(c.recent, now)
 			c.mu.Unlock()
 			return nil
 		}
 		wait := time.Minute - now.Sub(c.recent[0])
 		c.mu.Unlock()
-		if err := c.sleep(ctx, wait); err != nil {
+		if err := c.HTTP.Pause(ctx, wait); err != nil {
 			return err
 		}
 	}
 }
 
-func decode(body []byte) (*Media, error) {
+// Decode parses a cached record.
+func Decode(body []byte) (*Media, error) {
 	var m Media
 	if err := json.Unmarshal(body, &m); err != nil {
 		return nil, fmt.Errorf("anilist: cached record: %w", err)
 	}
 	return &m, nil
 }
-
-// Decode parses a cached record.
-func Decode(body []byte) (*Media, error) { return decode(body) }
 
 // fresh reports whether a cached entry answers the request without asking
 // AniList again.
@@ -326,7 +295,7 @@ func (c *Client) Media(ctx context.Context, ids []int, force bool) (map[int]*Med
 	stale := map[int]*Media{}
 	var need []int
 	seen := map[int]bool{}
-	now := c.now()
+	now := c.HTTP.Clock()
 	for _, id := range ids {
 		if id <= 0 || seen[id] {
 			continue
@@ -338,7 +307,7 @@ func (c *Client) Media(ctx context.Context, ids []int, force bool) (map[int]*Med
 		}
 		var m *Media
 		if ok && !e.NotFound {
-			if m, err = decode(e.Body); err != nil {
+			if m, err = Decode(e.Body); err != nil {
 				ok = false
 			}
 		}
@@ -374,12 +343,12 @@ func (c *Client) Media(ctx context.Context, ids []int, force bool) (map[int]*Med
 		if err != nil {
 			return useStale(err)
 		}
-		at := c.now()
+		at := c.HTTP.Clock()
 		for _, id := range batch {
 			raw, ok := got[id]
 			e := Entry{ID: id, FetchedAt: at, NotFound: !ok, Body: raw}
 			if ok {
-				m, err := decode(raw)
+				m, err := Decode(raw)
 				if err != nil {
 					return useStale(err)
 				}
@@ -417,10 +386,10 @@ func (c *Client) Search(ctx context.Context, text string, limit int) ([]*Media, 
 	if err != nil {
 		return nil, err
 	}
-	at := c.now()
+	at := c.HTTP.Clock()
 	out := make([]*Media, 0, len(raws))
 	for _, raw := range raws {
-		m, err := decode(raw)
+		m, err := Decode(raw)
 		if err != nil || m.ID <= 0 {
 			continue
 		}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/crowquillx/kura/internal/anidb"
+	"github.com/crowquillx/kura/internal/fsmeta"
 )
 
 var latencyBuckets = []float64{0.005, 0.025, 0.1, 0.5, 2.5, 10}
@@ -69,7 +70,6 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) error {
 	}
 	live := s.app.LiveIO()
 	type rootIO struct {
-		name                       string
 		ops                        map[string]uint64
 		errors, notExist, timeouts uint64
 		latency                    float64
@@ -78,7 +78,7 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) error {
 	byName := map[string]*rootIO{}
 	var order []string
 	for _, c := range io {
-		byName[c.RootName] = &rootIO{name: c.RootName, ops: map[string]uint64{"readdir": uint64(c.ReaddirCalls), "lstat": uint64(c.LstatCalls),
+		byName[c.RootName] = &rootIO{ops: map[string]uint64{"readdir": uint64(c.ReaddirCalls), "lstat": uint64(c.LstatCalls),
 			"stat": uint64(c.StatCalls), "readlink": uint64(c.ReadlinkCalls)}, errors: uint64(c.Errors), notExist: uint64(c.NotExist),
 			timeouts: uint64(c.Timeouts), latency: float64(c.LatencyNs) / 1e9, contentOpens: uint64(c.ContentOpens), contentBytes: uint64(c.ContentBytesRead)}
 		order = append(order, c.RootName)
@@ -93,11 +93,7 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) error {
 		v.ops["lstat"] += st.Lstat.Calls
 		v.ops["stat"] += st.Stat.Calls
 		v.ops["readlink"] += st.Readlink.Calls
-		for _, o := range []struct {
-			Errors, NotExist, Timeouts uint64
-			Latency                    time.Duration
-		}{{st.ReadDir.Errors, st.ReadDir.NotExist, st.ReadDir.Timeouts, st.ReadDir.Latency}, {st.Lstat.Errors, st.Lstat.NotExist, st.Lstat.Timeouts, st.Lstat.Latency},
-			{st.Stat.Errors, st.Stat.NotExist, st.Stat.Timeouts, st.Stat.Latency}, {st.Readlink.Errors, st.Readlink.NotExist, st.Readlink.Timeouts, st.Readlink.Latency}} {
+		for _, o := range []fsmeta.OpStats{st.ReadDir, st.Lstat, st.Stat, st.Readlink} {
 			v.errors += o.Errors
 			v.notExist += o.NotExist
 			v.timeouts += o.Timeouts

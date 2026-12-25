@@ -82,9 +82,6 @@ func (d *Dataset) warnf(format string, args ...any) {
 
 // finish fills the generic Stats keys.
 func (d *Dataset) finish() {
-	if d.Stats == nil {
-		d.Stats = map[string]int{}
-	}
 	d.Stats["anime"] = len(d.Anime)
 	d.Stats["episodes"] = len(d.Episodes)
 	withEID := 0

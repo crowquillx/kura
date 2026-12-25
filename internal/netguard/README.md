@@ -7,6 +7,6 @@ The outbound HTTP rule every client in Kura shares: the media server, indexers, 
 - `Client`: one polite client per remote service. A minimum spacing between requests, a capped response body (`ErrBodyTooLarge`), bounded retries on 429 and 5xx and on transport errors with exponential backoff, `Retry-After` honoured (seconds or an HTTP date, capped by `BackoffCap`). A refused address is never retried. Any other status, including 404, is returned to the caller as an answer.
 - `Sanitize`: Go's HTTP client puts the full URL into its errors. An indexer URL holds an API key, so every error that leaves this package has the URL removed.
 
-`internal/mediaserver` keeps its `CheckURL`, `AddressAllowed`, `NewHTTPClient` and `ErrBlockedAddress` names; they call this package.
+`internal/mediaserver` keeps its `CheckURL`, `NewHTTPClient` and `ErrBlockedAddress` names; they call this package.
 
 It imports nothing from Kura.

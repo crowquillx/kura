@@ -1,8 +1,6 @@
 package main
 
 import (
-	"bytes"
-	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,15 +23,11 @@ func TestArrCLI(t *testing.T) {
 	}
 	kura := func(wantCode int, args ...string) string {
 		t.Helper()
-		var out, errOut bytes.Buffer
-		code := run(context.Background(), append([]string{"--data-dir", dataDir}, args...), &out, &errOut)
-		if code != wantCode {
-			t.Fatalf("kura %s: exit %d, want %d\n%s\n%s", strings.Join(args, " "), code, wantCode, out.String(), errOut.String())
-		}
-		if strings.Contains(out.String()+errOut.String(), fake.APIKey) {
+		out := cli{t, []string{"--data-dir", dataDir}}.run(wantCode, args...)
+		if strings.Contains(out, fake.APIKey) {
 			t.Fatalf("kura %s printed the API key", strings.Join(args, " "))
 		}
-		return out.String() + errOut.String()
+		return out
 	}
 	kura(1, "arr", "add", "--name", "sonarr", "--url", fake.Server.URL)
 	if out := kura(0, "arr", "add", "--name", "sonarr", "--url", fake.Server.URL, "--api-key-file", keyFile, "--profile", "Anime Remux"); !strings.Contains(out, "registered") {
@@ -99,15 +93,7 @@ func TestArrImportCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	kura := func(wantCode int, args ...string) string {
-		t.Helper()
-		var out, errOut bytes.Buffer
-		code := run(context.Background(), append([]string{"--data-dir", dataDir}, args...), &out, &errOut)
-		if code != wantCode {
-			t.Fatalf("kura %s: exit %d, want %d\n%s\n%s", strings.Join(args, " "), code, wantCode, out.String(), errOut.String())
-		}
-		return out.String() + errOut.String()
-	}
+	kura := cli{t, []string{"--data-dir", dataDir}}.run
 	kura(0, "datasets", "import-file", "anime-lists", lists)
 	kura(0, "datasets", "import-file", "animap", animap)
 	kura(0, "arr", "add", "--name", "sonarr", "--url", fake.Server.URL, "--api-key-file", keyFile)

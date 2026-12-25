@@ -13,15 +13,16 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/crowquillx/kura/internal/domain"
 	"github.com/crowquillx/kura/internal/mapping"
 	"github.com/crowquillx/kura/internal/parse"
+	"github.com/crowquillx/kura/internal/release"
 )
 
 // Statuses an identification can have. Identify itself returns only auto,
@@ -147,8 +148,6 @@ const (
 	PenaltyConflict  = 0.15
 	PenaltyDefault   = 0.10
 	maxNumbers       = 100 // a longer range names a batch, not a file
-	originContext    = "context"
-	originManifest   = "manifest"
 	originGrab       = "grab"
 	originLibrary    = "library"
 	originRelease    = "release"
@@ -516,12 +515,7 @@ func catalogueName(in Input) (ManifestEntry, bool) {
 // long scrambled run with nothing readable in it. ParsePath never takes the
 // flag from a folder, so it describes the file name.
 func Obfuscated(p parse.Result) bool {
-	for _, f := range p.Flags {
-		if f == "Obfuscated" {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(p.Flags, "Obfuscated")
 }
 
 // grabCoverage gives the acquisition's only video file the one episode the
@@ -681,15 +675,8 @@ func (d *identifier) idTags() {
 		}
 		d.ev = append(d.ev, e)
 	}
-	for a := range d.pin {
-		candSet[a] = true
-	}
 	if len(d.pin) > 0 { // a pin overrides every other source of candidates
-		for a := range candSet {
-			if !d.pin[a] {
-				delete(candSet, a)
-			}
-		}
+		candSet = d.pin
 	}
 	d.cand = sortedKeys(candSet)
 	if len(d.pin) > 0 && len(d.series) == 0 {
@@ -740,10 +727,6 @@ func (d *identifier) titleMatch() {
 // expand lists the numbers a parsed episode list names. ok is false for a
 // fractional number or a range too long to be one file.
 func (d *identifier) expand(eps []parse.Episode, offset int) (nums []int, written string, ok bool) {
-	return expandMax(eps, offset, d.opt.MaxRange)
-}
-
-func expandMax(eps []parse.Episode, offset, limit int) (nums []int, written string, ok bool) {
 	var parts []string
 	for _, e := range eps {
 		if e.Fraction != "" || e.End < e.Start {
@@ -755,7 +738,7 @@ func expandMax(eps []parse.Episode, offset, limit int) (nums []int, written stri
 			parts = append(parts, fmt.Sprintf("%02d", e.Start))
 		}
 		for n := e.Start; n <= e.End; n++ {
-			if len(nums) >= limit {
+			if len(nums) >= d.opt.MaxRange {
 				return nil, "", false
 			}
 			nums = append(nums, n+offset)
@@ -830,7 +813,7 @@ func combine(via string, per [][]alt) []Reading {
 			r.Refs = append(r.Refs, a.refs...)
 			r.MappingConfidence = worseConf(r.MappingConfidence, a.conf)
 		}
-		r.Refs = normRefs(r.Refs)
+		r.Refs = release.SortRefs(r.Refs)
 		return r, true
 	}
 	if single {
@@ -863,7 +846,7 @@ func dedupeAlts(in []alt) []alt {
 	var out []alt
 	idx := map[string]int{}
 	for _, a := range in {
-		k := refsKey(normRefs(append([]domain.EpisodeRef(nil), a.refs...)))
+		k := refsKey(release.SortRefs(append([]domain.EpisodeRef(nil), a.refs...)))
 		if i, ok := idx[k]; ok {
 			out[i].conf = betterConf(out[i].conf, a.conf)
 			continue
@@ -927,17 +910,12 @@ func (d *identifier) seasonal(via string, season int, nums []int) []Reading {
 // season of the candidate series.
 func (d *identifier) seasonAnime(season int) []int {
 	seen := map[int]bool{}
-	var out []int
 	for _, r := range d.seasonal("", season, []int{1}) {
 		for _, a := range aidsOf(r.Refs) {
-			if !seen[a] {
-				seen[a] = true
-				out = append(out, a)
-			}
+			seen[a] = true
 		}
 	}
-	sort.Ints(out)
-	return out
+	return sortedKeys(seen)
 }
 
 func (d *identifier) absolute(via string, nums []int) []Reading {
@@ -972,7 +950,7 @@ func (d *identifier) relative(via string, kind domain.EpKind, nums []int, only f
 			r.Refs = append(r.Refs, ref)
 		}
 		if good {
-			r.Refs = normRefs(r.Refs)
+			r.Refs = release.SortRefs(r.Refs)
 			out = append(out, r)
 		}
 	}
@@ -1165,26 +1143,6 @@ func (d *identifier) releaseTags() {
 	d.ev = append(d.ev, Evidence{Kind: KindReleaseTags, Provenance: "name:" + p.Raw, Verdict: VerdictNeutral, Detail: detail})
 }
 
-func normRefs(refs []domain.EpisodeRef) []domain.EpisodeRef {
-	sort.Slice(refs, func(i, j int) bool {
-		a, b := refs[i], refs[j]
-		if a.AID != b.AID {
-			return a.AID < b.AID
-		}
-		if a.Kind != b.Kind {
-			return a.Kind < b.Kind
-		}
-		return a.Number < b.Number
-	})
-	out := refs[:0]
-	for i, r := range refs {
-		if i == 0 || r != refs[i-1] {
-			out = append(out, r)
-		}
-	}
-	return out
-}
-
 func refsKey(refs []domain.EpisodeRef) string {
 	var sb strings.Builder
 	for _, r := range refs {
@@ -1202,12 +1160,7 @@ func aidsOf(refs []domain.EpisodeRef) []int {
 }
 
 func sortedKeys(m map[int]bool) []int {
-	out := make([]int, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Ints(out)
-	return out
+	return slices.Sorted(maps.Keys(m))
 }
 
 // RefsLabel renders an episode set for people: "aid 239 ep 103",

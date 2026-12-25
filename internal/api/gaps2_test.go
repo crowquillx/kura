@@ -153,9 +153,6 @@ func TestUIGaps(t *testing.T) {
 	}
 
 	// --- Undo: POST /identifications/{id}/reopen ---
-	ignored := walked[0]
-	cur := h.want(h.do("GET", fmt.Sprintf("/identifications?asset_id=%v", items(all)[0]["asset_id"]), nil), 200)
-	_ = cur
 	var ignoredRow map[string]any
 	for _, it := range items(h.want(h.do("GET", "/identifications?status=ignored", nil), 200)) {
 		ignoredRow = it
@@ -177,7 +174,6 @@ func TestUIGaps(t *testing.T) {
 	if r := h.do("POST", fmt.Sprintf("/identifications/%v/reopen", back.Body["id"]), nil); r.Status != 409 || r.errCode() != "not_a_decision" {
 		t.Errorf("reopening what no person decided: %d %s", r.Status, r.Raw)
 	}
-	_ = ignored
 	// A confirm on an automatically identified file, undone: the names give
 	// an automatic claim, so the file is held in review for a person.
 	auto := items(h.want(h.do("GET", "/identifications?status=auto&limit=1", nil), 200))[0]

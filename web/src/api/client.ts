@@ -62,10 +62,6 @@ export class ApiError extends Error {
     }
     return {};
   }
-
-  get isUnauthenticated(): boolean {
-    return this.status === 401;
-  }
 }
 
 /** A sentence for a person: the message, plus field problems when present. */

@@ -104,7 +104,6 @@ type AcquiredReport struct {
 	Assets []AcquiredAsset `json:"assets"`
 	// Unmapped are files whose content path is under no storage root.
 	Unmapped []string `json:"unmapped,omitempty"`
-	Identify IdentifyStats
 }
 
 // ErrUnmappedTarget reports acquired files that are under no storage root.
@@ -128,7 +127,7 @@ func (e *Engine) ImportAcquired(ctx context.Context, in AcquiredInput) (Acquired
 		return rep, err
 	}
 	var pairs []fsmeta.Mapping
-	if _, err := e.setting(ctx, SettingPathMap, &pairs); err != nil {
+	if _, err := e.Store.ReadSetting(ctx, SettingPathMap, &pairs); err != nil {
 		return rep, fmt.Errorf("setting %s: %w", SettingPathMap, err)
 	}
 	pathMap, err := fsmeta.NewPathMap(pairs...)
@@ -179,15 +178,9 @@ func (e *Engine) ImportAcquired(ctx context.Context, in AcquiredInput) (Acquired
 				return err
 			}
 			// Library links that already point at the file count as before.
-			var links []string
-			srcs, err := q.ListAssetSourcesOfAsset(ctx, row.id)
+			links, err := presentLinks(ctx, q, row.id)
 			if err != nil {
 				return err
-			}
-			for _, src := range srcs {
-				if src.Present != 0 {
-					links = append(links, src.LinkPath)
-				}
 			}
 			if err := s.decide(ctx, q, row, links); err != nil {
 				return err
@@ -209,7 +202,6 @@ func (e *Engine) ImportAcquired(ctx context.Context, in AcquiredInput) (Acquired
 		}
 		return nil
 	})
-	rep.Identify = s.stats
 	return rep, err
 }
 
@@ -268,9 +260,9 @@ func (e *Engine) recordFile(ctx context.Context, q *db.Queries, s *session, root
 	cur, err := q.GetAssetByPath(ctx, db.GetAssetByPathParams{StorageRootID: root.ID, RelPath: rel})
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		parsed := s.parse(releaseName(root, rel))
+		parsed := s.parse(ReleaseName(root, rel))
 		row.id, err = q.InsertAsset(ctx, db.InsertAssetParams{StorageRootID: root.ID, RelPath: rel, Size: size, State: StateAvailable,
-			FirstSeenAt: now, LastSeenAt: now, Release: stored(parsed, releaseName(root, rel)), Resolution: int64(parsed.Resolution), ReleaseVersion: int64(parsed.Version)})
+			FirstSeenAt: now, LastSeenAt: now, Release: stored(parsed, ReleaseName(root, rel)), Resolution: int64(parsed.Resolution), ReleaseVersion: int64(parsed.Version)})
 		if err != nil {
 			return row, fmt.Errorf("asset %s: %w", rel, err)
 		}

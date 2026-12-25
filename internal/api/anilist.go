@@ -65,10 +65,6 @@ func (s *Server) aniListStatus(w http.ResponseWriter, r *http.Request) error {
 	return writeJSON(w, http.StatusOK, out)
 }
 
-func (s *Server) handleGetAniList(w http.ResponseWriter, r *http.Request) error {
-	return s.aniListStatus(w, r)
-}
-
 func (s *Server) handlePutAniList(w http.ResponseWriter, r *http.Request) error {
 	var in app.AniListInput
 	if err := decode(r, &in); err != nil {

@@ -5,12 +5,12 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/hex"
-	"encoding/xml"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -163,13 +163,6 @@ func (s *AniDBUDP) Close() {
 func (s *AniDBUDP) AddFile(f AniDBFile) {
 	s.mu.Lock()
 	s.files[fmt.Sprintf("%d|%s", f.Size, strings.ToLower(f.ED2K))] = f
-	s.mu.Unlock()
-}
-
-// RemoveFile removes a file record.
-func (s *AniDBUDP) RemoveFile(size int64, ed2k string) {
-	s.mu.Lock()
-	delete(s.files, fmt.Sprintf("%d|%s", size, strings.ToLower(ed2k)))
 	s.mu.Unlock()
 }
 
@@ -403,12 +396,6 @@ type AniDBXMLAnime struct {
 	Episodes []AniDBXMLEpisode
 }
 
-func xmlText(s string) string {
-	var b bytes.Buffer
-	_ = xml.EscapeText(&b, []byte(s))
-	return b.String()
-}
-
 // AniDBAnimeXML renders a document shaped like the reply of
 // request=anime (docs/research/anidb-identification.md, section 1.6, for
 // the episode list; the other elements as the README of internal/anidb
@@ -416,7 +403,7 @@ func xmlText(s string) string {
 func AniDBAnimeXML(a AniDBXMLAnime) []byte {
 	var b strings.Builder
 	fmt.Fprintf(&b, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<anime id=\"%d\" restricted=\"false\">\n", a.AID)
-	fmt.Fprintf(&b, "  <type>%s</type>\n  <episodecount>%d</episodecount>\n", xmlText(a.Type), a.EpisodeCount)
+	fmt.Fprintf(&b, "  <type>%s</type>\n  <episodecount>%d</episodecount>\n", esc(a.Type), a.EpisodeCount)
 	if a.StartDate != "" {
 		fmt.Fprintf(&b, "  <startdate>%s</startdate>\n", a.StartDate)
 	}
@@ -425,30 +412,26 @@ func AniDBAnimeXML(a AniDBXMLAnime) []byte {
 	}
 	b.WriteString("  <titles>\n")
 	for _, t := range a.Titles {
-		fmt.Fprintf(&b, "    <title xml:lang=\"%s\" type=\"%s\">%s</title>\n", t[0], t[1], xmlText(t[2]))
+		fmt.Fprintf(&b, "    <title xml:lang=\"%s\" type=\"%s\">%s</title>\n", t[0], t[1], esc(t[2]))
 	}
 	b.WriteString("  </titles>\n")
 	if len(a.Related) > 0 {
 		b.WriteString("  <relatedanime>\n")
 		for _, r := range a.Related {
-			fmt.Fprintf(&b, "    <anime id=\"%s\" type=\"%s\">%s</anime>\n", r[0], r[1], xmlText(r[2]))
+			fmt.Fprintf(&b, "    <anime id=\"%s\" type=\"%s\">%s</anime>\n", r[0], r[1], esc(r[2]))
 		}
 		b.WriteString("  </relatedanime>\n")
 	}
-	fmt.Fprintf(&b, "  <description>%s</description>\n", xmlText(a.Description))
+	fmt.Fprintf(&b, "  <description>%s</description>\n", esc(a.Description))
 	b.WriteString("  <ratings>\n    <permanent count=\"120\">7.51</permanent>\n    <temporary count=\"130\">7.63</temporary>\n  </ratings>\n")
 	if a.Picture != "" {
-		fmt.Fprintf(&b, "  <picture>%s</picture>\n", xmlText(a.Picture))
+		fmt.Fprintf(&b, "  <picture>%s</picture>\n", esc(a.Picture))
 	}
 	if len(a.Tags) > 0 {
-		names := make([]string, 0, len(a.Tags))
-		for n := range a.Tags {
-			names = append(names, n)
-		}
-		sort.Strings(names)
+		names := slices.Sorted(maps.Keys(a.Tags))
 		b.WriteString("  <tags>\n")
 		for i, n := range names {
-			fmt.Fprintf(&b, "    <tag id=\"%d\" weight=\"%d\"><name>%s</name><description>invented</description></tag>\n", i+1, a.Tags[n], xmlText(n))
+			fmt.Fprintf(&b, "    <tag id=\"%d\" weight=\"%d\"><name>%s</name><description>invented</description></tag>\n", i+1, a.Tags[n], esc(n))
 		}
 		b.WriteString("  </tags>\n")
 	}
@@ -458,16 +441,11 @@ func AniDBAnimeXML(a AniDBXMLAnime) []byte {
 		if e.AirDate != "" {
 			fmt.Fprintf(&b, "      <airdate>%s</airdate>\n", e.AirDate)
 		}
-		langs := make([]string, 0, len(e.Titles))
-		for l := range e.Titles {
-			langs = append(langs, l)
-		}
-		sort.Strings(langs)
-		for _, l := range langs {
-			fmt.Fprintf(&b, "      <title xml:lang=\"%s\">%s</title>\n", l, xmlText(e.Titles[l]))
+		for _, l := range slices.Sorted(maps.Keys(e.Titles)) {
+			fmt.Fprintf(&b, "      <title xml:lang=\"%s\">%s</title>\n", l, esc(e.Titles[l]))
 		}
 		if e.Summary != "" {
-			fmt.Fprintf(&b, "      <summary>%s</summary>\n", xmlText(e.Summary))
+			fmt.Fprintf(&b, "      <summary>%s</summary>\n", esc(e.Summary))
 		}
 		b.WriteString("    </episode>\n")
 	}

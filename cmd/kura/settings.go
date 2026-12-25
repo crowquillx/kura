@@ -50,10 +50,7 @@ func (a *env) cmdSettings(args []string) error {
 	ctx := a.ctx
 	show := func(e app.SettingEntry) string {
 		if e.Secret {
-			if e.IsSet {
-				return "(set)"
-			}
-			return "(not set)"
+			return setOrNot(e.IsSet)
 		}
 		b, _ := json.Marshal(e.Value)
 		return string(b)

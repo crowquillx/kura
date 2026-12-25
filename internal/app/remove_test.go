@@ -128,10 +128,7 @@ func TestRemoveKeepsWhatIsStillUsed(t *testing.T) {
 	r.must(err)
 	r.must(r.drive())
 	id := rep.Grabbed[0]
-	raw, _ := json.Marshal(false)
-	if invalid, err := r.a.SetSettings(ctx, map[string]json.RawMessage{SettingPublishAuto: raw}); err != nil || len(invalid) != 0 {
-		t.Fatal(invalid, err)
-	}
+	r.must(r.a.SetSettingText(ctx, SettingPublishAuto, "false"))
 	res, err := r.a.RemoveAcquisition(ctx, id, acquire.RemoveOptions{})
 	r.must(err)
 	if res.Republished || res.Content != acquire.ContentKept || !strings.Contains(res.ContentDetail, "a published link still points at") || res.Blocklisted {
@@ -260,10 +257,7 @@ func TestStalledAcquisition(t *testing.T) {
 		t.Fatalf("after five hours: %s, queue %d", a.State, second.QueueLen())
 	}
 	// With the timeout off it would wait for ever.
-	raw, _ := json.Marshal(0)
-	if invalid, err := r.a.SetSettings(ctx, map[string]json.RawMessage{SettingStallTimeout: raw}); err != nil || len(invalid) != 0 {
-		t.Fatal(invalid, err)
-	}
+	r.must(r.a.SetSettingText(ctx, SettingStallTimeout, "0"))
 	r.a.Store.Clock = func() time.Time { return start.Add(100 * time.Hour) }
 	r.must(r.drive())
 	if a, _ = q.GetAcquisition(ctx, id); a.State != acquire.StProcessing {
@@ -272,10 +266,7 @@ func TestStalledAcquisition(t *testing.T) {
 	// The progress moves (to 40 %): the clock starts again, although the
 	// job was submitted a hundred hours ago.
 	second.ZeroProgress = false
-	raw, _ = json.Marshal(6)
-	if invalid, err := r.a.SetSettings(ctx, map[string]json.RawMessage{SettingStallTimeout: raw}); err != nil || len(invalid) != 0 {
-		t.Fatal(invalid, err)
-	}
+	r.must(r.a.SetSettingText(ctx, SettingStallTimeout, "6"))
 	r.must(r.drive())
 	if a, _ = q.GetAcquisition(ctx, id); a.State != acquire.StProcessing || a.Progress != 0.4 {
 		t.Fatalf("with progress: %s at %v", a.State, a.Progress)

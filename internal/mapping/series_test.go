@@ -2,6 +2,7 @@ package mapping
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 )
 
@@ -28,11 +29,7 @@ func TestSeriesPlacements(t *testing.T) {
 	// season 1, others in season 0; specials of the first in both.
 	got := placementStrings(ix.SeriesPlacements("tvdb", "102261"))
 	for _, want := range []string{"6327 R aired s1 12+ default", "6327 S aired s0 1 agreed", "6327 S aired s1 3 agreed", "11827 R aired s0 12+ default"} {
-		found := false
-		for _, g := range got {
-			found = found || g == want
-		}
-		if !found {
+		if !slices.Contains(got, want) {
 			t.Errorf("missing %q in %v", want, got)
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/crowquillx/kura/internal/acquire"
 )
@@ -34,14 +35,8 @@ func (a *env) cmdAcquisition(args []string) error {
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
-		if *state != "" {
-			known := false
-			for _, st := range acquire.States {
-				known = known || st == *state
-			}
-			if !known {
-				return fmt.Errorf("unknown --state %q", *state)
-			}
+		if *state != "" && !slices.Contains(acquire.States, *state) {
+			return fmt.Errorf("unknown --state %q", *state)
 		}
 		rows, err := a.store.Q().ListAcquisitions(a.ctx)
 		if err != nil {

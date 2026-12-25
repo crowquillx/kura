@@ -5,12 +5,13 @@ import { api, ApiError } from "../api/client";
 import { type LookupParams, mappingConflictsQuery, mappingLookupQuery, overridesQuery, qk } from "../api/queries";
 import type { LookupResult, MappingOverride, OverrideInput, Segment } from "../api/types";
 import { refsText } from "../features/why";
-import { cx, dateTime, epLabel, KIND_NAMES, KIND_ORDER, num } from "../lib/format";
+import { dateTime, epLabel, KIND_NAMES, KIND_ORDER, num } from "../lib/format";
 import type { MappingTab } from "../router";
 import { Dialog } from "../ui/Dialog";
 import { IconPlus, IconTrash } from "../ui/icons";
 import { Pagination } from "../ui/Pagination";
 import { Badge, Button, Card, Checkbox, EmptyState, ErrorState, Field, IconButton, Input, Loading, PageHeader, Select, StateBadge, Textarea } from "../ui/primitives";
+import { Segmented } from "../ui/Segmented";
 import { Tabs } from "../ui/Tabs";
 import { toast } from "../ui/Toast";
 
@@ -171,6 +172,14 @@ function LookupResults({ r }: { r: LookupResult }) {
   );
 }
 
+function Options({ values, names }: { values: readonly string[]; names?: Record<string, string> }) {
+  return values.map((v) => (
+    <option key={v} value={v}>
+      {names ? names[v] : v}
+    </option>
+  ));
+}
+
 function Lookup() {
   const [direction, setDirection] = useState<"to" | "from">("to");
   const [f, setF] = useState({ aid: "", kind: "R", number: "1", narrow: "", provider: "tvdb", ordering: "", external_id: "", season: "1", epnum: "1", absolute: "" });
@@ -193,27 +202,18 @@ function Lookup() {
   return (
     <div className="flex flex-col gap-4">
       <Card className="p-4">
-        <div className="mb-4 flex rounded-md border border-line bg-raised p-0.5 sm:w-fit" role="group" aria-label="Direction">
-          {(
-            [
-              ["to", "AniDB → provider"],
-              ["from", "Provider → AniDB"],
-            ] as const
-          ).map(([v, label]) => (
-            <button
-              key={v}
-              type="button"
-              aria-pressed={direction === v}
-              onClick={() => {
-                setDirection(v);
-                setParams(null);
-              }}
-              className={cx("h-7 flex-1 rounded-sm px-3 text-sm", direction === v ? "bg-surface font-medium text-fg shadow-pop" : "text-muted hover:text-fg")}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        <Segmented
+          label="Direction"
+          items={[
+            ["to", "AniDB → provider"],
+            ["from", "Provider → AniDB"],
+          ]}
+          value={direction}
+          onChange={(v) => {
+            setDirection(v);
+            setParams(null);
+          }}
+        />
         <form onSubmit={submit} className="flex flex-col gap-3" aria-label="Mapping lookup">
           {direction === "to" ? (
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
@@ -223,11 +223,7 @@ function Lookup() {
               <Field label="Kind" error={fields.kind}>
                 {(a) => (
                   <Select {...a} value={f.kind} onChange={set("kind")}>
-                    {KIND_ORDER.map((k) => (
-                      <option key={k} value={k}>
-                        {KIND_NAMES[k]}
-                      </option>
-                    ))}
+                    <Options values={KIND_ORDER} names={KIND_NAMES} />
                   </Select>
                 )}
               </Field>
@@ -238,11 +234,7 @@ function Lookup() {
                 {(a) => (
                   <Select {...a} value={f.narrow} onChange={set("narrow")}>
                     <option value="">Any</option>
-                    {PROVIDERS.map((p) => (
-                      <option key={p} value={p}>
-                        {p}
-                      </option>
-                    ))}
+                    <Options values={PROVIDERS} />
                   </Select>
                 )}
               </Field>
@@ -250,11 +242,7 @@ function Lookup() {
                 {(a) => (
                   <Select {...a} value={f.ordering} onChange={set("ordering")}>
                     <option value="">Any</option>
-                    {ORDERINGS.map((o) => (
-                      <option key={o} value={o}>
-                        {o}
-                      </option>
-                    ))}
+                    <Options values={ORDERINGS} />
                   </Select>
                 )}
               </Field>
@@ -264,11 +252,7 @@ function Lookup() {
               <Field label="Provider" error={fields.provider}>
                 {(a) => (
                   <Select {...a} value={f.provider} onChange={set("provider")}>
-                    {PROVIDERS.map((p) => (
-                      <option key={p} value={p}>
-                        {p}
-                      </option>
-                    ))}
+                    <Options values={PROVIDERS} />
                   </Select>
                 )}
               </Field>
@@ -463,11 +447,7 @@ function OverrideForm({ override, onDone }: { override?: MappingOverride | undef
         <Field label="Provider" error={fields.provider}>
           {(a) => (
             <Select {...a} value={provider} onChange={(e) => setProvider(e.target.value as OverrideInput["provider"])}>
-              {PROVIDERS.map((p) => (
-                <option key={p} value={p}>
-                  {p}
-                </option>
-              ))}
+              <Options values={PROVIDERS} />
             </Select>
           )}
         </Field>
@@ -475,11 +455,7 @@ function OverrideForm({ override, onDone }: { override?: MappingOverride | undef
           {(a) => (
             <Select {...a} value={kind} onChange={(e) => setKind(e.target.value)}>
               <option value="">Every kind</option>
-              {KIND_ORDER.map((k) => (
-                <option key={k} value={k}>
-                  {KIND_NAMES[k]}
-                </option>
-              ))}
+              <Options values={KIND_ORDER} names={KIND_NAMES} />
             </Select>
           )}
         </Field>
@@ -501,11 +477,7 @@ function OverrideForm({ override, onDone }: { override?: MappingOverride | undef
               <Field label="Ordering">
                 {(a) => (
                   <Select {...a} value={s.ordering} onChange={(e) => patch(i, { ordering: e.target.value })}>
-                    {ORDERINGS.map((o) => (
-                      <option key={o} value={o}>
-                        {o}
-                      </option>
-                    ))}
+                    <Options values={ORDERINGS} />
                   </Select>
                 )}
               </Field>

@@ -304,22 +304,6 @@ func (s *Server) animeByID(ctx context.Context, id int64) (animeAgg, error) {
 // episode row, plus an empty entry for each regular episode up to the
 // highest known number that the library does not hold.
 func (s *Server) episodeList(ctx context.Context, a animeAgg) ([]M, *animeQuality, error) {
-	eps, q, err := s.episodeRows(ctx, a)
-	if err != nil {
-		return nil, nil, err
-	}
-	for _, ep := range eps {
-		n, _ := ep["number"].(int64)
-		if v, ok := ep["number"].(int); ok {
-			n = int64(v)
-		}
-		kind, _ := ep["kind"].(string)
-		ep["upgrade_wanted"] = q.upgradeWanted(kind, n)
-	}
-	return eps, q, nil
-}
-
-func (s *Server) episodeRows(ctx context.Context, a animeAgg) ([]M, *animeQuality, error) {
 	rd := s.app.Store.ReadDB()
 	roots, err := s.app.Store.R().ListStorageRoots(ctx)
 	if err != nil {
@@ -444,7 +428,7 @@ func (s *Server) episodeRows(ctx context.Context, a animeAgg) ([]M, *animeQualit
 	}
 	for n := 1; n <= a.expected && n <= 5000; n++ {
 		if _, ok := index[[2]any{"R", int64(n)}]; !ok {
-			out = append(out, M{"episode_id": nil, "kind": "R", "number": n, "label": fmt.Sprint(n), "anidb_eid": nil, "title": nil,
+			out = append(out, M{"episode_id": nil, "kind": "R", "number": int64(n), "label": fmt.Sprint(n), "anidb_eid": nil, "title": nil,
 				"available": false, "assets": []M{}, "published": []M{}, "alternates": []int64{}})
 		}
 	}
@@ -453,37 +437,26 @@ func (s *Server) episodeRows(ctx context.Context, a animeAgg) ([]M, *animeQualit
 		stills = s.app.StillsOf(ctx, int(a.row.AnidbAid.Int64))
 	}
 	for _, ep := range out {
-		n, _ := ep["number"].(int64)
-		if v, ok := ep["number"].(int); ok {
-			n = int64(v)
-		}
-		m, ok := epMeta[[2]any{ep["kind"], n}]
+		kind, n := ep["kind"].(string), ep["number"].(int64)
+		ep["upgrade_wanted"] = aq.upgradeWanted(kind, n)
+		m, ok := epMeta[[2]any{kind, n}]
 		addEpisodeMeta(ep, m, ok, titleOrder)
 		// The still is served from the image cache; null until Kura has
 		// downloaded it.
 		ep["still_url"] = nil
 		if id, isRow := ep["episode_id"].(int64); isRow {
-			if kind, _ := ep["kind"].(string); stills[library.EpisodeKey{Kind: domain.EpKind(kind), Number: int(n)}] {
+			if stills[library.EpisodeKey{Kind: domain.EpKind(kind), Number: int(n)}] {
 				ep["still_url"] = Prefix + "/episodes/" + strconv.FormatInt(id, 10) + "/still"
 			}
 		}
 	}
 	rank := map[string]int{"R": 0, "S": 1, "C": 2, "T": 3, "P": 4, "O": 5}
-	num := func(m M) int64 {
-		switch v := m["number"].(type) {
-		case int64:
-			return v
-		case int:
-			return int64(v)
-		}
-		return 0
-	}
 	sort.SliceStable(out, func(i, j int) bool {
 		ki, kj := rank[out[i]["kind"].(string)], rank[out[j]["kind"].(string)]
 		if ki != kj {
 			return ki < kj
 		}
-		return num(out[i]) < num(out[j])
+		return out[i]["number"].(int64) < out[j]["number"].(int64)
 	})
 	if out == nil {
 		out = []M{}
@@ -885,11 +858,7 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) error {
 	}
 	out["storage_roots"] = rootItems
 
-	var failed int64
-	if err := rd.QueryRowContext(ctx, `SELECT COUNT(*) FROM jobs WHERE state = 'failed'`).Scan(&failed); err != nil {
-		return err
-	}
-	recentFailed, _, err := s.listJobs(ctx, "state = 'failed'", nil, page{Limit: 5})
+	recentFailed, failed, err := s.listJobs(ctx, "state = 'failed'", nil, page{Limit: 5})
 	if err != nil {
 		return err
 	}
@@ -946,7 +915,6 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) error {
 	// Acquisitions: what is on its way, what gave up, how often the debrid
 	// cache missed in the last 24 hours, and upgrades under way (an
 	// acquisition that waits to be replaced by a better release).
-	acq := M{"in_flight": 0, "failed": 0, "not_cached_24h": 0}
 	var inFlight, failedAcq, pendingUpgrades, notCached int
 	ar, err := rd.QueryContext(ctx, `SELECT state, COUNT(*) FROM acquisitions GROUP BY state`)
 	if err != nil {
@@ -975,8 +943,8 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) error {
 	if err := rd.QueryRowContext(ctx, `SELECT COUNT(*) FROM acquisition_history WHERE to_state = ? AND ts >= ?`, acquire.StNotCached, since).Scan(&notCached); err != nil {
 		return err
 	}
-	acq["in_flight"], acq["failed"], acq["not_cached_24h"] = inFlight, failedAcq, notCached
-	out["acquisitions"], out["pending_upgrades"] = acq, pendingUpgrades
+	out["acquisitions"] = M{"in_flight": inFlight, "failed": failedAcq, "not_cached_24h": notCached}
+	out["pending_upgrades"] = pendingUpgrades
 	// "locked" when the key file does not fit the database: stored
 	// secrets cannot be read until it is back or they are reset.
 	out["secrets"] = s.app.SecretsStatus().State

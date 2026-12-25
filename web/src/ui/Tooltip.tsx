@@ -6,7 +6,6 @@ export interface TooltipProps {
   text: ReactNode;
   /** One focusable element; it receives aria-describedby. */
   children: ReactElement<{ "aria-describedby"?: string; "aria-expanded"?: boolean; onClick?: (e: React.MouseEvent) => void }>;
-  side?: "top" | "bottom";
   /**
    * The trigger does nothing else: a click or a tap pins the text open
    * until the next click, a tap elsewhere or Escape. Without it, a click is
@@ -35,7 +34,7 @@ function keyboardFocus(el: Element): boolean {
  * drawer does not clip it and the text around the trigger does not include
  * it (a search of the page, a copy, a row's text content).
  */
-export function Tooltip({ text, children, side = "top", toggle = false }: TooltipProps) {
+export function Tooltip({ text, children, toggle = false }: TooltipProps) {
   const id = useId();
   const wrap = useRef<HTMLSpanElement>(null);
   const leave = useRef<number | undefined>(undefined);
@@ -50,10 +49,10 @@ export function Tooltip({ text, children, side = "top", toggle = false }: Toolti
     if (!open || !wrap.current) return;
     const r = wrap.current.getBoundingClientRect();
     const vw = window.innerWidth || 1024;
-    const below = side === "bottom" || r.top < 72;
+    const below = r.top < 72;
     const left = Math.min(Math.max(r.left + r.width / 2, Math.min(HALF, vw / 2)), Math.max(vw - HALF, vw / 2));
     setPos({ left, top: below ? r.bottom + 6 : r.top - 6, below });
-  }, [open, side]);
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;

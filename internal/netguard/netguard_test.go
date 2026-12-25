@@ -141,10 +141,18 @@ func TestAddressRule(t *testing.T) {
 		withPrivate, withoutPriv bool
 	}{
 		{"93.184.216.34", true, true},
+		{"2606:2800:220:1::1", true, true},
 		{"127.0.0.1", true, false},
+		{"::1", true, false},
 		{"10.1.2.3", true, false},
+		{"172.16.0.1", true, false},
+		{"192.168.1.10", true, false},
 		{"100.64.0.1", true, false},
-		{"169.254.169.254", false, false},
+		{"fd00::1", true, false},
+		{"0.0.0.0", true, false},
+		{"169.254.0.1", false, false},
+		{"169.254.169.254", false, false},        // cloud metadata
+		{"::ffff:169.254.169.254", false, false}, // the same address, IPv4-mapped
 		{"fe80::1", false, false},
 	}
 	for _, c := range cases {

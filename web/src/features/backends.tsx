@@ -71,7 +71,7 @@ export function backendKindName(kind: string): string {
 
 type Cell = { text: string; good?: boolean | undefined };
 
-const yes = (v: boolean, good = true): Cell => ({ text: v ? "yes" : "no", good: v === good ? true : v ? false : undefined });
+const yes = (v: boolean): Cell => ({ text: v ? "yes" : "no", good: v || undefined });
 
 const CAP_ROWS: { label: string; hint: string; cell: (c: BackendCaps) => Cell }[] = [
   { label: "Takes", hint: "The protocols it accepts.", cell: (c) => ({ text: (c.protocols ?? []).join(", ") || "nothing" }) },

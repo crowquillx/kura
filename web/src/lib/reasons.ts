@@ -255,6 +255,7 @@ export const ASSIGNMENT_REASONS: Record<string, ReasonInfo> = {
   },
 };
 
+/** In the order in which families are tried when none is named. */
 const FAMILIES: Record<ReasonFamily, Record<string, ReasonInfo>> = {
   identification: IDENTIFICATION_REASONS,
   resolution: RESOLUTION_REASONS,
@@ -267,9 +268,6 @@ const FAMILIES: Record<ReasonFamily, Record<string, ReasonInfo>> = {
   assignment: ASSIGNMENT_REASONS,
 };
 
-/** The order in which families are tried when none is named. */
-const SEARCH_ORDER: ReasonFamily[] = ["identification", "resolution", "rejection", "flag", "stuck", "indexer", "blocklist", "outcome", "assignment"];
-
 /**
  * The label and sentence of a reason code. The family named is tried
  * first, then every other (a search result's reason can be an
@@ -280,8 +278,8 @@ export function reasonInfo(code: string, family?: ReasonFamily): ReasonInfo {
     const hit = FAMILIES[family][code];
     if (hit) return hit;
   }
-  for (const f of SEARCH_ORDER) {
-    const hit = FAMILIES[f][code];
+  for (const table of Object.values(FAMILIES)) {
+    const hit = table[code];
     if (hit) return hit;
   }
   if (code.startsWith("unconfirmed_")) {
@@ -301,9 +299,4 @@ export function reasonLabel(code: string, family?: ReasonFamily): string {
 
 export function reasonText(code: string, family?: ReasonFamily): string {
   return reasonInfo(code, family).text;
-}
-
-/** Every code with a sentence, for tests and for a glossary page. */
-export function knownReasonCodes(): string[] {
-  return SEARCH_ORDER.flatMap((f) => Object.keys(FAMILIES[f]));
 }

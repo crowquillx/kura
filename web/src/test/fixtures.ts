@@ -518,93 +518,7 @@ export const SEARCH: SearchResult = {
       }
     },
     {
-      "attrs": {
-        "source": {
-          "value": "",
-          "provenance": ""
-        },
-        "processing": {
-          "value": "",
-          "provenance": ""
-        },
-        "remux": {
-          "value": false,
-          "provenance": ""
-        },
-        "resolution": {
-          "value": 1080,
-          "provenance": "parsed",
-          "source": "release name"
-        },
-        "video_codec": {
-          "value": "",
-          "provenance": ""
-        },
-        "bit_depth": {
-          "value": 0,
-          "provenance": ""
-        },
-        "hdr": {
-          "value": null,
-          "provenance": ""
-        },
-        "audio_codec": {
-          "value": "",
-          "provenance": ""
-        },
-        "audio_channels": {
-          "value": "",
-          "provenance": ""
-        },
-        "audio_languages": {
-          "value": [
-            "ja"
-          ],
-          "provenance": "inferred",
-          "source": "the name states no audio language; anime releases default to Japanese"
-        },
-        "dual_audio": {
-          "value": false,
-          "provenance": ""
-        },
-        "dub_only": {
-          "value": false,
-          "provenance": ""
-        },
-        "subtitle_languages": {
-          "value": null,
-          "provenance": ""
-        },
-        "subtitle_format": {
-          "value": "",
-          "provenance": ""
-        },
-        "signs_only": {
-          "value": false,
-          "provenance": ""
-        },
-        "group": {
-          "value": "SubsPlease",
-          "provenance": "parsed",
-          "source": "release name"
-        },
-        "version": {
-          "value": 0,
-          "provenance": ""
-        },
-        "batch": {
-          "value": false,
-          "provenance": ""
-        },
-        "complete": {
-          "value": false,
-          "provenance": ""
-        },
-        "uncensored": {
-          "value": false,
-          "provenance": ""
-        }
-      },
+      "attrs": EXPLANATION.attrs,
       "chosen": false,
       "confidence": 0.8,
       "coverage": [
@@ -618,47 +532,7 @@ export const SEARCH: SearchResult = {
         "accepted": true,
         "rejections": [],
         "score": 100500,
-        "contributions": [
-          {
-            "rule": "source_tier",
-            "points": 0,
-            "attr": "source",
-            "provenance": "",
-            "band": "source",
-            "note": "unknown source: no points"
-          },
-          {
-            "rule": "resolution_preferred",
-            "points": 100000,
-            "attr": "resolution",
-            "provenance": "parsed",
-            "band": "resolution"
-          },
-          {
-            "rule": "group_unlisted",
-            "points": 0,
-            "attr": "group",
-            "provenance": "parsed",
-            "band": "group",
-            "note": "the group has no tier for source class other"
-          },
-          {
-            "rule": "audio_languages",
-            "points": 500,
-            "attr": "audio_language",
-            "provenance": "inferred",
-            "band": "preference",
-            "note": "inferred, not stated: scored at half and not counted as satisfying the requirement"
-          },
-          {
-            "rule": "subtitle_languages",
-            "points": 0,
-            "attr": "subtitle_language",
-            "provenance": "",
-            "band": "preference",
-            "note": "unknown: not counted as satisfying the requirement"
-          }
-        ],
+        "contributions": EXPLANATION.decision.contributions,
         "meets_cutoff": false
       },
       "files": 1,
@@ -910,93 +784,7 @@ export const SEARCH: SearchResult = {
       }
     },
     {
-      "attrs": {
-        "source": {
-          "value": "",
-          "provenance": ""
-        },
-        "processing": {
-          "value": "",
-          "provenance": ""
-        },
-        "remux": {
-          "value": false,
-          "provenance": ""
-        },
-        "resolution": {
-          "value": 1080,
-          "provenance": "parsed",
-          "source": "release name"
-        },
-        "video_codec": {
-          "value": "",
-          "provenance": ""
-        },
-        "bit_depth": {
-          "value": 0,
-          "provenance": ""
-        },
-        "hdr": {
-          "value": null,
-          "provenance": ""
-        },
-        "audio_codec": {
-          "value": "",
-          "provenance": ""
-        },
-        "audio_channels": {
-          "value": "",
-          "provenance": ""
-        },
-        "audio_languages": {
-          "value": [
-            "ja"
-          ],
-          "provenance": "inferred",
-          "source": "the name states no audio language; anime releases default to Japanese"
-        },
-        "dual_audio": {
-          "value": false,
-          "provenance": ""
-        },
-        "dub_only": {
-          "value": false,
-          "provenance": ""
-        },
-        "subtitle_languages": {
-          "value": null,
-          "provenance": ""
-        },
-        "subtitle_format": {
-          "value": "",
-          "provenance": ""
-        },
-        "signs_only": {
-          "value": false,
-          "provenance": ""
-        },
-        "group": {
-          "value": "SubsPlease",
-          "provenance": "parsed",
-          "source": "release name"
-        },
-        "version": {
-          "value": 0,
-          "provenance": ""
-        },
-        "batch": {
-          "value": false,
-          "provenance": ""
-        },
-        "complete": {
-          "value": false,
-          "provenance": ""
-        },
-        "uncensored": {
-          "value": false,
-          "provenance": ""
-        }
-      },
+      "attrs": EXPLANATION.attrs,
       "chosen": false,
       "confidence": 0.6,
       "coverage": [
@@ -1019,47 +807,7 @@ export const SEARCH: SearchResult = {
           }
         ],
         "score": 100500,
-        "contributions": [
-          {
-            "rule": "source_tier",
-            "points": 0,
-            "attr": "source",
-            "provenance": "",
-            "band": "source",
-            "note": "unknown source: no points"
-          },
-          {
-            "rule": "resolution_preferred",
-            "points": 100000,
-            "attr": "resolution",
-            "provenance": "parsed",
-            "band": "resolution"
-          },
-          {
-            "rule": "group_unlisted",
-            "points": 0,
-            "attr": "group",
-            "provenance": "parsed",
-            "band": "group",
-            "note": "the group has no tier for source class other"
-          },
-          {
-            "rule": "audio_languages",
-            "points": 500,
-            "attr": "audio_language",
-            "provenance": "inferred",
-            "band": "preference",
-            "note": "inferred, not stated: scored at half and not counted as satisfying the requirement"
-          },
-          {
-            "rule": "subtitle_languages",
-            "points": 0,
-            "attr": "subtitle_language",
-            "provenance": "",
-            "band": "preference",
-            "note": "unknown: not counted as satisfying the requirement"
-          }
-        ],
+        "contributions": EXPLANATION.decision.contributions,
         "meets_cutoff": false
       },
       "files": 1,
@@ -1203,65 +951,7 @@ export const ACQUISITION: AcquisitionDetail = {
         }
       ],
       "current": true,
-      "decision": {
-        "accepted": true,
-        "rejections": [],
-        "score": 5142500,
-        "contributions": [
-          {
-            "rule": "source_tier:bd",
-            "points": 5000000,
-            "attr": "source",
-            "provenance": "parsed",
-            "band": "source"
-          },
-          {
-            "rule": "resolution_preferred",
-            "points": 100000,
-            "attr": "resolution",
-            "provenance": "parsed",
-            "band": "resolution"
-          },
-          {
-            "rule": "group_tier:bd:1",
-            "points": 40000,
-            "attr": "group",
-            "provenance": "parsed",
-            "band": "group"
-          },
-          {
-            "rule": "video_codec:HEVC",
-            "points": 1000,
-            "attr": "video_codec",
-            "provenance": "parsed",
-            "band": "preference"
-          },
-          {
-            "rule": "audio_languages",
-            "points": 500,
-            "attr": "audio_language",
-            "provenance": "inferred",
-            "band": "preference",
-            "note": "inferred, not stated: scored at half and not counted as satisfying the requirement"
-          },
-          {
-            "rule": "audio_codec:FLAC",
-            "points": 1000,
-            "attr": "audio_codec",
-            "provenance": "parsed",
-            "band": "preference"
-          },
-          {
-            "rule": "subtitle_languages",
-            "points": 0,
-            "attr": "subtitle_language",
-            "provenance": "",
-            "band": "preference",
-            "note": "unknown: not counted as satisfying the requirement"
-          }
-        ],
-        "meets_cutoff": true
-      },
+      "decision": SEARCH.candidates[0]!.decision,
       "index": 0,
       "indexer": "Fake",
       "info_hash": "00000000000000000000000000000000000000a1",

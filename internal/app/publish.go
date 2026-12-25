@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -367,10 +369,7 @@ func (a *App) queueLinkedImages(ctx context.Context, aids []int) {
 		a.Log.Warn("images of new episodes not queued", "error", err)
 		return
 	}
-	var data *datasets.Loaded
-	if d, _, derr := a.Data(ctx); derr == nil {
-		data = d
-	}
+	data, _, _ := a.Data(ctx) // nil without a dataset
 	n, err := a.queueStoredImages(ctx, ext, data, aids)
 	if err != nil {
 		a.Log.Warn("images of new episodes not queued", "error", err)
@@ -478,18 +477,14 @@ func (a *App) emitEntryEvents(ctx context.Context, pres db.Presentation, anime [
 			if c.created+c.retargeted+c.moved > 0 {
 				ev := map[string]any{"created": c.created, "retargeted": c.retargeted, "moved": c.moved, "paths": orEmptyStrings(c.paths),
 					"created_paths": orEmptyStrings(c.createdPaths), "retargeted_paths": orEmptyStrings(c.retargetedPaths)}
-				for k, v := range base {
-					ev[k] = v
-				}
+				maps.Copy(ev, base)
 				if err := a.Store.Emit(ctx, q, "library.entry_changed", ev); err != nil {
 					return err
 				}
 			}
 			if c.removed > 0 {
 				ev := map[string]any{"removed": c.removed, "paths": orEmptyStrings(c.removedAt)}
-				for k, v := range base {
-					ev[k] = v
-				}
+				maps.Copy(ev, base)
 				if err := a.Store.Emit(ctx, q, "library.entry_removed", ev); err != nil {
 					return err
 				}
@@ -554,16 +549,12 @@ func (a *App) RecoverAll(ctx context.Context) error {
 	return nil
 }
 
-// scanDirs turns the changed directories of a publish into the directories
+// ScanDirs turns the changed directories of a publish into the directories
 // to report to the media server. A directory that no longer exists cannot
 // be scanned (the server rejects a missing path), so its nearest existing
 // ancestor inside the presentation root is reported instead. Only metadata
 // calls on Kura's own tree are made.
 func (a *App) ScanDirs(ctx context.Context, root string, res publish.Result) []string {
-	return a.scanDirs(ctx, root, res)
-}
-
-func (a *App) scanDirs(ctx context.Context, root string, res publish.Result) []string {
 	set := map[string]struct{}{}
 	for _, d := range res.ChangedDirs {
 		dir := d.Abs
@@ -579,9 +570,5 @@ func (a *App) scanDirs(ctx context.Context, root string, res publish.Result) []s
 		}
 		set[dir] = struct{}{}
 	}
-	out := make([]string, 0, len(set))
-	for d := range set {
-		out = append(out, d)
-	}
-	return out
+	return slices.Collect(maps.Keys(set))
 }

@@ -5,17 +5,18 @@ import { assetQuery, candidatesQuery, identificationQuery, qk, reviewQueueQuery 
 import type { ConfirmBody, ConfirmResult, Dashboard, EpisodeRef, IdentificationListItem } from "../../api/types";
 import { basename, bytes, cx, num } from "../../lib/format";
 import { reasonLabel, reasonText } from "../../lib/reasons";
+import { keyBelongsToField } from "../../lib/shortcuts";
 import { ReasonBadge } from "../../ui/Reason";
 import { Tooltip } from "../../ui/Tooltip";
 import { IconChevronLeft, IconFolder, IconHelp, IconX } from "../../ui/icons";
 import { Button, Card, Checkbox, EmptyState, ErrorState, Loading, Skeleton, StateBadge } from "../../ui/primitives";
 import { toast } from "../../ui/Toast";
 import { TokenLegend, TokenText } from "../../ui/TokenText";
-import { EvidenceTable, ParsedFacts, reasonSentence, UnreferencedBadge } from "../why";
+import { EvidenceTable, ParsedFacts, UnreferencedBadge } from "../why";
 import { AssignFilesDialog } from "../assignfiles";
 import { CandidateCard, Suggestions } from "./candidates";
 import { BulkConfirmDialog, ManualAssignDialog, ShortcutsDialog } from "./dialogs";
-import { dashboardWithoutReview, flatten, groupByFolder, keyAction, keyIsTaken, neighbour, type QueueData, queueItems, queueWithoutItem, step } from "./logic";
+import { dashboardWithoutReview, flatten, groupByFolder, keyAction, neighbour, type QueueData, queueItems, queueWithoutItem, step } from "./logic";
 import { type Reopen, useReopen } from "./undo";
 
 export interface ReviewFolder {
@@ -97,13 +98,16 @@ function useDecision(selectedId: number | undefined, visible: IdentificationList
   });
 }
 
+function confirmDecision(item: IdentificationListItem, c: { refs: EpisodeRef[]; label: string }, remember: boolean): Decision {
+  return { kind: "confirm", item, body: { episodes: c.refs.map((r) => ({ aid: r.aid, kind: r.kind, number: r.number })), remember }, label: c.label };
+}
+
 function Detail({
   item,
   position,
   total,
   remember,
   setRemember,
-  busy,
   decide,
   openManual,
   openBulk,
@@ -115,7 +119,6 @@ function Detail({
   total: number;
   remember: boolean;
   setRemember: (v: boolean) => void;
-  busy: boolean;
   decide: (d: Decision) => void;
   openManual: () => void;
   openBulk: () => void;
@@ -129,8 +132,8 @@ function Detail({
   const candidates = ident.data?.candidates ?? item.candidates;
   const release = asset.data?.release;
   const help = named.data;
-  const confirm = (c: { refs: EpisodeRef[]; label: string }) =>
-    decide({ kind: "confirm", item, body: { episodes: c.refs.map((r) => ({ aid: r.aid, kind: r.kind, number: r.number })), remember }, label: c.label });
+  const reasonSentence = item.reason ? reasonText(item.reason, "identification") : "";
+  const confirm = (c: { refs: EpisodeRef[]; label: string }) => decide(confirmDecision(item, c, remember));
 
   return (
     <section aria-label="Selected item" className="flex min-w-0 flex-col gap-4" data-testid="review-detail" data-id={item.id}>
@@ -150,18 +153,16 @@ function Detail({
           </span>
         ) : null}
       </div>
-      {reasonSentence(item.reason) ? (
+      {reasonSentence ? (
         <p className="-mt-2 text-sm text-muted" data-testid="review-reason-text">
-          {reasonSentence(item.reason)}
+          {reasonSentence}
         </p>
       ) : null}
 
       <Card className="flex flex-col gap-4 p-4">
         <div>
           <h3 className="mb-1 text-xs font-medium text-muted">Release name</h3>
-          {asset.isPending ? (
-            <p className="font-mono text-sm leading-7 wrap-anywhere">{item.asset.rel_path}</p>
-          ) : release ? (
+          {release ? (
             <TokenText raw={release.name} tokens={release.parsed?.tokens} />
           ) : (
             <p className="font-mono text-sm leading-7 wrap-anywhere">{item.asset.rel_path}</p>
@@ -222,7 +223,6 @@ function Detail({
                 titles={titles}
                 help={help}
                 evidence={ident.data?.evidence}
-                disabled={busy}
                 onConfirm={() => confirm(c)}
               />
             ))}
@@ -230,7 +230,7 @@ function Detail({
         )}
       </div>
 
-      {help ? <Suggestions help={help} titles={titles} disabled={busy} onConfirm={confirm} /> : null}
+      {help ? <Suggestions help={help} titles={titles} onConfirm={confirm} /> : null}
 
       <Card className="flex flex-col gap-3 p-4">
         <Checkbox
@@ -259,10 +259,10 @@ function Detail({
             <Button onClick={openAssign}>Assign the download&apos;s {num(item.asset.acquisition_review_files ?? 0)} files</Button>
           ) : null}
           <span className="flex-1" />
-          <Button onClick={() => decide({ kind: "ignore", item })} disabled={busy}>
+          <Button onClick={() => decide({ kind: "ignore", item })}>
             Ignore <kbd>i</kbd>
           </Button>
-          <Button variant="danger" onClick={() => decide({ kind: "reject", item })} disabled={busy}>
+          <Button variant="danger" onClick={() => decide({ kind: "reject", item })}>
             Reject <kbd>x</kbd>
           </Button>
         </div>
@@ -310,7 +310,7 @@ export function ReviewWorkspace({ reason, selectedId, onSelect, onReason, folder
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       const action = keyAction(e);
-      if (!action || keyIsTaken(e.target)) return;
+      if (!action || keyBelongsToField(e.target)) return;
       const s = live.current;
       if (action.type === "help") {
         e.preventDefault();
@@ -330,12 +330,7 @@ export function ReviewWorkspace({ reason, selectedId, onSelect, onReason, folder
         case "confirm": {
           const c = item.candidates[action.index];
           if (c) {
-            s.decide({
-              kind: "confirm",
-              item,
-              body: { episodes: c.refs.map((r) => ({ aid: r.aid, kind: r.kind, number: r.number })), remember: s.remember && !!item.asset.release_folder },
-              label: c.label,
-            });
+            s.decide(confirmDecision(item, c, s.remember && !!item.asset.release_folder));
           }
           break;
         }
@@ -501,7 +496,6 @@ export function ReviewWorkspace({ reason, selectedId, onSelect, onReason, folder
                 total={visible.length}
                 remember={remember && !!current.asset.release_folder}
                 setRemember={setRemember}
-                busy={false}
                 decide={decide}
                 openManual={() => open("manual")}
                 openBulk={() => open("bulk")}

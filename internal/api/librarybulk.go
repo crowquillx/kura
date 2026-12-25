@@ -79,21 +79,19 @@ func (x libraryExtras) nextAirDate(aid int64) any {
 	return next
 }
 
-func (x libraryExtras) monitorDTO(aid int64, has bool) any {
+func (x libraryExtras) monitorDTO(aid int64) any {
 	m, ok := x.monitors[aid]
-	if !has || !ok {
+	if !ok {
 		return nil
 	}
 	return M{"id": m.ID, "enabled": m.Enabled != 0, "mode": m.Mode, "profile_id": m.ProfileID}
 }
 
-// add puts the extras into a list item.
+// add puts the extras into a list item. The AniDB ID of a provisional anime
+// reads as 0, which neither monitors nor merged holds.
 func (x libraryExtras) add(item M, a animeAgg) {
-	aid, has := a.row.AnidbAid.Int64, a.row.AnidbAid.Valid
-	item["monitor"], item["airing"], item["next_air_date"] = x.monitorDTO(aid, has), "unknown", nil
-	if has {
-		item["airing"], item["next_air_date"] = x.airing(aid), x.nextAirDate(aid)
-	}
+	aid := a.row.AnidbAid.Int64
+	item["monitor"], item["airing"], item["next_air_date"] = x.monitorDTO(aid), x.airing(aid), x.nextAirDate(aid)
 }
 
 // libraryFilter is the part of GET /anime's query that the extras answer.
@@ -137,7 +135,6 @@ func (f libraryFilter) active() bool {
 // enabled monitor.
 func (f libraryFilter) keeps(x libraryExtras, a animeAgg) bool {
 	m, monitored := x.monitors[a.row.AnidbAid.Int64]
-	monitored = monitored && a.row.AnidbAid.Valid
 	if f.filterMonitored && (monitored && m.Enabled != 0) != f.monitored {
 		return false
 	}
@@ -147,14 +144,8 @@ func (f libraryFilter) keeps(x libraryExtras, a animeAgg) bool {
 	if f.typ != "" && !strings.EqualFold(a.row.Type, f.typ) {
 		return false
 	}
-	if f.airing != "" {
-		got := "unknown"
-		if a.row.AnidbAid.Valid {
-			got = x.airing(a.row.AnidbAid.Int64)
-		}
-		if got != f.airing {
-			return false
-		}
+	if f.airing != "" && x.airing(a.row.AnidbAid.Int64) != f.airing {
+		return false
 	}
 	return true
 }

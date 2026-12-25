@@ -2,6 +2,7 @@ package library
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -325,7 +326,7 @@ func planFranchise(in Inputs, ids []int64, animeByID map[int64]*Anime, sels map[
 		if len(fresh) == 0 {
 			continue
 		}
-		if target == nil && allPending(members) {
+		if target == nil && !slices.ContainsFunc(members, func(m *Anime) bool { return !m.Pending }) {
 			// Nothing tells yet whether these belong to a stored show:
 			// a show, once stored, is never moved by a plan, so it waits.
 			for _, m := range members {
@@ -502,10 +503,14 @@ func planFranchise(in Inputs, ids []int64, animeByID map[int64]*Anime, sels map[
 		}
 		des.Files = append(des.Files, publish.Sidecar{RelPath: sh.folder + "/tvshow.nfo", Content: FranchiseNFO(sh.title, sh.year, members, in.Now, ids...), Key: "nfo:" + key})
 		lead := members[0].Meta
+		var meta Meta // zero when the first member has no metadata
+		if lead != nil {
+			meta = *lead
+		}
 		for _, art := range []struct {
 			name string
 			img  Image
-		}{{"poster", lead.poster()}, {"fanart", lead.fanart()}, {"banner", lead.banner()}, {"clearlogo", lead.logo()}} {
+		}{{"poster", lead.poster()}, {"fanart", meta.Fanart}, {"banner", meta.Banner}, {"clearlogo", meta.Logo}} {
 			if art.img.ok() {
 				des.Files = append(des.Files, publish.Sidecar{RelPath: sh.folder + "/" + art.name + "." + art.img.Ext, Content: art.img.Data, Key: art.name + ":" + key})
 			}
@@ -613,14 +618,4 @@ func orderHeld(sh *fshow, animeByID map[int64]*Anime, sels map[int64]selection, 
 		}
 	}
 	return ""
-}
-
-// allPending reports whether every member's relations are unknown.
-func allPending(members []*Anime) bool {
-	for _, m := range members {
-		if !m.Pending {
-			return false
-		}
-	}
-	return len(members) > 0
 }

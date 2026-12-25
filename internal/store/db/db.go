@@ -171,9 +171,6 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.deleteEventsBelowStmt, err = db.PrepareContext(ctx, deleteEventsBelow); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteEventsBelow: %w", err)
 	}
-	if q.deleteExpiredBlocksStmt, err = db.PrepareContext(ctx, deleteExpiredBlocks); err != nil {
-		return nil, fmt.Errorf("error preparing query DeleteExpiredBlocks: %w", err)
-	}
 	if q.deleteExpiredSessionsStmt, err = db.PrepareContext(ctx, deleteExpiredSessions); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteExpiredSessions: %w", err)
 	}
@@ -212,9 +209,6 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.deletePresentationSeasonsOfShowStmt, err = db.PrepareContext(ctx, deletePresentationSeasonsOfShow); err != nil {
 		return nil, fmt.Errorf("error preparing query DeletePresentationSeasonsOfShow: %w", err)
-	}
-	if q.deletePresentationShowStmt, err = db.PrepareContext(ctx, deletePresentationShow); err != nil {
-		return nil, fmt.Errorf("error preparing query DeletePresentationShow: %w", err)
 	}
 	if q.deletePresentationShowsOfStmt, err = db.PrepareContext(ctx, deletePresentationShowsOf); err != nil {
 		return nil, fmt.Errorf("error preparing query DeletePresentationShowsOf: %w", err)
@@ -387,9 +381,6 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.getPresentationByNameStmt, err = db.PrepareContext(ctx, getPresentationByName); err != nil {
 		return nil, fmt.Errorf("error preparing query GetPresentationByName: %w", err)
 	}
-	if q.getPresentationSeasonStmt, err = db.PrepareContext(ctx, getPresentationSeason); err != nil {
-		return nil, fmt.Errorf("error preparing query GetPresentationSeason: %w", err)
-	}
 	if q.getPresentationShowStmt, err = db.PrepareContext(ctx, getPresentationShow); err != nil {
 		return nil, fmt.Errorf("error preparing query GetPresentationShow: %w", err)
 	}
@@ -425,9 +416,6 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.getWebhookStmt, err = db.PrepareContext(ctx, getWebhook); err != nil {
 		return nil, fmt.Errorf("error preparing query GetWebhook: %w", err)
-	}
-	if q.getWebhookDeliveryStmt, err = db.PrepareContext(ctx, getWebhookDelivery); err != nil {
-		return nil, fmt.Errorf("error preparing query GetWebhookDelivery: %w", err)
 	}
 	if q.heartbeatJobStmt, err = db.PrepareContext(ctx, heartbeatJob); err != nil {
 		return nil, fmt.Errorf("error preparing query HeartbeatJob: %w", err)
@@ -861,9 +849,6 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listSeasonsOfShowStmt, err = db.PrepareContext(ctx, listSeasonsOfShow); err != nil {
 		return nil, fmt.Errorf("error preparing query ListSeasonsOfShow: %w", err)
 	}
-	if q.listSettingsStmt, err = db.PrepareContext(ctx, listSettings); err != nil {
-		return nil, fmt.Errorf("error preparing query ListSettings: %w", err)
-	}
 	if q.listSonarrCompatTagsStmt, err = db.PrepareContext(ctx, listSonarrCompatTags); err != nil {
 		return nil, fmt.Errorf("error preparing query ListSonarrCompatTags: %w", err)
 	}
@@ -1001,9 +986,6 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.setAnimeFolderNameStmt, err = db.PrepareContext(ctx, setAnimeFolderName); err != nil {
 		return nil, fmt.Errorf("error preparing query SetAnimeFolderName: %w", err)
-	}
-	if q.setAnimeMainTitleStmt, err = db.PrepareContext(ctx, setAnimeMainTitle); err != nil {
-		return nil, fmt.Errorf("error preparing query SetAnimeMainTitle: %w", err)
 	}
 	if q.setArrLinkResultStmt, err = db.PrepareContext(ctx, setArrLinkResult); err != nil {
 		return nil, fmt.Errorf("error preparing query SetArrLinkResult: %w", err)
@@ -1447,11 +1429,6 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing deleteEventsBelowStmt: %w", cerr)
 		}
 	}
-	if q.deleteExpiredBlocksStmt != nil {
-		if cerr := q.deleteExpiredBlocksStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing deleteExpiredBlocksStmt: %w", cerr)
-		}
-	}
 	if q.deleteExpiredSessionsStmt != nil {
 		if cerr := q.deleteExpiredSessionsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing deleteExpiredSessionsStmt: %w", cerr)
@@ -1515,11 +1492,6 @@ func (q *Queries) Close() error {
 	if q.deletePresentationSeasonsOfShowStmt != nil {
 		if cerr := q.deletePresentationSeasonsOfShowStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing deletePresentationSeasonsOfShowStmt: %w", cerr)
-		}
-	}
-	if q.deletePresentationShowStmt != nil {
-		if cerr := q.deletePresentationShowStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing deletePresentationShowStmt: %w", cerr)
 		}
 	}
 	if q.deletePresentationShowsOfStmt != nil {
@@ -1807,11 +1779,6 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing getPresentationByNameStmt: %w", cerr)
 		}
 	}
-	if q.getPresentationSeasonStmt != nil {
-		if cerr := q.getPresentationSeasonStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing getPresentationSeasonStmt: %w", cerr)
-		}
-	}
 	if q.getPresentationShowStmt != nil {
 		if cerr := q.getPresentationShowStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getPresentationShowStmt: %w", cerr)
@@ -1870,11 +1837,6 @@ func (q *Queries) Close() error {
 	if q.getWebhookStmt != nil {
 		if cerr := q.getWebhookStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getWebhookStmt: %w", cerr)
-		}
-	}
-	if q.getWebhookDeliveryStmt != nil {
-		if cerr := q.getWebhookDeliveryStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing getWebhookDeliveryStmt: %w", cerr)
 		}
 	}
 	if q.heartbeatJobStmt != nil {
@@ -2597,11 +2559,6 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listSeasonsOfShowStmt: %w", cerr)
 		}
 	}
-	if q.listSettingsStmt != nil {
-		if cerr := q.listSettingsStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing listSettingsStmt: %w", cerr)
-		}
-	}
 	if q.listSonarrCompatTagsStmt != nil {
 		if cerr := q.listSonarrCompatTagsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listSonarrCompatTagsStmt: %w", cerr)
@@ -2830,11 +2787,6 @@ func (q *Queries) Close() error {
 	if q.setAnimeFolderNameStmt != nil {
 		if cerr := q.setAnimeFolderNameStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing setAnimeFolderNameStmt: %w", cerr)
-		}
-	}
-	if q.setAnimeMainTitleStmt != nil {
-		if cerr := q.setAnimeMainTitleStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing setAnimeMainTitleStmt: %w", cerr)
 		}
 	}
 	if q.setArrLinkResultStmt != nil {
@@ -3245,7 +3197,6 @@ type Queries struct {
 	deleteBlockStmt                        *sql.Stmt
 	deleteEmptyPresentationShowsStmt       *sql.Stmt
 	deleteEventsBelowStmt                  *sql.Stmt
-	deleteExpiredBlocksStmt                *sql.Stmt
 	deleteExpiredSessionsStmt              *sql.Stmt
 	deleteFoldedIOCountersStmt             *sql.Stmt
 	deleteFranchiseOverrideStmt            *sql.Stmt
@@ -3259,7 +3210,6 @@ type Queries struct {
 	deletePresentationSeasonStmt           *sql.Stmt
 	deletePresentationSeasonsOfStmt        *sql.Stmt
 	deletePresentationSeasonsOfShowStmt    *sql.Stmt
-	deletePresentationShowStmt             *sql.Stmt
 	deletePresentationShowsOfStmt          *sql.Stmt
 	deletePublishJournalOfStmt             *sql.Stmt
 	deletePublishedDirStmt                 *sql.Stmt
@@ -3317,7 +3267,6 @@ type Queries struct {
 	getOpenWebhookDeliveryStmt             *sql.Stmt
 	getPresentationStmt                    *sql.Stmt
 	getPresentationByNameStmt              *sql.Stmt
-	getPresentationSeasonStmt              *sql.Stmt
 	getPresentationShowStmt                *sql.Stmt
 	getPresentationShowBySyntheticIMDbStmt *sql.Stmt
 	getQualityProfileStmt                  *sql.Stmt
@@ -3330,7 +3279,6 @@ type Queries struct {
 	getUserStmt                            *sql.Stmt
 	getUserByUsernameStmt                  *sql.Stmt
 	getWebhookStmt                         *sql.Stmt
-	getWebhookDeliveryStmt                 *sql.Stmt
 	heartbeatJobStmt                       *sql.Stmt
 	insertAPIKeyStmt                       *sql.Stmt
 	insertAcquisitionStmt                  *sql.Stmt
@@ -3475,7 +3423,6 @@ type Queries struct {
 	listReferenceEntriesOfRootStmt         *sql.Stmt
 	listReviewStmt                         *sql.Stmt
 	listSeasonsOfShowStmt                  *sql.Stmt
-	listSettingsStmt                       *sql.Stmt
 	listSonarrCompatTagsStmt               *sql.Stmt
 	listStorageRootsStmt                   *sql.Stmt
 	listTMDBSeriesStmt                     *sql.Stmt
@@ -3522,7 +3469,6 @@ type Queries struct {
 	setAniZipFileLookupFoundStmt           *sql.Stmt
 	setAniZipFileLookupOutcomeStmt         *sql.Stmt
 	setAnimeFolderNameStmt                 *sql.Stmt
-	setAnimeMainTitleStmt                  *sql.Stmt
 	setArrLinkResultStmt                   *sql.Stmt
 	setArrSourceAPIKeyStmt                 *sql.Stmt
 	setAssetAcquiredStmt                   *sql.Stmt
@@ -3642,7 +3588,6 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		deleteBlockStmt:                        q.deleteBlockStmt,
 		deleteEmptyPresentationShowsStmt:       q.deleteEmptyPresentationShowsStmt,
 		deleteEventsBelowStmt:                  q.deleteEventsBelowStmt,
-		deleteExpiredBlocksStmt:                q.deleteExpiredBlocksStmt,
 		deleteExpiredSessionsStmt:              q.deleteExpiredSessionsStmt,
 		deleteFoldedIOCountersStmt:             q.deleteFoldedIOCountersStmt,
 		deleteFranchiseOverrideStmt:            q.deleteFranchiseOverrideStmt,
@@ -3656,7 +3601,6 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		deletePresentationSeasonStmt:           q.deletePresentationSeasonStmt,
 		deletePresentationSeasonsOfStmt:        q.deletePresentationSeasonsOfStmt,
 		deletePresentationSeasonsOfShowStmt:    q.deletePresentationSeasonsOfShowStmt,
-		deletePresentationShowStmt:             q.deletePresentationShowStmt,
 		deletePresentationShowsOfStmt:          q.deletePresentationShowsOfStmt,
 		deletePublishJournalOfStmt:             q.deletePublishJournalOfStmt,
 		deletePublishedDirStmt:                 q.deletePublishedDirStmt,
@@ -3714,7 +3658,6 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		getOpenWebhookDeliveryStmt:             q.getOpenWebhookDeliveryStmt,
 		getPresentationStmt:                    q.getPresentationStmt,
 		getPresentationByNameStmt:              q.getPresentationByNameStmt,
-		getPresentationSeasonStmt:              q.getPresentationSeasonStmt,
 		getPresentationShowStmt:                q.getPresentationShowStmt,
 		getPresentationShowBySyntheticIMDbStmt: q.getPresentationShowBySyntheticIMDbStmt,
 		getQualityProfileStmt:                  q.getQualityProfileStmt,
@@ -3727,7 +3670,6 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		getUserStmt:                            q.getUserStmt,
 		getUserByUsernameStmt:                  q.getUserByUsernameStmt,
 		getWebhookStmt:                         q.getWebhookStmt,
-		getWebhookDeliveryStmt:                 q.getWebhookDeliveryStmt,
 		heartbeatJobStmt:                       q.heartbeatJobStmt,
 		insertAPIKeyStmt:                       q.insertAPIKeyStmt,
 		insertAcquisitionStmt:                  q.insertAcquisitionStmt,
@@ -3872,7 +3814,6 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listReferenceEntriesOfRootStmt:         q.listReferenceEntriesOfRootStmt,
 		listReviewStmt:                         q.listReviewStmt,
 		listSeasonsOfShowStmt:                  q.listSeasonsOfShowStmt,
-		listSettingsStmt:                       q.listSettingsStmt,
 		listSonarrCompatTagsStmt:               q.listSonarrCompatTagsStmt,
 		listStorageRootsStmt:                   q.listStorageRootsStmt,
 		listTMDBSeriesStmt:                     q.listTMDBSeriesStmt,
@@ -3919,7 +3860,6 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		setAniZipFileLookupFoundStmt:           q.setAniZipFileLookupFoundStmt,
 		setAniZipFileLookupOutcomeStmt:         q.setAniZipFileLookupOutcomeStmt,
 		setAnimeFolderNameStmt:                 q.setAnimeFolderNameStmt,
-		setAnimeMainTitleStmt:                  q.setAnimeMainTitleStmt,
 		setArrLinkResultStmt:                   q.setArrLinkResultStmt,
 		setArrSourceAPIKeyStmt:                 q.setArrSourceAPIKeyStmt,
 		setAssetAcquiredStmt:                   q.setAssetAcquiredStmt,

@@ -70,7 +70,6 @@ func (a *App) SetTMDBSettings(ctx context.Context, cfg TMDBSettings, clear bool)
 		return errors.New("api_key: not a TMDB API key or read access token")
 	}
 	starts := cfg.Enabled && cfg.APIKey != "" && (!cur.Enabled || cur.APIKey != cfg.APIKey)
-	plain := cfg.APIKey
 	if cfg.APIKey, err = a.SealSecret(UseTMDBKey, cfg.APIKey); err != nil {
 		return err
 	}
@@ -84,7 +83,7 @@ func (a *App) SetTMDBSettings(ctx context.Context, cfg TMDBSettings, clear bool)
 	if err := a.Store.Emit(ctx, a.Store.Q(), "settings.changed", ev); err != nil {
 		return err
 	}
-	if starts && plain != "" && a.TMDBEnabled(ctx) {
+	if starts && a.TMDBEnabled(ctx) {
 		if _, err := a.EnqueueMetadataAll(ctx, false); err != nil && !errors.Is(err, ErrNoMetadataSource) {
 			a.Log.Warn("library refresh for TMDB not queued", "error", err)
 		}

@@ -38,11 +38,7 @@ func ownedRig(t *testing.T) *acqRig {
 
 func setPolicy(r *acqRig, v string) {
 	r.t.Helper()
-	raw, _ := json.Marshal(v)
-	invalid, err := r.a.SetSettings(r.ctx, map[string]json.RawMessage{SettingOwnedElsewhere: raw})
-	if err != nil || len(invalid) != 0 {
-		r.t.Fatal(invalid, err)
-	}
+	r.must(r.a.SetSettingText(r.ctx, SettingOwnedElsewhere, v))
 }
 
 func TestOwnershipCheck(t *testing.T) {
@@ -61,7 +57,7 @@ func TestOwnershipCheck(t *testing.T) {
 			t.Errorf("anime %d: %+v, want %s through %d", aid, o, relation, want.ViaAID)
 		}
 	}
-	if got := r.a.OwnedPolicy(ctx); got != OwnedRefuse {
+	if got := r.a.OwnedPolicy(ctx); got != acquire.OwnedRefuse {
 		t.Errorf("default policy %q", got)
 	}
 	raw, _ := json.Marshal("sometimes")
@@ -202,7 +198,7 @@ func TestOwnedElsewhereRefuse(t *testing.T) {
 // TestOwnedElsewhereWarnAndAllow: the other two policies grab; the grab is
 // recorded as owned elsewhere, without an override.
 func TestOwnedElsewhereWarnAndAllow(t *testing.T) {
-	for _, policy := range []string{OwnedWarn, OwnedAllow} {
+	for _, policy := range []string{acquire.OwnedWarn, acquire.OwnedAllow} {
 		t.Run(policy, func(t *testing.T) {
 			r := ownedRig(t)
 			setPolicy(r, policy)

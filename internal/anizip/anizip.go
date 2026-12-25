@@ -160,8 +160,6 @@ type Mapping struct {
 	// AniListID is the AniList ID the service ties the anime to, 0 when it
 	// states none.
 	AniListID int
-	// Skipped counts episode entries that could not be read.
-	Skipped int
 }
 
 // Image returns the URL of the first image of a cover type, or "".
@@ -208,8 +206,8 @@ func validTime(s string) string {
 }
 
 // Parse reads a reply. It is tolerant: a field of an unexpected type is
-// left empty and an episode entry that cannot be read is counted in
-// Skipped. Only a body that is not a JSON object is an error.
+// left empty and an episode entry that cannot be read is dropped.
+// Only a body that is not a JSON object is an error.
 func Parse(body []byte) (*Mapping, error) {
 	var raw struct {
 		Titles   flexTitles                 `json:"titles"`
@@ -235,7 +233,6 @@ func Parse(body []byte) (*Mapping, error) {
 		kind, n, ok := ParseLabel(label)
 		var e rawEpisode
 		if !ok || json.Unmarshal(body, &e) != nil {
-			m.Skipped++
 			continue
 		}
 		ep := Episode{Kind: kind, Number: n, Titles: e.Title, Runtime: int(e.Runtime), Image: string(e.Image), AniDBEID: int(e.EID),
@@ -276,7 +273,6 @@ type Config struct {
 	// BaseURL is the service; "" disables the client.
 	BaseURL      string
 	AllowPrivate bool
-	Interval     time.Duration
 	OnRequest    func(status int, err error)
 }
 
@@ -290,24 +286,14 @@ type Client struct {
 
 // New builds a client.
 func New(cfg Config, cache Cache) *Client {
-	if cfg.Interval <= 0 {
-		cfg.Interval = DefaultInterval
-	}
 	cfg.BaseURL = strings.TrimRight(cfg.BaseURL, "/")
 	return &Client{cfg: cfg, cache: cache, HTTP: &netguard.Client{HTTP: netguard.NewHTTPClient(cfg.AllowPrivate, 30*time.Second),
-		UserAgent: "kura (anime library manager)", MinInterval: cfg.Interval, MaxBody: MaxBody, Retries: 1,
+		UserAgent: "kura (anime library manager)", MinInterval: DefaultInterval, MaxBody: MaxBody, Retries: 1,
 		BackoffBase: 5 * time.Second, BackoffCap: 60 * time.Second, OnAttempt: cfg.OnRequest}}
 }
 
 // Enabled reports whether the client may send requests.
 func (c *Client) Enabled() bool { return c != nil && c.cfg.BaseURL != "" }
-
-func (c *Client) now() time.Time {
-	if c.HTTP.Now != nil {
-		return c.HTTP.Now()
-	}
-	return time.Now()
-}
 
 // Result is the answer for one anime.
 type Result struct {
@@ -336,7 +322,7 @@ func (c *Client) Get(ctx context.Context, aid int, force bool) (Result, error) {
 		}
 	}
 	if ok {
-		age, limit := c.now().Sub(e.FetchedAt), AiringAge
+		age, limit := c.HTTP.Clock().Sub(e.FetchedAt), AiringAge
 		if e.Finished || e.NotFound {
 			limit = FinishedAge
 		}
@@ -370,7 +356,7 @@ func (c *Client) Get(ctx context.Context, aid int, force bool) (Result, error) {
 	if err != nil {
 		return fallback(fmt.Errorf("ani.zip: %w", err))
 	}
-	now := c.now()
+	now := c.HTTP.Clock()
 	switch {
 	case res.Status == http.StatusNotFound:
 		if err := c.cache.Put(ctx, Entry{AID: aid, FetchedAt: now, NotFound: true}); err != nil {

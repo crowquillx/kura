@@ -4,7 +4,8 @@ import { api, ApiError } from "../api/client";
 import { anidbSettingsQuery, anidbStatusQuery, qk } from "../api/queries";
 import type { AniDBLimiter, AniDBSettings, AniDBSettingsInput, AniDBStatus, AniDBTestResult, AniDBTestStep } from "../api/types";
 import { bytes, cx, dateTime, num, relative } from "../lib/format";
-import { IconAlert, IconCheck, IconExternal, IconX } from "../ui/icons";
+import { ExternalLink } from "../ui/ExternalLink";
+import { IconAlert, IconCheck, IconX } from "../ui/icons";
 import { Badge, Button, Card, CardHeader, Checkbox, ErrorState, Field, Input, Loading, Progress, Skeleton, Stat, type Tone } from "../ui/primitives";
 import { toast } from "../ui/Toast";
 
@@ -389,11 +390,9 @@ export function AniDBScreen() {
         </p>
         <p className="mt-2 text-sm">
           The full guidance is in the repository at{" "}
-          <a href={ANIDB_DOC.href} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 text-accent underline decoration-accent/40 underline-offset-2 hover:decoration-accent">
+          <ExternalLink href={ANIDB_DOC.href}>
             <code>{ANIDB_DOC.path}</code>
-            <IconExternal size={12} />
-            <span className="sr-only">(opens in a new tab)</span>
-          </a>
+          </ExternalLink>
           .
         </p>
       </Card>

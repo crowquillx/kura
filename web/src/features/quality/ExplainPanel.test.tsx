@@ -1,9 +1,9 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Explanation } from "../../api/types";
 import { EXPLANATION } from "../../test/fixtures";
+import { renderWithQuery, stubApi } from "../../test/server";
 import { attrText, ruleText } from "./decision";
 import { ExplainPanel, ExplanationView } from "./ExplainPanel";
 
@@ -96,19 +96,8 @@ describe("ExplainPanel", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   function mount() {
-    const calls: { path: string; body: unknown }[] = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn<typeof fetch>(async (input, init) => {
-        calls.push({ path: new URL(String(input), "http://kura.test").pathname, body: JSON.parse(String(init?.body)) });
-        return new Response(JSON.stringify(EXPLANATION), { status: 200, headers: { "Content-Type": "application/json" } });
-      }),
-    );
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <ExplainPanel profileId={3} unsaved />
-      </QueryClientProvider>,
-    );
+    const calls = stubApi(() => ({ status: 200, body: EXPLANATION }));
+    renderWithQuery(<ExplainPanel profileId={3} unsaved />);
     return calls;
   }
 
@@ -122,7 +111,7 @@ describe("ExplainPanel", () => {
     await user.selectOptions(screen.getByLabelText("Size unit"), "GiB");
     await user.click(screen.getByRole("button", { name: "Explain" }));
     await waitFor(() => expect(screen.getByTestId("explanation")).toBeInTheDocument());
-    expect(calls).toEqual([{ path: "/api/v1/quality-profiles/3/explain", body: { title: TITLE, size: 1610612736 } }]);
+    expect(calls).toEqual([{ method: "POST", path: "/quality-profiles/3/explain", body: { title: TITLE, size: 1610612736 } }]);
     expect(screen.getByTestId("attr-table")).toBeInTheDocument();
     expect(screen.getByTestId("score-breakdown")).toBeInTheDocument();
     expect(screen.getByText(/uses the saved version/)).toBeInTheDocument();

@@ -216,9 +216,6 @@ SELECT * FROM blocklist WHERE expires_at IS NULL OR expires_at > sqlc.arg(now) O
 -- name: DeleteBlock :execrows
 DELETE FROM blocklist WHERE id = ?;
 
--- name: DeleteExpiredBlocks :execrows
-DELETE FROM blocklist WHERE expires_at IS NOT NULL AND expires_at <= sqlc.arg(now);
-
 -- name: InsertBackendAudit :exec
 INSERT INTO backend_audit (ts, backend_id, backend, acquisition_id, action, job_id, info_hash, reason, outcome, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 

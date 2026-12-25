@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/crowquillx/kura/internal/acquire"
@@ -33,6 +34,20 @@ func (s *Server) seal(use, plain string) (string, error) {
 
 func isUniqueErr(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed")
+}
+
+// byID reads the row the path's "id" names; what names it in the 404.
+func byID[T any](r *http.Request, what string, get func(context.Context, int64) (T, error)) (T, error) {
+	id, err := pathID(r, "id")
+	if err != nil {
+		var none T
+		return none, err
+	}
+	row, err := get(r.Context(), id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return row, errNotFound(what)
+	}
+	return row, err
 }
 
 // --- Indexers ---
@@ -110,15 +125,7 @@ func validateIndexer(r db.Indexer) error {
 }
 
 func (s *Server) indexerByID(r *http.Request) (db.Indexer, error) {
-	id, err := pathID(r, "id")
-	if err != nil {
-		return db.Indexer{}, err
-	}
-	row, err := s.app.Store.Q().GetIndexer(r.Context(), id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return row, errNotFound("indexer")
-	}
-	return row, err
+	return byID(r, "indexer", s.app.Store.Q().GetIndexer)
 }
 
 func (s *Server) handleListIndexers(w http.ResponseWriter, r *http.Request) error {
@@ -341,15 +348,7 @@ func validateBackend(r db.Backend) error {
 }
 
 func (s *Server) backendByID(r *http.Request) (db.Backend, error) {
-	id, err := pathID(r, "id")
-	if err != nil {
-		return db.Backend{}, err
-	}
-	row, err := s.app.Store.Q().GetBackend(r.Context(), id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return row, errNotFound("backend")
-	}
-	return row, err
+	return byID(r, "backend", s.app.Store.Q().GetBackend)
 }
 
 func (s *Server) handleListBackends(w http.ResponseWriter, r *http.Request) error {
@@ -563,15 +562,7 @@ func parseProfileInput(in profileInput, needName bool) (quality.Profile, string,
 }
 
 func (s *Server) profileByID(r *http.Request) (db.QualityProfile, error) {
-	id, err := pathID(r, "id")
-	if err != nil {
-		return db.QualityProfile{}, err
-	}
-	row, err := s.app.Store.Q().GetQualityProfile(r.Context(), id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return row, errNotFound("quality profile")
-	}
-	return row, err
+	return byID(r, "quality profile", s.app.Store.Q().GetQualityProfile)
 }
 
 func (s *Server) handleListProfiles(w http.ResponseWriter, r *http.Request) error {
@@ -760,16 +751,7 @@ func (s *Server) animeTitle(ctx context.Context, aid int) string {
 		return ""
 	}
 	rec, _ := data.Index.Anime(aid)
-	title := ""
-	for _, t := range rec.Titles {
-		if t.Type == "main" || title == "" {
-			title = t.Value
-		}
-		if t.Type == "main" {
-			break
-		}
-	}
-	return title
+	return mainTitle(rec)
 }
 
 func (s *Server) monitorDTO(ctx context.Context, m db.Monitor) M {
@@ -824,15 +806,7 @@ func (s *Server) applyMonitor(ctx context.Context, in monitorInput, m *db.Monito
 }
 
 func (s *Server) monitorByID(r *http.Request) (db.Monitor, error) {
-	id, err := pathID(r, "id")
-	if err != nil {
-		return db.Monitor{}, err
-	}
-	row, err := s.app.Store.Q().GetMonitor(r.Context(), id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return row, errNotFound("monitor")
-	}
-	return row, err
+	return byID(r, "monitor", s.app.Store.Q().GetMonitor)
 }
 
 func (s *Server) handleListMonitors(w http.ResponseWriter, r *http.Request) error {
@@ -1032,10 +1006,6 @@ func foundDTO(f acquire.Found) M {
 	rel := f.Release
 	// The release struct hides its payload from JSON; the magnet and the
 	// download URL never leave the server.
-	owned := false
-	for _, flag := range f.Flags {
-		owned = owned || flag == "owned_elsewhere"
-	}
 	return M{"key": f.Key, "title": rel.Title, "display_title": rel.DisplayTitle, "protocol": rel.Protocol, "indexer": rel.Indexer, "indexer_id": rel.IndexerID, "info_hash": rel.InfoHash,
 		"info_url": rel.InfoURL, "size": rel.Size, "files": rel.Files, "seeders": rel.Seeders, "leechers": rel.Leechers, "published_at": rel.PublishedAt,
 		"source_ids": rel.SourceIDs, "attrs": rel.Attrs, "coverage": f.Resolution.Coverage, "confidence": f.Resolution.Confidence,
@@ -1043,7 +1013,7 @@ func foundDTO(f acquire.Found) M {
 		// True when a reference library holds the anime this release
 		// resolves to, or its franchise: a grab then needs an override
 		// while acquire.owned_elsewhere is "refuse".
-		"owned_elsewhere": owned}
+		"owned_elsewhere": slices.Contains(f.Flags, "owned_elsewhere")}
 }
 
 func searchDTO(id string, res acquire.SearchResult) M {
@@ -1227,15 +1197,7 @@ func (s *Server) acquisitionDTO(ctx context.Context, a db.Acquisition, detail bo
 }
 
 func (s *Server) acquisitionByID(r *http.Request) (db.Acquisition, error) {
-	id, err := pathID(r, "id")
-	if err != nil {
-		return db.Acquisition{}, err
-	}
-	row, err := s.app.Store.Q().GetAcquisition(r.Context(), id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return row, errNotFound("acquisition")
-	}
-	return row, err
+	return byID(r, "acquisition", s.app.Store.Q().GetAcquisition)
 }
 
 func (s *Server) handleListAcquisitions(w http.ResponseWriter, r *http.Request) error {
@@ -1245,14 +1207,8 @@ func (s *Server) handleListAcquisitions(w http.ResponseWriter, r *http.Request) 
 		return err
 	}
 	state := r.URL.Query().Get("state")
-	if state != "" {
-		ok := false
-		for _, st := range acquire.States {
-			ok = ok || st == state
-		}
-		if !ok {
-			return errField("state", "one of "+strings.Join(acquire.States, ", "))
-		}
+	if state != "" && !slices.Contains(acquire.States, state) {
+		return errField("state", "one of "+strings.Join(acquire.States, ", "))
 	}
 	aid, hasAID, err := queryInt(r, "aid", 1, 1<<30)
 	if err != nil {

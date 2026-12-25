@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -18,6 +17,15 @@ import (
 // with a Decypharr fake on the in-memory filesystem.
 func syntheticHarness(t *testing.T) (*harness, *testfakes.Decypharr) {
 	t.Helper()
+	h, dec := syntheticHarnessNoBackend(t)
+	h.want(h.do("POST", "/backends", M{"name": "decypharr", "kind": "decypharr-torrent", "base_url": dec.Server.URL, "secret": e2eToken, "download_dir": "/downloads"}), 201)
+	return h, dec
+}
+
+// syntheticHarnessNoBackend is syntheticHarness before the Decypharr fake is
+// added as a backend.
+func syntheticHarnessNoBackend(t *testing.T) (*harness, *testfakes.Decypharr) {
+	t.Helper()
 	mem := fsmeta.NewMemFS()
 	if err := mem.AddDir(libRoot); err != nil {
 		t.Fatal(err)
@@ -28,21 +36,10 @@ func syntheticHarness(t *testing.T) (*harness, *testfakes.Decypharr) {
 	dec := testfakes.NewDecypharr(e2eToken, mem, "/downloads", mountRoot)
 	t.Cleanup(dec.Close)
 	h := newHarness(t, harnessOptions{mem: mem,
-		datasets: func(rt *app.App) error {
-			lists, animap, err := testfakes.WriteDatasets(t.TempDir())
-			if err != nil {
-				return err
-			}
-			if _, err := rt.Datasets().ImportFile(context.Background(), "anime-lists", lists); err != nil {
-				return err
-			}
-			_, err = rt.Datasets().ImportFile(context.Background(), "animap", animap)
-			return err
-		}})
+		datasets: syntheticDatasets(t)})
 	h.rt.SetAcquireHook(nil, func(s *acquire.Settings) { s.PollInterval, s.Polls = 5*time.Millisecond, 3 })
 	h.setupAndLogin()
 	h.addRoots()
-	h.want(h.do("POST", "/backends", M{"name": "decypharr", "kind": "decypharr-torrent", "base_url": dec.Server.URL, "secret": e2eToken, "download_dir": "/downloads"}), 201)
 	return h, dec
 }
 

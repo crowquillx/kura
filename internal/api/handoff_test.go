@@ -1,16 +1,11 @@
 package api
 
 import (
-	"context"
 	"encoding/base64"
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/crowquillx/kura/internal/acquire"
-	"github.com/crowquillx/kura/internal/app"
-	"github.com/crowquillx/kura/internal/fsmeta"
 	"github.com/crowquillx/kura/internal/testfakes"
 )
 
@@ -26,37 +21,8 @@ const handoffNZB = `<?xml version="1.0" encoding="UTF-8"?>
 // magnet, a .torrent and an .nzb, each for the anime named, and follows
 // them to the library.
 func TestHandoffThroughTheAPI(t *testing.T) {
-	mem := fsmeta.NewMemFS()
-	if err := mem.AddDir(libRoot); err != nil {
-		t.Fatal(err)
-	}
-	if err := mem.Mount(mountRoot, 7); err != nil {
-		t.Fatal(err)
-	}
-	dec := testfakes.NewDecypharr(e2eToken, mem, "/downloads", mountRoot)
-	t.Cleanup(dec.Close)
-	h := newHarness(t, harnessOptions{mem: mem,
-		datasets: func(rt *app.App) error {
-			lists, animap, err := testfakes.WriteDatasets(t.TempDir())
-			if err != nil {
-				return err
-			}
-			if _, err := rt.Datasets().ImportFile(context.Background(), "anime-lists", lists); err != nil {
-				return err
-			}
-			_, err = rt.Datasets().ImportFile(context.Background(), "animap", animap)
-			return err
-		}})
-	h.rt.SetAcquireHook(nil, func(s *acquire.Settings) { s.PollInterval, s.Polls = 5*time.Millisecond, 3 })
-	h.setupAndLogin()
-	h.addRoots()
+	h, dec := syntheticHarnessNoBackend(t)
 	aid := testfakes.AIDShiro
-	settled := func(id any) func() bool {
-		return func() bool {
-			a := h.want(h.do("GET", fmt.Sprintf("/acquisitions/%v", id), nil), 200).Body
-			return a["state"] == "available" && a["import_step"] == "settled"
-		}
-	}
 	coverage := func(body map[string]any) string {
 		var out []string
 		list, _ := body["coverage"].([]any)
@@ -96,7 +62,7 @@ func TestHandoffThroughTheAPI(t *testing.T) {
 	if magnetID == nil || coverage(r.Body) != "R1" || fmt.Sprint(r.Body["backends"]) != "[decypharr]" {
 		t.Fatalf("magnet: %s", r.Raw)
 	}
-	h.eventually("the magnet's acquisition to be imported", settled(magnetID))
+	h.waitImported("the magnet's acquisition to be imported", magnetID)
 	detail := h.want(h.do("GET", fmt.Sprintf("/acquisitions/%v", magnetID), nil), 200)
 	if strings.Contains(string(detail.Raw), "magnet:") || strings.Contains(string(detail.Raw), "tracker.invalid") || len(detail.Body["assets"].([]any)) != 1 ||
 		detail.Body["action"] != "manual" || !strings.Contains(string(detail.Raw), "handed over by a person") {
@@ -122,7 +88,7 @@ func TestHandoffThroughTheAPI(t *testing.T) {
 		t.Fatalf("torrent dry run: %s", dry.Raw)
 	}
 	r = h.want(h.do("POST", "/acquisitions/handoff", M{"aid": aid, "torrent_base64": b64, "file_name": "batch.torrent"}), 201)
-	h.eventually("the torrent's acquisition to be imported", settled(r.Body["acquisition_id"]))
+	h.waitImported("the torrent's acquisition to be imported", r.Body["acquisition_id"])
 	if dec.Uploads["torrent"] != 1 {
 		t.Fatalf("the .torrent was not uploaded: %v", dec.Uploads)
 	}
@@ -135,7 +101,7 @@ func TestHandoffThroughTheAPI(t *testing.T) {
 	if coverage(r.Body) != "R4" || r.Body["protocol"] != "usenet" || fmt.Sprint(r.Body["backends"]) != "[decypharr usenet]" {
 		t.Fatalf("nzb: %s", r.Raw)
 	}
-	h.eventually("the nzb's acquisition to be imported", settled(r.Body["acquisition_id"]))
+	h.waitImported("the nzb's acquisition to be imported", r.Body["acquisition_id"])
 	if dec.Uploads["nzb"] != 1 {
 		t.Fatalf("the .nzb was not uploaded: %v", dec.Uploads)
 	}
@@ -160,7 +126,7 @@ func TestHandoffThroughTheAPI(t *testing.T) {
 	if coverage(r.Body) != "R1" || r.Body["coverage_from"] != "given" {
 		t.Fatalf("given episodes: %s", r.Raw)
 	}
-	h.eventually("the renamed release to be imported", settled(r.Body["acquisition_id"]))
+	h.waitImported("the renamed release to be imported", r.Body["acquisition_id"])
 	if an := h.want(h.do("GET", fmt.Sprintf("/anime/by-aid/%d", zoku), nil), 200); an.Body["episodes_have"] != float64(1) {
 		t.Fatalf("the sequel holds %v episodes: %s", an.Body["episodes_have"], an.Raw)
 	}

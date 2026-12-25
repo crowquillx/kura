@@ -54,15 +54,6 @@ func (q *Queries) DeletePresentationSeasonsOfShow(ctx context.Context, showID in
 	return err
 }
 
-const deletePresentationShow = `-- name: DeletePresentationShow :exec
-DELETE FROM presentation_shows WHERE id = ?
-`
-
-func (q *Queries) DeletePresentationShow(ctx context.Context, id int64) error {
-	_, err := q.exec(ctx, q.deletePresentationShowStmt, deletePresentationShow, id)
-	return err
-}
-
 const deleteTMDBSeriesBefore = `-- name: DeleteTMDBSeriesBefore :execrows
 DELETE FROM tmdb_series WHERE fetched_at < ?
 `
@@ -147,31 +138,6 @@ func (q *Queries) GetMetadataState(ctx context.Context, aid int64) (MetadataStat
 		&i.ContentHash,
 		&i.ChangedAt,
 		&i.Error,
-	)
-	return i, err
-}
-
-const getPresentationSeason = `-- name: GetPresentationSeason :one
-SELECT presentation_id, anime_id, show_id, season, title, manual, created_at, updated_at FROM presentation_seasons WHERE presentation_id = ? AND anime_id = ?
-`
-
-type GetPresentationSeasonParams struct {
-	PresentationID int64
-	AnimeID        int64
-}
-
-func (q *Queries) GetPresentationSeason(ctx context.Context, arg GetPresentationSeasonParams) (PresentationSeason, error) {
-	row := q.queryRow(ctx, q.getPresentationSeasonStmt, getPresentationSeason, arg.PresentationID, arg.AnimeID)
-	var i PresentationSeason
-	err := row.Scan(
-		&i.PresentationID,
-		&i.AnimeID,
-		&i.ShowID,
-		&i.Season,
-		&i.Title,
-		&i.Manual,
-		&i.CreatedAt,
-		&i.UpdatedAt,
 	)
 	return i, err
 }

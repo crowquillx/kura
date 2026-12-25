@@ -1,11 +1,14 @@
 package identify
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/crowquillx/kura/internal/domain"
+	"github.com/crowquillx/kura/internal/release"
 )
 
 // KindFolderConsensus is evidence that comes from the other files of the
@@ -200,15 +203,8 @@ func FolderConsensus(folder string, results []Result, opt FolderOptions) []Resul
 	if !anyTarget {
 		return out
 	}
-	sort.Slice(all, func(i, j int) bool {
-		a, b := all[i], all[j]
-		switch {
-		case a.aid != b.aid:
-			return a.aid < b.aid
-		case a.kind != b.kind:
-			return a.kind < b.kind
-		}
-		return a.delta < b.delta
+	slices.SortFunc(all, func(a, b folderReading) int {
+		return cmp.Or(cmp.Compare(a.aid, b.aid), cmp.Compare(a.kind, b.kind), cmp.Compare(a.delta, b.delta))
 	})
 	type tally struct {
 		reading                                            folderReading
@@ -234,7 +230,7 @@ func FolderConsensus(folder string, results []Result, opt FolderOptions) []Resul
 			t.numbered++
 			key := refsKey(r.Refs)
 			if res.Status == StatusAuto {
-				if refsKey(normRefs(append([]domain.EpisodeRef(nil), res.Refs...))) != key {
+				if refsKey(release.SortRefs(append([]domain.EpisodeRef(nil), res.Refs...))) != key {
 					holds = false // identified as something else
 					break
 				}

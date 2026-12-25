@@ -163,14 +163,6 @@ func kinds(pl Plan) []string {
 	return out
 }
 
-func outcomes(res Result) map[Outcome]int {
-	out := map[Outcome]int{}
-	for _, r := range res.Ops {
-		out[r.Outcome]++
-	}
-	return out
-}
-
 func noTemps(t testing.TB, dir string) {
 	t.Helper()
 	for rel := range snapshot(t, dir) {
@@ -571,11 +563,10 @@ func TestCrashAtEveryStep(t *testing.T) {
 			for n := 0; n < total; n++ {
 				e, d, want := setup()
 				count := 0
-				res, err := e.pub.Apply(bg, e.plan(d), e.j, Options{Force: true, JournalBatch: batch, StepHook: crashAfter(n, &count)})
+				_, err := e.pub.Apply(bg, e.plan(d), e.j, Options{Force: true, JournalBatch: batch, StepHook: crashAfter(n, &count)})
 				if !errors.Is(err, ErrAborted) || !errors.Is(err, errCrash) {
 					t.Fatalf("crash after %d steps: Apply = %v, want ErrAborted", n, err)
 				}
-				_ = res
 
 				// A second Apply must refuse to run over an unrecovered journal.
 				if pending, _ := e.j.Pending(); len(pending) > 0 {
@@ -608,7 +599,7 @@ func TestCrashAtEveryStep(t *testing.T) {
 				if len(pl.Conflicts)+len(pl.Drifted) != 0 {
 					t.Fatalf("crash after %d steps: re-plan has conflicts %+v drifted %+v", n, pl.Conflicts, pl.Drifted)
 				}
-				res, err = e.pub.Apply(bg, pl, e.j, Options{Force: true})
+				res, err := e.pub.Apply(bg, pl, e.j, Options{Force: true})
 				if err != nil {
 					t.Fatalf("crash after %d steps: re-apply: %v", n, err)
 				}
@@ -708,8 +699,8 @@ func TestDrift(t *testing.T) {
 	before = snapshot(t, e2.root)
 	res, err := e2.pub.Apply(bg, pl, e2.j, Options{Force: true})
 	must(t, err)
-	if got := outcomes(res); got[OutcomeDrifted] != 4 || got[OutcomeDone] != 1 {
-		t.Fatalf("outcomes = %v: %+v", got, res.Ops)
+	if res.Counts.Drifted != 4 || res.Counts.Done != 1 {
+		t.Fatalf("counts = %+v: %+v", res.Counts, res.Ops)
 	}
 	delete(before, c) // the one undrifted removal went through
 	diffSnap(t, snapshot(t, e2.root), before)

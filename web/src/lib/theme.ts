@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { readPref, writePref } from "./prefs";
+import { writePref } from "./prefs";
 
 export type ThemeChoice = "system" | "dark" | "light";
 
@@ -7,11 +7,6 @@ export type ThemeChoice = "system" | "dark" | "light";
 export const THEME_KEY = "kura.theme";
 
 const listeners = new Set<() => void>();
-
-export function getTheme(): ThemeChoice {
-  const v = readPref(THEME_KEY);
-  return v === "dark" || v === "light" ? v : "system";
-}
 
 /** Sets `data-theme` on the root element; "system" removes it. */
 export function applyTheme(choice: ThemeChoice): void {

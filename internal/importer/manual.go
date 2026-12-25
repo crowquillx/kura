@@ -66,7 +66,7 @@ type placedFile struct {
 // ErrReferenceTarget.
 func (e *Engine) place(ctx context.Context, s *session, files []AcquiredFile) ([]placedFile, error) {
 	var pairs []fsmeta.Mapping
-	if _, err := e.setting(ctx, SettingPathMap, &pairs); err != nil {
+	if _, err := e.Store.ReadSetting(ctx, SettingPathMap, &pairs); err != nil {
 		return nil, fmt.Errorf("setting %s: %w", SettingPathMap, err)
 	}
 	pathMap, err := fsmeta.NewPathMap(pairs...)
@@ -121,19 +121,13 @@ func (e *Engine) Preview(ctx context.Context, files []AcquiredFile) ([]PreviewFi
 			return nil, err
 		default:
 			row.id, row.hints = cur.ID, cur.IdentHints
-			srcs, err := q.ListAssetSourcesOfAsset(ctx, cur.ID)
-			if err != nil {
+			if links[i], err = presentLinks(ctx, q, cur.ID); err != nil {
 				return nil, err
-			}
-			for _, src := range srcs {
-				if src.Present != 0 {
-					links[i] = append(links[i], src.LinkPath)
-				}
 			}
 		}
 		rows[i] = row
 		out[i] = PreviewFile{Path: p.path, RootID: p.root.ID, Root: p.root.Name, Rel: p.rel, Size: p.size, AssetID: row.id,
-			Result: identify.Identify(s.input(row, links[i]), e.Data.Index, e.Titles, s.opt), Release: s.parse(releaseName(p.root, p.rel))}
+			Result: identify.Identify(s.input(row, links[i]), e.Data.Index, e.Titles, s.opt), Release: s.parse(ReleaseName(p.root, p.rel))}
 		if row.id == 0 {
 			continue
 		}

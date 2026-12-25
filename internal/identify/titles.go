@@ -2,6 +2,7 @@ package identify
 
 import (
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -44,27 +45,19 @@ func StripWording(norm string) (out string, ok bool) {
 
 // NewTitleIndex indexes every title of every record.
 func NewTitleIndex(records []domain.AnimeRecord) *TitleIndex {
-	return NewTitleIndexWith(records, nil)
+	return NewTitleIndexMeta(records, nil, nil)
 }
 
-// NewTitleIndexWith indexes every title of every record and, per anime,
-// the extra titles of a richer source (AniDB's own title list, once the
-// anime's metadata was fetched): the main title, official titles in every
-// language and synonyms. Short titles of the extra source are left out:
-// two or three letters match too much to name an anime by themselves.
-func NewTitleIndexWith(records []domain.AnimeRecord, extra map[int][]domain.Title) *TitleIndex {
-	return NewTitleIndexMeta(records, extra, nil)
-}
-
-// NewTitleIndexMeta is NewTitleIndexWith plus the year each anime first
-// aired, as a metadata source states it. A year in a dataset record wins;
-// years fills what the datasets leave at 0.
+// NewTitleIndexMeta is NewTitleIndex plus, per anime, extra titles and the
+// year it first aired, as a metadata source states them. A year in a dataset
+// record wins; years fills what the datasets leave at 0.
 //
 // The extra titles are every title Kura has stored for an anime, whatever
 // the source: AniDB's title list, and the English, romanised and native
 // titles and the synonyms of AniList and ani.zip. They are indexed for every
 // anime Kura holds metadata for, which includes anime that are not in the
-// library but were candidates of a tie.
+// library but were candidates of a tie. Short titles are left out: two or
+// three letters match too much to name an anime by themselves.
 func NewTitleIndexMeta(records []domain.AnimeRecord, extra map[int][]domain.Title, years map[int]int) *TitleIndex {
 	ix := &TitleIndex{exact: map[string][]int{}, stripped: map[string][]int{}, extra: map[int][]string{}, years: map[int]int{}, shown: map[string]string{}}
 	for aid, y := range years {
@@ -262,14 +255,7 @@ func wordPrefixes(title string, words []string) bool {
 	}
 	tw := strings.Fields(title)
 	for _, w := range words {
-		found := false
-		for _, t := range tw {
-			if strings.HasPrefix(t, w) {
-				found = true
-				break
-			}
-		}
-		if !found {
+		if !slices.ContainsFunc(tw, func(t string) bool { return strings.HasPrefix(t, w) }) {
 			return false
 		}
 	}
@@ -277,14 +263,8 @@ func wordPrefixes(title string, words []string) bool {
 }
 
 func uniqueInts(l []int) []int {
-	sort.Ints(l)
-	out := l[:0]
-	for i, v := range l {
-		if i == 0 || v != l[i-1] {
-			out = append(out, v)
-		}
-	}
-	return out
+	slices.Sort(l)
+	return slices.Compact(l)
 }
 
 // ScopeTitleGroup builds the scope value of a "title_group" match rule.

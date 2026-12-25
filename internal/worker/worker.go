@@ -6,6 +6,7 @@ package worker
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -137,10 +138,7 @@ func Backoff(base, limit time.Duration, attempt int64) time.Duration {
 	for i := int64(1); i < attempt && d < limit; i++ {
 		d *= 2
 	}
-	if d > limit {
-		d = limit
-	}
-	return d
+	return min(d, limit)
 }
 
 // Start runs Config.Before, queues jobs whose leases expired while no worker
@@ -428,7 +426,7 @@ func (s *Scheduler) RunOnce(ctx context.Context) (int, error) {
 			if last.State == "queued" || last.State == "running" || (perr == nil && s.Store.Clock().Sub(created) < sc.Every) {
 				continue
 			}
-		} else if !isNoRows(err) {
+		} else if !errors.Is(err, sql.ErrNoRows) {
 			return n, err
 		}
 		_, created, err := s.Store.EnqueueWith(ctx, sc.Kind, sc.DedupeKey, sc.Payload, store.EnqueueOptions{MaxAttempts: sc.MaxAttempts})

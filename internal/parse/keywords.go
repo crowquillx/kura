@@ -1,6 +1,9 @@
 package parse
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // Keyword strength.
 const (
@@ -358,15 +361,7 @@ var bareResolutions = map[int]bool{360: true, 480: true, 540: true, 576: true, 7
 // lookup returns the keyword for a token, honouring case-sensitive entries.
 func lookup(t *tok) *kwDef {
 	d := keywords[t.low]
-	if d == nil {
-		return nil
-	}
-	if len(d.exact) > 0 {
-		for _, f := range d.exact {
-			if f == t.norm {
-				return d
-			}
-		}
+	if d != nil && len(d.exact) > 0 && !slices.Contains(d.exact, t.norm) {
 		return nil
 	}
 	return d

@@ -36,7 +36,7 @@ func TestEventKindsAreRegistered(t *testing.T) {
 		t.Fatalf("only %d kinds found in the source: the pattern no longer matches", len(written))
 	}
 	for kind, path := range written {
-		if !KnownEventKind(kind) {
+		if _, ok := eventKindText[kind]; !ok {
 			t.Errorf("event kind %q (%s) is not in eventKindText", kind, path)
 		}
 	}

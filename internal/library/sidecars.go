@@ -55,9 +55,13 @@ type Meta struct {
 	// dot; empty unless the image is in Kura's cache.
 	Poster    []byte
 	PosterExt string
-	Fanart    Image
-	Banner    Image
-	// Logo is a transparent title logo, published as clearlogo.<ext>.
+	// Fanart is the show's backdrop. A banner never stands in for it: a
+	// strip of 1900 by 400 pixels makes a poor backdrop, and Silo reads
+	// banner.<ext> as a banner of its own.
+	Fanart Image
+	Banner Image
+	// Logo is a transparent title logo, published as clearlogo.<ext>. Silo
+	// reads that (or logo.<ext>) beside tvshow.nfo as the series logo.
 	Logo Image
 	// SeasonPoster is the poster of the anime's own season at TMDB, and
 	// SpecialsPoster the poster of that series' specials. Either stands
@@ -92,23 +96,6 @@ func (m *Meta) poster() Image {
 	return Image{Data: m.Poster, Ext: m.PosterExt}
 }
 
-// fanart is the show's backdrop. A banner never stands in for it: a strip
-// of 1900 by 400 pixels makes a poor backdrop, and Silo reads banner.<ext>
-// as a banner of its own.
-func (m *Meta) fanart() Image {
-	if m == nil {
-		return Image{}
-	}
-	return m.Fanart
-}
-
-func (m *Meta) banner() Image {
-	if m == nil {
-		return Image{}
-	}
-	return m.Banner
-}
-
 // seasonPoster is the poster of the season folder this anime fills: its
 // own season poster when there is one, else its poster.
 func (m *Meta) seasonPoster() Image {
@@ -131,15 +118,6 @@ func (m *Meta) specialsPoster() Image {
 		return m.SpecialsPoster
 	}
 	return m.poster()
-}
-
-// logo is the show's title logo. Silo reads clearlogo.<ext> (or
-// logo.<ext>) beside tvshow.nfo as the series logo.
-func (m *Meta) logo() Image {
-	if m == nil {
-		return Image{}
-	}
-	return m.Logo
 }
 
 // EpisodeKey addresses an episode inside one anime.
@@ -286,7 +264,7 @@ func status(m *Meta, now time.Time) string {
 // MaxNFOTags is the number of tags a tvshow.nfo carries.
 const MaxNFOTags = 12
 
-// TVShowNFO renders the tvshow.nfo of a show as of now.
+// tvShowNFO renders the tvshow.nfo of a show as of now.
 //
 // It carries the title, the original title, the year and the AniDB ID,
 // and, once the anime's AniDB metadata was fetched, the plot, the premiere
@@ -297,8 +275,6 @@ const MaxNFOTags = 12
 // remains for other tools. Tags are written as <tag>, not as <genre>:
 // AniDB's tags are not genres, and mapping them needs a curated list Kura
 // does not have.
-func TVShowNFO(a Anime) []byte { return tvShowNFO(a, time.Time{}) }
-
 func tvShowNFO(a Anime, now time.Time) []byte {
 	var w nfoWriter
 	w.open("tvshow")

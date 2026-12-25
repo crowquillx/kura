@@ -54,10 +54,7 @@ func newAssignRig(t *testing.T, n int) *assignRig {
 	dec.FileKeys[testfakes.FileKey(nzb)] = "nzb:pack"
 	res := h.want(h.do("POST", "/acquisitions/handoff", M{"aid": testfakes.AIDShiro, "nzb_base64": base64.StdEncoding.EncodeToString(nzb), "file_name": "pack.nzb"}), 201)
 	r.acq = res.Body["acquisition_id"]
-	h.eventually("the pack to be imported", func() bool {
-		a := h.want(h.do("GET", fmt.Sprintf("/acquisitions/%v", r.acq), nil), 200).Body
-		return a["state"] == "available" && a["import_step"] == "settled"
-	})
+	h.waitImported("the pack to be imported", r.acq)
 	for _, f := range r.assignment("").Body["files"].([]any) {
 		f := f.(map[string]any)
 		r.byName[f["name"].(string)] = f["asset_id"].(float64)

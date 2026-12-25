@@ -23,7 +23,7 @@ Searches indexers, normalises what they return, plans the queries for an anime a
 
 `Plan(aid, titles, wanted, index, options)` returns the queries in the order to send them, deduplicated and capped (default 8).
 
-- Titles come from a `TitleSource`. `IndexTitles` serves the dataset titles: the main title, then official English and romanised titles, then synonyms, at most two. A richer source plugs in there.
+- Titles come from a `TitleSource`. `IndexTitles` serves the dataset titles: the main title, then official English and romanised titles, then synonyms, at most two. `MergedTitles` adds the titles of a richer source, AniDB's own list, after them.
 - `QueryTitle` turns punctuation into spaces and drops a trailing year.
 - Per wanted episode: the AniDB-relative number, the series-absolute number when `ToProvider(ref, "tvdb", "absolute")` gives a different one, and `SxxEyy` from `ToProvider(ref, "tvdb", "aired")`.
 - Batch forms: the bare title, `Title Batch`, `Title BD`, `Title Sxx`. A main title that ends in its season (`Vinland Saga Season 2`, `2nd Season`, `S2`; `SeasonStem`) is also searched as `Stem S2` and `Stem S02`, right after the titles, and gets no `Title Sxx`: release groups write the season so, and an index that matches every word does not find their releases by the AniDB title.

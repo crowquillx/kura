@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 
@@ -103,12 +105,7 @@ func (a *App) SettingEntries(ctx context.Context) ([]SettingEntry, error) {
 		}
 		out = append(out, SettingEntry{Key: d.Key, Type: d.Type, Value: values[d.Key], Default: d.Default, Description: d.Description, Options: d.Options, Modified: found})
 	}
-	groups := make([]string, 0, len(settingGroups))
-	for g := range settingGroups {
-		groups = append(groups, g)
-	}
-	sort.Strings(groups)
-	for _, g := range groups {
+	for _, g := range slices.Sorted(maps.Keys(settingGroups)) {
 		fields, secrets, err := a.groupFields(ctx, g)
 		if err != nil {
 			return nil, err
@@ -268,9 +265,6 @@ func (a *App) setGroupField(ctx context.Context, group, field, text string, clea
 		var cfg TMDBSettings
 		if err := strict(&cfg); err != nil {
 			return err
-		}
-		if clear {
-			cfg.APIKey = ""
 		}
 		if err := a.SetTMDBSettings(ctx, cfg, clear); err != nil {
 			return &ErrInvalidSetting{Key: group + "." + field, Reason: err.Error()}

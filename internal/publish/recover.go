@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"path"
 	"strings"
 	"syscall"
 
@@ -161,10 +162,7 @@ func (p *Publisher) cleanTempsIn(ctx context.Context, m *mutator, dir string) ([
 		if !strings.HasPrefix(e.Name, TempPrefix) || e.Type == fsmeta.TypeDir {
 			continue
 		}
-		rel := e.Name
-		if dir != "" {
-			rel = dir + "/" + e.Name
-		}
+		rel := path.Join(dir, e.Name)
 		if err := m.unlinkTemp(rel); err != nil {
 			errs = append(errs, err)
 			continue

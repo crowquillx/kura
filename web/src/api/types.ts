@@ -73,11 +73,7 @@ export interface JobChange {
   has_error: boolean;
 }
 
-export interface EpisodeRef {
-  aid: number;
-  kind: EpisodeKind;
-  number: number;
-}
+export type EpisodeRef = S["EpisodeRef"];
 
 export type EpisodeInput = S["EpisodeInput"];
 
@@ -771,7 +767,6 @@ export type RootKind = StorageRoot["kind"];
 /* ---------- manual import ---------- */
 
 export type RootListing = S["RootListing"];
-export type RootEntry = RootListing["items"][number];
 export type ImportPreview = S["ImportPreview"];
 export type ImportPreviewFile = ImportPreview["files"][number];
 export type ImportResult = S["ImportResult"];
@@ -1126,31 +1121,11 @@ export type SystemTask = Omit<S["SystemTask"], "last_job"> & { last_job: Job | n
 export type AniDBState = "disabled" | "not_configured" | "ok" | "backoff";
 
 /** GET /settings/anidb. The password is never returned. */
-export interface AniDBSettings {
-  enabled: boolean;
-  http_enabled: boolean;
-  udp_enabled: boolean;
-  http_client: string;
-  http_client_version: number;
-  udp_client: string;
-  udp_client_version: number;
-  username: string;
-  password_set: boolean;
-  http_daily_budget: number;
-  udp_daily_budget: number;
-  udp_local_port: number;
-  udp_keepalive: boolean;
-  metadata_backfill: boolean;
-  file_lookups: boolean;
-  http_configured: boolean;
-  udp_configured: boolean;
+export type AniDBSettings = Req<S["AniDBSettings"]> & {
   limits: { http_daily_budget_max: number; udp_daily_budget_max: number };
-}
-
-export type AniDBSettingsInput = Partial<Omit<AniDBSettings, "password_set" | "http_configured" | "udp_configured" | "limits">> & {
-  password?: string;
-  clear_password?: boolean;
 };
+
+export type AniDBSettingsInput = S["AniDBSettingsInput"];
 
 export interface AniDBLimiter {
   channel: "http" | "udp" | "images";
@@ -1361,17 +1336,7 @@ export interface Indexer {
   updated_at: string;
 }
 
-export interface IndexerInput {
-  name?: string;
-  kind?: IndexerKind;
-  base_url?: string;
-  api_key?: string;
-  enabled?: boolean;
-  rss?: boolean;
-  priority?: number;
-  categories?: number[];
-  rate_per_minute?: number;
-}
+export type IndexerInput = S["IndexerInput"];
 
 export interface IndexerUpstream {
   id: number;
@@ -1432,18 +1397,7 @@ export interface Backend {
   updated_at: string;
 }
 
-export interface BackendInput {
-  name?: string;
-  kind?: BackendKind;
-  base_url?: string;
-  username?: string;
-  secret?: string;
-  category?: string;
-  download_dir?: string;
-  enabled?: boolean;
-  uncached?: boolean;
-  priority?: number;
-}
+export type BackendInput = S["BackendInput"];
 
 export interface BackendTest {
   ok: boolean;
@@ -1695,32 +1649,10 @@ export interface Wanted {
 }
 
 /** GET /calendar. */
-export type CalendarStatus = "in_flight" | "upgrade_wanted" | "have" | "not_aired" | "missing";
-
-export interface CalendarEntry extends EpisodeRef {
-  /** Null for a monitored anime the library holds no file of. */
-  anime_id: number | null;
-  title: string;
-  poster_url: string | null;
-  /** An enabled monitor wants the anime. */
-  monitored: boolean;
-  monitor_id: number | null;
-  label: string;
-  episode_title: string;
-  air_date: string;
-  /** Always null: no stored source gives a time of day. */
-  air_time: null;
-  status: CalendarStatus;
-}
-
-export interface Calendar {
-  start: string;
-  end: string;
-  /** The server's local date. */
-  today: string;
-  items: CalendarEntry[];
-  total: number;
-}
+export type Calendar = S["Calendar"];
+/** `air_time` is always null: no stored source gives a time of day. */
+export type CalendarEntry = S["CalendarEntry"];
+export type CalendarStatus = CalendarEntry["status"];
 
 /** GET /wanted: what every monitor wants, as one paged list. */
 export type WantedKind = "all" | "missing" | "upgrades" | "in_flight";
@@ -2002,7 +1934,6 @@ export type AssignmentFile = S["AssignmentFile"];
 export type AssignmentEpisode = S["AssignmentEpisode"];
 export type AssignmentInput = S["AssignmentInput"];
 export type AssignmentResult = S["AssignmentResult"];
-export type AssignmentResultItem = AssignmentResult["items"][number];
 
 export interface AcquisitionDetail extends Acquisition {
   history: Transition[];
@@ -2053,11 +1984,7 @@ export interface BlocklistEntry {
   active: boolean;
 }
 
-export interface SeaDexConfig {
-  enabled: boolean;
-  base_url: string;
-  cache_hours: number;
-}
+export type SeaDexConfig = Req<S["SeaDexConfig"]>;
 
 export interface SeaDexTest {
   ok: boolean;

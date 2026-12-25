@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -119,13 +120,8 @@ func TestOSFS(t *testing.T) {
 	entries, err := o.ReadDir(bg, dir)
 	must(t, err)
 	want := []Entry{{"d", TypeDir}, {"dangling", TypeSymlink}, {"link", TypeSymlink}}
-	if len(entries) != len(want) {
-		t.Fatalf("ReadDir = %v", entries)
-	}
-	for i := range want {
-		if entries[i] != want[i] {
-			t.Errorf("entry %d = %v, want %v", i, entries[i], want[i])
-		}
+	if !slices.Equal(entries, want) {
+		t.Errorf("ReadDir = %v, want %v", entries, want)
 	}
 	li, err := o.Lstat(bg, filepath.Join(dir, "link"))
 	must(t, err)
@@ -272,17 +268,6 @@ func TestPathMap(t *testing.T) {
 			t.Errorf("Forward(%q) = %q, %v; want %q", c.in, got, err, c.want)
 		}
 	}
-	rev := []struct{ in, want string }{
-		{"/mnt/cache/remote/a/b.mkv", "/mnt/remote/a/b.mkv"},
-		{"/srv/usenet/x.mkv", "/mnt/remote/usenet/x.mkv"},
-		{"/host/data", "/data"},
-	}
-	for _, c := range rev {
-		got, err := pm.Reverse(c.in)
-		if err != nil || got != c.want {
-			t.Errorf("Reverse(%q) = %q, %v; want %q", c.in, got, err, c.want)
-		}
-	}
 	bad := []struct {
 		in   string
 		want error
@@ -301,9 +286,6 @@ func TestPathMap(t *testing.T) {
 			t.Errorf("Forward(%q) = %q, %v; want %v", c.in, got, err, c.want)
 		}
 	}
-	if _, err := pm.Reverse("/mnt/cache/remote/../x"); !errors.Is(err, ErrEscapesRoot) {
-		t.Errorf("Reverse dotdot: %v", err)
-	}
 	for _, pairs := range [][]Mapping{
 		{{"rel", "/a"}},
 		{{"/a/", "/b"}},
@@ -319,9 +301,6 @@ func TestPathMap(t *testing.T) {
 	must(t, err)
 	if got, _ := root.Forward("/a/b"); got != "/host/a/b" {
 		t.Errorf("root mapping = %q", got)
-	}
-	if got, _ := root.Reverse("/host/a"); got != "/a" {
-		t.Errorf("root reverse = %q", got)
 	}
 }
 
@@ -375,9 +354,9 @@ func TestMountProbe(t *testing.T) {
 	m.SetUp("/mnt/remote")
 	check("/mnt/remote", "version.txt", HealthHealthy)
 
-	m.SetErrorUnder("/mnt/remote", syscall.ENOTCONN)
+	m.SetError("/mnt/remote", syscall.ENOTCONN)
 	check("/mnt/remote", "", HealthError)
-	m.SetErrorUnder("/mnt/remote", nil)
+	m.SetError("/mnt/remote", nil)
 	m.SetError("/mnt/remote/version.txt", syscall.EIO)
 	check("/mnt/remote", "version.txt", HealthError)
 	check("/mnt/remote", "", HealthHealthy)

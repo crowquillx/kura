@@ -10,9 +10,9 @@ import { toast } from "../ui/Toast";
 import { SettingsForm, type SettingText } from "./settingsForm";
 
 /** Shown wherever the secrets are locked: the key file does not fit the database. */
-export function SecretsLockedNote({ className }: { className?: string }) {
+export function SecretsLockedNote() {
   return (
-    <div role="alert" className={`flex items-start gap-2 rounded-lg border border-danger/30 bg-danger-soft p-4 text-sm ${className ?? ""}`} data-testid="secrets-locked">
+    <div role="alert" className="flex items-start gap-2 rounded-lg border border-danger/30 bg-danger-soft p-4 text-sm" data-testid="secrets-locked">
       <IconAlert className="mt-0.5 shrink-0 text-danger" />
       <div className="min-w-0">
         <p className="font-semibold text-danger">Stored secrets are locked</p>

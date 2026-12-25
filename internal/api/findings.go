@@ -18,12 +18,9 @@ var findingKinds = map[string]bool{identify.FindingWrongLink: true}
 
 // findingRefs reads a stored list of episode references.
 func findingRefs(text string) []domain.EpisodeRef {
-	refs := []domain.EpisodeRef{}
+	var refs []domain.EpisodeRef
 	_ = json.Unmarshal([]byte(text), &refs)
-	if refs == nil {
-		refs = []domain.EpisodeRef{}
-	}
-	return refs
+	return orEmpty(refs)
 }
 
 // sourceFindings lists source findings. cond is trusted SQL built by the

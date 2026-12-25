@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/crowquillx/kura/internal/anidb"
+	"github.com/crowquillx/kura/internal/anilist"
 	"github.com/crowquillx/kura/internal/anizip"
 	"github.com/crowquillx/kura/internal/datasets"
 	"github.com/crowquillx/kura/internal/domain"
@@ -576,13 +577,13 @@ func (a *App) AnimeFacts(ctx context.Context, aid int) (year, episodes int) {
 	return year, episodes
 }
 
-// externalTitles lists the titles AniList and ani.zip supplied, per AniDB
-// anime. An AniList record counts for an anime only when it is the anime's
-// single record: a record shared by several AniDB anime (one AniList entry
-// for what AniDB splits) would give them all the same titles and make every
-// title match among them ambiguous by construction.
-func externalTitles(ext *externalMeta, data *datasets.Loaded) map[int][]domain.Title {
-	out := map[int][]domain.Title{}
+// singleRecords returns the AniList record of each AniDB anime that counts
+// for it: only the anime's single record does. A record shared by several
+// AniDB anime (one AniList entry for what AniDB splits) would give them all
+// the same titles and make every title match among them ambiguous by
+// construction.
+func singleRecords(ext *externalMeta, data *datasets.Loaded) map[int]*anilist.Media {
+	out := map[int]*anilist.Media{}
 	shared := map[int]int{}
 	for aid := range ext.states {
 		for _, id := range ext.linksOf(data, aid) {
@@ -594,10 +595,18 @@ func externalTitles(ext *externalMeta, data *datasets.Loaded) map[int][]domain.T
 		if len(ids) != 1 || shared[ids[0]] != 1 {
 			continue
 		}
-		m := ext.media[ids[0]]
-		if m == nil {
-			continue
+		if m := ext.media[ids[0]]; m != nil {
+			out[aid] = m
 		}
+	}
+	return out
+}
+
+// externalTitles lists the titles AniList (under the rule of singleRecords)
+// and ani.zip supplied, per AniDB anime.
+func externalTitles(ext *externalMeta, data *datasets.Loaded) map[int][]domain.Title {
+	out := map[int][]domain.Title{}
+	for aid, m := range singleRecords(ext, data) {
 		add := func(lang, typ, v string) {
 			if v != "" {
 				out[aid] = append(out[aid], domain.Title{Lang: lang, Type: typ, Value: v})
@@ -630,27 +639,15 @@ func externalTitles(ext *externalMeta, data *datasets.Loaded) map[int][]domain.T
 }
 
 // externalYears lists the year each anime first aired according to AniList,
-// under the same single-record rule as externalTitles.
+// under the rule of singleRecords.
 func externalYears(ext *externalMeta, data *datasets.Loaded) map[int]int {
 	out := map[int]int{}
-	shared := map[int]int{}
-	for aid := range ext.states {
-		for _, id := range ext.linksOf(data, aid) {
-			shared[id]++
-		}
-	}
-	for aid := range ext.states {
-		ids := ext.linksOf(data, aid)
-		if len(ids) != 1 || shared[ids[0]] != 1 {
-			continue
-		}
-		if m := ext.media[ids[0]]; m != nil {
-			switch {
-			case m.StartDate.Year > 0:
-				out[aid] = m.StartDate.Year
-			case m.SeasonYear > 0:
-				out[aid] = m.SeasonYear
-			}
+	for aid, m := range singleRecords(ext, data) {
+		switch {
+		case m.StartDate.Year > 0:
+			out[aid] = m.StartDate.Year
+		case m.SeasonYear > 0:
+			out[aid] = m.SeasonYear
 		}
 	}
 	return out
@@ -863,7 +860,7 @@ func (a *App) publishMetadata(ctx context.Context, pres db.Presentation, want ma
 	}
 	var reported []string
 	if len(res.ChangedDirs) > 0 {
-		reported = a.NotifyChanged(ctx, pres.ID, a.scanDirs(ctx, pres.RootPath, res))
+		reported = a.NotifyChanged(ctx, pres.ID, a.ScanDirs(ctx, pres.RootPath, res))
 	}
 	return reported, err
 }

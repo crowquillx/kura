@@ -1,6 +1,7 @@
 package quality
 
 import (
+	"cmp"
 	"fmt"
 	"sort"
 	"strings"
@@ -125,26 +126,13 @@ func wholeInstead(p Profile, cands []Candidate, scored []Scored, useful []map[do
 		if !covers {
 			continue
 		}
-		if best >= 0 {
-			sb := scored[best].Decision.Score
-			switch {
-			case si != sb:
-				if si < sb {
-					continue
-				}
-			case cost(i) != cost(best):
-				if cost(i) > cost(best) {
-					continue
-				}
-			case cands[i].Size != cands[best].Size:
-				if cands[i].Size > cands[best].Size {
-					continue
-				}
-			default:
-				if cands[i].Key > cands[best].Key {
-					continue
-				}
-			}
+		if best >= 0 && cmp.Or(
+			cmp.Compare(scored[best].Decision.Score, si),
+			cmp.Compare(cost(i), cost(best)),
+			cmp.Compare(cands[i].Size, cands[best].Size),
+			cmp.Compare(cands[i].Key, cands[best].Key),
+		) > 0 {
+			continue
 		}
 		best = i
 	}

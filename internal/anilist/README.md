@@ -15,7 +15,7 @@ found, truncated, err := c.Walk(ctx, []int{20}, map[string]bool{"PREQUEL": true,
 ## Conduct
 
 - One query, `Page.media(id_in: …, type: ANIME)`, for up to 50 anime per request. A franchise walk asks for one level of the relation graph per request.
-- At most `PerMinute` requests in any minute (default 20) and at least `Interval` between two (default 1.5 s). AniList documents a limit per minute (90, lowered to 30 while the API is degraded).
+- At most 20 requests in any minute (`DefaultPerMinute`) and at least 1.5 s between two (`DefaultInterval`). AniList documents a limit per minute (90, lowered to 30 while the API is degraded).
 - A `429` is answered by waiting for `Retry-After` once; a second one fails the call. Nothing else is retried more than once.
 - Every record is cached by the caller's `Cache` (SQL table `anilist_media`): 7 days for a finished anime, 1 day otherwise, and never fetched again within 12 hours whoever asks. An ID AniList does not know is cached as such.
 - When AniList cannot be reached, whatever the cache holds is returned together with the error. A failure is never cached.

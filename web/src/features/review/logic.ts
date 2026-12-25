@@ -1,5 +1,6 @@
 import type { InfiniteData } from "@tanstack/react-query";
 import type { Dashboard, EpisodeInput, IdentificationListItem, IdentificationPage } from "../../api/types";
+import type { KeyLike } from "../../lib/shortcuts";
 
 export type QueueData = InfiniteData<IdentificationPage>;
 
@@ -65,20 +66,6 @@ export function step(items: readonly IdentificationListItem[], id: number | unde
   return items[Math.max(0, Math.min(items.length - 1, i + delta))];
 }
 
-/** A page of the review queue without one item, with totals and reason counts adjusted. */
-export function withoutItem(page: IdentificationPage, id: number): IdentificationPage {
-  const gone = page.items.find((it) => it.id === id);
-  if (!gone) return page;
-  return {
-    ...page,
-    items: page.items.filter((it) => it.id !== id),
-    total: Math.max(0, page.total - 1),
-    review_reasons: page.review_reasons
-      .map((r) => (r.reason === gone.reason ? { ...r, count: r.count - 1 } : r))
-      .filter((r) => r.count > 0),
-  };
-}
-
 export function dashboardWithoutReview(d: Dashboard, reason: string): Dashboard {
   return {
     ...d,
@@ -99,13 +86,6 @@ export type KeyAction =
   | { type: "bulk" }
   | { type: "remember" }
   | { type: "help" };
-
-export interface KeyLike {
-  key: string;
-  metaKey?: boolean;
-  ctrlKey?: boolean;
-  altKey?: boolean;
-}
 
 /** The action bound to a key press, or null. Modifier chords are left to the browser. */
 export function keyAction(e: KeyLike): KeyAction | null {
@@ -131,19 +111,6 @@ export function keyAction(e: KeyLike): KeyAction | null {
     default:
       return null;
   }
-}
-
-/** True when a key press belongs to a form control or an open dialog, not to the queue. */
-export function keyIsTaken(target: EventTarget | null): boolean {
-  if (document.querySelector("[data-kura-dialog]")) return true;
-  if (!(target instanceof HTMLElement)) return false;
-  if (target.isContentEditable) return true;
-  if (target.tagName === "TEXTAREA" || target.tagName === "SELECT") return true;
-  if (target.tagName === "INPUT") {
-    const type = (target as HTMLInputElement).type;
-    return type !== "checkbox" && type !== "radio" && type !== "button";
-  }
-  return false;
 }
 
 export interface PickedEpisode {

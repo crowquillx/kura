@@ -2,6 +2,8 @@ package mapping
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -175,7 +177,7 @@ func MergeWith(opts Options, datasets ...*Dataset) *Effective {
 	e := m.eff
 	e.Anime = mergeAnime(datasets)
 	e.Episodes = mergeEpisodes(datasets)
-	e.ApplyOverrides(opts.Overrides)
+	e.applyOverrides(opts.Overrides)
 	e.sortAndCount()
 	return e
 }
@@ -292,13 +294,7 @@ func (m *merger) group(idx []int) {
 		}
 	}
 	sort.Ints(bps)
-	uniq := bps[:1]
-	for _, b := range bps[1:] {
-		if b != uniq[len(uniq)-1] {
-			uniq = append(uniq, b)
-		}
-	}
-	bps = uniq
+	bps = slices.Compact(bps)
 
 	var pieces []piece
 	atomic := map[int]*piece{} // segments that cannot be clipped
@@ -316,9 +312,7 @@ func (m *merger) group(idx []int) {
 		if bi+1 < len(bps) {
 			b = bps[bi+1] - 1
 		}
-		for k := range bySource {
-			delete(bySource, k)
-		}
+		clear(bySource)
 		sources = sources[:0]
 		stepped := false
 		for _, i := range idx {
@@ -636,10 +630,9 @@ func seasonKey(s *domain.Segment) string {
 	return strconv.Itoa(s.Season)
 }
 
-// ApplyOverrides applies user overrides in order. It is called by MergeWith;
-// call it directly to layer overrides on an existing Effective, then rebuild
-// the Index.
-func (e *Effective) ApplyOverrides(overrides []Override) {
+// applyOverrides applies user overrides in order. The caller runs sortAndCount
+// afterwards.
+func (e *Effective) applyOverrides(overrides []Override) {
 	for n, ov := range overrides {
 		switch ov.Action {
 		case "replace", "add", "suppress":
@@ -709,9 +702,6 @@ func (e *Effective) ApplyOverrides(overrides []Override) {
 			})
 		}
 	}
-	if len(overrides) > 0 {
-		e.sortAndCount()
-	}
 }
 
 func (e *Effective) sortAndCount() {
@@ -760,12 +750,7 @@ func mergeAnime(datasets []*Dataset) []domain.AnimeRecord {
 				c := *a
 				c.Titles = append([]domain.Title(nil), a.Titles...)
 				c.Links = append([]domain.AnimeLink(nil), a.Links...)
-				if a.Last != nil {
-					c.Last = make(map[domain.EpKind]int, len(a.Last))
-					for k, v := range a.Last {
-						c.Last[k] = v
-					}
-				}
+				c.Last = maps.Clone(a.Last)
 				out = append(out, c)
 				continue
 			}
@@ -779,14 +764,10 @@ func mergeAnime(datasets []*Dataset) []domain.AnimeRecord {
 			if !strings.Contains(","+o.Source+",", ","+a.Source+",") {
 				o.Source += "," + a.Source
 			}
-		titles:
 			for _, t := range a.Titles {
-				for _, x := range o.Titles {
-					if x == t {
-						continue titles
-					}
+				if !slices.Contains(o.Titles, t) {
+					o.Titles = append(o.Titles, t)
 				}
-				o.Titles = append(o.Titles, t)
 			}
 			for k, v := range a.Last {
 				if o.Last == nil {

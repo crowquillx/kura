@@ -91,7 +91,6 @@ func (v metaView) airDate(ref domain.EpisodeRef) any {
 
 // wantedKinds are the filters of GET /wanted.
 var wantedKinds = map[string]func(monitor.Want) bool{
-	"":          func(monitor.Want) bool { return true },
 	"all":       func(monitor.Want) bool { return true },
 	"missing":   func(w monitor.Want) bool { return !w.InFlight && w.Reason == monitor.ReasonMissing },
 	"upgrades":  func(w monitor.Want) bool { return !w.InFlight && w.Reason != monitor.ReasonMissing },
@@ -104,6 +103,9 @@ var wantedKinds = map[string]func(monitor.Want) bool{
 func (s *Server) handleWanted(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	kind := r.URL.Query().Get("kind")
+	if kind == "" {
+		kind = "all"
+	}
 	keep, ok := wantedKinds[kind]
 	if !ok {
 		return errField("kind", "one of missing, upgrades, in_flight, all")
@@ -172,13 +174,6 @@ func (s *Server) handleWanted(w http.ResponseWriter, r *http.Request) error {
 		summaries = append(summaries, sum)
 	}
 	p := page{Limit: size, Offset: (pageNo - 1) * size}
-	return writeJSON(w, http.StatusOK, M{"items": slicePage(all, p), "total": len(all), "page": pageNo, "page_size": size, "kind": kindOrAll(kind),
+	return writeJSON(w, http.StatusOK, M{"items": slicePage(all, p), "total": len(all), "page": pageNo, "page_size": size, "kind": kind,
 		"counts": counts, "monitors": summaries})
-}
-
-func kindOrAll(k string) string {
-	if k == "" {
-		return "all"
-	}
-	return k
 }

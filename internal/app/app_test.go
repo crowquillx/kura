@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,6 +20,8 @@ import (
 )
 
 func TestNoContentReads(t *testing.T) { fsmeta.AssertNoContentReads(t, ".") }
+
+func raw(v any) json.RawMessage { b, _ := json.Marshal(v); return b }
 
 func open(t *testing.T) *App {
 	t.Helper()
@@ -96,7 +99,6 @@ func TestSettings(t *testing.T) {
 	if a.SettingInt(ctx, SettingScanInterval) != 15 || a.SettingBool(ctx, SettingPublishAuto) || !a.SettingBool(ctx, SettingAllowPrivate) || a.SettingBool(ctx, SettingMetricsPublic) {
 		t.Fatal("defaults are wrong")
 	}
-	raw := func(v any) json.RawMessage { b, _ := json.Marshal(v); return b }
 	invalid, err := a.SetSettings(ctx, map[string]json.RawMessage{SettingScanInterval: raw(0), "media_server": raw(map[string]any{"api_key": "x"})})
 	if err != nil || len(invalid) != 1 || invalid["media_server"] == "" {
 		t.Fatalf("the media-server key must not be settable as a plain setting: %v %v", invalid, err)
@@ -131,18 +133,9 @@ func TestSettings(t *testing.T) {
 	}
 	// The event log names the keys that changed, never a value.
 	dump, _ := a.Store.Dump(ctx, "events")
-	if !contains(dump, "settings.changed") || contains(dump, "first") {
+	if !strings.Contains(dump, "settings.changed") || strings.Contains(dump, "first") {
 		t.Fatalf("events: %s", dump)
 	}
-}
-
-func contains(s, sub string) bool {
-	for i := 0; i+len(sub) <= len(s); i++ {
-		if s[i:i+len(sub)] == sub {
-			return true
-		}
-	}
-	return false
 }
 
 // TestScanDirs: a changed directory that still exists is reported as it is;
@@ -160,12 +153,12 @@ func TestScanDirs(t *testing.T) {
 		{Rel: "Gone [anidb-2]", Abs: filepath.Join(root, "Gone [anidb-2]")},                        // removed show
 		{Rel: ".", Abs: root},
 	}}
-	got := a.scanDirs(context.Background(), root, res)
+	got := a.ScanDirs(context.Background(), root, res)
 	sort.Strings(got)
 	want := []string{root, filepath.Join(root, "Kept [anidb-1]"), filepath.Join(root, "Kept [anidb-1]", "Season 01")}
 	sort.Strings(want)
 	if !reflect.DeepEqual(got, want) {
-		t.Errorf("scanDirs = %v\nwant %v", got, want)
+		t.Errorf("ScanDirs = %v\nwant %v", got, want)
 	}
 }
 
@@ -212,7 +205,6 @@ func TestSchedules(t *testing.T) {
 	if _, _, err := a.EnqueueScan(ctx, mnt); err == nil {
 		t.Error("a mount root was queued for a scan")
 	}
-	raw := func(v any) json.RawMessage { b, _ := json.Marshal(v); return b }
 	if _, err := a.SetSettings(ctx, map[string]json.RawMessage{SettingScanInterval: raw(0), SettingDatasetsInterval: raw(0)}); err != nil {
 		t.Fatal(err)
 	}

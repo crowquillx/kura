@@ -32,18 +32,12 @@ RETURNING id;
 -- name: UpdatePresentationShow :exec
 UPDATE presentation_shows SET folder_name = ?, title = ?, year = ?, updated_at = ? WHERE id = ?;
 
--- name: DeletePresentationShow :exec
-DELETE FROM presentation_shows WHERE id = ?;
-
 -- name: DeleteEmptyPresentationShows :exec
 DELETE FROM presentation_shows
 WHERE presentation_shows.presentation_id = ? AND NOT EXISTS (SELECT 1 FROM presentation_seasons s WHERE s.show_id = presentation_shows.id);
 
 -- name: ListPresentationSeasons :many
 SELECT * FROM presentation_seasons WHERE presentation_id = ? ORDER BY show_id, season;
-
--- name: GetPresentationSeason :one
-SELECT * FROM presentation_seasons WHERE presentation_id = ? AND anime_id = ?;
 
 -- name: InsertPresentationSeason :exec
 INSERT INTO presentation_seasons (presentation_id, anime_id, show_id, season, title, manual, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?);

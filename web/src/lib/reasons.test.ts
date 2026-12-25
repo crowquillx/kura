@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ASSIGNMENT_REASONS, IDENTIFICATION_REASONS, knownReasonCodes, OUTCOME_REASONS, reasonInfo, reasonLabel, RESOLUTION_REASONS, REJECTION_REASONS, STUCK_REASONS } from "./reasons";
+import { ASSIGNMENT_REASONS, IDENTIFICATION_REASONS, OUTCOME_REASONS, reasonInfo, reasonLabel, RESOLUTION_REASONS, REJECTION_REASONS, STUCK_REASONS } from "./reasons";
 import { confidenceText, identificationSentence, viaText } from "./identification";
 
 // Copied from the Go side. A code added there and not here fails this test
@@ -53,11 +53,6 @@ describe("reasons", () => {
     expect(reasonInfo("obfuscated_pack", "outcome").text).toMatch(/could not tell which file is which episode/);
     expect(reasonLabel("obfuscated_last_resort", "outcome")).toBe("Last resort");
     expect(reasonInfo("obfuscated_last_resort").text).toMatch(/Review/);
-  });
-
-  it("lists every known code once per family", () => {
-    expect(knownReasonCodes()).toContain("positional_conflict");
-    expect(knownReasonCodes()).toContain("waiting_for_files");
   });
 });
 

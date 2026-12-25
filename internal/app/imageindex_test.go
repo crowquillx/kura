@@ -302,7 +302,7 @@ func TestImageIndexAnnouncements(t *testing.T) {
 		keep bool
 	}{
 		{"a metadata refresh", func() error { _, err := m.a.RefreshMetadata(m.ctx, testfakes.AIDShiro, false); return err }, false},
-		{"an image download", func() error { _, err := m.a.DownloadImages(m.ctx, 0, -1, nil); return err }, false},
+		{"an image download", func() error { _, err := m.a.DownloadImages(m.ctx, -1, nil); return err }, false},
 		{"the source order", func() error { return m.a.SetSettingText(m.ctx, SettingSourceOrder, "anizip,anilist,anidb") }, false},
 		{"a reload of the mapping", func() error { return m.a.Reload(m.ctx) }, false},
 		{"another setting", func() error { return m.a.SetSettingText(m.ctx, library.SettingTitleOrder, "en") }, true},

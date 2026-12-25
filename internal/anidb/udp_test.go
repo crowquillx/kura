@@ -113,11 +113,8 @@ func TestUDPFileLookup(t *testing.T) {
 	if _, err := u.Episode(ctx, 5); !errors.Is(err, ErrNotFound) {
 		t.Errorf("unknown episode: %v", err)
 	}
-	if _, err := u.AnimeMinimal(ctx, 800001); !errors.Is(err, ErrNotFound) {
-		t.Errorf("ANIME against a fake without anime: %v", err)
-	}
 	// One login for the whole exchange: the session is reused.
-	if got := r.commands(); got != "PING AUTH FILE FILE EPISODE EPISODE ANIME" {
+	if got := r.commands(); got != "PING AUTH FILE FILE EPISODE EPISODE" {
 		t.Errorf("commands: %s", got)
 	}
 	pk := r.fake.Packets()
@@ -145,9 +142,6 @@ func TestUDPFileLookup(t *testing.T) {
 			}
 		}
 	}
-	if u.LocalPort() != pk[0].From {
-		t.Errorf("local port %d, packets from %d", u.LocalPort(), pk[0].From)
-	}
 	if s, _ := u.Limiter().Status(ctx); s.UsedToday != len(pk) {
 		t.Errorf("budget used %d for %d packets", s.UsedToday, len(pk))
 	}
@@ -166,9 +160,6 @@ func TestUDPInputIsValidatedBeforeAnythingIsSent(t *testing.T) {
 	}
 	if _, err := u.Episode(ctx, 0); err == nil {
 		t.Error("EPISODE 0 was accepted")
-	}
-	if _, err := u.EpisodeByNumber(ctx, 1, "1&aid=2"); err == nil {
-		t.Error("an episode number with a parameter in it was accepted")
 	}
 	if n := len(r.fake.Packets()); n != 0 {
 		t.Errorf("%d packets were sent", n)

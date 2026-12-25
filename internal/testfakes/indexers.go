@@ -151,9 +151,7 @@ func match(title, query string) bool {
 }
 
 // DownloadURL returns the proxied download link the fake lists for an item.
-func (p *Prowlarr) DownloadURL(it Item) string { return p.downloadURL(it) }
-
-func (p *Prowlarr) downloadURL(it Item) string {
+func (p *Prowlarr) DownloadURL(it Item) string {
 	// The proxied download link carries the API key, as Prowlarr's does.
 	return fmt.Sprintf("%s/%d/download?apikey=%s&link=x&file=%d", p.Server.URL, it.IndexerID, p.APIKey, it.NyaaID)
 }
@@ -221,7 +219,7 @@ func (p *Prowlarr) serve(w http.ResponseWriter, r *http.Request) {
 			}
 			m := map[string]any{"guid": fmt.Sprintf("https://nyaa.si/view/%d", it.NyaaID), "title": it.Title, "size": it.Size, "files": it.Files,
 				"indexerId": it.IndexerID, "indexer": it.Indexer, "publishDate": it.Published.UTC().Format(time.RFC3339),
-				"infoUrl": fmt.Sprintf("https://nyaa.si/view/%d", it.NyaaID), "downloadUrl": p.downloadURL(it), "protocol": "torrent",
+				"infoUrl": fmt.Sprintf("https://nyaa.si/view/%d", it.NyaaID), "downloadUrl": p.DownloadURL(it), "protocol": "torrent",
 				"categories": []map[string]any{{"id": 5070, "name": "TV/Anime"}}}
 			if it.Usenet {
 				m["protocol"] = "usenet"
@@ -243,7 +241,7 @@ func (p *Prowlarr) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		// Prowlarr's XML has the info hash and no magneturl attribute.
 		w.Header().Set("Content-Type", "application/rss+xml")
-		fmt.Fprint(w, TorznabXML(mine, false, func(it Item) string { return p.downloadURL(it) }))
+		fmt.Fprint(w, TorznabXML(mine, false, p.DownloadURL))
 	default:
 		w.WriteHeader(http.StatusNotFound)
 	}
@@ -284,8 +282,6 @@ func TorznabXML(items []Item, magnetAttr bool, link func(Item) string) string {
 type Torznab struct {
 	Server *httptest.Server
 	APIKey string
-	// TVParams is the supportedParams of tv-search in the caps document.
-	TVParams string
 
 	mu       sync.Mutex
 	items    []Item
@@ -294,7 +290,7 @@ type Torznab struct {
 
 // NewTorznab starts the fake.
 func NewTorznab(apiKey string, items ...Item) *Torznab {
-	t := &Torznab{APIKey: apiKey, items: items, TVParams: "q,season,ep"}
+	t := &Torznab{APIKey: apiKey, items: items}
 	t.Server = httptest.NewServer(http.HandlerFunc(t.serve))
 	return t
 }
@@ -322,7 +318,7 @@ func (t *Torznab) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	switch q.Get("t") {
 	case "caps":
-		fmt.Fprintf(w, `<?xml version="1.0" encoding="UTF-8"?><caps><limits max="100" default="50"/><searching><search available="yes" supportedParams="q"/><tv-search available="yes" supportedParams="%s"/></searching><categories><category id="5000" name="TV"><subcat id="5070" name="Anime"/></category></categories></caps>`, t.TVParams)
+		fmt.Fprint(w, `<?xml version="1.0" encoding="UTF-8"?><caps><limits max="100" default="50"/><searching><search available="yes" supportedParams="q"/><tv-search available="yes" supportedParams="q,season,ep"/></searching><categories><category id="5000" name="TV"><subcat id="5070" name="Anime"/></category></categories></caps>`)
 	case "search", "tvsearch":
 		var mine []Item
 		for _, it := range items {

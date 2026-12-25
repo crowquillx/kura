@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -175,12 +176,7 @@ func ValidAniListListKey(key string) bool {
 	if name, ok := strings.CutPrefix(key, "custom:"); ok {
 		return name != "" && len(name) <= 200
 	}
-	for _, s := range anilist.Statuses {
-		if s == key {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(anilist.Statuses, key)
 }
 
 // SetAniListSettings validates and stores a change.
@@ -502,24 +498,18 @@ func (a *App) aniListMapper(ctx context.Context) (*aniListMapper, *externalMeta,
 func (m *aniListMapper) aids(mediaID, malID int) ([]int, string) {
 	if m.data != nil {
 		if got := m.data.Index.AnimeByExternal("anilist", strconv.Itoa(mediaID)); len(got) > 0 {
-			return sortedInts(got), "anilist"
+			return slices.Sorted(slices.Values(got)), "anilist"
 		}
 		if malID > 0 {
 			if got := m.data.Index.AnimeByExternal("mal", strconv.Itoa(malID)); len(got) > 0 {
-				return sortedInts(got), "mal"
+				return slices.Sorted(slices.Values(got)), "mal"
 			}
 		}
 	}
 	if got := m.reverse[mediaID]; len(got) > 0 {
-		return sortedInts(got), "metadata"
+		return slices.Sorted(slices.Values(got)), "metadata"
 	}
 	return []int{}, ""
-}
-
-func sortedInts(in []int) []int {
-	out := append([]int(nil), in...)
-	sort.Ints(out)
-	return out
 }
 
 func mediaTitle(e anilist.ListEntry) string {
@@ -729,10 +719,7 @@ func (a *App) createMonitorBy(ctx context.Context, q *db.Queries, data *datasets
 }
 
 func (a *App) applyAniListSync(ctx context.Context, p *aniListPlan) error {
-	var data *datasets.Loaded
-	if d, _, err := a.Data(ctx); err == nil {
-		data = d
-	}
+	data, _, _ := a.Data(ctx) // nil without datasets; createMonitor allows that
 	return a.Store.Tx(ctx, func(q *db.Queries) error {
 		now := a.Store.Now()
 		if err := q.DeleteAniListEntries(ctx); err != nil {
@@ -905,7 +892,6 @@ type AniListSuggestion struct {
 	// with one click takes over.
 	FromProfileID int64  `json:"from_profile_id"`
 	FromMode      string `json:"from_mode"`
-	fromMonitor   db.Monitor
 }
 
 var sequelRelations = map[string]bool{"SEQUEL": true, "PREQUEL": true}
@@ -923,7 +909,7 @@ func (a *App) AniListSuggestions(ctx context.Context) ([]AniListSuggestion, erro
 		return nil, err
 	}
 	have := map[int]bool{}
-	lib, err := a.libraryAIDs(ctx)
+	lib, err := a.LibraryAIDs(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -975,7 +961,7 @@ func (a *App) AniListSuggestions(ctx context.Context) ([]AniListSuggestion, erro
 				}
 				if !inKura {
 					seen[cur.id] = true
-					s := AniListSuggestion{MediaID: cur.id, Relation: cur.relation, Direct: cur.direct, FromAID: aid, FromTitle: fromTitle, AIDs: aids, Pending: media == nil, fromMonitor: m,
+					s := AniListSuggestion{MediaID: cur.id, Relation: cur.relation, Direct: cur.direct, FromAID: aid, FromTitle: fromTitle, AIDs: aids, Pending: media == nil,
 						FromProfileID: m.ProfileID, FromMode: m.Mode}
 					if media != nil {
 						s.Title, s.Format, s.Status, s.StartDate, s.Episodes = media.Title.English, media.Format, media.Status, media.StartDate.String(), media.Episodes
@@ -1082,14 +1068,14 @@ func (a *App) RefreshAniListRelated(ctx context.Context) (AniListRelatedResult, 
 	err = a.Store.Tx(ctx, func(q *db.Queries) error {
 		now := a.Store.Now()
 		for _, s := range list {
-			if s.Relation != "SEQUEL" || !s.Direct || !s.Monitorable || s.fromMonitor.Mode == monitor.ModeNone || s.fromMonitor.Mode == monitor.ModeSelected {
+			if s.Relation != "SEQUEL" || !s.Direct || !s.Monitorable || s.FromMode == monitor.ModeNone || s.FromMode == monitor.ModeSelected {
 				continue
 			}
 			for _, aid := range s.AIDs {
 				if _, err := q.GetMonitorByAID(ctx, int64(aid)); err == nil {
 					continue
 				}
-				id, err := a.createMonitor(ctx, q, mapper.data, aid, s.fromMonitor.Mode, s.fromMonitor.ProfileID)
+				id, err := a.createMonitor(ctx, q, mapper.data, aid, s.FromMode, s.FromProfileID)
 				if err != nil {
 					return err
 				}
@@ -1097,7 +1083,7 @@ func (a *App) RefreshAniListRelated(ctx context.Context) (AniListRelatedResult, 
 					return err
 				}
 				res.Created = append(res.Created, AniListChange{AID: aid, MediaID: s.MediaID, Title: s.Title, List: aniListAutoList, Action: AniListMonitor, MonitorID: id,
-					ProfileID: s.fromMonitor.ProfileID, Mode: s.fromMonitor.Mode})
+					ProfileID: s.FromProfileID, Mode: s.FromMode})
 			}
 		}
 		return nil
@@ -1265,17 +1251,13 @@ func (a *App) AniListStatus(ctx context.Context) (AniListStatus, error) {
 		name, custom := strings.CutPrefix(k, "custom:")
 		out.Lists = append(out.Lists, AniListListInfo{Key: k, Name: name, Custom: custom, Entries: counts[k], Rule: rule})
 	}
-	rank := map[string]int{}
-	for i, s := range anilist.Statuses {
-		rank[s] = i
-	}
 	sort.Slice(out.Lists, func(i, j int) bool {
 		x, y := out.Lists[i], out.Lists[j]
 		if x.Custom != y.Custom {
 			return !x.Custom
 		}
 		if !x.Custom {
-			return rank[x.Key] < rank[y.Key]
+			return slices.Index(anilist.Statuses, x.Key) < slices.Index(anilist.Statuses, y.Key)
 		}
 		return x.Key < y.Key
 	})

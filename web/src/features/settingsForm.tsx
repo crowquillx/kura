@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, type ReactNode, useState } from "react";
+import { type FormEvent, useState } from "react";
 import { api, ApiError } from "../api/client";
 import { qk } from "../api/queries";
 import type { SettingEntry, Settings } from "../api/types";
@@ -7,6 +7,7 @@ import { humanize } from "../lib/format";
 import { IconChevronDown, IconChevronUp, IconPlus, IconTrash } from "../ui/icons";
 import { Button, Card, Checkbox, Field, IconButton, Input, Select } from "../ui/primitives";
 import { toast } from "../ui/Toast";
+import { move } from "./quality/logic";
 
 interface PathPair {
   From: string;
@@ -27,16 +28,6 @@ function asWords(v: unknown): string[] {
 
 function same(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
-}
-
-/** Moves the item at `from` by one place; the list is returned unchanged at either end. */
-export function moved<T>(list: readonly T[], from: number, delta: -1 | 1): T[] {
-  const to = from + delta;
-  if (to < 0 || to >= list.length) return [...list];
-  const next = [...list];
-  const [item] = next.splice(from, 1);
-  next.splice(to, 0, item as T);
-  return next;
 }
 
 /**
@@ -67,17 +58,17 @@ export function WordListEditor({ label, values, onChange, placeholder, ordered =
               onKeyDown={(e) => {
                 if (!ordered || !e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
                 e.preventDefault();
-                onChange(moved(values, i, e.key === "ArrowUp" ? -1 : 1));
+                onChange(move(values, i, e.key === "ArrowUp" ? i - 1 : i + 1));
               }}
             >
               {ordered ? <span className="w-4 text-xs text-faint tnum">{i + 1}</span> : null}
               <code className="min-w-0 flex-1 wrap-anywhere">{v}</code>
               {ordered ? (
                 <>
-                  <IconButton size="sm" label={`Move ${v} up`} disabled={i === 0} onClick={() => onChange(moved(values, i, -1))}>
+                  <IconButton size="sm" label={`Move ${v} up`} disabled={i === 0} onClick={() => onChange(move(values, i, i - 1))}>
                     <IconChevronUp size={14} />
                   </IconButton>
-                  <IconButton size="sm" label={`Move ${v} down`} disabled={i === values.length - 1} onClick={() => onChange(moved(values, i, 1))}>
+                  <IconButton size="sm" label={`Move ${v} down`} disabled={i === values.length - 1} onClick={() => onChange(move(values, i, i + 1))}>
                     <IconChevronDown size={14} />
                   </IconButton>
                 </>
@@ -114,21 +105,13 @@ export function WordListEditor({ label, values, onChange, placeholder, ordered =
 
 export interface SettingText {
   title?: string;
-  /** Shown before the server's own description. */
-  lead?: ReactNode;
 }
 
 export function SettingControl({ name, entry, value, onChange, error, text }: { name: string; entry: SettingEntry; value: unknown; onChange: (v: unknown) => void; error: string | undefined; text?: SettingText | undefined }) {
   const title = text?.title ?? humanize(name.split(".").slice(1).join(" ") || name);
   const group = text?.title ? "" : (name.split(".")[0] ?? "");
   const prefix = group ? `${humanize(group)} · ` : "";
-  const description = text?.lead ? (
-    <>
-      {text.lead} {entry.description}
-    </>
-  ) : (
-    entry.description
-  );
+  const description = entry.description;
   // The key is secondary: for the command line (`kura settings`) and the API.
   const keyLine = (
     <code className="font-mono text-2xs text-faint" data-setting-key="">
@@ -140,6 +123,12 @@ export function SettingControl({ name, entry, value, onChange, error, text }: { 
     <button type="button" className="text-xs text-accent underline underline-offset-2" onClick={() => onChange(entry.default)}>
       Reset to default
     </button>
+  );
+  const footer = (
+    <div className="mt-1 flex flex-wrap items-center gap-x-3">
+      {keyLine}
+      {reset}
+    </div>
   );
   if (entry.type === "bool") {
     return (
@@ -167,10 +156,7 @@ export function SettingControl({ name, entry, value, onChange, error, text }: { 
             </Select>
           )}
         </Field>
-        <div className="mt-1 flex flex-wrap items-center gap-x-3">
-          {keyLine}
-          {reset}
-        </div>
+        {footer}
       </div>
     );
   }
@@ -231,10 +217,7 @@ export function SettingControl({ name, entry, value, onChange, error, text }: { 
         <Field label={`${prefix}${title}`} hint={<>{description} An http or https address. Default <code>{String(entry.default)}</code>.</>} error={error}>
           {(a) => <Input {...a} type="url" inputMode="url" value={typeof value === "string" ? value : ""} onChange={(e) => onChange(e.target.value.trim())} placeholder={typeof entry.default === "string" ? entry.default : "https://"} autoComplete="off" spellCheck={false} className="max-w-xl font-mono" />}
         </Field>
-        <div className="mt-1 flex flex-wrap items-center gap-x-3">
-          {keyLine}
-          {reset}
-        </div>
+        {footer}
       </div>
     );
   }
@@ -253,10 +236,7 @@ export function SettingControl({ name, entry, value, onChange, error, text }: { 
             />
           )}
         </Field>
-        <div className="mt-1 flex flex-wrap items-center gap-x-3">
-          {keyLine}
-          {reset}
-        </div>
+        {footer}
       </div>
     );
   }
@@ -265,10 +245,7 @@ export function SettingControl({ name, entry, value, onChange, error, text }: { 
       <Field label={`${prefix}${title}`} hint={description} error={error}>
         {(a) => <Input {...a} value={typeof value === "string" ? value : JSON.stringify(value)} onChange={(e) => onChange(e.target.value)} />}
       </Field>
-      <div className="mt-1 flex flex-wrap items-center gap-x-3">
-          {keyLine}
-          {reset}
-        </div>
+      {footer}
     </div>
   );
 }

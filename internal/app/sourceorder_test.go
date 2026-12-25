@@ -196,7 +196,7 @@ func TestAniZipCovers(t *testing.T) {
 	today := "2026-12-01"
 	parse := func(body string) bool {
 		t.Helper()
-		z, err := parseZip(body)
+		z, err := anizip.Parse([]byte(body))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -221,8 +221,6 @@ func TestAniZipCovers(t *testing.T) {
 		t.Error("no show title, or no reply, counts as covered")
 	}
 }
-
-func parseZip(body string) (*anizip.Mapping, error) { return anizip.Parse([]byte(body)) }
 
 // TestPosterFallsBackAndFollowsTheOrder: a poster another source supplied
 // stands in while the preferred one is not downloaded; a change of

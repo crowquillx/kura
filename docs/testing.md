@@ -141,7 +141,7 @@ f, err := root.OpenFile(tmp, flags, 0o644) //kura:allow-content-io writes Kura's
 
 A directive with no reason, or one that excuses nothing, fails the test. Reviewers should treat each directive as a claim to check: the file being opened must be one Kura itself wrote, never something under a mount.
 
-**2. `fsmeta.MemFS`.** An in-memory filesystem whose files have sizes and no content. It supports directories, symlinks, mountpoints with their own device ID, per-path and per-subtree errors, latency, and a "mount down" switch that makes a subtree vanish or hang. `MemFS.Open` is not part of the `FS` interface; calling it records a violation and fails. End-to-end tests assert `Violations()` is empty.
+**2. `fsmeta.MemFS`.** An in-memory filesystem whose files have sizes and no content. It supports directories, symlinks, mountpoints with their own device ID, per-path errors, latency, and a "mount down" switch that makes a subtree vanish or hang. `MemFS.Open` is not part of the `FS` interface; calling it records a violation and fails. End-to-end tests assert `Violations()` is empty.
 
 **3. `fsmeta.Counting`.** Wraps any `FS` and counts calls per operation. `ContentOpens` and `ContentBytesRead` are always 0. An import test asserts both, so the guarantee is a number in a test result.
 

@@ -1,11 +1,8 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from "@tanstack/react-router";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Handoff } from "../api/types";
-import { type Call, refusal, stubApi } from "../test/server";
-import { Toaster } from "../ui/Toast";
+import { type Call, refusal, renderRouted, stubApi } from "../test/server";
 import { HandoffDialog, textSource } from "./handoff";
 
 const MAGNET = "magnet:?xt=urn:btih:" + "f".repeat(40) + "&dn=Kura+no+Shiro+-+01";
@@ -31,21 +28,7 @@ function answer(extra: Partial<Handoff> = {}): Handoff {
   };
 }
 
-/** Renders the dialog under a memory router that also knows the acquisition page. */
-function renderDialog(onClose = () => {}) {
-  const root = createRootRoute({ component: () => <Outlet /> });
-  const home = createRoute({ getParentRoute: () => root, path: "/", component: () => <HandoffDialog aid={1} title="Kura no Shiro" onClose={onClose} /> });
-  const acq = createRoute({ getParentRoute: () => root, path: "/acquisitions/$id", component: () => <p>acquisition page</p> });
-  const router = createRouter({ routeTree: root.addChildren([home, acq]), history: createMemoryHistory({ initialEntries: ["/"] }) });
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
-    <QueryClientProvider client={client}>
-      <RouterProvider router={router} />
-      <Toaster />
-    </QueryClientProvider>,
-  );
-  return router;
-}
+const renderDialog = (onClose = () => {}) => renderRouted(<HandoffDialog aid={1} title="Kura no Shiro" onClose={onClose} />).router;
 
 const posts = (calls: Call[]) => calls.filter((c) => c.path === "/acquisitions/handoff").map((c) => c.body as Record<string, unknown>);
 
