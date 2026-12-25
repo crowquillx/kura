@@ -82,7 +82,7 @@ function AddMonitor({ onClose }: { onClose: () => void }) {
         </Field>
         {profiles.isPending ? (
           <Loading />
-        ) : profiles.isError ? (
+        ) : profiles.isLoadingError ? (
           <ErrorState error={profiles.error} retry={() => void profiles.refetch()} />
         ) : list.length === 0 ? (
           <div className="flex flex-wrap items-center gap-3 rounded-md border border-warn/30 bg-warn-soft p-3 text-sm">

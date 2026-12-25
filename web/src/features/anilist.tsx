@@ -889,7 +889,9 @@ export function AniListScreen({ outcome, onOutcomeSeen }: { outcome?: Outcome | 
           </Card>
           <Card>
             <CardHeader title="Inbound: lists and rules" description="What an entry on a list of the account does in Kura." />
-            {profiles.isError ? (
+            {profiles.isPending ? (
+              <Loading />
+            ) : profiles.isLoadingError ? (
               <ErrorState error={profiles.error} retry={() => void profiles.refetch()} title="The quality profiles could not be loaded" />
             ) : (
               <AniListInbound key={JSON.stringify(q.data.lists.map((l) => [l.key, l.rule]))} settings={q.data} profiles={list} />
@@ -914,7 +916,9 @@ export function AniListScreen({ outcome, onOutcomeSeen }: { outcome?: Outcome | 
           </Card>
           <Card>
             <CardHeader title="Related anime" description="Sequels and prequels of monitored anime that Kura neither holds nor monitors, from stored AniList records." />
-            {profiles.isError ? (
+            {profiles.isPending ? (
+              <Loading />
+            ) : profiles.isLoadingError ? (
               <ErrorState error={profiles.error} retry={() => void profiles.refetch()} title="The quality profiles could not be loaded" />
             ) : (
               <AniListSuggestionList profiles={list} />

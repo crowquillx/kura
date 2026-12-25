@@ -83,7 +83,7 @@ export function BulkMonitorDialog({ action, aids, onClose, onDone }: { action: B
     >
       <div className="flex flex-col gap-3">
         {needsProfile ? (
-          profiles.isError ? (
+          profiles.isLoadingError ? (
             <ErrorState error={profiles.error} retry={() => void profiles.refetch()} />
           ) : list.length === 0 && !profiles.isPending ? (
             <p className="text-sm text-warn">No quality profile exists yet. Create one under Settings → Quality first.</p>

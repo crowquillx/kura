@@ -1,6 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { profilesQuery } from "../api/queries";
 import type { AniListSettings, AniListSuggestion, AniListSyncReport, QualityProfile } from "../api/types";
 import { type Call, refusal, renderWithQuery, stubApi } from "../test/server";
 import { toast } from "../ui/Toast";
@@ -194,6 +195,18 @@ describe("AniList without the quality profiles", () => {
     renderWithQuery(<AniListScreen />);
     expect(await screen.findAllByText("The quality profiles could not be loaded")).toHaveLength(2);
     expect(screen.queryByText(/No quality profile exists yet/)).toBeNull();
+  });
+
+  it("keeps the rules on screen when only a later refresh fails", async () => {
+    let broken = false;
+    stubApi((c) => (c.path === "/settings/anilist" ? { status: 200, body: settings() } : c.path === "/quality-profiles" ? (broken ? refusal(500, "internal", "broken") : { status: 200, body: { items: [], total: 0 } }) : undefined));
+    const { client } = renderWithQuery(<AniListScreen />);
+    const inbound = await screen.findByTestId("anilist-inbound");
+    broken = true;
+    await client.refetchQueries({ queryKey: profilesQuery.queryKey });
+    await waitFor(() => expect(client.getQueryState(profilesQuery.queryKey)?.status).toBe("error"));
+    expect(inbound).toBeInTheDocument();
+    expect(screen.queryByText("The quality profiles could not be loaded")).toBeNull();
   });
 });
 

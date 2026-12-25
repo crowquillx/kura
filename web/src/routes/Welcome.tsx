@@ -296,7 +296,7 @@ function MonitorStep() {
   const createDefault = useCreateDefaultProfile();
   const [aid, setAid] = useState<number | null>(null);
   if (monitors.isPending || profiles.isPending || anime.isPending) return <Loading />;
-  const failed = [monitors, profiles, anime].find((q) => q.isError);
+  const failed = [monitors, profiles, anime].find((q) => q.isLoadingError);
   if (failed) return <ErrorState error={failed.error} retry={() => void failed.refetch()} />;
   const monitored = new Set((monitors.data?.items ?? []).map((m) => m.aid));
   const choices = (anime.data?.items ?? []).filter((a) => a.aid !== null && !monitored.has(a.aid));
