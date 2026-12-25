@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/crowquillx/kura/internal/domain"
@@ -102,6 +103,19 @@ func TestWantedThroughTheAPI(t *testing.T) {
 	for _, bad := range []string{"?kind=nope", "?page=0", "?page_size=501"} {
 		if r := h.do("GET", "/wanted"+bad, nil); r.Status != 422 {
 			t.Fatalf("%s: %d", bad, r.Status)
+		}
+	}
+}
+
+// TestWantedReportsAFailedRead: only a missing dataset is "no_datasets"; a
+// library that cannot be read is a server error.
+func TestWantedReportsAFailedRead(t *testing.T) {
+	h, _ := syntheticHarness(t)
+	id := h.want(h.do("POST", "/monitors", M{"aid": testfakes.AIDShiro, "mode": "missing", "profile_id": h.defaultProfile()}), 201).Body["id"]
+	mustExec(t, h.rawDB(), `ALTER TABLE asset_episodes RENAME TO asset_episodes_gone`)
+	for _, path := range []string{fmt.Sprintf("/monitors/%v/wanted", id), "/wanted"} {
+		if r := h.do("GET", path, nil); r.Status != 500 || r.errCode() != "internal" {
+			t.Errorf("%s: %d %s", path, r.Status, r.Raw)
 		}
 	}
 }

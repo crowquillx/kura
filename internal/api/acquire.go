@@ -11,6 +11,7 @@ import (
 
 	"github.com/crowquillx/kura/internal/acquire"
 	"github.com/crowquillx/kura/internal/app"
+	"github.com/crowquillx/kura/internal/datasets"
 	"github.com/crowquillx/kura/internal/domain"
 	"github.com/crowquillx/kura/internal/indexer"
 	"github.com/crowquillx/kura/internal/monitor"
@@ -30,6 +31,15 @@ func (s *Server) seal(use, plain string) (string, error) {
 		return "", errConflict("secrets_locked", err.Error())
 	}
 	return sealed, err
+}
+
+// noDatasets turns "no dataset imported yet" into a 409 with msg; any other
+// error stays what it is.
+func noDatasets(err error, msg string) error {
+	if errors.Is(err, datasets.ErrNoActive) {
+		return errConflict("no_datasets", msg)
+	}
+	return err
 }
 
 func isUniqueErr(err error) bool {
@@ -841,7 +851,7 @@ func (s *Server) createMonitor(ctx context.Context, in monitorInput) (db.Monitor
 	}
 	data, _, err := s.app.Data(ctx)
 	if err != nil {
-		return db.Monitor{}, errConflict("no_datasets", "no mapping dataset is loaded; a monitor needs the anime's titles and episode counts")
+		return db.Monitor{}, noDatasets(err, "no mapping dataset is loaded; a monitor needs the anime's titles and episode counts")
 	}
 	rec, known := data.Index.Anime(int(*in.AID))
 	if !known {
@@ -943,7 +953,7 @@ func (s *Server) handleMonitorWanted(w http.ResponseWriter, r *http.Request) err
 	}
 	wants, _, lib, err := e.WantedOf(ctx, m)
 	if err != nil {
-		return errConflict("no_datasets", "no mapping dataset is loaded")
+		return noDatasets(err, "no mapping dataset is loaded")
 	}
 	items := make([]M, 0, len(wants))
 	missing, upgrades, flying := 0, 0, 0
@@ -1042,7 +1052,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) error {
 	}
 	data, _, err := s.app.Data(ctx)
 	if err != nil {
-		return errConflict("no_datasets", "no mapping dataset is loaded")
+		return noDatasets(err, "no mapping dataset is loaded")
 	}
 	if _, known := data.Index.Anime(int(in.AID)); !known {
 		return errField("aid", "the datasets do not know this AniDB anime")

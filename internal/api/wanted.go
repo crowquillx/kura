@@ -143,7 +143,7 @@ func (s *Server) handleWanted(w http.ResponseWriter, r *http.Request) error {
 	for _, m := range monitors {
 		wants, _, lib, err := e.WantedOf(ctx, m)
 		if err != nil {
-			return errConflict("no_datasets", "no mapping dataset is loaded")
+			return noDatasets(err, "no mapping dataset is loaded")
 		}
 		aid := int(m.AnidbAid)
 		title := view.title(s, ctx, aid)

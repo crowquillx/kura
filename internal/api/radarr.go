@@ -190,8 +190,11 @@ func (s *Server) movieView(ctx context.Context, data *datasets.Loaded, st movieS
 
 func (s *Server) radarrData(ctx context.Context) (*datasets.Loaded, error) {
 	data, _, err := s.app.Data(ctx)
-	if err != nil {
+	if errors.Is(err, datasets.ErrNoActive) {
 		return nil, &Error{Status: http.StatusServiceUnavailable, Code: "no_datasets", Message: "no mapping dataset is loaded; Kura cannot map a TMDB movie to AniDB anime yet"}
+	}
+	if err != nil {
+		return nil, err
 	}
 	return data, nil
 }

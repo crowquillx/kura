@@ -73,8 +73,11 @@ func decodeLenient(r *http.Request, dst any) error { return decodeBody(r, dst, f
 
 func (s *Server) sonarrData(ctx context.Context) (*datasets.Loaded, error) {
 	data, _, err := s.app.Data(ctx)
-	if err != nil {
+	if errors.Is(err, datasets.ErrNoActive) {
 		return nil, &Error{Status: http.StatusServiceUnavailable, Code: "no_datasets", Message: "no mapping dataset is loaded; Kura cannot map a TVDB series to AniDB anime yet"}
+	}
+	if err != nil {
+		return nil, err
 	}
 	return data, nil
 }
