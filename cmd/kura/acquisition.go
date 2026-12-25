@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"unicode/utf8"
 
 	"github.com/crowquillx/kura/internal/acquire"
 )
@@ -70,7 +71,7 @@ func (a *env) cmdAcquisition(args []string) error {
 		if *id <= 0 {
 			return errors.New("acquisition remove needs --id N")
 		}
-		if len(*reason) > 500 {
+		if utf8.RuneCountInString(*reason) > 500 {
 			return errors.New("--reason takes at most 500 characters")
 		}
 		res, err := a.app.RemoveAcquisition(a.ctx, *id, acquire.RemoveOptions{Blocklist: *block, Reason: *reason})
