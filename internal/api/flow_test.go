@@ -478,3 +478,41 @@ func TestAutoPublishAndNotifyRetry(t *testing.T) {
 		t.Errorf("dashboard failed jobs: %v", dash.Body["jobs"])
 	}
 }
+
+// TestReviewDecisionsPublish: with publish.auto on, a bulk confirm, a reject
+// and an ignore each queue a publish; a dry run does not.
+func TestReviewDecisionsPublish(t *testing.T) {
+	h := newHarness(t, harnessOptions{})
+	h.seed()
+	h.setupAndLogin()
+	libID, mountID := h.addRoots()
+	h.runJob(fmt.Sprintf("/storage/roots/%v/scan", libID), nil)
+	pubRoot := filepath.Join(t.TempDir(), "published")
+	h.must(os.Mkdir(pubRoot, 0o755))
+	h.want(h.do("POST", "/presentations", M{"name": "anidb", "root_path": pubRoot, "mode": "anidb"}), 201)
+	h.want(h.do("PATCH", "/settings", M{"publish.auto": true}), 200)
+	published := func(what string, n float64) {
+		t.Helper()
+		h.eventually("the publish after "+what, func() bool {
+			return h.want(h.do("GET", "/jobs?kind=publish&state=succeeded", nil), 200).Body["total"] == n
+		})
+	}
+
+	body := M{"root_id": mountID, "release_folder": releaseDir, "aid": 239, "offset": 10, "dry_run": true}
+	h.want(h.do("POST", "/identifications/bulk", body), 200)
+	if n := h.want(h.do("GET", "/jobs?kind=publish", nil), 200).Body["total"]; n != float64(0) {
+		t.Fatalf("the dry run queued %v publishes", n)
+	}
+	body["dry_run"] = false
+	h.want(h.do("POST", "/identifications/bulk", body), 200)
+	published("a bulk confirm", 1)
+	link := filepath.Join(pubRoot, "Naruto [anidb-239]", "Season 01", "Naruto - S01E011.mkv")
+	if _, err := os.Readlink(link); err != nil {
+		t.Fatal(err)
+	}
+	confirmed := items(h.want(h.do("GET", "/identifications?status=confirmed", nil), 200))
+	h.want(h.do("POST", fmt.Sprintf("/identifications/%v/reject", confirmed[0]["id"]), nil), 200)
+	published("a reject", 2)
+	h.want(h.do("POST", fmt.Sprintf("/identifications/%v/ignore", confirmed[1]["id"]), nil), 200)
+	published("an ignore", 3)
+}

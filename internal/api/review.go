@@ -741,6 +741,10 @@ func (s *Server) setStatus(w http.ResponseWriter, r *http.Request, status string
 	if err := e.SetStatus(r.Context(), ident.AssetID, status, in.Note); err != nil {
 		return err
 	}
+	// The links of the asset are gone from the plan: publish when asked to.
+	if err := s.app.AutoPublish(r.Context()); err != nil {
+		return err
+	}
 	return s.writeCurrent(w, r, ident.AssetID, nil)
 }
 
@@ -912,6 +916,11 @@ func (s *Server) handleBulkIdentify(w http.ResponseWriter, r *http.Request) erro
 	if in.Remember && !in.DryRun {
 		// The files this request skipped are identified again under the rule.
 		out["rerun_job_id"] = s.queueFolderRerun(ctx, in.ReleaseFolder)
+	}
+	if confirmed > 0 {
+		if err := s.app.AutoPublish(ctx); err != nil {
+			return err
+		}
 	}
 	return writeJSON(w, http.StatusOK, out)
 }
