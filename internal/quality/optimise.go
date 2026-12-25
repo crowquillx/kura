@@ -146,10 +146,14 @@ func wholeInstead(p Profile, cands []Candidate, scored []Scored, useful []map[do
 // an arr-scored profile it is a lower quality item of the Sonarr profile,
 // or, inside one item, a format score that is 1000 points or more lower:
 // more than the whole spread of the group tiers of one source (the TRaSH
-// anime tiers are 100 apart), less than a SeaDex format.
+// anime tiers are 100 apart), less than a SeaDex format. The SeaDex pick of
+// mode upgrade_target is above both.
 func wholeBelow(p Profile, whole, weakest Decision) bool {
 	if p.Arr == nil || whole.Arr == nil || weakest.Arr == nil {
 		return rung(whole.Score) < rung(weakest.Score)
+	}
+	if w, l := whole.Score/pointsArrTarget, weakest.Score/pointsArrTarget; w != l {
+		return w < l
 	}
 	if whole.Arr.QualityRank != weakest.Arr.QualityRank {
 		return whole.Arr.QualityRank < weakest.Arr.QualityRank

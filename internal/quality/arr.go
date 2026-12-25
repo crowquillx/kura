@@ -725,9 +725,12 @@ type ArrDecision struct {
 
 // Score scale of a profile with an arr section. The quality rank is the
 // top band; a format point is worth arrFormatUnit so that Kura's
-// tie-breakers (under 1000 in all) stay below one format point.
+// tie-breakers (under 1000 in all) stay below one format point. Above them
+// all is the SeaDex best pick in mode upgrade_target: the library publishes
+// the higher score, so the pick must outscore what it replaces.
 const (
-	stepArrQuality  = 1_000_000_000
+	pointsArrTarget = 1_000_000_000_000
+	stepArrQuality  = 2_000_000_000 // above the whole spread of the format score, minus to plus the clamp
 	arrFormatUnit   = 1_000
 	arrFormatClamp  = 999_999 // format points that fit under one quality rank
 	arrMarginPoints = 100     // default comparable margin, in format points
@@ -792,6 +795,12 @@ func (e *eval) arrEvaluate(c Candidate) {
 	if found {
 		d.Quality, d.QualityItem, d.QualityRank, d.QualityAllowed = q.Name, item.Name, rank+1, true
 		e.add(BandArrQuality, "arr_quality:"+q.Name, "source", prov, (rank+1)*stepArrQuality, note)
+	}
+
+	if e.p.SeaDex == SeaDexUpgradeTarget && c.SeaDex == SeaDexBest {
+		e.d.Contributions = append(e.d.Contributions, Contribution{Rule: "seadex_target", Points: pointsArrTarget, Attr: "seadex",
+			Provenance: release.Declared, Band: BandCurated, Note: "the profile's upgrade target"})
+		e.d.Score += pointsArrTarget
 	}
 
 	// Formats.

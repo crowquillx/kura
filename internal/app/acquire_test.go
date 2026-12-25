@@ -336,6 +336,57 @@ func eventKinds(t *testing.T, a *App, kind string) int {
 	return n
 }
 
+// TestUpgradeTargetUnderSonarrProfile: the SeaDex pick is grabbed over a
+// release at Sonarr's cutoff, ranks lower by Sonarr's rules, and is still
+// what the library publishes; a second search then grabs nothing. The stored
+// score of the replaced file is from another profile and does not count.
+func TestUpgradeTargetUnderSonarrProfile(t *testing.T) {
+	r := newAcqRig(t)
+	ctx, q := r.ctx, r.a.Store.Q()
+	p := quality.Default()
+	p.SeaDex = quality.SeaDexUpgradeTarget
+	p.Arr = &quality.Arr{UpgradeAllowed: true, Cutoff: 3, Qualities: []quality.ArrQualityItem{
+		{ID: 7, Name: "Bluray-1080p", Allowed: true, Qualities: []quality.ArrQuality{{ID: 7, Name: "Bluray-1080p", Source: "bluray", Resolution: 1080}}},
+		{ID: 3, Name: "TV and WEB", Allowed: true, Qualities: []quality.ArrQuality{{ID: 9, Name: "HDTV-1080p", Source: "television", Resolution: 1080},
+			{ID: 3, Name: "WEBDL-1080p", Source: "web", Resolution: 1080}, {ID: 15, Name: "WEBRip-1080p", Source: "webRip", Resolution: 1080}}}}}
+	doc, _ := json.Marshal(p)
+	_, err := q.UpdateQualityProfile(ctx, db.UpdateQualityProfileParams{Name: "sonarr", SchemaVersion: quality.SchemaVersion, Document: string(doc), UpdatedAt: r.a.Store.Now(), ID: r.profile})
+	r.must(err)
+	rep, err := r.engine().RunMonitorSearch(ctx, r.monitor, false)
+	r.must(err)
+	r.must(r.drive())
+	if _, target := linkFor(r.links(), "S01E03"); len(rep.Grabbed) != 1 || !strings.Contains(target, relSubs) {
+		t.Fatalf("first grab %+v, link %q", rep, target)
+	}
+	assets, err := q.ListAssetsOfAcquisition(ctx, sql.NullInt64{Int64: rep.Grabbed[0], Valid: true})
+	r.must(err)
+	for _, as := range assets {
+		r.must(q.SetAssetQualityScore(ctx, db.SetAssetQualityScoreParams{QualityScore: sql.NullInt64{Int64: 9_000_000_000_000, Valid: true}, ID: as.ID}))
+	}
+
+	r.prow.Add(nyaa(relBatch, 'c', 103, 4, 4_000_000_010))
+	files := map[string]int64{}
+	for _, f := range batchFiles() {
+		files[f.Name] = f.Size
+	}
+	r.sea.Set(testfakes.AniListShiro, testfakes.SeaDexTorrent{InfoHash: h40('c'), Tracker: "Nyaa", Group: "Kulot", IsBest: true, Files: files})
+	r.must(r.a.SetSeaDexConfig(ctx, seadex.Config{Enabled: true, BaseURL: r.sea.Server.URL}))
+	rep, err = r.engine().RunMonitorSearch(ctx, r.monitor, true)
+	r.must(err)
+	if len(rep.Grabbed) != 1 {
+		t.Fatalf("the pick was not grabbed: %+v", rep)
+	}
+	r.must(r.drive())
+	if _, target := linkFor(r.links(), "S01E03"); !strings.Contains(target, relBatch) {
+		t.Errorf("episode 3 is published from %q, want the pick", target)
+	}
+	m, err := q.GetMonitor(ctx, r.monitor)
+	r.must(err)
+	if wants, _, _, err := r.engine().WantedOf(ctx, m); err != nil || len(wants) != 0 {
+		t.Errorf("wanted with the pick in the library: %+v %v", wants, err)
+	}
+}
+
 // TestAcquisitionEndToEnd: monitor, wanted, search, decision, submit, the
 // not-cached fallback, available, import, identify, publish, notify; then
 // an upgrade that retargets the same link.

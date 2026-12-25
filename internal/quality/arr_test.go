@@ -255,9 +255,27 @@ func TestArrSeaDexUpgradeTarget(t *testing.T) {
 			t.Errorf("%s: %s, want %s", tc.name, got, tc.want)
 		}
 	}
+	// The pick outscores a better quality, so the plan takes it and the
+	// library publishes it.
+	low, high := arrCand("[pick] Show - 01 [WEB-DL 1080p]"), arrCand(top)
+	low.SeaDex, low.SeaDexListed, high.SeaDexListed = SeaDexBest, true, true
+	if plan := Optimise(p, []Candidate{high, low}, []domain.EpisodeRef{ref}, nil); len(plan.Chosen) != 1 || plan.Chosen[0].Index != 1 {
+		t.Errorf("the plan took %+v, want the pick", plan.Chosen)
+	}
 	p.Upgrades.Allowed = false
 	if got := action(top, "", pick, SeaDexBest); got != ActionSkip {
 		t.Errorf("with upgrades off: %s", got)
+	}
+}
+
+// TestArrQualityOutweighsFormats: the highest and the lowest format score
+// that count do not make up for one quality item.
+func TestArrQualityOutweighsFormats(t *testing.T) {
+	p := arrProfile(ArrFormat{Name: "Up", Score: 1_000_000, Specifications: []ArrSpec{titleSpec(`\[up\]`, true, false)}},
+		ArrFormat{Name: "Down", Score: -1_000_000, Specifications: []ArrSpec{titleSpec(`\[down\]`, true, false)}})
+	bd, web := arrCand("[down] Show - 01 [BD 1080p]"), arrCand("[up] Show - 01v2 [WEB-DL 1080p]")
+	if high, low := Evaluate(p, bd).Score, Evaluate(p, web).Score; high <= low {
+		t.Errorf("the better quality scores %d, the worse one %d", high, low)
 	}
 }
 

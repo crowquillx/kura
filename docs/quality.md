@@ -221,15 +221,16 @@ A quality the profile does not allow rejects with `quality_not_allowed`. So does
 | `format_score_too_low` | The format score is below `min_format_score` and no such format matches. The sentence lists what did match |
 | `format_timeout` | A pattern did not finish in 250 ms on this title. The release is rejected rather than scored without the format. A title that lacks a text the pattern needs is known not to match and does not time out |
 
-The score has two bands and Kura's tie-breakers below them. Every matching format is one contribution (`format:<name>`), negative ones too.
+Apart from the target of `upgrade_target`, the score has two bands and Kura's tie-breakers below them. Every matching format is one contribution (`format:<name>`), negative ones too.
 
 | Band | Points | What |
 |---|---|---|
-| `arr_quality` | 1,000,000,000 per position | The position of the quality's item in the profile's list. Qualities grouped in one item rank equal, as in Sonarr |
+| `curated` | 1,000,000,000,000 | The SeaDex best pick, only with `seadex` at `upgrade_target` |
+| `arr_quality` | 2,000,000,000 per position | The position of the quality's item in the profile's list. Qualities grouped in one item rank equal, as in Sonarr |
 | `arr_format` | 1,000 per format point | The format score, capped at ±999,999 points |
 | tie-break | under 1,000 | As before: version, batch preference, preferred indexer |
 
-This is Sonarr's order (`DownloadDecisionComparer`): quality first, then format score. The curated, source, resolution, group and preference bands add nothing under such a profile.
+This is Sonarr's order (`DownloadDecisionComparer`): quality first, then format score. The source, resolution, group and preference bands add nothing under such a profile, nor does the curated band in any other mode.
 
 ### SeaDex
 
