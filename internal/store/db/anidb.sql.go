@@ -117,7 +117,8 @@ func (q *Queries) CountAniZipFileLookupsByState(ctx context.Context) ([]CountAni
 
 const countDueAniDBFileLookups = `-- name: CountDueAniDBFileLookups :one
 SELECT COUNT(*) FROM anidb_file_lookups
-WHERE (state = 'pending' OR (state = 'not_found' AND next_attempt_at IS NOT NULL AND next_attempt_at <= ?1))
+WHERE ((state = 'pending' AND (next_attempt_at IS NULL OR next_attempt_at <= ?1))
+    OR (state = 'not_found' AND next_attempt_at IS NOT NULL AND next_attempt_at <= ?1))
   AND (CAST(?2 AS INTEGER) = 0 OR anizip_state IN ('not_found', 'no_record', 'mismatch'))
 `
 
@@ -832,22 +833,22 @@ func (q *Queries) ListAssetsWithHints(ctx context.Context) ([]ListAssetsWithHint
 
 const listDueAniDBFileLookups = `-- name: ListDueAniDBFileLookups :many
 SELECT ed2k, size, state, attempts, last_attempt_at, next_attempt_at, fid, deprecated, record, "match", created_at, updated_at, anizip_state, anizip_attempts, anizip_last_attempt_at, anizip_next_attempt_at, anizip_record, anizip_note, source FROM anidb_file_lookups
-WHERE (state = 'pending' OR (state = 'not_found' AND next_attempt_at IS NOT NULL AND next_attempt_at <= ?1))
+WHERE ((state = 'pending' AND (next_attempt_at IS NULL OR next_attempt_at <= ?1))
+    OR (state = 'not_found' AND next_attempt_at IS NOT NULL AND next_attempt_at <= ?1))
   AND (CAST(?2 AS INTEGER) = 0 OR anizip_state IN ('not_found', 'no_record', 'mismatch'))
 ORDER BY CASE state WHEN 'pending' THEN 0 ELSE 1 END, created_at, ed2k
-LIMIT ?3
 `
 
 type ListDueAniDBFileLookupsParams struct {
 	Now         sql.NullString
 	AnizipFirst int64
-	Max         int64
 }
 
 // The lookups AniDB's UDP API may be asked about now. With anizip_first set,
-// a row waits until ani.zip has said it holds no usable record.
+// a row waits until ani.zip has said it holds no usable record. A pending
+// row with a next_attempt_at holds a record whose episodes did not resolve.
 func (q *Queries) ListDueAniDBFileLookups(ctx context.Context, arg ListDueAniDBFileLookupsParams) ([]AnidbFileLookup, error) {
-	rows, err := q.query(ctx, q.listDueAniDBFileLookupsStmt, listDueAniDBFileLookups, arg.Now, arg.AnizipFirst, arg.Max)
+	rows, err := q.query(ctx, q.listDueAniDBFileLookupsStmt, listDueAniDBFileLookups, arg.Now, arg.AnizipFirst)
 	if err != nil {
 		return nil, err
 	}
@@ -895,18 +896,12 @@ WHERE state <> 'found'
   AND (anizip_state = 'pending'
     OR (anizip_state IN ('not_found', 'unresolved') AND anizip_next_attempt_at IS NOT NULL AND anizip_next_attempt_at <= ?1))
 ORDER BY CASE anizip_state WHEN 'unresolved' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END, created_at, ed2k
-LIMIT ?2
 `
-
-type ListDueAniZipFileLookupsParams struct {
-	Now sql.NullString
-	Max int64
-}
 
 // The lookups ani.zip's file API may be asked about now, and the kept
 // records whose episodes are to be translated again.
-func (q *Queries) ListDueAniZipFileLookups(ctx context.Context, arg ListDueAniZipFileLookupsParams) ([]AnidbFileLookup, error) {
-	rows, err := q.query(ctx, q.listDueAniZipFileLookupsStmt, listDueAniZipFileLookups, arg.Now, arg.Max)
+func (q *Queries) ListDueAniZipFileLookups(ctx context.Context, now sql.NullString) ([]AnidbFileLookup, error) {
+	rows, err := q.query(ctx, q.listDueAniZipFileLookupsStmt, listDueAniZipFileLookups, now)
 	if err != nil {
 		return nil, err
 	}
@@ -1119,6 +1114,33 @@ func (q *Queries) SetAniDBFileLookupRecord(ctx context.Context, arg SetAniDBFile
 	_, err := q.exec(ctx, q.setAniDBFileLookupRecordStmt, setAniDBFileLookupRecord,
 		arg.Record,
 		arg.UpdatedAt,
+		arg.Ed2k,
+		arg.Size,
+	)
+	return err
+}
+
+const setAniDBFileLookupUnresolved = `-- name: SetAniDBFileLookupUnresolved :exec
+UPDATE anidb_file_lookups SET state = 'pending', attempts = attempts + 1, last_attempt_at = ?1,
+    next_attempt_at = ?2, record = ?3, updated_at = ?1
+WHERE ed2k = ?4 AND size = ?5 AND state <> 'found'
+`
+
+type SetAniDBFileLookupUnresolvedParams struct {
+	Now           sql.NullString
+	NextAttemptAt sql.NullString
+	Record        string
+	Ed2k          string
+	Size          int64
+}
+
+// Keeps a fetched record whose episodes could not be resolved until
+// next_attempt_at.
+func (q *Queries) SetAniDBFileLookupUnresolved(ctx context.Context, arg SetAniDBFileLookupUnresolvedParams) error {
+	_, err := q.exec(ctx, q.setAniDBFileLookupUnresolvedStmt, setAniDBFileLookupUnresolved,
+		arg.Now,
+		arg.NextAttemptAt,
+		arg.Record,
 		arg.Ed2k,
 		arg.Size,
 	)

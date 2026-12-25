@@ -58,6 +58,7 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 - **A manual directory whose name holds an ellipsis is accepted**, and two links to one file no longer count as a file left out of a manual import.
 - **A recent interactive search is no longer forgotten before older ones.** With 32 searches kept, a new one pushed out any of them, so a release could be refused with "the search has expired" seconds after it was found. The oldest goes now.
 - **Saving settings while the secrets are locked no longer erases them.** With a `secret.key` that does not fit the database, saving the AniDB, TMDB, AniList or media-server settings without a new secret replaced the stored one with nothing, and putting the original key back did not recover it. The sealed value is now kept. Clearing a secret still removes it.
+- **One file can no longer hold up the AniDB file lookups.** A file record that names an episode AniDB does not know ended every run, so no newer file was asked about. It is now kept and tried again after 1 hour, 6 hours, 1 day, 3 days and then every week, and the run goes on. Lookups of files that are gone or were decided by hand no longer fill the batch or count as remaining.
 
 ## [0.2.1] - 2026-12-11
 

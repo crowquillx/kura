@@ -106,16 +106,18 @@ SELECT * FROM anidb_file_lookups WHERE ed2k = ? AND size = ?;
 
 -- name: ListDueAniDBFileLookups :many
 -- The lookups AniDB's UDP API may be asked about now. With anizip_first set,
--- a row waits until ani.zip has said it holds no usable record.
+-- a row waits until ani.zip has said it holds no usable record. A pending
+-- row with a next_attempt_at holds a record whose episodes did not resolve.
 SELECT * FROM anidb_file_lookups
-WHERE (state = 'pending' OR (state = 'not_found' AND next_attempt_at IS NOT NULL AND next_attempt_at <= sqlc.arg(now)))
+WHERE ((state = 'pending' AND (next_attempt_at IS NULL OR next_attempt_at <= sqlc.arg(now)))
+    OR (state = 'not_found' AND next_attempt_at IS NOT NULL AND next_attempt_at <= sqlc.arg(now)))
   AND (CAST(sqlc.arg(anizip_first) AS INTEGER) = 0 OR anizip_state IN ('not_found', 'no_record', 'mismatch'))
-ORDER BY CASE state WHEN 'pending' THEN 0 ELSE 1 END, created_at, ed2k
-LIMIT sqlc.arg(max);
+ORDER BY CASE state WHEN 'pending' THEN 0 ELSE 1 END, created_at, ed2k;
 
 -- name: CountDueAniDBFileLookups :one
 SELECT COUNT(*) FROM anidb_file_lookups
-WHERE (state = 'pending' OR (state = 'not_found' AND next_attempt_at IS NOT NULL AND next_attempt_at <= sqlc.arg(now)))
+WHERE ((state = 'pending' AND (next_attempt_at IS NULL OR next_attempt_at <= sqlc.arg(now)))
+    OR (state = 'not_found' AND next_attempt_at IS NOT NULL AND next_attempt_at <= sqlc.arg(now)))
   AND (CAST(sqlc.arg(anizip_first) AS INTEGER) = 0 OR anizip_state IN ('not_found', 'no_record', 'mismatch'));
 
 -- name: ListDueAniZipFileLookups :many
@@ -125,8 +127,7 @@ SELECT * FROM anidb_file_lookups
 WHERE state <> 'found'
   AND (anizip_state = 'pending'
     OR (anizip_state IN ('not_found', 'unresolved') AND anizip_next_attempt_at IS NOT NULL AND anizip_next_attempt_at <= sqlc.arg(now)))
-ORDER BY CASE anizip_state WHEN 'unresolved' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END, created_at, ed2k
-LIMIT sqlc.arg(max);
+ORDER BY CASE anizip_state WHEN 'unresolved' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END, created_at, ed2k;
 
 -- name: CountDueAniZipFileLookups :one
 SELECT COUNT(*) FROM anidb_file_lookups
@@ -187,6 +188,13 @@ ORDER BY m.id;
 
 -- name: CountAniDBAnime :one
 SELECT COUNT(*) FROM anidb_anime;
+
+-- name: SetAniDBFileLookupUnresolved :exec
+-- Keeps a fetched record whose episodes could not be resolved until
+-- next_attempt_at.
+UPDATE anidb_file_lookups SET state = 'pending', attempts = attempts + 1, last_attempt_at = sqlc.arg(now),
+    next_attempt_at = sqlc.arg(next_attempt_at), record = sqlc.arg(record), updated_at = sqlc.arg(now)
+WHERE ed2k = sqlc.arg(ed2k) AND size = sqlc.arg(size) AND state <> 'found';
 
 -- name: SetAniDBFileLookupRecord :exec
 UPDATE anidb_file_lookups SET record = ?, updated_at = ? WHERE ed2k = ? AND size = ? AND state <> 'found';

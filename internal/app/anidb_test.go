@@ -1158,3 +1158,63 @@ func TestAniDBSettings(t *testing.T) {
 		t.Errorf("last packet %s", cmds[len(cmds)-1])
 	}
 }
+
+// TestUnresolvedRecordDoesNotBlockTheQueue: a record that names an episode
+// nobody knows waits on the schedule, and the files behind it are asked
+// about in the same run.
+func TestUnresolvedRecordDoesNotBlockTheQueue(t *testing.T) {
+	r := newAniDBRig(t)
+	r.configure(nil)
+	for n := 1; n <= 2; n++ {
+		r.acquire(fmt.Sprintf("[SubsPlease] Kura no Shiro - %02d (1080p) [ABCD000%d].mkv", n, n), shiroSize+int64(n), ed2kOf(n))
+		rec := shiroRecord(8100000+n, fmt.Sprintf("%02d", n))
+		if n == 1 {
+			rec["other_episodes"] = "8199999,50"
+		}
+		r.file(9900000+n, shiroSize+int64(n), ed2kOf(n), rec)
+	}
+	if res := r.lookups(); res.Unresolved != 1 || res.Found != 1 || res.Stopped != "" || res.Remaining != 0 {
+		t.Fatalf("first run: %+v", res)
+	}
+	r.clock.Advance(FileLookupSchedule[0] - 10*time.Minute)
+	if res := r.lookups(); res.Unresolved != 0 || r.count("EPISODE") != 1 {
+		t.Fatalf("tried again early: %+v, %d EPISODE packets", res, r.count("EPISODE"))
+	}
+	// However long it stays unknown, it is only asked at the last interval.
+	for range 2 * len(FileLookupSchedule) {
+		r.clock.Advance(FileLookupSchedule[len(FileLookupSchedule)-1])
+		if res := r.lookups(); res.Unresolved != 1 {
+			t.Fatalf("a due retry: %+v", res)
+		}
+	}
+	r.udp.AddEpisode(testfakes.AniDBEpisode{EID: 8199999, AID: testfakes.AIDShiro, EpNo: "3", Type: 1, Title: "Kura"})
+	r.clock.Advance(FileLookupSchedule[len(FileLookupSchedule)-1])
+	if res := r.lookups(); res.Found != 1 || r.count("FILE") != 2 {
+		t.Fatalf("after AniDB learned the episode: %+v, %d FILE packets", res, r.count("FILE"))
+	}
+}
+
+// TestLookupsOfGoneFilesDoNotFillTheBatch: older lookups whose files are
+// gone are neither asked about, nor counted, nor in the way of newer ones.
+func TestLookupsOfGoneFilesDoNotFillTheBatch(t *testing.T) {
+	f := newFilesRig(t)
+	f.configure(nil)
+	for n := range anizipLookupBatch {
+		_, err := f.a.Store.Q().InsertAniDBFileLookup(f.ctx, db.InsertAniDBFileLookupParams{Ed2k: ed2kOf(100 + n), Size: 1000, CreatedAt: f.a.Store.Now(), UpdatedAt: f.a.Store.Now()})
+		f.must(err)
+	}
+	f.clock.Advance(time.Minute)
+	f.acquire(shiro3, shiroSize, ed2kOf(3))
+	f.file(9900003, shiroSize, ed2kOf(3), shiroRecord(8100003, "03"))
+	res := f.lookups()
+	if res.AniZip.Asked != 1 || res.Asked != 1 || res.Found != 1 || res.Remaining != 0 {
+		t.Fatalf("with ani.zip first: %+v", res)
+	}
+	// The same with AniDB alone.
+	f.must(f.a.SetSettingText(f.ctx, SettingAniZipFileLookups, "false"))
+	f.acquire("[SubsPlease] Kura no Shiro - 02 (1080p) [ABCD0002].mkv", shiroSize+2, ed2kOf(2))
+	f.file(9900002, shiroSize+2, ed2kOf(2), shiroRecord(8100002, "02"))
+	if res := f.lookups(); res.Asked != 1 || res.Found != 1 || res.Remaining != 0 {
+		t.Fatalf("AniDB alone: %+v", res)
+	}
+}

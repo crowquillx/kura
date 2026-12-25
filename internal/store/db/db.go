@@ -975,6 +975,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.setAniDBFileLookupRecordStmt, err = db.PrepareContext(ctx, setAniDBFileLookupRecord); err != nil {
 		return nil, fmt.Errorf("error preparing query SetAniDBFileLookupRecord: %w", err)
 	}
+	if q.setAniDBFileLookupUnresolvedStmt, err = db.PrepareContext(ctx, setAniDBFileLookupUnresolved); err != nil {
+		return nil, fmt.Errorf("error preparing query SetAniDBFileLookupUnresolved: %w", err)
+	}
 	if q.setAniListRuleMonitorStoppedStmt, err = db.PrepareContext(ctx, setAniListRuleMonitorStopped); err != nil {
 		return nil, fmt.Errorf("error preparing query SetAniListRuleMonitorStopped: %w", err)
 	}
@@ -2769,6 +2772,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing setAniDBFileLookupRecordStmt: %w", cerr)
 		}
 	}
+	if q.setAniDBFileLookupUnresolvedStmt != nil {
+		if cerr := q.setAniDBFileLookupUnresolvedStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setAniDBFileLookupUnresolvedStmt: %w", cerr)
+		}
+	}
 	if q.setAniListRuleMonitorStoppedStmt != nil {
 		if cerr := q.setAniListRuleMonitorStoppedStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing setAniListRuleMonitorStoppedStmt: %w", cerr)
@@ -3465,6 +3473,7 @@ type Queries struct {
 	setAniDBFileLookupFoundStmt            *sql.Stmt
 	setAniDBFileLookupMissedStmt           *sql.Stmt
 	setAniDBFileLookupRecordStmt           *sql.Stmt
+	setAniDBFileLookupUnresolvedStmt       *sql.Stmt
 	setAniListRuleMonitorStoppedStmt       *sql.Stmt
 	setAniZipFileLookupFoundStmt           *sql.Stmt
 	setAniZipFileLookupOutcomeStmt         *sql.Stmt
@@ -3856,6 +3865,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		setAniDBFileLookupFoundStmt:            q.setAniDBFileLookupFoundStmt,
 		setAniDBFileLookupMissedStmt:           q.setAniDBFileLookupMissedStmt,
 		setAniDBFileLookupRecordStmt:           q.setAniDBFileLookupRecordStmt,
+		setAniDBFileLookupUnresolvedStmt:       q.setAniDBFileLookupUnresolvedStmt,
 		setAniListRuleMonitorStoppedStmt:       q.setAniListRuleMonitorStoppedStmt,
 		setAniZipFileLookupFoundStmt:           q.setAniZipFileLookupFoundStmt,
 		setAniZipFileLookupOutcomeStmt:         q.setAniZipFileLookupOutcomeStmt,
