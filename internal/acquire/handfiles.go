@@ -7,6 +7,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"math"
 	"net/url"
 	"path"
 	"regexp"
@@ -89,6 +90,9 @@ func ParseTorrent(data []byte) (TorrentMeta, error) {
 			size := bint(fm["length"])
 			if size < 0 {
 				return t, fmt.Errorf("%w: a negative file length", ErrBadFile)
+			}
+			if size > math.MaxInt64-t.Size {
+				return t, fmt.Errorf("%w: the file lengths add up to too much", ErrBadFile)
 			}
 			parts, _ := fm["path.utf-8"].([]any)
 			if len(parts) == 0 {
@@ -340,11 +344,15 @@ func ParseNZB(data []byte) (NZBMeta, error) {
 	for i, f := range doc.Files {
 		var size int64
 		for _, s := range f.Segments {
-			if s.Bytes > 0 {
-				size += s.Bytes
+			if s.Bytes <= 0 {
+				continue
 			}
+			if s.Bytes > math.MaxInt64-m.Size {
+				return m, fmt.Errorf("%w: the segment sizes add up to too much", ErrBadFile)
+			}
+			size += s.Bytes
+			m.Size += s.Bytes
 		}
-		m.Size += size
 		m.FileCount++
 		name := ""
 		if sm := subjectName.FindStringSubmatch(f.Subject); sm != nil {

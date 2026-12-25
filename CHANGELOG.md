@@ -44,6 +44,7 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 - **A short outage of AniDB's image server no longer stops posters for a day.** An HTTP 502, 503 or 504 is now a back-off of 15 minutes that doubles, not a ban.
 - **An answer from ani.zip that breaks off is asked for again.** The file was marked as one ani.zip has no readable record for, and never looked up there again.
 - **A stop or a cancelled request no longer waits for an AniDB reply** that does not come (up to 20 s).
+- **A `.torrent` or `.nzb` whose sizes add up to more than a 64-bit number is refused** instead of shown with a negative size.
 
 ## [0.2.1] - 2026-12-11
 
