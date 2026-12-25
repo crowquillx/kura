@@ -449,7 +449,9 @@ func (c *Client) Search(ctx context.Context, q Query) ([]release.Release, error)
 
 // RSS returns the newest items of the indexer. For Prowlarr it reads the
 // per-indexer Newznab feed of every enabled indexer behind it; that XML has
-// the info hash and no magnet, so the magnet is built from the hash.
+// the info hash and no magnet, so the magnet is built from the hash. When
+// some of those feeds fail, the items of the others come with the error, and
+// the answer is not cached.
 func (c *Client) RSS(ctx context.Context) ([]release.Release, error) {
 	if rs, ok := c.cached("rss"); ok {
 		return rs, nil
@@ -463,8 +465,7 @@ func (c *Client) RSS(ctx context.Context) ([]release.Release, error) {
 		if err != nil {
 			return nil, err
 		}
-		var firstErr error
-		ok := 0
+		var errs []error
 		for _, up := range caps.Indexers {
 			if !up.Enabled {
 				continue
@@ -474,16 +475,13 @@ func (c *Client) RSS(ctx context.Context) ([]release.Release, error) {
 				var rs []release.Release
 				if rs, err = c.parseXML(body, fmt.Sprintf("%d:%d", c.cfg.ID, up.ID), up.Name); err == nil {
 					out = append(out, rs...)
-					ok++
 					continue
 				}
 			}
-			if firstErr == nil {
-				firstErr = err
-			}
+			errs = append(errs, fmt.Errorf("%s: %w", up.Name, err))
 		}
-		if ok == 0 && firstErr != nil {
-			return nil, firstErr
+		if len(errs) > 0 {
+			return out, errors.Join(errs...)
 		}
 	} else {
 		body, err := c.get(ctx, "/api", v(), true)

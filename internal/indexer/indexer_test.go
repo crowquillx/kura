@@ -4,6 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"reflect"
 	"slices"
 	"strings"
@@ -431,5 +435,36 @@ func TestSeasonStem(t *testing.T) {
 		if got != want {
 			t.Errorf("%q: got %q, want %q", title, got, want)
 		}
+	}
+}
+
+// One upstream feed that fails neither hides the others' items nor goes
+// unreported, and the partial answer is not cached.
+func TestRSSReportsAFailingUpstream(t *testing.T) {
+	fake := testfakes.NewProwlarr("rss-key-0123456789", nyaaItems()...)
+	t.Cleanup(fake.Close)
+	target, err := url.Parse(fake.Server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	down := true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if down && r.URL.Path == "/1/api" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	c := New(Config{ID: 1, Name: "prowlarr", Kind: KindProwlarr, BaseURL: srv.URL, APIKey: "rss-key-0123456789", RatePerMinute: -1}, true)
+	rs, err := c.RSS(context.Background())
+	var ie *Error
+	if !errors.As(err, &ie) || len(rs) == 0 || len(rs) >= 7 {
+		t.Fatalf("one feed down: %d items, err %v", len(rs), err)
+	}
+	down = false
+	if rs, err := c.RSS(context.Background()); err != nil || len(rs) != 7 {
+		t.Errorf("both feeds up: %d items, err %v", len(rs), err)
 	}
 }
