@@ -205,9 +205,11 @@ func (q *Queries) GetPresentationShow(ctx context.Context, arg GetPresentationSh
 }
 
 const getPresentationShowBySyntheticIMDb = `-- name: GetPresentationShowBySyntheticIMDb :one
-SELECT id, presentation_id, folder_name, title, year, created_at, updated_at, show_id_mode, synthetic_imdb, season_order, reordered_at FROM presentation_shows WHERE synthetic_imdb = ?
+SELECT id, presentation_id, folder_name, title, year, created_at, updated_at, show_id_mode, synthetic_imdb, season_order, reordered_at FROM presentation_shows WHERE synthetic_imdb = ? AND synthetic_imdb <> ''
 `
 
+// No row for an empty ID. The second condition is the one of the partial
+// index presentation_shows_synthetic_imdb, which is not used without it.
 func (q *Queries) GetPresentationShowBySyntheticIMDb(ctx context.Context, syntheticImdb string) (PresentationShow, error) {
 	row := q.queryRow(ctx, q.getPresentationShowBySyntheticIMDbStmt, getPresentationShowBySyntheticIMDb, syntheticImdb)
 	var i PresentationShow
