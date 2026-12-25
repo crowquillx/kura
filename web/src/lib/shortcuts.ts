@@ -41,6 +41,7 @@ export interface KeyLike {
   metaKey?: boolean;
   ctrlKey?: boolean;
   altKey?: boolean;
+  repeat?: boolean;
 }
 
 /**
