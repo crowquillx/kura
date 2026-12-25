@@ -5,6 +5,8 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"io"
 	"io/fs"
 	"net/http"
 	"path"
@@ -143,4 +145,79 @@ func (s *Server) serveUIFile(w http.ResponseWriter, r *http.Request, name string
 		h.Set("Content-Length", strconv.Itoa(len(f.gz)))
 	}
 	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(f.gz))
+}
+
+// maxPooledBody is the largest compressed answer whose buffer is kept for
+// the next request.
+const maxPooledBody = 1 << 20
+
+var (
+	gzipWriters = sync.Pool{New: func() any {
+		zw, _ := gzip.NewWriterLevel(io.Discard, gzip.BestSpeed)
+		return zw
+	}}
+	gzipBodies = sync.Pool{New: func() any { return new(bytes.Buffer) }}
+)
+
+// compresses reports whether the 200 answers of a route may be compressed.
+// writeJSON does it, so an event stream, an image, a backup and every other
+// answer that is not JSON never are.
+func (rt Route) compresses() bool {
+	return rt.Method == http.MethodGet && !rt.Stream && !rt.NoCompress
+}
+
+// gzipJSON is the writer the JSON encoder of a compressed answer writes to.
+// The first write decides: the encoder hands over the whole body in one, so
+// an answer below minCompress goes to the client as it is.
+type gzipJSON struct {
+	w     http.ResponseWriter
+	zw    *gzip.Writer
+	body  *bytes.Buffer
+	plain bool
+}
+
+func (g *gzipJSON) Write(b []byte) (int, error) {
+	if g.zw == nil && !g.plain {
+		if g.plain = len(b) < minCompress; g.plain {
+			g.w.WriteHeader(http.StatusOK)
+		} else {
+			g.body = gzipBodies.Get().(*bytes.Buffer)
+			g.body.Reset()
+			g.zw = gzipWriters.Get().(*gzip.Writer)
+			g.zw.Reset(g.body)
+		}
+	}
+	if g.plain {
+		return g.w.Write(b)
+	}
+	return g.zw.Write(b)
+}
+
+// writeGzipJSON answers 200 with v, compressed when it is large enough. The
+// body is compressed whole before the first byte is sent: the compressor
+// goes back to its pool before a slow client can hold it up, the length is
+// known, and a value that cannot be encoded is still an error answer. After
+// a panic nothing goes back to a pool.
+func writeGzipJSON(w http.ResponseWriter, v any) error {
+	g := &gzipJSON{w: w}
+	err := json.NewEncoder(g).Encode(v)
+	if g.zw == nil {
+		return err
+	}
+	if cerr := g.zw.Close(); err == nil {
+		err = cerr
+	}
+	g.zw.Reset(io.Discard)
+	gzipWriters.Put(g.zw)
+	if err == nil {
+		h := w.Header()
+		h.Set("Content-Encoding", "gzip")
+		h.Set("Content-Length", strconv.Itoa(g.body.Len()))
+		w.WriteHeader(http.StatusOK)
+		_, err = w.Write(g.body.Bytes())
+	}
+	if g.body.Cap() <= maxPooledBody {
+		gzipBodies.Put(g.body)
+	}
+	return err
 }

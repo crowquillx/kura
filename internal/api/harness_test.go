@@ -97,6 +97,8 @@ type harnessOptions struct {
 	baseURL string
 	// ui replaces the embedded web interface (Config.UI).
 	ui fs.FS
+	// heartbeat is the interval of the event stream's comment (default 50 ms).
+	heartbeat time.Duration
 	// appOptions adjusts the application options before it is opened.
 	appOptions func(*app.Options)
 	// datasets, when set, imports the mapping datasets instead of the
@@ -151,6 +153,9 @@ func newHarness(t *testing.T, o harnessOptions) *harness {
 	}
 	cfg := Config{App: rt, Log: log, UI: o.ui, Argon2: Argon2Params{MemoryKiB: 64, Time: 1, Threads: 1}, Heartbeat: 50 * time.Millisecond, StreamWriteTimeout: 300 * time.Millisecond, Version: "test", Commit: "abc1234", BuildDate: "2026-12-01T00:00:00Z",
 		SetupToken: o.setupToken, BaseURL: o.baseURL, AllowedHosts: o.allowedHosts, AllowIPHosts: o.allowIPHosts, OnSetup: func() { h.setupDone.Add(1) }}
+	if o.heartbeat > 0 {
+		cfg.Heartbeat = o.heartbeat
+	}
 	if o.trusted {
 		cfg.TrustedProxies = mustPrefixes(t, "127.0.0.0/8", "::1/128")
 	}

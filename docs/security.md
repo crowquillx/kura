@@ -101,6 +101,29 @@ Known gaps in the server, as built on 2026-11-30:
 - **The CSRF rule has been exercised only by tests** that imitate a browser's headers. No browser has used it, because there is no web interface.
 - **Stored secrets are encrypted since 2026-12-01, with a key that by default sits beside the database.** See "Secrets at rest". Someone who can read the whole data directory reads the secrets; someone who has only the database, or a backup made without `--with-key`, does not.
 
+### Compressed answers
+
+Kura compresses the web interface's text files and its larger JSON answers (`internal/api/compress.go`). An answer that is both encrypted and compressed can leak through its length (the BREACH attack): text that repeats a part of a secret in the same answer makes it shorter. The attack needs all four of these:
+
+1. The attacker sees the length of the answers on their way. Kura has no TLS listener, so whoever sees plain HTTP reads the content anyway; the question arises behind a TLS proxy.
+2. The attacker makes a signed-in browser repeat a request. The `SameSite=Lax` cookie goes with a top-level navigation, so this is possible for a GET.
+3. The attacker puts text of their choice into the answer, through the request or through stored data such as a release title in an indexer's feed.
+4. The same answer holds a secret.
+
+Kura removes the fourth. Every GET route was read for it on 2026-12-24:
+
+| Routes | What they hold | Compressed |
+|---|---|---|
+| Those that repeat or match text from the request: `/catalog/search`, `/identifications/{id}/candidates` (`query`), lists with `q`, the lookups of the Sonarr- and Radarr-compatible APIs | Titles, IDs, paths inside the library. No credential; the key a client sends in the address is not repeated | Yes |
+| `/acquisitions/{id}` (`info_url`), `/blocklist` (`key`) | An indexer's own link or identifier, in which a badly behaved indexer puts its API key, beside titles the indexer's feed supplies | Never |
+| `/settings` and below, `/auth/me`, `/auth/api-keys`, `/setup/status`, `/indexers`, `/backends`, `/arr-sources`, `/webhooks` and below | Facts about credentials: `api_key_set`, a key's prefix, a user name, base URLs. No secret today; left out so that a mistake there does not become a leak through the length | Never |
+| `/events/stream`, `/backups/{name}` | A stream; an archive | Never |
+| Everything else | No credential | Yes |
+
+Kura has no CSRF token that could leak: the check reads `Sec-Fetch-Site` and `Origin`. The session token travels only in headers, which are not compressed. A new API key and a generated webhook secret are answers to a POST, and only a GET's `200` is compressed, so errors, which can repeat input, are not either. `TestUncompressedRoutes` pins the list and refuses a compressed route under these prefixes; `TestCompressedAnswersAreTheSame` looks for the stored secrets in every compressed answer.
+
+A reverse proxy that compresses leaves Kura's compressed answers alone and may compress the routes above on its own. They hold no secret of Kura's; to be strict about an indexer that leaks its key, turn compression off for `/api/` at the proxy.
+
 ## Controls that are planned
 
 Nothing in this section exists. Each item is a requirement from specification section 19 with the intended approach.

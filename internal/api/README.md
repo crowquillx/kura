@@ -24,6 +24,7 @@ The API is described in [`api/openapi.yaml`](../../api/openapi.yaml), served at 
 - Errors: `{"error": {"code", "message", "details"}}`. An unexpected error is logged with the request ID and answered as `internal` without its cause.
 - Lists: `limit` (1 to 500, default 50), `offset`; the answer has `items`, `total`, `limit`, `offset`.
 - Every API response has `Cache-Control: no-store`. Every response has `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY` and a Content-Security-Policy with `script-src 'self'` and `frame-ancestors 'none'`.
+- A JSON `200` of 1 kB or more on a GET route is gzipped (fastest level) when the client's `Accept-Encoding` takes it; `writeJSON` does it, so nothing but JSON is ever touched. The body is compressed whole before it is sent, so a slow client never holds a compressor. `Route.NoCompress` switches it off: every route about a credential, and those that show an indexer's own links, carry it ([docs/security.md](../../docs/security.md#compressed-answers)). A new route of that kind needs it too.
 - Sort keys and filters are matched against fixed lists; values reach SQL as parameters only.
 
 ## Authentication

@@ -151,7 +151,13 @@ type Route struct {
 	// the apikey query parameter too, and it takes only an API key with the
 	// scope sonarr_compat, never a session.
 	SonarrCompat bool
-	handler      func(http.ResponseWriter, *http.Request) error
+	// NoCompress keeps the answers of a GET route uncompressed. It marks
+	// the routes about credentials and the two that show an indexer's own
+	// links or identifiers: the size of a compressed answer can tell a secret in it to
+	// someone who chooses another part of it (docs/security.md,
+	// "Compressed answers").
+	NoCompress bool
+	handler    func(http.ResponseWriter, *http.Request) error
 }
 
 // fullPath is the path a route is served at.
@@ -321,6 +327,12 @@ type M = map[string]any
 
 func writeJSON(w http.ResponseWriter, status int, v any) error {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	if sw, ok := w.(*statusWriter); ok && sw.compress && status == http.StatusOK {
+		w.Header().Add("Vary", "Accept-Encoding")
+		if sw.gzip {
+			return writeGzipJSON(w, v)
+		}
+	}
 	w.WriteHeader(status)
 	return json.NewEncoder(w).Encode(v)
 }
@@ -482,6 +494,9 @@ type statusWriter struct {
 	http.ResponseWriter
 	status int
 	wrote  bool
+	// compress is set on a route whose JSON may be compressed, gzip when
+	// this client takes it; writeJSON reads both.
+	compress, gzip bool
 }
 
 func (w *statusWriter) WriteHeader(code int) {
@@ -621,6 +636,9 @@ func (s *Server) wrap(rt Route) http.Handler {
 			if err := s.checkCSRF(r, p); err != nil {
 				return err
 			}
+			if sw, ok := w.(*statusWriter); ok && rt.compresses() {
+				sw.compress, sw.gzip = true, acceptsGzip(r)
+			}
 			err = rt.handler(w, r)
 			if r.Method != http.MethodGet && r.Method != http.MethodHead {
 				s.hub.poke()
@@ -647,17 +665,22 @@ func (s *Server) table() []Route {
 		rt.Scopes = append(rt.Scopes, ScopeReadCalendar)
 		return rt
 	}
+	// secretive marks a route whose answer is never compressed.
+	secretive := func(rt Route) Route {
+		rt.NoCompress = true
+		return rt
+	}
 	const get, post, patch, put, del = http.MethodGet, http.MethodPost, http.MethodPatch, http.MethodPut, http.MethodDelete
 	return append([]Route{
 		mapping(pub(get, "/health", s.handleHealth)),
 		pub(get, "/openapi.yaml", s.handleOpenAPI),
-		pub(get, "/setup/status", s.handleSetupStatus),
+		secretive(pub(get, "/setup/status", s.handleSetupStatus)),
 		pub(post, "/setup", s.handleSetup),
 		pub(post, "/auth/login", s.handleLogin),
 		auth(post, "/auth/logout", s.handleLogout),
 		auth(post, "/auth/password", s.handleChangePassword),
-		auth(get, "/auth/me", s.handleMe),
-		auth(get, "/auth/api-keys", s.handleListAPIKeys),
+		secretive(auth(get, "/auth/me", s.handleMe)),
+		secretive(auth(get, "/auth/api-keys", s.handleListAPIKeys)),
 		auth(post, "/auth/api-keys", s.handleCreateAPIKey),
 		auth(del, "/auth/api-keys/{id}", s.handleDeleteAPIKey),
 
@@ -749,16 +772,16 @@ func (s *Server) table() []Route {
 		auth(get, "/events/kinds", s.handleEventKinds),
 		{Method: get, Path: "/events/stream", Access: Authenticated, Stream: true, handler: s.handleEventStream},
 
-		auth(get, "/settings", s.handleGetSettings),
+		secretive(auth(get, "/settings", s.handleGetSettings)),
 		auth(patch, "/settings", s.handlePatchSettings),
-		auth(get, "/settings/media-server", s.handleGetMediaServer),
+		secretive(auth(get, "/settings/media-server", s.handleGetMediaServer)),
 		auth(put, "/settings/media-server", s.handlePutMediaServer),
 		auth(post, "/settings/media-server/test", s.handleTestMediaServer),
 
-		auth(get, "/settings/anidb", s.handleGetAniDB),
+		secretive(auth(get, "/settings/anidb", s.handleGetAniDB)),
 		auth(put, "/settings/anidb", s.handlePutAniDB),
 		auth(post, "/settings/anidb/test", s.handleTestAniDB),
-		auth(get, "/settings/anilist", s.handleGetAniList),
+		secretive(auth(get, "/settings/anilist", s.handleGetAniList)),
 		auth(put, "/settings/anilist", s.handlePutAniList),
 		auth(post, "/settings/anilist/connect", s.handleAniListConnect),
 		auth(post, "/settings/anilist/disconnect", s.handleAniListDisconnect),
@@ -766,27 +789,27 @@ func (s *Server) table() []Route {
 		auth(post, "/anilist/sync", s.handleAniListSync),
 		auth(get, "/anilist/entries", s.handleAniListEntries),
 		auth(get, "/anilist/suggestions", s.handleAniListSuggestions),
-		auth(get, "/settings/seadex", s.handleGetSeaDex),
+		secretive(auth(get, "/settings/seadex", s.handleGetSeaDex)),
 		auth(put, "/settings/seadex", s.handlePutSeaDex),
 		auth(post, "/settings/seadex/test", s.handleTestSeaDex),
-		auth(get, "/settings/tmdb", s.handleGetTMDB),
+		secretive(auth(get, "/settings/tmdb", s.handleGetTMDB)),
 		auth(put, "/settings/tmdb", s.handlePutTMDB),
 
-		auth(get, "/indexers", s.handleListIndexers),
+		secretive(auth(get, "/indexers", s.handleListIndexers)),
 		auth(post, "/indexers", s.handleCreateIndexer),
-		auth(get, "/indexers/{id}", s.handleGetIndexer),
+		secretive(auth(get, "/indexers/{id}", s.handleGetIndexer)),
 		auth(patch, "/indexers/{id}", s.handleUpdateIndexer),
 		auth(del, "/indexers/{id}", s.handleDeleteIndexer),
 		auth(post, "/indexers/{id}/test", s.handleTestIndexer),
-		auth(get, "/indexers/{id}/capabilities", s.handleIndexerCaps),
+		secretive(auth(get, "/indexers/{id}/capabilities", s.handleIndexerCaps)),
 
-		auth(get, "/backends", s.handleListBackends),
+		secretive(auth(get, "/backends", s.handleListBackends)),
 		auth(post, "/backends", s.handleCreateBackend),
-		auth(get, "/backends/{id}", s.handleGetBackend),
+		secretive(auth(get, "/backends/{id}", s.handleGetBackend)),
 		auth(patch, "/backends/{id}", s.handleUpdateBackend),
 		auth(del, "/backends/{id}", s.handleDeleteBackend),
 		auth(post, "/backends/{id}/test", s.handleTestBackend),
-		auth(get, "/backends/{id}/capabilities", s.handleBackendCaps),
+		secretive(auth(get, "/backends/{id}/capabilities", s.handleBackendCaps)),
 		auth(get, "/backend-audit", s.handleBackendAudit),
 
 		auth(get, "/quality-profiles", s.handleListProfiles),
@@ -801,9 +824,9 @@ func (s *Server) table() []Route {
 		auth(post, "/quality-profiles/{id}/sync-arr", s.handleSyncArrProfile),
 		auth(del, "/quality-profiles/{id}/arr-link", s.handleUnlinkArrProfile),
 
-		auth(get, "/arr-sources", s.handleListArrSources),
+		secretive(auth(get, "/arr-sources", s.handleListArrSources)),
 		auth(post, "/arr-sources", s.handleCreateArrSource),
-		auth(get, "/arr-sources/{id}", s.handleGetArrSource),
+		secretive(auth(get, "/arr-sources/{id}", s.handleGetArrSource)),
 		auth(patch, "/arr-sources/{id}", s.handleUpdateArrSource),
 		auth(del, "/arr-sources/{id}", s.handleDeleteArrSource),
 		auth(post, "/arr-sources/{id}/test", s.handleTestArrSource),
@@ -834,7 +857,7 @@ func (s *Server) table() []Route {
 		auth(post, "/acquisitions", s.handleCreateAcquisition),
 		auth(post, "/acquisitions/bulk", s.handleBulkAcquisitions),
 		{Method: post, Path: "/acquisitions/handoff", Access: Authenticated, MaxBody: handoffMaxBody, handler: s.handleHandoff},
-		auth(get, "/acquisitions/{id}", s.handleGetAcquisition),
+		secretive(auth(get, "/acquisitions/{id}", s.handleGetAcquisition)),
 		auth(post, "/acquisitions/{id}/cancel", s.handleCancelAcquisition),
 		auth(post, "/acquisitions/{id}/retry", s.handleRetryAcquisition),
 		auth(post, "/acquisitions/{id}/blocklist", s.handleBlocklistAcquisition),
@@ -842,20 +865,20 @@ func (s *Server) table() []Route {
 		auth(get, "/acquisitions/{id}/assignment", s.handleGetAssignment),
 		auth(post, "/acquisitions/{id}/assignment", s.handlePostAssignment),
 
-		auth(get, "/blocklist", s.handleListBlocklist),
+		secretive(auth(get, "/blocklist", s.handleListBlocklist)),
 		auth(del, "/blocklist/{id}", s.handleDeleteBlock),
 
 		auth(get, "/rss", s.handleRSSStatus),
 		auth(post, "/rss/sync", s.handleRSSSync),
 
-		auth(get, "/webhooks", s.handleListWebhooks),
+		secretive(auth(get, "/webhooks", s.handleListWebhooks)),
 		auth(post, "/webhooks", s.handleCreateWebhook),
-		auth(get, "/webhooks/kinds", s.handleWebhookKinds),
-		auth(get, "/webhooks/{id}", s.handleGetWebhook),
+		secretive(auth(get, "/webhooks/kinds", s.handleWebhookKinds)),
+		secretive(auth(get, "/webhooks/{id}", s.handleGetWebhook)),
 		auth(patch, "/webhooks/{id}", s.handleUpdateWebhook),
 		auth(del, "/webhooks/{id}", s.handleDeleteWebhook),
 		auth(post, "/webhooks/{id}/test", s.handleTestWebhook),
-		auth(get, "/webhooks/{id}/deliveries", s.handleWebhookDeliveries),
+		secretive(auth(get, "/webhooks/{id}/deliveries", s.handleWebhookDeliveries)),
 
 		auth(get, "/backups", s.handleListBackups),
 		auth(post, "/backups", s.handleCreateBackup),
