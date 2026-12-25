@@ -27,6 +27,14 @@ func TestOwnershipThroughTheAPI(t *testing.T) {
 	if r := h.do("POST", "/storage/roots", M{"name": "shoko", "kind": "reference", "path": "/shoko", "sentinel": "x"}); r.Status != 422 {
 		t.Fatalf("a reference root with a sentinel: %d %s", r.Status, r.Raw)
 	}
+	for _, c := range []struct {
+		sentinel string
+		want     int
+	}{{"..", 422}, {"../x", 422}, {"...x", 200}, {"__all__", 200}} {
+		if r := h.do("PATCH", fmt.Sprintf("/storage/roots/%v", mountID), M{"sentinel": c.sentinel}); r.Status != c.want {
+			t.Errorf("sentinel %s: %d %s", c.sentinel, r.Status, r.Raw)
+		}
+	}
 	ref := h.want(h.do("POST", "/storage/roots", M{"name": "shoko", "kind": "reference", "path": "/shoko"}), 201)
 	refID := ref.Body["id"].(float64)
 	if ref.Body["kind"] != "reference" {
