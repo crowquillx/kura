@@ -113,11 +113,13 @@ type App struct {
 	azFiles      anizipFilesState
 	tmdb         tmdbState
 	// imgIdx caches which image belongs to which anime and episode for
-	// the routes that serve images (imageIndex).
-	imgIdx  atomic.Pointer[imageIndex]
-	meta    metaState
-	secrets secretsState
-	catalog catalogMemo
+	// the routes that serve images (imageIndex); storing nil announces a
+	// change. imgBuilds builds it.
+	imgIdx    atomic.Pointer[imageIndex]
+	imgBuilds imageBuilds
+	meta      metaState
+	secrets   secretsState
+	catalog   catalogMemo
 
 	// eventFloor, when set, returns the lowest event ID a connected event
 	// stream has not been sent yet; retention never deletes at or above it.
@@ -159,6 +161,8 @@ func Open(ctx context.Context, opts Options) (*App, error) {
 	a := &App{Store: st, Log: opts.Log, DataDir: opts.DataDir, opts: opts, realFS: fsmeta.NewOSFS(fsmeta.OSOptions{}),
 		rootsFS:  fsmeta.NewRouter(fsmeta.NewOSFS(fsmeta.OSOptions{}), func(string) fsmeta.FS { return fsmeta.NewOSFS(fsmeta.OSOptions{}) }),
 		counters: map[int64]*fsmeta.Counting{}, pubLocks: map[int64]*sync.Mutex{}, outbound: map[[2]string]uint64{}}
+	a.imgBuilds.ctx, a.imgBuilds.stop = context.WithCancel(context.Background())
+	a.imgBuilds.merge = a.MergedMeta
 	a.RootsChanged(ctx)
 	if err := a.openSecrets(ctx); err != nil {
 		st.Close()
@@ -173,9 +177,11 @@ func Open(ctx context.Context, opts Options) (*App, error) {
 	return a, nil
 }
 
-// Close closes the database. Pending media-server notifications are job
-// rows already, so there is nothing to flush.
+// Close ends a running build of the image index and closes the database.
+// Pending media-server notifications are job rows already, so there is
+// nothing to flush.
 func (a *App) Close() error {
+	a.closeImageBuilds()
 	a.closeAniDB()
 	return a.Store.Close()
 }
@@ -209,6 +215,7 @@ func (a *App) Datasets() *datasets.Manager {
 func (a *App) Reload(ctx context.Context) error {
 	a.loadMu.Lock()
 	defer a.loadMu.Unlock()
+	defer a.imgIdx.Store(nil) // the datasets link anime to images
 	return a.reloadLocked(ctx)
 }
 
