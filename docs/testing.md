@@ -295,6 +295,19 @@ The five heaviest after the pass: the plan, the two list requests over `auto` id
 
 `TestDecisionsDoNotReadTheLibrary` (allocations) and `TestPointLookupsUseAnIndex` (query plans) in `internal/importer` guard this without a clock.
 
+What the library of a monitored anime costs (`acquire.library`), before and after it stopped reading the hints of every asset and counting the links once per episode. Medians of five alternating runs on two cores of a busy machine (load 6 to 46), so the wall times are high and only the ratios mean something; synthetic libraries, offline, fakes for the feed:
+
+| Operation | 73,000 files | 204,000 files |
+|---|---|---|
+| `GET /wanted`, 899 monitors, processor time | 33.9 s → 7.2 s | |
+| `GET /calendar`, 899 monitors, processor time | 37.2 s → 6.6 s | |
+| `GET /wanted`, 50 monitors, processor time | 4.4 s → 2.6 s | 10.2 s → 5.3 s |
+| `GET /calendar`, 50 monitors, processor time | 5.0 s → 4.1 s | 14.8 s → 9.6 s |
+| RSS sync, 100 items, wall time | 5.2 s → 0.6 s | 10.5 s → 0.5 s |
+| Longest write transaction while monitors are read | 870 ms → 57 ms | 1,927 ms → 20 ms |
+
+`GET /anime/{id}` reads one anime's library and did not change measurably. `TestLibraryScansNoAssets` in `internal/acquire` guards this with the query plans and the number of queries, without a clock.
+
 What `EXPLAIN QUERY PLAN` showed, and what was done (migration `0015`, and three queries):
 
 | Query | Before | Change |
