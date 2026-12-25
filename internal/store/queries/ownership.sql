@@ -26,6 +26,17 @@ JOIN media_assets m ON m.id = ae.asset_id AND m.state <> 'retired'
 WHERE a.anidb_aid IS NOT NULL
 GROUP BY a.id ORDER BY a.id;
 
+-- name: CountLibraryAssets :many
+-- The files ListLibraryAnime counts, for the named anime only. An anime
+-- without one has no row.
+SELECT a.id, COUNT(DISTINCT ae.asset_id) AS assets
+FROM anime a
+JOIN episodes ep ON ep.anime_id = a.id
+JOIN asset_episodes ae ON ae.episode_id = ep.id
+JOIN media_assets m ON m.id = ae.asset_id AND m.state <> 'retired'
+WHERE a.anidb_aid IS NOT NULL AND a.id IN (sqlc.slice('anime_ids'))
+GROUP BY a.id;
+
 -- name: ListOwnershipConflicts :many
 SELECT c.anime_id, c.anidb_aid, c.storage_root_id, c.show_folder, c.season_folder, c.via_aid, c.relation, c.detected_at,
        r.name AS root_name, a.main_title

@@ -15,6 +15,7 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 - **The README now says plainly that Kura is not ready for use.** The project description, status table, quick start and document index moved to [docs/overview.md](docs/overview.md).
 - **Publishing is faster.** Kura now records a publish's work in its journal in batches instead of two database transactions per link. On a synthetic library of 25,000 episodes a first publish took 2.2 s instead of 5.4 s. Crash recovery is unchanged: an interrupted publish is settled at the next start or publish.
 - **The I/O counter table no longer grows for ever.** Every scan adds a row per storage root (96 a day per root at the default interval), and nothing removed one. The daily retention job now folds the rows older than `retention.jobs_days` into one row per root. The totals on the System page, the dashboard, `kura report` and `/metrics` do not change, the snapshot count included. Migration `0028`. With `retention.jobs_days` at 0 nothing is folded.
+- **The list of anime a reference library already holds loads faster.** `GET /ownership/conflicts` counted the files of the whole library on every request, also with no conflict to show. It now counts them for the anime on the page. On a synthetic library of 204,000 files: 0.4 ms instead of 270 ms without conflicts, 16 ms instead of 180 ms for a page of 50 with 3,162 conflicts.
 
 ### Fixed
 
