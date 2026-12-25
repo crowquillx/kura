@@ -1,6 +1,7 @@
 package api
 
 import (
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -504,15 +505,27 @@ func TestReviewDecisionsPublish(t *testing.T) {
 		t.Fatalf("the dry run queued %v publishes", n)
 	}
 	body["dry_run"] = false
+	// One that fails at its second file publishes the first.
+	raw, err := sql.Open("sqlite", h.rt.Store.Path())
+	h.must(err)
+	defer raw.Close()
+	_, err = raw.Exec(`PRAGMA busy_timeout = 10000; CREATE TRIGGER fail_second BEFORE INSERT ON identifications
+		WHEN NEW.status = 'confirmed' AND EXISTS (SELECT 1 FROM identifications WHERE status = 'confirmed')
+		BEGIN SELECT RAISE(ABORT, 'no more'); END`)
+	h.must(err)
+	h.want(h.do("POST", "/identifications/bulk", body), 500)
+	published("a bulk confirm that failed partway", 1)
+	_, err = raw.Exec(`DROP TRIGGER fail_second`)
+	h.must(err)
 	h.want(h.do("POST", "/identifications/bulk", body), 200)
-	published("a bulk confirm", 1)
+	published("a bulk confirm", 2)
 	link := filepath.Join(pubRoot, "Naruto [anidb-239]", "Season 01", "Naruto - S01E011.mkv")
 	if _, err := os.Readlink(link); err != nil {
 		t.Fatal(err)
 	}
 	confirmed := items(h.want(h.do("GET", "/identifications?status=confirmed", nil), 200))
 	h.want(h.do("POST", fmt.Sprintf("/identifications/%v/reject", confirmed[0]["id"]), nil), 200)
-	published("a reject", 2)
+	published("a reject", 3)
 	h.want(h.do("POST", fmt.Sprintf("/identifications/%v/ignore", confirmed[1]["id"]), nil), 200)
-	published("an ignore", 3)
+	published("an ignore", 4)
 }

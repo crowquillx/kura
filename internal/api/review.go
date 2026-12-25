@@ -904,7 +904,12 @@ func (s *Server) handleBulkIdentify(w http.ResponseWriter, r *http.Request) erro
 	for _, pl := range plan {
 		if !in.DryRun && pl.refs != nil {
 			if err := e.Confirm(ctx, pl.id, pl.refs, in.Note); err != nil {
-				return fmt.Errorf("confirm asset %d after %d were confirmed: %w", pl.id, confirmed, err)
+				err = fmt.Errorf("confirm asset %d after %d were confirmed: %w", pl.id, confirmed, err)
+				if confirmed > 0 {
+					// The files confirmed before the failure stay confirmed.
+					err = errors.Join(err, s.app.AutoPublish(context.WithoutCancel(ctx)))
+				}
+				return err
 			}
 			confirmed++
 		}
