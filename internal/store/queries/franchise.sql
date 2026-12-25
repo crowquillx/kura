@@ -12,7 +12,9 @@ UPDATE presentation_shows SET show_id_mode = ?, updated_at = ? WHERE id = ?;
 UPDATE presentation_shows SET synthetic_imdb = ?, updated_at = ? WHERE id = ? AND synthetic_imdb = '';
 
 -- name: GetPresentationShowBySyntheticIMDb :one
-SELECT * FROM presentation_shows WHERE synthetic_imdb = ?;
+-- No row for an empty ID. The second condition is the one of the partial
+-- index presentation_shows_synthetic_imdb, which is not used without it.
+SELECT * FROM presentation_shows WHERE synthetic_imdb = ? AND synthetic_imdb <> '';
 
 -- name: ListSeasonsOfShow :many
 SELECT * FROM presentation_seasons WHERE show_id = ? ORDER BY season;
