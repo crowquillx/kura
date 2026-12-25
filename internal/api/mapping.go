@@ -90,8 +90,13 @@ func (s *Server) handleMappingLookup(w http.ResponseWriter, r *http.Request) err
 			"links": data.Index.Links(aid), "targets": targets, "dataset_version": data.Version})
 	}
 	provider, ext := q.Get("provider"), q.Get("external_id")
-	if provider == "" || ext == "" {
+	switch {
+	case provider == "" && ext == "":
 		return errInvalid(map[string]string{"aid": "give aid, kind and number, or provider, external_id and a number"})
+	case provider == "":
+		return errField("provider", "required with external_id")
+	case ext == "":
+		return errField("external_id", "required with provider, unless aid is given")
 	}
 	if len(provider) > 32 || len(ext) > 64 {
 		return errField("external_id", "too long")

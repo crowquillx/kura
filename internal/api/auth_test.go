@@ -308,7 +308,12 @@ func TestRequestHandling(t *testing.T) {
 	if len(matches) == 0 || matches[0].(map[string]any)["refs"].([]any)[0].(map[string]any)["number"] != float64(103) {
 		t.Fatalf("lookup from provider: %s", from.Raw)
 	}
-	h.want(h.do("GET", "/mapping/lookup", nil), 422)
+	for query, field := range map[string]string{"": "aid", "?provider=tvdb&season=1&number=1": "external_id", "?external_id=78857&season=1&number=1": "provider"} {
+		r := h.want(h.do("GET", "/mapping/lookup"+query, nil), 422)
+		if fields, _ := r.Body["error"].(map[string]any)["details"].(map[string]any)["fields"].(map[string]any); fields[field] == nil {
+			t.Errorf("lookup%s does not name %s: %s", query, field, r.Raw)
+		}
+	}
 	h.want(h.do("GET", "/mapping/conflicts?aid=239", nil), 200)
 
 	// An override changes the answer at once (the index is swapped) and
