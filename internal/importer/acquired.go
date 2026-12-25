@@ -124,8 +124,11 @@ func (e *Engine) ImportAcquired(ctx context.Context, in AcquiredInput) (Acquired
 	if err != nil {
 		return rep, err
 	}
+	if err := s.loadLookups(ctx); err != nil {
+		return rep, err
+	}
 	var pairs []fsmeta.Mapping
-	if _, err := e.Store.Setting(ctx, SettingPathMap, &pairs); err != nil {
+	if _, err := e.setting(ctx, SettingPathMap, &pairs); err != nil {
 		return rep, fmt.Errorf("setting %s: %w", SettingPathMap, err)
 	}
 	pathMap, err := fsmeta.NewPathMap(pairs...)
@@ -149,6 +152,7 @@ func (e *Engine) ImportAcquired(ctx context.Context, in AcquiredInput) (Acquired
 			continue
 		}
 		files = append(files, placed{root: root, rel: rel, file: f})
+		s.judged = append(s.judged, assetRow{rootID: root.ID, rel: rel})
 	}
 	if len(rep.Unmapped) > 0 {
 		return rep, fmt.Errorf("%w: %s", ErrUnmappedTarget, rep.Unmapped[0])

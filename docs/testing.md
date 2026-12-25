@@ -291,6 +291,20 @@ Since 2026-12-24 the two `auto` requests above no longer sort every match (`inte
 | `status=review&limit=100` | 55 ms | 24 ms |
 | `status=review&limit=100`, every review at the end of the path order (the walk gives up) | 244 ms | 180 ms |
 
+**Decisions and small imports** (measured 2026-12-24 on two synthetic libraries, five interleaved pairs, other work on the machine; the importer call alone, not the HTTP request). Medians, before and after they stopped loading the library:
+
+| Operation | 73,000 files | 204,000 files |
+|---|---|---|
+| Confirm | 196 ms → 0.7 ms | 581 ms → 13 ms |
+| Reopen | 162 ms → 1.3 ms | 567 ms → 1.9 ms |
+| Reopen of a positional conflict | 385 ms → 5.1 ms | 1,990 ms → 28 ms |
+| Import of 24 acquired files | 134 ms → 10 ms | 634 ms → 14 ms |
+| Manual import of 24 files | 136 ms → 7.9 ms | 539 ms → 9.3 ms |
+| `ConfirmMany`, 1,000 files | 424 ms → 306 ms | 2,024 ms → 1,185 ms |
+| Confirm during a re-identification | 1,568 ms → 322 ms | 1,459 ms → 329 ms |
+
+`TestDecisionsDoNotReadTheLibrary` (allocations) and `TestPointLookupsUseAnIndex` (query plans) in `internal/importer` guard this without a clock.
+
 What `EXPLAIN QUERY PLAN` showed, and what was done (migration `0015`, and three queries):
 
 | Query | Before | Change |

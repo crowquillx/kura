@@ -186,6 +186,9 @@ func (e *Engine) Run(ctx context.Context, rootName string, jobID int64) (Report,
 	if err != nil {
 		return rep, err
 	}
+	if err := s.loadAll(ctx); err != nil {
+		return rep, err
+	}
 	s.deferFolder = true
 	if err := s.capEvents(ctx); err != nil {
 		return rep, err

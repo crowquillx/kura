@@ -21,6 +21,10 @@ A manual identification (`Engine.Confirm`, `Engine.ConfirmProvisional`, or `Engi
 
 A first-pass result that is a `positional_conflict` review of a file in a release folder is not written by a scan or a re-identification at once. It is deferred to `consensusPass`, which ends both: by then every file of the folder is recorded. The pass identifies the folder's other files in memory, from their recorded names and present links (nothing is read from any file, nothing about the siblings is written), applies `identify.FolderConsensus` and writes the result once. It also looks again at the positional conflicts on record and at every claim with reason `folder_consensus`, because both depend on the rest of the folder: a claim is withdrawn when the folder stops carrying it (`TestFolderConsensusIsWithdrawn`). A result equal to the current one writes nothing, so a second run is still a no-op (`TestFolderConsensusThroughImport`). `ImportAcquired` judges the folder inline, as it is recorded at that moment.
 
+The consensus is a function of the first-pass results of the whole folder, so a run evaluates it once per folder and reads every file's answer from that (`folderMemo`), not once per conflicting file. The answer holds only for a file whose recorded names, size, hints and links are the ones it was judged by (`sameInput`); any other file, and one the folder index does not hold, gets an evaluation of its own. The memo lives as long as the folder index and is dropped with it before `consensusPass`. `TestFolderMemoEqualsPerFile` compares it with the per-file rule on random folders; `TestFolderEvaluatedOnce` counts the evaluations.
+
+Weak: files `ImportAcquired` adds in one call after the folder index was read are not in it, so conflicting ones among them are still evaluated one by one.
+
 Settings: `identify.folder_consensus_min_files` (default 8, 0 switches the rule off) and `identify.folder_consensus_min_agreement` (default 0.95). A claim made this way carries a `wrong_link` finding like a `source_link_conflict` does.
 
 ## Source findings
@@ -40,6 +44,15 @@ Jobs: a scan is a `scan_root` job with the dedupe key `scan_root:<root id>`, who
 The release name is parsed from the content path inside its mount without the root's sentinel directory (`__all__`), which belongs to the mount and not to any release.
 
 `TestPerformanceSynthetic` (skipped under `-short` and under the race detector) imports 1,000 anime, 25,000 episodes and 50,000 assets on a `MemFS`.
+
+## What a session reads
+
+Every operation works through a `session`. `newSession` reads the storage roots, the match rules and the settings, nothing of the library.
+
+- `Run` and `ReidentifyScope` call `loadAll`: every current identification, open finding, anime and episode, once, because they look at most of them.
+- Everything a person or an acquisition triggers (`Confirm`, `ConfirmMany`, `SetStatus`, `Reopen`, `ConfirmProvisional`, `ImportAcquired`, `ImportManual`, `Preview`) looks its rows up by key instead, inside the transaction that writes them (`Preview` writes nothing and has none), so its cost does not grow with the library. `TestDecisionsDoNotReadTheLibrary` and `TestPointLookupsUseAnIndex` guard that; `TestPointSessionSeesWhatARunSees` compares the lookups with `loadAll`.
+- A positional conflict in such a session reads the release folders of the files in `session.judged`, all at the first conflict, as a range over `(storage_root_id, rel_path)`: from `dir/` to `dir0`, because `0` follows `/`. A new operation that identifies files must set `judged` and call `loadLookups`.
+- What comes before the transaction is read through the read pool: the writer connection may be busy with a scan's batches, and each statement on it would wait for one.
 
 ## Acquired files
 
