@@ -234,6 +234,27 @@ func TestServe(t *testing.T) {
 	}
 }
 
+// TestServeAddressInUse: a second server that cannot listen leaves the
+// first one's setup token alone and starts no work.
+func TestServeAddressInUse(t *testing.T) {
+	srv := startServe(t)
+	tokenPath := filepath.Join(srv.dataDir, setupTokenFile)
+	before, err := os.ReadFile(tokenPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := (cli{t, []string{"--data-dir", srv.dataDir}}).run(1, "serve", "--listen", srv.addr, "--no-scheduler"); !strings.Contains(out, "address already in use") {
+		t.Errorf("a second server: %s", out)
+	}
+	if after, err := os.ReadFile(tokenPath); err != nil || !bytes.Equal(after, before) {
+		t.Errorf("the second server replaced the setup token: %v", err)
+	}
+	srv.cancel()
+	if code := <-srv.exit; code != 0 {
+		t.Errorf("serve exited with %d", code)
+	}
+}
+
 func TestAllowedHosts(t *testing.T) {
 	for _, c := range []struct {
 		listen string

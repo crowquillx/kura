@@ -106,7 +106,7 @@ Runs the HTTP server (`internal/api`), the job worker and the scheduler in one p
 
 **Setup token.** While no user exists, every start makes a new one-time token, logs it (attribute `setup_code`, at warning level) and writes it to `<data dir>/setup-token` with mode 0600. `POST /api/v1/setup` from another machine must carry it; from loopback it is not needed. The file is removed when the administrator is created, and at the next start if a user exists.
 
-Start-up: load the datasets, recover the publish journal of every presentation, queue jobs whose leases expired, then listen. On `SIGINT` or `SIGTERM`: stop scheduling, end the event streams, stop accepting requests (10 s), wait for running jobs (`--shutdown-timeout`), close the database. A job still running at the deadline keeps its lease and runs again after the next start.
+Start-up: load the datasets, take the listen address, write the setup token, recover the publish journal of every presentation, queue jobs whose leases expired, then answer requests. When the address is in use the command fails before it changes anything, so a second server cannot replace the setup token of the first. On `SIGINT` or `SIGTERM`: stop scheduling, end the event streams, stop accepting requests (10 s), wait for running jobs (`--shutdown-timeout`), close the database. A job still running at the deadline keeps its lease and runs again after the next start.
 
 The request log has one line per request: request ID, method, route pattern, path, status, duration, client address and user ID. It never holds a header, a cookie, a query string or a body, and the logger blanks any attribute whose key names a credential. A passing `/health` request is logged at debug level only.
 
