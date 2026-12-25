@@ -1,4 +1,4 @@
-import type { QueryClient, QueryKey } from "@tanstack/react-query";
+import { type QueryClient, type QueryKey, useQueryClient } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
 import { API_PREFIX } from "./client";
 import { setStreamOpen } from "./live";
@@ -276,11 +276,8 @@ export function getEventStream(client: QueryClient): EventStream {
   return current;
 }
 
-const idle: Snapshot = { state: "idle", recent: [] };
-
 export function useEventStream(): Snapshot {
-  return useSyncExternalStore(
-    (fn) => current?.subscribe(fn) ?? (() => undefined),
-    () => current?.getSnapshot() ?? idle,
-  );
+  // A child's effects run before the shell's, which starts the stream: whoever comes first creates it.
+  const stream = getEventStream(useQueryClient());
+  return useSyncExternalStore(stream.subscribe, stream.getSnapshot);
 }

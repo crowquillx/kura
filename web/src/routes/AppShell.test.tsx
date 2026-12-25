@@ -1,11 +1,45 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useEffect, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { getEventStream } from "../api/events";
 import { GlobalSearch } from "../features/globalsearch";
 import { SEQUENCE_MS, shortcutOf, useGlobalShortcuts } from "../lib/shortcuts";
 import { renderRouted, stubApi } from "../test/server";
-import { MOBILE_MORE, MOBILE_NAV, MORE_NAV, MoreSheet, PRIMARY_NAV, ShortcutHelp } from "./AppShell";
+import { ConnectionState, MOBILE_MORE, MOBILE_NAV, MORE_NAV, MoreSheet, PRIMARY_NAV, ShortcutHelp } from "./AppShell";
+
+describe("ConnectionState", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("follows a stream that its parent starts after it has mounted", async () => {
+    const sources: { onopen?: () => void }[] = [];
+    vi.stubGlobal(
+      "EventSource",
+      class {
+        onopen?: () => void;
+        constructor() {
+          sources.push(this);
+        }
+        close() {}
+      },
+    );
+    function Shell() {
+      const client = useQueryClient();
+      useEffect(() => {
+        const stream = getEventStream(client);
+        stream.start();
+        return () => stream.stop();
+      }, [client]);
+      return <ConnectionState />;
+    }
+    renderRouted(<Shell />);
+    const badge = await screen.findByTestId("connection-state");
+    await waitFor(() => expect(badge).toHaveAttribute("data-state", "connecting"));
+    act(() => sources[0]?.onopen?.());
+    expect(badge).toHaveAttribute("data-state", "open");
+  });
+});
 
 describe("shortcutOf", () => {
   it("reads g and a letter as a page, / as search and ? as help", () => {
