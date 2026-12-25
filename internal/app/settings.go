@@ -344,7 +344,7 @@ func (a *App) SetMediaServer(ctx context.Context, cfg mediaserver.Config) error 
 		cfg.Kind = "silo"
 	}
 	if err := cfg.Validate(); err != nil {
-		return err
+		return &ErrInvalidSetting{Key: mediaserver.SettingKey, Reason: err.Error()}
 	}
 	// Stored sealed; the caller's copy stays as it was.
 	var err error

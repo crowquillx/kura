@@ -489,3 +489,30 @@ func TestAcquisitionThroughTheAPI(t *testing.T) {
 		t.Fatalf("a bad index URL: %d", r.Status)
 	}
 }
+
+// TestSettingsThatCannotBeStored: a refused value is a 422 on its field; a
+// database that cannot be written is a server error without its text.
+func TestSettingsThatCannotBeStored(t *testing.T) {
+	h := newHarness(t, harnessOptions{})
+	h.setupAndLogin()
+	good := map[string]M{
+		"seadex":       {"enabled": true, "base_url": "https://seadex.invalid", "cache_hours": 1},
+		"media-server": {"enabled": true, "kind": "silo", "base_url": "http://silo.invalid", "api_key": "k"},
+		"tmdb":         {"enabled": false, "api_key": "k"},
+	}
+	for name, body := range map[string]M{
+		"seadex":       {"enabled": true, "base_url": "ftp://x"},
+		"media-server": {"enabled": true, "kind": "silo", "base_url": "ftp://x", "api_key": "k"},
+		"tmdb":         {"enabled": true, "api_key": "not a key"},
+	} {
+		if r := h.do("PUT", "/settings/"+name, body); r.Status != 422 || r.errCode() != "validation_failed" {
+			t.Errorf("%s with a bad value: %d %s", name, r.Status, r.Raw)
+		}
+	}
+	mustExec(t, h.rawDB(), `CREATE TRIGGER full BEFORE INSERT ON settings BEGIN SELECT RAISE(ABORT, 'disk full'); END`)
+	for name, body := range good {
+		if r := h.do("PUT", "/settings/"+name, body); r.Status != 500 || strings.Contains(string(r.Raw), "disk full") {
+			t.Errorf("%s on a full disk: %d %s", name, r.Status, r.Raw)
+		}
+	}
+}

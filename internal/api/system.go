@@ -298,7 +298,7 @@ func (s *Server) handlePutMediaServer(w http.ResponseWriter, r *http.Request) er
 		}
 	}
 	if err := s.app.SetMediaServer(r.Context(), in.config()); err != nil {
-		return errInvalid(map[string]string{"media_server": err.Error()})
+		return settingsError("media_server", err)
 	}
 	cfg, err := s.app.MediaServer(r.Context())
 	if err != nil {

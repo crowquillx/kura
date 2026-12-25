@@ -202,6 +202,16 @@ func (a *App) UnsetSetting(ctx context.Context, key string) error {
 	return a.setGroupField(ctx, group, field, "", true)
 }
 
+// fieldError names the field in the refusal of a configuration object's
+// setter; any other error stays what it is.
+func fieldError(key string, err error) error {
+	var bad *ErrInvalidSetting
+	if errors.As(err, &bad) {
+		return &ErrInvalidSetting{Key: key, Reason: bad.Reason}
+	}
+	return err
+}
+
 func (a *App) setGroupField(ctx context.Context, group, field, text string, clear bool) error {
 	g := settingGroups[group]
 	fields, _, err := a.groupFields(ctx, group)
@@ -241,10 +251,7 @@ func (a *App) setGroupField(ctx context.Context, group, field, text string, clea
 		if clear {
 			return a.ClearMediaServerKey(ctx)
 		}
-		if err := a.SetMediaServer(ctx, cfg); err != nil {
-			return &ErrInvalidSetting{Key: group + "." + field, Reason: err.Error()}
-		}
-		return nil
+		return fieldError(group+"."+field, a.SetMediaServer(ctx, cfg))
 	case SettingKeyAniDB:
 		var cfg AniDBSettings
 		if err := strict(&cfg); err != nil {
@@ -266,19 +273,13 @@ func (a *App) setGroupField(ctx context.Context, group, field, text string, clea
 		if err := strict(&cfg); err != nil {
 			return err
 		}
-		if err := a.SetTMDBSettings(ctx, cfg, clear); err != nil {
-			return &ErrInvalidSetting{Key: group + "." + field, Reason: err.Error()}
-		}
-		return nil
+		return fieldError(group+"."+field, a.SetTMDBSettings(ctx, cfg, clear))
 	default:
 		var cfg seadex.Config
 		if err := strict(&cfg); err != nil {
 			return err
 		}
-		if err := a.SetSeaDexConfig(ctx, cfg); err != nil {
-			return &ErrInvalidSetting{Key: group + "." + field, Reason: err.Error()}
-		}
-		return nil
+		return fieldError(group+"."+field, a.SetSeaDexConfig(ctx, cfg))
 	}
 }
 

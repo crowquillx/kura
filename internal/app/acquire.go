@@ -262,7 +262,7 @@ func (a *App) SeaDexConfig(ctx context.Context) (seadex.Config, error) {
 func (a *App) SetSeaDexConfig(ctx context.Context, cfg seadex.Config) error {
 	cfg.Normalize()
 	if err := cfg.Validate(); err != nil {
-		return err
+		return &ErrInvalidSetting{Key: seadex.SettingKey, Reason: err.Error()}
 	}
 	if err := a.Store.SetSetting(ctx, seadex.SettingKey, cfg); err != nil {
 		return err

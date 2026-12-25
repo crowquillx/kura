@@ -39,7 +39,7 @@ func (s *Server) handlePutTMDB(w http.ResponseWriter, r *http.Request) error {
 		return errField("clear_api_key", "cannot be combined with a new key")
 	}
 	if err := s.app.SetTMDBSettings(r.Context(), app.TMDBSettings{Enabled: in.Enabled, APIKey: in.APIKey}, in.ClearAPIKey); err != nil {
-		return errField("api_key", err.Error())
+		return settingsError("api_key", err)
 	}
 	cfg, err := s.app.TMDBSettings(r.Context())
 	if err != nil {

@@ -33,6 +33,19 @@ func (s *Server) seal(use, plain string) (string, error) {
 	return sealed, err
 }
 
+// settingsError maps the error of a configuration setter: only a value the
+// setter refused is reported on the field.
+func settingsError(field string, err error) error {
+	var bad *app.ErrInvalidSetting
+	switch {
+	case errors.As(err, &bad):
+		return errField(field, bad.Reason)
+	case errors.Is(err, app.ErrSecretsLocked):
+		return errConflict("secrets_locked", err.Error())
+	}
+	return err
+}
+
 // noDatasets turns "no dataset imported yet" into a 409 with msg; any other
 // error stays what it is.
 func noDatasets(err error, msg string) error {
@@ -1491,7 +1504,7 @@ func (s *Server) handlePutSeaDex(w http.ResponseWriter, r *http.Request) error {
 		return errBadRequest("a field is too long")
 	}
 	if err := s.app.SetSeaDexConfig(r.Context(), cfg); err != nil {
-		return errInvalid(map[string]string{"seadex": err.Error()})
+		return settingsError("seadex", err)
 	}
 	cfg, err := s.app.SeaDexConfig(r.Context())
 	if err != nil {
