@@ -288,8 +288,8 @@ func CheckArrSpec(s ArrSpec) string {
 		if strings.TrimSpace(s.Pattern) == "" {
 			return "the pattern is empty"
 		}
-		if _, err := arrRegex(s.Pattern); err != nil {
-			return "the pattern does not compile: " + err.Error()
+		if c := arrRegex(s.Pattern); c.err != nil {
+			return "the pattern does not compile: " + c.err.Error()
 		}
 	}
 	return ""
@@ -315,22 +315,36 @@ var arrRegexCache sync.Map // pattern -> arrCompiled
 type arrCompiled struct {
 	re  *regexp2.Regexp
 	err error
+	// literals: a folded title that holds none of them cannot match. nil
+	// when nothing is known and the pattern has to be run.
+	literals []string
+}
+
+// match runs the pattern on a title, given also as arrFold folds it, unless
+// the title cannot match. A title that is ruled out this way cannot run out
+// of time either: its answer is known. The error is a match that did.
+func (c arrCompiled) match(title, folded string) (bool, error) {
+	if c.literals != nil && !containsAny(folded, c.literals) {
+		return false, nil
+	}
+	return c.re.MatchString(title)
 }
 
 // arrRegex compiles a .NET pattern once. Sonarr compiles custom-format
 // patterns with RegexOptions.IgnoreCase and nothing else, so does this;
 // regexp2 in its default mode follows the .NET syntax, lookaround included.
-func arrRegex(pattern string) (*regexp2.Regexp, error) {
+func arrRegex(pattern string) arrCompiled {
 	if v, ok := arrRegexCache.Load(pattern); ok {
-		c := v.(arrCompiled)
-		return c.re, c.err
+		return v.(arrCompiled)
 	}
-	re, err := regexp2.Compile(pattern, regexp2.IgnoreCase)
-	if err == nil {
-		re.MatchTimeout = ArrRegexTimeout
+	var c arrCompiled
+	c.re, c.err = regexp2.Compile(pattern, regexp2.IgnoreCase)
+	if c.err == nil {
+		c.re.MatchTimeout = ArrRegexTimeout
+		c.literals = arrLiterals(pattern, regexp2.IgnoreCase)
 	}
-	arrRegexCache.Store(pattern, arrCompiled{re: re, err: err})
-	return re, err
+	arrRegexCache.Store(pattern, c)
+	return c
 }
 
 var arrVideoExtensions = []string{".mkv", ".mp4", ".avi", ".m4v", ".ts", ".m2ts", ".webm", ".ogm", ".wmv", ".mov", ".mpg", ".mpeg"}
@@ -485,6 +499,22 @@ type ArrInput struct {
 	Languages []int
 }
 
+// foldedInput is an input with its texts folded (arrFold), once for all
+// patterns.
+type foldedInput struct {
+	ArrInput
+	foldedTitles []string
+	foldedGroup  string
+}
+
+func (in ArrInput) fold() foldedInput {
+	out := foldedInput{ArrInput: in, foldedTitles: make([]string, len(in.Titles)), foldedGroup: arrFold(in.Group)}
+	for i, t := range in.Titles {
+		out.foldedTitles[i] = arrFold(t)
+	}
+	return out
+}
+
 // ArrFormatMatch is a format that matched, with the score it adds.
 type ArrFormatMatch struct {
 	Name  string `json:"name"`
@@ -537,23 +567,23 @@ func arrInput(c Candidate) ArrInput {
 
 // satisfied evaluates one specification, negation included. The error is a
 // pattern that ran out of time.
-func (s ArrSpec) satisfied(in ArrInput) (bool, error) {
+func (s ArrSpec) satisfied(in foldedInput) (bool, error) {
 	var match bool
 	switch s.Implementation {
 	case ArrSpecTitle, ArrSpecGroup:
-		re, err := arrRegex(s.Pattern)
-		if err != nil {
+		re := arrRegex(s.Pattern)
+		if re.err != nil {
 			return false, nil // refused at import; never stored
 		}
-		subjects := in.Titles
+		subjects, folded := in.Titles, in.foldedTitles
 		if s.Implementation == ArrSpecGroup {
-			subjects = nil
+			subjects, folded = nil, nil
 			if in.Group != "" {
-				subjects = []string{in.Group}
+				subjects, folded = []string{in.Group}, []string{in.foldedGroup}
 			}
 		}
-		for _, t := range subjects {
-			ok, err := re.MatchString(t)
+		for i, t := range subjects {
+			ok, err := re.match(t, folded[i])
 			if err != nil {
 				return false, err
 			}
@@ -586,7 +616,7 @@ func (s ArrSpec) satisfied(in ArrInput) (bool, error) {
 // matches applies Sonarr's rule to one format: group the specifications by
 // type; every group must have no unsatisfied required specification and at
 // least one satisfied specification.
-func (f ArrFormat) matches(in ArrInput) (bool, error) {
+func (f ArrFormat) matches(in foldedInput) (bool, error) {
 	if len(f.Specifications) == 0 {
 		// specificationMatches.All(...) over nothing is true in Sonarr.
 		return true, nil
@@ -625,8 +655,9 @@ func (f ArrFormat) matches(in ArrInput) (bool, error) {
 // Match returns the formats that match an input, in the profile's order,
 // and the names of the formats whose patterns ran out of time.
 func (a *Arr) Match(in ArrInput) (matched []ArrFormatMatch, timedOut []string) {
+	folded := in.fold()
 	for _, f := range a.Formats {
-		ok, err := f.matches(in)
+		ok, err := f.matches(folded)
 		if err != nil {
 			timedOut = append(timedOut, f.Name)
 			continue
