@@ -3284,8 +3284,9 @@ export interface paths {
         put?: never;
         /**
          * Queue a publish.
-         * @description `force` lifts the gate that refuses a plan removing more than a fifth of
-         *     the published links. It must be confirmed with
+         * @description When the plan removes more than a fifth of the published links, its
+         *     removals are held back and everything else is applied. `force` lifts
+         *     that gate. It must be confirmed with
          *     `confirm` = `force publish <presentation name>`.
          */
         post: {

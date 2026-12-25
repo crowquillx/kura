@@ -276,8 +276,8 @@ export function PlanPreview({ plan, onLayoutChanged }: { plan: Plan; onLayoutCha
           <p>
             This plan removes <strong className="tnum">{num(plan.removals)}</strong> links,{" "}
             <strong className="tnum">{percent(plan.remove_fraction)}</strong> of the{" "}
-            <span className="tnum">{num(plan.owned_links)}</span> published. A publish is refused above{" "}
-            {percent(REMOVE_GATE)} unless it is forced.
+            <span className="tnum">{num(plan.owned_links)}</span> published. Above{" "}
+            {percent(REMOVE_GATE)} a publish holds the removals back unless it is forced; everything else is applied.
           </p>
         </div>
       ) : null}
@@ -534,7 +534,7 @@ export function PlanPreview({ plan, onLayoutChanged }: { plan: Plan; onLayoutCha
   );
 }
 
-/** Plan a presentation, show the preview, then publish; force needs the typed phrase. */
+/** Plan a presentation, show the preview, then publish. Above the removal gate it can also be forced, with the typed phrase. */
 export function PlanDialog({ presentation, onClose }: { presentation: Presentation; onClose: () => void }) {
   const client = useQueryClient();
   const plan = useQuery({
@@ -546,12 +546,12 @@ export function PlanDialog({ presentation, onClose }: { presentation: Presentati
   });
   const [typed, setTyped] = useState("");
   const phrase = forcePhrase(presentation.name);
-  const needsForce = (plan.data?.remove_fraction ?? 0) > REMOVE_GATE;
+  const overGate = (plan.data?.remove_fraction ?? 0) > REMOVE_GATE;
   const publish = useMutation({
-    mutationFn: () =>
+    mutationFn: (force: boolean) =>
       api.post<Enqueued>("/presentations/{id}/publish", {
         params: { id: presentation.id },
-        body: needsForce ? { force: true, confirm: typed } : {},
+        body: force ? { force: true, confirm: typed } : {},
       }),
     onSuccess: (r) => {
       toast.ok(r.created ? "Publish queued" : "A publish is already queued", `Job ${r.job_id}`);
@@ -570,7 +570,7 @@ export function PlanDialog({ presentation, onClose }: { presentation: Presentati
       description={<span className="font-mono wrap-anywhere">{presentation.root_path}</span>}
       footer={
         <>
-          {needsForce ? (
+          {overGate ? (
             <div className="mr-auto flex min-w-0 flex-1 flex-col gap-1">
               <label htmlFor="force-confirm" className="text-xs text-muted">
                 To lift the removal gate, type <code className="text-fg">{phrase}</code>
@@ -584,13 +584,13 @@ export function PlanDialog({ presentation, onClose }: { presentation: Presentati
           <Button onClick={() => void plan.refetch()} busy={plan.isFetching}>
             Plan again
           </Button>
-          <Button
-            variant={needsForce ? "danger" : "primary"}
-            disabled={!plan.data || nothing || (needsForce && typed !== phrase)}
-            busy={publish.isPending}
-            onClick={() => publish.mutate()}
-          >
-            {needsForce ? "Force publish" : "Publish"}
+          {overGate ? (
+            <Button variant="danger" disabled={nothing || typed !== phrase || publish.isPending} busy={publish.isPending && publish.variables} onClick={() => publish.mutate(true)}>
+              Force publish
+            </Button>
+          ) : null}
+          <Button variant="primary" disabled={!plan.data || nothing || publish.isPending} busy={publish.isPending && !publish.variables} onClick={() => publish.mutate(false)}>
+            {overGate ? "Publish without removals" : "Publish"}
           </Button>
         </>
       }
