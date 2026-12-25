@@ -78,7 +78,7 @@ Commands:
                                      replace the Sonarr section of a Kura profile with the instance's current one
   profile from-arr --source NAME [--arr-profile NAME|ID] [--name NAME]
                                      create a Kura profile from a Sonarr profile; also list, unlink-arr, explain
-  secrets status | reset --yes       encryption of stored secrets; reset removes what cannot be read
+  secrets status | reset --yes       encryption of stored secrets; reset removes them when they cannot be read
   report                             counts and I/O counters
   anidb status                       limiters, budgets, back-off, cache and queues of the AniDB integration
   anidb test                         one UDP PING, one UDP AUTH and one HTTP request, through the limiters

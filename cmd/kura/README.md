@@ -51,7 +51,7 @@ The database is `<data dir>/kura.db`; dataset files are under `<data dir>/datase
 
 ## backup, restore, library rebuild, secrets
 
-`kura backup --out FILE [--with-images] [--with-key]` writes one archive (see `internal/backup`); it can run beside a running server. `kura restore --from FILE [--force]` runs before the database is opened: stop the server first. It refuses a data directory that is not empty without `--force`, and with it moves the old database aside instead of deleting it. `kura library rebuild --presentation NAME` re-creates the published tree from the database on an empty root. `kura secrets status` says whether the key file fits the database; `kura secrets reset --yes` removes every stored secret that cannot be read so that they can be entered again. The key file is `secret.key` in the data directory, or the file `KURA_SECRET_KEY_FILE` names.
+`kura backup --out FILE [--with-images] [--with-key]` writes one archive (see `internal/backup`); it can run beside a running server. `kura restore --from FILE [--force]` runs before the database is opened: stop the server first. It refuses a data directory that is not empty without `--force`, and with it moves the old database aside instead of deleting it. `kura library rebuild --presentation NAME` re-creates the published tree from the database on an empty root. `kura secrets status` says whether the key file fits the database; `kura secrets reset --yes` removes the stored secrets when they cannot be read, so that they can be entered again, and refuses while they can. The key file is `secret.key` in the data directory, or the file `KURA_SECRET_KEY_FILE` names.
 
 ## arr, profile
 

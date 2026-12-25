@@ -23,19 +23,25 @@ type cli struct {
 // runJSON is run for a command that must print one JSON document into v.
 func (c cli) runJSON(v any, args ...string) {
 	c.t.Helper()
-	if out := c.run(0, args...); json.Unmarshal([]byte(out), v) != nil {
+	if out, _ := c.output(0, args...); json.Unmarshal([]byte(out), v) != nil {
 		c.t.Fatalf("kura %s printed no JSON: %s", strings.Join(args, " "), out)
 	}
 }
 
 func (c cli) run(wantCode int, args ...string) string {
 	c.t.Helper()
+	stdout, stderr := c.output(wantCode, args...)
+	return stdout + stderr
+}
+
+func (c cli) output(wantCode int, args ...string) (stdout, stderr string) {
+	c.t.Helper()
 	var out, errOut bytes.Buffer
 	code := run(context.Background(), append(append([]string(nil), c.global...), args...), &out, &errOut)
 	if code != wantCode {
 		c.t.Fatalf("kura %s: exit %d, want %d\nstdout: %s\nstderr: %s", strings.Join(args, " "), code, wantCode, out.String(), errOut.String())
 	}
-	return out.String() + errOut.String()
+	return out.String(), errOut.String()
 }
 
 // TestSmoke runs the whole flow in manifest mode: datasets, import, review,
@@ -409,6 +415,11 @@ func TestSettingsCLI(t *testing.T) {
 	}
 	if k.runJSON(&unset, "settings", "unset", "scan.interval_minutes", "--json"); unset.Key != "scan.interval_minutes" || unset.Value != 15 {
 		t.Errorf("unset --json: %+v", unset)
+	}
+	// A reset is for secrets whose key file is gone; it refuses while they can be read.
+	k.run(1, "secrets", "reset", "--yes")
+	if err := os.Remove(filepath.Join(dir, "data", "secret.key")); err != nil {
+		t.Fatal(err)
 	}
 	var reset struct {
 		Removed *int `json:"removed"`

@@ -126,7 +126,7 @@ func (a *env) cmdSecrets(args []string) error {
 		return errors.New("usage: kura secrets status | reset --yes")
 	}
 	fs := a.flags("secrets " + args[0])
-	yes := fs.Bool("yes", false, "reset: confirm that every stored secret that cannot be read is to be removed")
+	yes := fs.Bool("yes", false, "reset: confirm that the stored secrets, which cannot be read, are to be removed")
 	asJSON := fs.Bool("json", false, "print JSON")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err

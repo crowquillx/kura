@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -193,6 +194,9 @@ func TestLockedSecretsSurviveASave(t *testing.T) {
 	unlock()
 	if got := read(); got != all {
 		t.Fatalf("after a save while locked and the original key file: %q", got)
+	}
+	if _, err := r.a.ResetSecrets(ctx); !errors.Is(err, ErrSecretsReadable) || read() != all {
+		t.Errorf("a reset of secrets that can be read: %v", err)
 	}
 
 	lock()
