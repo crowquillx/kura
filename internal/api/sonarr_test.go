@@ -10,6 +10,7 @@ import (
 
 	"github.com/crowquillx/kura/internal/domain"
 	"github.com/crowquillx/kura/internal/fsmeta"
+	"github.com/crowquillx/kura/internal/store/db"
 )
 
 // sonarrHarness is a server with the synthetic datasets, a quality profile,
@@ -293,6 +294,109 @@ func TestEpisodeIDRoundTrip(t *testing.T) {
 	for _, bad := range []int64{0, -1, 5, 1_000_000, 1_700_001} {
 		if _, ok := episodeRef(bad); ok {
 			t.Errorf("%d decoded", bad)
+		}
+	}
+}
+
+// TestSonarrUpdateWithoutSeasons: an update that names no season is not one
+// that unmonitors them all.
+func TestSonarrUpdateWithoutSeasons(t *testing.T) {
+	h, key, profile := sonarrHarness(t)
+	h.want(h.sonarr("POST", "/api/v3/series", key, M{"tvdbId": 990001, "qualityProfileId": profile, "monitored": true,
+		"seasons": []M{{"seasonNumber": 2, "monitored": true}}}), 201)
+	enabled := func() any { return items(h.want(h.do("GET", "/monitors", nil), 200))[0]["enabled"] }
+
+	for _, body := range []M{{"monitored": true}, {}, {"monitored": true, "seasons": []M{}}} {
+		h.want(h.sonarr("PUT", "/api/v3/series/990001", key, body), 202)
+		if enabled() != true {
+			t.Fatalf("%v switched the monitor off", body)
+		}
+	}
+	h.want(h.sonarr("PUT", "/api/v3/series/990001", key, M{"monitored": false}), 202)
+	if enabled() != false {
+		t.Error("monitored: false left the monitor on")
+	}
+}
+
+// TestCompatDefaultProfile: without a qualityProfileId a new monitor takes
+// the profile the series or movie is shown with, the one of its first anime
+// that has a monitor.
+func TestCompatDefaultProfile(t *testing.T) {
+	h, _, first := radarrHarness(t)
+	def := h.want(h.do("GET", "/quality-profiles/default", nil), 200)
+	second := h.want(h.do("POST", "/quality-profiles", M{"name": "Other", "document": def.Body["document"]}), 201).Body["id"].(float64)
+	monitors := map[int]db.Monitor{800001: {ProfileID: int64(first)}, 800002: {ProfileID: int64(second)}}
+	data, err := h.srv.sonarrData(h.ctx)
+	h.must(err)
+
+	series, err := h.srv.seriesState(h.ctx, data, 990002, false)
+	h.must(err)
+	series.series.AIDs, series.monitors = []int{800001, 800002, 800003}, monitors
+	movie, err := h.srv.movieState(h.ctx, data, 990301)
+	h.must(err)
+	movie.movie.AIDs, movie.monitors = []int{800001, 800002, 800004}, monitors
+
+	check := func(what string, aid int64) {
+		t.Helper()
+		m, err := h.rt.Store.Q().GetMonitorByAID(h.ctx, aid)
+		h.must(err)
+		if m.ProfileID != int64(first) {
+			t.Fatalf("%s: the new monitor has profile %d, want %v", what, m.ProfileID, first)
+		}
+		_, err = h.rt.Store.Q().DeleteMonitor(h.ctx, m.ID)
+		h.must(err)
+	}
+	// Many times: the order of a map differs from run to run.
+	for range 20 {
+		in := seriesInput{}
+		h.must(json.Unmarshal([]byte(`{"seasons":[{"seasonNumber":1,"monitored":true}]}`), &in))
+		_, _, err := h.srv.requestSeries(h.ctx, series, in, false)
+		h.must(err)
+		check("series", 800003)
+		_, err = h.srv.requestMovie(h.ctx, movie, movieInput{}, false)
+		h.must(err)
+		check("movie", 800004)
+		for _, aid := range []int64{800001, 800002} {
+			m, err := h.rt.Store.Q().GetMonitorByAID(h.ctx, aid)
+			h.must(err)
+			_, err = h.rt.Store.Q().DeleteMonitor(h.ctx, m.ID)
+			h.must(err)
+		}
+	}
+}
+
+// TestCompatQueuePages: totalRecords counts every record, and page selects
+// among them.
+func TestCompatQueuePages(t *testing.T) {
+	h, key, _ := radarrHarness(t)
+	now := h.rt.Store.Now()
+	for i := range 3 {
+		for _, aid := range []int64{800001, 800004} {
+			_, err := h.rt.Store.Q().InsertAcquisition(h.ctx, db.InsertAcquisitionParams{AnidbAid: aid, Ownership: "managed", State: "searching", Action: "grab",
+				Protocol: "torrent", Title: fmt.Sprint("release ", i), Candidates: "[]", CreatedAt: now, UpdatedAt: now})
+			h.must(err)
+		}
+	}
+	for _, base := range []string{"/api/v3", "/radarr/api/v3"} {
+		for _, c := range []struct {
+			query  string
+			page   float64
+			titles string
+		}{
+			{"", 1, "release 0,release 1,release 2"},
+			{"?pageSize=2", 1, "release 0,release 1"},
+			{"?pageSize=2&page=0", 1, "release 0,release 1"},
+			{"?pageSize=2&page=2", 2, "release 2"},
+			{"?pageSize=2&page=3", 3, ""},
+		} {
+			q := h.want(h.sonarr("GET", base+"/queue"+c.query, key, nil), 200)
+			var titles []string
+			for _, r := range q.Body["records"].([]any) {
+				titles = append(titles, r.(map[string]any)["title"].(string))
+			}
+			if strings.Join(titles, ",") != c.titles || q.Body["totalRecords"] != float64(3) || q.Body["page"] != c.page {
+				t.Errorf("%s/queue%s: %s", base, c.query, q.Raw)
+			}
 		}
 	}
 }

@@ -41,14 +41,14 @@ A facade series is **one TVDB series**, and its `id` is the TVDB ID. Kura stores
    - a season they do not place is reported as `unmapped`, except in a series with no aired season at all, where it is that series' one anime; if there are several, it is `ambiguous` and nothing is picked;
    - a season over which the datasets disagree is mapped by the winning dataset and reported as `conflict`;
    - request managers send TMDB's season numbers as if they were TVDB's (Seerr does, and so does Silo's plugin, which passes Silo's TMDB numbers on unchanged), so each number is also read in the layout of the one TMDB series the series' anime are tied to ([ADR 0031](adr/0031-requested-shows-carry-tmdb.md)). Where both name the same anime, or TMDB has no such season, TVDB's reading stands; where TVDB has no such season, TMDB's anime are taken (`tmdb_season`); where they name different anime, nothing is picked for that season (`ambiguous`) and a person adds the monitor.
-2. Each anime gets a monitor in the mode of `sonarr_compat.mode` (`all` by default, or `missing`), with the Kura quality profile `qualityProfileId`. A monitor that already exists is left as it is. The monitor is marked as made by this API (`origin` `sonarr_compat`, `origin_ref` `tvdb:<id>`).
+2. Each anime gets a monitor in the mode of `sonarr_compat.mode` (`all` by default, or `missing`), with the Kura quality profile `qualityProfileId` (left out: the profile the series is shown with). A monitor that already exists is left as it is. The monitor is marked as made by this API (`origin` `sonarr_compat`, `origin_ref` `tvdb:<id>`).
 3. An anime a reference library holds, itself or through its franchise, is refused while `acquire.owned_elsewhere` is `refuse` (ADR 0016).
 4. `searchForMissingEpisodes` queues a search of each new monitor.
 5. When a publish first stores the show of such an anime in a franchise presentation, the show takes show ID mode `tmdb` (setting `sonarr_compat.show_id_mode`, ADR 0031), so its `tvshow.nfo` names the TMDB series the request named, but only when the show's seasons are TMDB's: each season N is TMDB's season N, holding the same episodes under the same numbers. Silo numbers a TMDB-matched show by TMDB and shows a file as the episode of TMDB's season and number in its name, so for a split cour, one anime over several TMDB seasons, or a season TMDB numbers otherwise, the show keeps no TMDB ID and the request stays "queued" in Silo. A show reports why under `tmdb_layout_problem`.
 
 The answer is the series, with `kura.request.anime` (per anime: `created`, `enabled`, `exists`, `owned_elsewhere` or `unknown`) and `kura.request.problems`. When no season maps to an anime the answer is `400`; when nothing could be monitored, `409`. Seerr reports both as a failed request.
 
-`PUT /api/v3/series` (or `/series/{id}`) with a season no longer monitored, or with `monitored: false`, switches off the monitors **this API made** for the anime no monitored season holds. `DELETE /api/v3/series/{id}` deletes them. Neither ever changes a monitor a person, an AniList rule or a Sonarr import ([acquisition.md](acquisition.md#importing-monitors-from-sonarr)) made, and neither touches a file: `deleteFiles` is ignored.
+`PUT /api/v3/series` (or `/series/{id}`) with a season no longer monitored, or with `monitored: false`, switches off the monitors **this API made** for the anime no monitored season holds. A `PUT` that lists no `seasons` switches none off. `DELETE /api/v3/series/{id}` deletes them. Neither ever changes a monitor a person, an AniList rule or a Sonarr import ([acquisition.md](acquisition.md#importing-monitors-from-sonarr)) made, and neither touches a file: `deleteFiles` is ignored.
 
 ## Routes
 
@@ -64,7 +64,7 @@ The answer is the series, with `kura.request.anime` (per anime: `created`, `enab
 | `POST /series`, `PUT /series`, `PUT /series/{id}`, `DELETE /series/{id}` | Above |
 | `GET /episode?seriesId=` | The regular episodes the datasets place in the series, in TVDB numbering, with `hasFile` and `kura.aid`, `kura.kind`, `kura.number`. An episode ID is `aid × 1,000,000 + kind × 100,000 + number` |
 | `PUT /episode/monitor` | Accepted, does nothing: a Kura monitor covers an anime |
-| `GET /queue` | Acquisitions under way: release title, a Sonarr status, protocol, the backend's name, the first episode |
+| `GET /queue` | Acquisitions under way: release title, a Sonarr status, protocol, the backend's name, the first episode. Paged by `page` and `pageSize` (1000 by default); `totalRecords` counts them all |
 | `GET /queue/details` (`?seriesId=`) | The same records as a bare list, of one series when asked |
 | `GET /config/downloadclient` | `autoRedownloadFailed: true`: Kura tries the next candidate after a failed download |
 | `POST /command` | `SeriesSearch` and `MissingEpisodeSearch` (`seriesId`) search every enabled monitor of the series' anime; `SeasonSearch` (`seriesId`, `seasonNumber`) those of the anime the datasets place in that season; `EpisodeSearch` (`episodeIds`) searches the whole anime of each episode; `RefreshMonitoredDownloads`, `RefreshSeries`, `RescanSeries` are accepted and do nothing |
