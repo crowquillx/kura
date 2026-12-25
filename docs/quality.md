@@ -182,7 +182,7 @@ It is Sonarr's, read from Sonarr's source (`develop`, 2026-12-01) and written ag
 
 - A custom format has conditions ("specifications"). They are grouped by type. The format matches when **every group** passes. A group passes unless a `required` condition in it fails, or all of its conditions fail. So within one type: every required condition must hold, and at least one condition must hold. (`CustomFormatCalculationService.ParseCustomFormat`, `SpecificationMatchesGroup.DidMatch`.)
 - `negate` inverts the result of one condition before the group is judged (`CustomFormatSpecificationBase.IsSatisfiedBy`).
-- A pattern is a .NET regular expression, case-insensitive (`RegexSpecificationBase`). Kura runs it with `regexp2`, a port of that engine, compiled once, with a match timeout of 250 ms.
+- A pattern is a .NET regular expression, case-insensitive (`RegexSpecificationBase`). Kura runs it with `regexp2`, a port of that engine, compiled once, with a match timeout of 250 ms. Before it runs one, Kura looks for text that every match of the pattern contains (`demihuman` for `\b(DemiHuman)\b`); a title without it does not match, and the engine is not run. The text comes from the program `regexp2` compiled, and a pattern without such text is always run, so the answer is the engine's.
 - The format score of a release is the sum of the scores of every matching format.
 
 | Condition | Sonarr reads | Kura reads |
@@ -219,7 +219,7 @@ A quality the profile does not allow rejects with `quality_not_allowed`. So does
 | `quality_not_allowed` | The Sonarr quality is not allowed by the profile, or is Unknown |
 | `format_rejected` | The format score is below `min_format_score` and a matching format has a score of -10000 or lower. One rejection per such format, naming it: `custom format "Anime LQ" (score -10000) matches` |
 | `format_score_too_low` | The format score is below `min_format_score` and no such format matches. The sentence lists what did match |
-| `format_timeout` | A pattern did not finish in 250 ms on this title. The release is rejected rather than scored without the format |
+| `format_timeout` | A pattern did not finish in 250 ms on this title. The release is rejected rather than scored without the format. A title that lacks a text the pattern needs is known not to match and does not time out |
 
 The score has two bands and Kura's tie-breakers below them. Every matching format is one contribution (`format:<name>`), negative ones too.
 

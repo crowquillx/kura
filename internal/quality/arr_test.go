@@ -58,7 +58,7 @@ func TestArrFormatMatching(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := ArrFormat{Name: "f", Specifications: tc.specs}.matches(tc.in)
+			got, err := ArrFormat{Name: "f", Specifications: tc.specs}.matches(tc.in.fold())
 			if err != nil || got != tc.want {
 				t.Errorf("matches = %v, %v; want %v", got, err, tc.want)
 			}

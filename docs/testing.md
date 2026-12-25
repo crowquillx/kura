@@ -18,6 +18,7 @@ nix shell nixpkgs#go -c go test -bench . ./internal/publish/
 nix shell nixpkgs#go -c go test -run XXX -fuzz FuzzParse            -fuzztime 30s ./internal/parse/
 nix shell nixpkgs#go -c go test -run XXX -fuzz FuzzParseAnimeLists  -fuzztime 30s ./internal/mapping/
 nix shell nixpkgs#go -c go test -run XXX -fuzz FuzzParseAnimap      -fuzztime 30s ./internal/mapping/
+nix shell nixpkgs#go -c go test -run XXX -fuzz FuzzArrLiterals      -fuzztime 30s ./internal/quality/
 ```
 
 Rules for the standard suite: no network, no paid credentials, no dependence on files outside the repository, deterministic.
@@ -72,7 +73,7 @@ Until the first two are fixed, the `golangci-lint` and `Web` jobs fail.
 |---|---|---|
 | Unit, table-driven | Behaviour of one function or type | Yes: all five packages |
 | Golden corpus | Parser output for known release names | Yes: `internal/parse/testdata/corpus.json`, 346 cases |
-| Fuzz | No input panics; parse, merge, index and resolve stay consistent | Yes: `FuzzParse`, `FuzzParseAnimeLists`, `FuzzParseAnimap` |
+| Fuzz | No input panics; parse, merge, index and resolve stay consistent | Yes: `FuzzParse`, `FuzzParseAnimeLists`, `FuzzParseAnimap`; a custom-format pattern skipped for a title does not match it: `FuzzArrLiterals` |
 | Property | Round trip: AniDB episode → provider → AniDB | Yes: `internal/mapping`, including over the real files when present |
 | Content-read lint | Source of a package contains no content I/O | Yes: `fsmeta.AssertNoContentReads` |
 | Instrumented filesystem | A test double that records any attempt to open content | Yes: `fsmeta.MemFS` |
