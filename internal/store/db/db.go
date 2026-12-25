@@ -678,9 +678,6 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listAssetEpisodesOfStmt, err = db.PrepareContext(ctx, listAssetEpisodesOf); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAssetEpisodesOf: %w", err)
 	}
-	if q.listAssetHintsStmt, err = db.PrepareContext(ctx, listAssetHints); err != nil {
-		return nil, fmt.Errorf("error preparing query ListAssetHints: %w", err)
-	}
 	if q.listAssetSourcesStmt, err = db.PrepareContext(ctx, listAssetSources); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAssetSources: %w", err)
 	}
@@ -2292,11 +2289,6 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listAssetEpisodesOfStmt: %w", cerr)
 		}
 	}
-	if q.listAssetHintsStmt != nil {
-		if cerr := q.listAssetHintsStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing listAssetHintsStmt: %w", cerr)
-		}
-	}
 	if q.listAssetSourcesStmt != nil {
 		if cerr := q.listAssetSourcesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listAssetSourcesStmt: %w", cerr)
@@ -3414,7 +3406,6 @@ type Queries struct {
 	listArrSourcesStmt                     *sql.Stmt
 	listAssetEpisodesStmt                  *sql.Stmt
 	listAssetEpisodesOfStmt                *sql.Stmt
-	listAssetHintsStmt                     *sql.Stmt
 	listAssetSourcesStmt                   *sql.Stmt
 	listAssetSourcesFullStmt               *sql.Stmt
 	listAssetSourcesOfAssetStmt            *sql.Stmt
@@ -3811,7 +3802,6 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listArrSourcesStmt:                     q.listArrSourcesStmt,
 		listAssetEpisodesStmt:                  q.listAssetEpisodesStmt,
 		listAssetEpisodesOfStmt:                q.listAssetEpisodesOfStmt,
-		listAssetHintsStmt:                     q.listAssetHintsStmt,
 		listAssetSourcesStmt:                   q.listAssetSourcesStmt,
 		listAssetSourcesFullStmt:               q.listAssetSourcesFullStmt,
 		listAssetSourcesOfAssetStmt:            q.listAssetSourcesOfAssetStmt,
