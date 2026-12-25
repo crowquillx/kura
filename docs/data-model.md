@@ -219,7 +219,7 @@ There are three kinds of manual correction. None refers to a dataset row by its 
 | `add` | Inserts segments without removing any. |
 | `suppress` | Removes the effective segments in scope. |
 
-Datasets are immutable per import. `Merge` ranks the imported sources first and applies overrides last, every time the index is built. A dataset refresh therefore rebuilds the index and re-applies every enabled override. Inserted segments have confidence `verified`.
+Datasets are immutable per import. `Merge` ranks the imported sources first and applies overrides last, every time the index is built. An override change alone applies the overrides again to the data the datasets gave, without parsing them (`Effective.WithOverrides`). A dataset refresh therefore rebuilds the index and re-applies every enabled override. Inserted segments have confidence `verified`.
 
 Not implemented yet, from `research/mappings-and-parsing.md`, section 6.5: a `pin` action, a hash of the upstream rows an override shadows (to flag "upstream changed" or "now redundant"), and export in the AniBridge edits shape.
 

@@ -397,11 +397,18 @@ type Loaded struct {
 	Sources []string
 	// EIDs maps an episode to its AniDB episode ID, where a dataset has it.
 	EIDs map[domain.EpisodeRef]int
+	// files names the parsed files: a line with source and checksum for each.
+	files string
 }
 
 // Load parses the active files, applies mapping_overrides and builds the
 // index. It fails with ErrNoActive when no source has an active import.
-func (m *Manager) Load(ctx context.Context) (*Loaded, error) {
+func (m *Manager) Load(ctx context.Context) (*Loaded, error) { return m.LoadFrom(ctx, nil) }
+
+// LoadFrom gives the result of Load. When prev was built from the files that
+// are active now, it applies the current overrides to prev's data instead of
+// parsing and merging the files again. prev does not change and stays usable.
+func (m *Manager) LoadFrom(ctx context.Context, prev *Loaded) (*Loaded, error) {
 	active, err := m.Store.Q().ListActiveDatasetImports(ctx)
 	if err != nil {
 		return nil, err
@@ -411,24 +418,32 @@ func (m *Manager) Load(ctx context.Context) (*Loaded, error) {
 		bySource[a.Source] = a
 	}
 	l := &Loaded{}
-	ver := sha256.New()
-	var sets []*mapping.Dataset
 	for _, src := range Sources {
-		a, ok := bySource[src.Name]
-		if !ok {
-			continue
+		if a, ok := bySource[src.Name]; ok {
+			l.Sources = append(l.Sources, src.Name)
+			l.files += src.Name + "=" + a.Sha256 + "\n"
 		}
-		ds, err := m.parseFile(src, a.Sha256)
-		if err != nil {
-			return nil, fmt.Errorf("datasets: load %s: %w", src.Name, err)
-		}
-		sets = append(sets, ds)
-		l.Sources = append(l.Sources, src.Name)
-		fmt.Fprintf(ver, "%s=%s\n", src.Name, a.Sha256)
 	}
-	if len(sets) == 0 {
+	if len(l.Sources) == 0 {
 		return nil, ErrNoActive
 	}
+	reuse := prev != nil && prev.files == l.files
+	var sets []*mapping.Dataset
+	if !reuse {
+		for _, src := range Sources {
+			a, ok := bySource[src.Name]
+			if !ok {
+				continue
+			}
+			ds, err := m.parseFile(src, a.Sha256)
+			if err != nil {
+				return nil, fmt.Errorf("datasets: load %s: %w", src.Name, err)
+			}
+			sets = append(sets, ds)
+		}
+	}
+	ver := sha256.New()
+	_, _ = io.WriteString(ver, l.files)
 	rows, err := m.Store.Q().ListMappingOverrides(ctx)
 	if err != nil {
 		return nil, err
@@ -442,15 +457,21 @@ func (m *Manager) Load(ctx context.Context) (*Loaded, error) {
 		overrides = append(overrides, o)
 		fmt.Fprintf(ver, "override %d %s %d %s %d %d %s %s\n", r.ID, r.Action, r.AnidbAid, r.Kind, r.SrcStart, r.SrcEnd, r.Provider, r.Segments)
 	}
+	sort.Strings(l.Sources)
+	l.Version = hex.EncodeToString(ver.Sum(nil))[:16]
+	if reuse {
+		l.Effective = prev.Effective.WithOverrides(overrides)
+		l.Index = mapping.NewIndex(l.Effective)
+		l.EIDs = prev.EIDs // overrides carry no episode IDs
+		return l, nil
+	}
 	l.Effective = mapping.MergeWith(mapping.Options{Overrides: overrides}, sets...)
 	l.Index = mapping.NewIndex(l.Effective)
-	l.Version = hex.EncodeToString(ver.Sum(nil))[:16]
 	l.EIDs = make(map[domain.EpisodeRef]int, len(l.Effective.Episodes))
 	for _, e := range l.Effective.Episodes {
 		if e.EID > 0 {
 			l.EIDs[e.Ref] = e.EID
 		}
 	}
-	sort.Strings(l.Sources)
 	return l, nil
 }

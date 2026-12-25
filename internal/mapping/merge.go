@@ -2,6 +2,8 @@ package mapping
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -137,6 +139,10 @@ type Effective struct {
 	Conflicts []Conflict
 	Warnings  []string
 	Stats     map[string]int
+
+	// base holds, for every anime an override names, its segments as the
+	// datasets gave them, so that WithOverrides can start from them again.
+	base map[int][]EffectiveSegment
 }
 
 // Options tunes Merge.
@@ -175,9 +181,10 @@ func MergeWith(opts Options, datasets ...*Dataset) *Effective {
 	e := m.eff
 	e.Anime = mergeAnime(datasets)
 	e.Episodes = mergeEpisodes(datasets)
-	e.ApplyOverrides(opts.Overrides)
-	e.sortAndCount()
-	return e
+	sortEffective(e.Segments)
+	e.sortConflicts()
+	e.count()
+	return e.WithOverrides(opts.Overrides)
 }
 
 type merger struct {
@@ -636,19 +643,80 @@ func seasonKey(s *domain.Segment) string {
 	return strconv.Itoa(s.Season)
 }
 
-// ApplyOverrides applies user overrides in order. It is called by MergeWith;
-// call it directly to layer overrides on an existing Effective, then rebuild
-// the Index.
-func (e *Effective) ApplyOverrides(overrides []Override) {
+// WithOverrides returns the view with these overrides, applied in order, in
+// place of the ones e was built with: the same as merging the datasets again
+// with them, at the cost of one copy of the segment list. e does not change,
+// so readers of it are not disturbed; the two share what no override touches.
+// Build a new Index from the result.
+func (e *Effective) WithOverrides(overrides []Override) *Effective {
+	if len(overrides) == 0 && len(e.base) == 0 {
+		return e
+	}
+	base := make(map[int][]EffectiveSegment)
+	var segs []EffectiveSegment
+	for _, ov := range overrides {
+		if _, ok := base[ov.AID]; ok {
+			continue
+		}
+		own, ok := e.base[ov.AID]
+		if !ok {
+			own = slices.Clone(e.SegmentsOf(ov.AID)) // a copy, not to keep all of e's segments alive
+		}
+		base[ov.AID] = own
+		segs = append(segs, own...)
+	}
+	segs, warnings := applyOverrides(segs, overrides)
+	changed := slices.Collect(maps.Keys(base))
+	for aid, own := range e.base {
+		if _, ok := base[aid]; !ok { // no longer overridden
+			changed = append(changed, aid)
+			segs = append(segs, own...)
+		}
+	}
+	sortEffective(segs)
+	slices.Sort(changed)
+
+	out := &Effective{Anime: e.Anime, Episodes: e.Episodes, Conflicts: e.Conflicts, Warnings: warnings, base: base}
+	out.Segments = make([]EffectiveSegment, 0, len(e.Segments)+len(segs))
+	rest := e.Segments
+	for _, aid := range changed {
+		from, to := boundsOf(rest, aid)
+		out.Segments = append(out.Segments, rest[:from]...)
+		rest = rest[to:]
+		from, to = boundsOf(segs, aid)
+		out.Segments = append(out.Segments, segs[from:to]...)
+	}
+	out.Segments = append(out.Segments, rest...)
+	out.count()
+	return out
+}
+
+// boundsOf returns where the segments of one anime start and end in a sorted
+// list.
+func boundsOf(segs []EffectiveSegment, aid int) (from, to int) {
+	from = sort.Search(len(segs), func(i int) bool { return segs[i].AID >= aid })
+	to = from + sort.Search(len(segs)-from, func(i int) bool { return segs[from+i].AID > aid })
+	return from, to
+}
+
+// SegmentsOf returns the segments of one anime, a part of Segments.
+func (e *Effective) SegmentsOf(aid int) []EffectiveSegment {
+	from, to := boundsOf(e.Segments, aid)
+	return e.Segments[from:to:to]
+}
+
+// applyOverrides applies user overrides in order and returns the segments,
+// unsorted, and a warning for every override or segment it ignored.
+func applyOverrides(segs []EffectiveSegment, overrides []Override) (_ []EffectiveSegment, warnings []string) {
 	for n, ov := range overrides {
 		switch ov.Action {
 		case "replace", "add", "suppress":
 		default:
-			e.Warnings = append(e.Warnings, fmt.Sprintf("override %d: unknown action %q ignored", n, ov.Action))
+			warnings = append(warnings, fmt.Sprintf("override %d: unknown action %q ignored", n, ov.Action))
 			continue
 		}
 		if ov.AID <= 0 || ov.Provider == "" {
-			e.Warnings = append(e.Warnings, fmt.Sprintf("override %d: needs an AID and a provider, ignored", n))
+			warnings = append(warnings, fmt.Sprintf("override %d: needs an AID and a provider, ignored", n))
 			continue
 		}
 		if ov.Action != "add" {
@@ -662,8 +730,8 @@ func (e *Effective) ApplyOverrides(overrides []Override) {
 				hi = ov.SrcEnd
 			}
 			scope := intervalSet{{lo, hi}}
-			kept := make([]EffectiveSegment, 0, len(e.Segments))
-			for _, es := range e.Segments {
+			kept := make([]EffectiveSegment, 0, len(segs))
+			for _, es := range segs {
 				if es.AID != ov.AID || es.Provider != ov.Provider || (ov.Kind != "" && es.Kind != ov.Kind) {
 					kept = append(kept, es)
 					continue
@@ -674,7 +742,7 @@ func (e *Effective) ApplyOverrides(overrides []Override) {
 					kept = append(kept, c)
 				}
 			}
-			e.Segments = kept
+			segs = kept
 		}
 		if ov.Action == "suppress" {
 			continue
@@ -691,7 +759,7 @@ func (e *Effective) ApplyOverrides(overrides []Override) {
 			}
 			if s.AID != ov.AID || s.Provider != ov.Provider || !domain.ValidKind(s.Kind) || s.SrcStart < 1 ||
 				(s.SrcEnd != 0 && s.SrcEnd < s.SrcStart) {
-				e.Warnings = append(e.Warnings, fmt.Sprintf("override %d: segment for aid %d %s %s %d-%d is outside the override or malformed, ignored",
+				warnings = append(warnings, fmt.Sprintf("override %d: segment for aid %d %s %s %d-%d is outside the override or malformed, ignored",
 					n, s.AID, s.Provider, s.Kind, s.SrcStart, s.SrcEnd))
 				continue
 			}
@@ -704,18 +772,19 @@ func (e *Effective) ApplyOverrides(overrides []Override) {
 			if s.Note == "" {
 				s.Note = ov.Reason
 			}
-			e.Segments = append(e.Segments, EffectiveSegment{
+			segs = append(segs, EffectiveSegment{
 				Segment: s, Confidence: ConfVerified, Origin: OriginOverride, Sources: []string{s.Source},
 			})
 		}
 	}
-	if len(overrides) > 0 {
-		e.sortAndCount()
-	}
+	return segs, warnings
 }
 
-func (e *Effective) sortAndCount() {
-	sort.SliceStable(e.Segments, func(i, j int) bool { return segLess(&e.Segments[i].Segment, &e.Segments[j].Segment) })
+func sortEffective(segs []EffectiveSegment) {
+	sort.SliceStable(segs, func(i, j int) bool { return segLess(&segs[i].Segment, &segs[j].Segment) })
+}
+
+func (e *Effective) sortConflicts() {
 	sort.SliceStable(e.Conflicts, func(i, j int) bool {
 		a, b := &e.Conflicts[i], &e.Conflicts[j]
 		if a.AID != b.AID {
@@ -729,6 +798,10 @@ func (e *Effective) sortAndCount() {
 		}
 		return a.SrcStart < b.SrcStart
 	})
+}
+
+// count fills Stats.
+func (e *Effective) count() {
 	stats := map[string]int{
 		"anime": len(e.Anime), "episodes": len(e.Episodes),
 		"segments": len(e.Segments), "conflicts": len(e.Conflicts),
