@@ -399,11 +399,18 @@ type Loaded struct {
 	Sources []string
 	// EIDs maps an episode to its AniDB episode ID, where a dataset has it.
 	EIDs EIDIndex
+	// files names the parsed files: a line with source and checksum for each.
+	files string
 }
 
 // Load parses the active files, applies mapping_overrides and builds the
 // index. It fails with ErrNoActive when no source has an active import.
-func (m *Manager) Load(ctx context.Context) (*Loaded, error) {
+func (m *Manager) Load(ctx context.Context) (*Loaded, error) { return m.LoadFrom(ctx, nil) }
+
+// LoadFrom gives the result of Load. When prev was built from the files that
+// are active now, it applies the current overrides to prev's data instead of
+// parsing and merging the files again. prev does not change and stays usable.
+func (m *Manager) LoadFrom(ctx context.Context, prev *Loaded) (*Loaded, error) {
 	active, err := m.Store.Q().ListActiveDatasetImports(ctx)
 	if err != nil {
 		return nil, err
@@ -413,28 +420,34 @@ func (m *Manager) Load(ctx context.Context) (*Loaded, error) {
 		bySource[a.Source] = a
 	}
 	l := &Loaded{}
-	ver := sha256.New()
-	// The files are parsed side by side, each result in its source's place.
-	sets, errs := make([]*mapping.Dataset, len(Sources)), make([]error, len(Sources))
-	var parsing sync.WaitGroup
-	for i, src := range Sources {
-		a, ok := bySource[src.Name]
-		if !ok {
-			continue
-		}
-		parsing.Go(func() { sets[i], errs[i] = m.parseFile(src, a.Sha256) })
-		l.Sources = append(l.Sources, src.Name)
-		fmt.Fprintf(ver, "%s=%s\n", src.Name, a.Sha256)
-	}
-	parsing.Wait()
-	for i, err := range errs {
-		if err != nil {
-			return nil, fmt.Errorf("datasets: load %s: %w", Sources[i].Name, err)
+	for _, src := range Sources {
+		if a, ok := bySource[src.Name]; ok {
+			l.Sources = append(l.Sources, src.Name)
+			l.files += src.Name + "=" + a.Sha256 + "\n"
 		}
 	}
 	if len(l.Sources) == 0 {
 		return nil, ErrNoActive
 	}
+	reuse := prev != nil && prev.files == l.files
+	// The files are parsed side by side, each result in its source's place.
+	sets, errs := make([]*mapping.Dataset, len(Sources)), make([]error, len(Sources))
+	if !reuse {
+		var parsing sync.WaitGroup
+		for i, src := range Sources {
+			if a, ok := bySource[src.Name]; ok {
+				parsing.Go(func() { sets[i], errs[i] = m.parseFile(src, a.Sha256) })
+			}
+		}
+		parsing.Wait()
+	}
+	for i, err := range errs {
+		if err != nil {
+			return nil, fmt.Errorf("datasets: load %s: %w", Sources[i].Name, err)
+		}
+	}
+	ver := sha256.New()
+	_, _ = io.WriteString(ver, l.files)
 	rows, err := m.Store.Q().ListMappingOverrides(ctx)
 	if err != nil {
 		return nil, err
@@ -448,11 +461,17 @@ func (m *Manager) Load(ctx context.Context) (*Loaded, error) {
 		overrides = append(overrides, o)
 		fmt.Fprintf(ver, "override %d %s %d %s %d %d %s %s\n", r.ID, r.Action, r.AnidbAid, r.Kind, r.SrcStart, r.SrcEnd, r.Provider, r.Segments)
 	}
+	sort.Strings(l.Sources)
+	l.Version = hex.EncodeToString(ver.Sum(nil))[:16]
+	if reuse {
+		l.Effective = prev.Effective.WithOverrides(overrides)
+		l.Index = mapping.NewIndex(l.Effective)
+		l.EIDs = prev.EIDs // overrides carry no episode IDs
+		return l, nil
+	}
 	l.Effective = mapping.MergeWith(mapping.Options{Overrides: overrides}, sets...)
 	l.Index = mapping.NewIndex(l.Effective)
-	l.Version = hex.EncodeToString(ver.Sum(nil))[:16]
 	l.EIDs = NewEIDIndex(l.Effective.Episodes)
 	l.Effective.Episodes = nil
-	sort.Strings(l.Sources)
 	return l, nil
 }

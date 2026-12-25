@@ -19,9 +19,10 @@ import (
 // results carry the winning segment only; the list of sources lives on the
 // effective segment.
 func sourcesOf(eff *mapping.Effective, seg domain.Segment) (sources []string, origin string) {
-	for i := range eff.Segments {
-		es := &eff.Segments[i]
-		if es.AID == seg.AID && es.Kind == seg.Kind && es.Provider == seg.Provider && es.ExternalID == seg.ExternalID && es.Ordering == seg.Ordering &&
+	of := eff.SegmentsOf(seg.AID)
+	for i := range of {
+		es := &of[i]
+		if es.Kind == seg.Kind && es.Provider == seg.Provider && es.ExternalID == seg.ExternalID && es.Ordering == seg.Ordering &&
 			es.SrcStart == seg.SrcStart && es.SrcEnd == seg.SrcEnd && es.Season == seg.Season && es.TgtStart == seg.TgtStart {
 			return es.Sources, es.Origin
 		}

@@ -203,10 +203,12 @@ func (a *App) Datasets() *datasets.Manager {
 	return m
 }
 
-// Reload parses the active datasets, applies the mapping overrides and swaps
-// the new index in atomically. Call it after a dataset import and after an
-// override change. When loading fails the previous index stays in use and
-// the error is kept for DataStatus.
+// Reload loads the active datasets with the current mapping overrides and
+// swaps the new index in atomically. Call it after a dataset import and after
+// an override change; the files are parsed only when they are not the ones in
+// memory. It reads what is stored after it has the lock, so the last of
+// several changes made at once is never lost. When loading fails the previous
+// index stays in use and the error is kept for DataStatus.
 func (a *App) Reload(ctx context.Context) error {
 	a.loadMu.Lock()
 	defer a.loadMu.Unlock()
@@ -214,7 +216,11 @@ func (a *App) Reload(ctx context.Context) error {
 }
 
 func (a *App) reloadLocked(ctx context.Context) error {
-	loaded, err := a.Datasets().Load(ctx)
+	var prev *datasets.Loaded
+	if old := a.data.Load(); old != nil {
+		prev = old.loaded
+	}
+	loaded, err := a.Datasets().LoadFrom(ctx, prev)
 	if err != nil {
 		next := &dataState{err: err, loadedAt: a.Store.Clock()}
 		if old := a.data.Load(); old != nil && !errors.Is(err, datasets.ErrNoActive) {
