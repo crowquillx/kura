@@ -1104,10 +1104,11 @@ func (e *Engine) manifestFor(ctx context.Context, a db.Acquisition) (byName func
 	return byName, bySize
 }
 
-// scoreSiblings gives a quality score to the other assets of the episodes
-// this acquisition covers when they have none, under the same profile. The
-// library planner prefers the higher score when both assets have one, so
-// the asset that was just judged better must meet a scored rival.
+// scoreSiblings scores the other assets of the episodes this acquisition
+// covers under the same profile, as the search that chose the release did.
+// The library planner prefers the higher score when both assets have one, so
+// the asset that was just judged better must meet a rival scored on the same
+// scale; a stored score may be from another profile or an older version.
 func (e *Engine) scoreSiblings(ctx context.Context, a db.Acquisition, rep importer.AcquiredReport) error {
 	p := e.profileOf(ctx, a.ProfileID)
 	listing, _ := e.listing(ctx, int(a.AnidbAid), p)
@@ -1125,11 +1126,12 @@ func (e *Engine) scoreSiblings(ctx context.Context, a db.Acquisition, rep import
 	done := map[int64]bool{}
 	for _, r := range rows {
 		ref := domain.EpisodeRef{AID: int(a.AnidbAid), Kind: domain.EpKind(r.Kind), Number: int(r.Number)}
-		if !covered[ref] || r.QualityScore.Valid || done[r.AssetID] {
+		own := r.AcquisitionID.Valid && r.AcquisitionID.Int64 == a.ID
+		if !covered[ref] || own && r.QualityScore.Valid || done[r.AssetID] {
 			continue
 		}
 		done[r.AssetID] = true
-		attrs, mark := attrsOfAsset(r.Release, "")
+		attrs, mark := attrsOfAsset(r.Release, r.IdentHints)
 		if mark == "" && listing.Listed() {
 			mark = listing.Mark(r.InfoHash, []seadex.File{{Name: path.Base(r.RelPath), Length: r.Size}})
 		}
