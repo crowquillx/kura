@@ -48,6 +48,10 @@ function MediaServerForm({ initial }: { initial: MediaServer }) {
   });
   const test = useMutation({
     mutationFn: () => api.post<MediaServerTest>("/settings/media-server/test", { body: body() }),
+    onMutate: () => {
+      setResult(null);
+      save.reset();
+    },
     onSuccess: setResult,
   });
   // Removing the stored key is its own request: the server takes it only with the media server disabled and no new key.
@@ -70,6 +74,7 @@ function MediaServerForm({ initial }: { initial: MediaServer }) {
 
   function submit(e: FormEvent) {
     e.preventDefault();
+    test.reset();
     save.mutate();
   }
 

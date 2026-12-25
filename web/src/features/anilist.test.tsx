@@ -312,6 +312,16 @@ describe("AniList sync", () => {
     expect(writes(calls).map((c) => c.body)).toEqual([{ dry_run: true }, {}]);
   });
 
+  it("drops the error of a dry run when a sync follows", async () => {
+    stubApi((c) => (c.method === "POST" ? ((c.body as { dry_run?: boolean }).dry_run ? refusal(500, "internal", "the dry run broke") : { status: 202, body: { job_id: 51, created: true } }) : undefined));
+    const user = userEvent.setup();
+    renderWithQuery(<AniListSync settings={CONNECTED} />);
+    await user.click(screen.getByRole("button", { name: "Dry run" }));
+    expect(await screen.findByText("the dry run broke")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Sync now" }));
+    await waitFor(() => expect(screen.queryByText("the dry run broke")).not.toBeInTheDocument());
+  });
+
   it("offers nothing without a connection, and explains a refused sync", async () => {
     stubApi(() => refusal(409, "anilist_token_refused", "AniList refused the stored token; connect the account again"));
     const { unmount } = renderWithQuery(<AniListSync settings={CONFIGURED} />);

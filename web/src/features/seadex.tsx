@@ -3,6 +3,7 @@ import { type FormEvent, useState } from "react";
 import { api, ApiError } from "../api/client";
 import { qk, seadexQuery } from "../api/queries";
 import type { SeaDexConfig, SeaDexTest } from "../api/types";
+import { numberError } from "../lib/format";
 import { IconCheck, IconX } from "../ui/icons";
 import { Button, Checkbox, ErrorState, Field, Input, Loading } from "../ui/primitives";
 import { toast } from "../ui/Toast";
@@ -31,15 +32,21 @@ function SeaDexForm({ initial }: { initial: SeaDexConfig }) {
     },
   });
   const test = useMutation({
-    mutationFn: () => api.post<SeaDexTest>("/settings/seadex/test", { body: /^[1-9]\d*$/.test(anilist) ? { anilist_id: Number(anilist) } : {} }),
+    mutationFn: () => api.post<SeaDexTest>("/settings/seadex/test", { body: anilist.trim() ? { anilist_id: Number(anilist) } : {} }),
+    onMutate: () => {
+      setResult(null);
+      save.reset();
+    },
     onSuccess: setResult,
   });
   const failed = save.error ?? test.error;
   const fields = failed instanceof ApiError ? failed.fields : {};
+  const wrongId = numberError(anilist);
   const other = failed && Object.keys(fields).length === 0 ? failed : null;
 
   function submit(e: FormEvent) {
     e.preventDefault();
+    test.reset();
     save.mutate();
   }
 
@@ -80,10 +87,10 @@ function SeaDexForm({ initial }: { initial: SeaDexConfig }) {
       {other ? <ErrorState error={other} title="The request failed" /> : null}
 
       <div className="flex flex-wrap items-end justify-end gap-2">
-        <Field label="AniList ID to ask for" className="mr-auto w-40" error={fields.anilist_id}>
+        <Field label="AniList ID to ask for" className="mr-auto w-40" error={wrongId ?? fields.anilist_id}>
           {(a) => <Input {...a} value={anilist} onChange={(e) => setAnilist(e.target.value)} inputMode="numeric" placeholder="1" className="tnum" />}
         </Field>
-        <Button busy={test.isPending} disabled={dirty} title={dirty ? "Save first: the test uses the saved settings" : undefined} onClick={() => test.mutate()}>
+        <Button busy={test.isPending} disabled={dirty || wrongId !== undefined} title={dirty ? "Save first: the test uses the saved settings" : undefined} onClick={() => test.mutate()}>
           Test connection
         </Button>
         <Button type="submit" variant="primary" busy={save.isPending}>

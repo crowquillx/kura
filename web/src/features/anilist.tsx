@@ -561,9 +561,13 @@ export function AniListSync({ settings }: { settings: AniListSettings }) {
   const client = useQueryClient();
   const [jobId, setJobId] = useState<number | null>(null);
   const job = useQuery(jobQuery(jobId));
-  const dry = useMutation({ mutationFn: () => api.post<AniListSyncReport>("/anilist/sync", { body: { dry_run: true } }) });
+  const dry = useMutation({ mutationFn: () => api.post<AniListSyncReport>("/anilist/sync", { body: { dry_run: true } }), onMutate: () => run.reset() });
   const run = useMutation({
     mutationFn: () => api.post<Enqueued>("/anilist/sync", { body: {} }),
+    onMutate: () => {
+      // The report of a dry run that worked stays.
+      if (dry.isError) dry.reset();
+    },
     onSuccess: (r) => {
       setJobId(r.job_id);
       toast.ok(r.created ? "AniList sync queued" : "An AniList sync is already queued", `Job ${r.job_id}`);

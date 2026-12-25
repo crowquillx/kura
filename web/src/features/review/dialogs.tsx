@@ -386,10 +386,16 @@ export function BulkConfirmDialog({ item, onClose }: { item: IdentificationListI
 
   const dry = useMutation({
     mutationFn: (i: BulkInput) => api.post<BulkResult>("/identifications/bulk", { body: { ...i, dry_run: true } }),
+    onMutate: () => {
+      apply.reset();
+    },
     onSuccess: (result, i) => setPreview({ sig: signature(i), result }),
   });
   const apply = useMutation({
     mutationFn: (i: BulkInput) => api.post<BulkResult>("/identifications/bulk", { body: { ...i, dry_run: false, remember, ...(note.trim() ? { note: note.trim() } : {}) } }),
+    onMutate: () => {
+      dry.reset();
+    },
     onSuccess: (r) => {
       const notes = [r.skipped > 0 ? `${num(r.skipped)} skipped` : "", typeof r.rerun_job_id === "number" ? `rules stored, folder re-identified by job ${r.rerun_job_id}` : ""].filter(Boolean);
       toast.ok(`${num(r.confirmed)} file${r.confirmed === 1 ? "" : "s"} confirmed`, notes.join(" · ") || undefined);
