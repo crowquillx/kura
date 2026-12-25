@@ -313,7 +313,13 @@ export function Blocklist() {
   });
   if (q.isPending) return <Loading />;
   if (q.isError) return <ErrorState error={q.error} retry={() => void q.refetch()} />;
-  if (q.data.items.length === 0)
+  const { total } = q.data;
+  if (total > 0 && offset >= total) {
+    // The last entry of the last page is gone: step back to the page that is last now.
+    setOffset(Math.floor((total - 1) / BLOCK_PAGE) * BLOCK_PAGE);
+    return <Loading />;
+  }
+  if (total === 0)
     return (
       <Card>
         <EmptyState title="The blocklist is empty">A release goes here after a cache miss or a backend failure, for a set time, or for good when a person blocks it.</EmptyState>
@@ -382,7 +388,7 @@ export function Blocklist() {
           </tbody>
         </table>
       </Card>
-      <Pagination total={q.data.total} limit={BLOCK_PAGE} offset={offset} onChange={setOffset} label="Blocklist pages" />
+      <Pagination total={total} limit={BLOCK_PAGE} offset={offset} onChange={setOffset} label="Blocklist pages" />
       <Dialog
         open={asking !== null}
         onClose={() => setAsking(null)}
