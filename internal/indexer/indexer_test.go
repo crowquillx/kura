@@ -156,7 +156,7 @@ func TestTorznabAndRSS(t *testing.T) {
 	if _, err := wrong.Search(ctx, Query{Text: "x"}); !errors.As(err, &ie) || ie.Code != "auth" {
 		t.Errorf("an error document with HTTP 200: %v", err)
 	}
-	if res := wrong.Test(ctx); res.OK || res.Code != "indexer_error" && res.Code != "auth" {
+	if res := wrong.Test(ctx); res.OK || res.Code != "auth" {
 		t.Errorf("test result %+v", res)
 	}
 

@@ -326,8 +326,8 @@ func (c *Client) Caps(ctx context.Context) (Caps, error) {
 		if err != nil {
 			return caps, err
 		}
-		if e := xmlError(body); e != "" {
-			return caps, c.fail("indexer_error", "%s", e)
+		if err := c.errorDocument(body); err != nil {
+			return caps, err
 		}
 		var x xmlCaps
 		if err := xml.Unmarshal(body, &x); err != nil {
@@ -620,27 +620,27 @@ type xmlRSS struct {
 	Description string `xml:"description,attr"`
 }
 
-// xmlError returns the description of a Newznab error document, or "".
-// Many servers send it with HTTP 200.
-func xmlError(body []byte) string {
+// errorDocument returns the failure a Newznab error document states, or nil
+// for any other body. Many servers send it with HTTP 200.
+func (c *Client) errorDocument(body []byte) error {
 	var x xmlRSS
 	if err := xml.Unmarshal(body, &x); err != nil || x.XMLName.Local != "error" {
-		return ""
+		return nil
 	}
-	return fmt.Sprintf("code %s: %s", x.Code, x.Description)
+	code := "indexer_error"
+	if x.Code == "100" || x.Code == "101" || x.Code == "102" {
+		code = "auth" // Newznab: incorrect credentials, suspended, no privileges
+	}
+	return c.fail(code, "code %s: %s", x.Code, x.Description)
 }
 
 func (c *Client) parseXML(body []byte, indexerID, indexerName string) ([]release.Release, error) {
+	if err := c.errorDocument(body); err != nil {
+		return nil, err
+	}
 	var x xmlRSS
 	if err := xml.Unmarshal(body, &x); err != nil {
 		return nil, c.fail("bad_response", "the feed is not well-formed XML")
-	}
-	if x.XMLName.Local == "error" {
-		code := "indexer_error"
-		if x.Code == "100" || x.Code == "101" || x.Code == "102" {
-			code = "auth" // Newznab: incorrect credentials, suspended, no privileges
-		}
-		return nil, c.fail(code, "code %s: %s", x.Code, x.Description)
 	}
 	out := make([]release.Release, 0, len(x.Channel.Items))
 	for _, it := range x.Channel.Items {
