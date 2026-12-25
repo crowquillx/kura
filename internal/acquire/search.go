@@ -321,7 +321,9 @@ type SearchResult struct {
 	Candidates []Found             `json:"candidates"`
 	Plan       quality.Plan        `json:"plan"`
 	Failures   []indexer.Failure   `json:"failures"`
-	SeaDex     SeaDexStatus        `json:"seadex"`
+	// partial: some indexers were left out of the search.
+	partial bool
+	SeaDex  SeaDexStatus `json:"seadex"`
 	// OwnedElsewhere is set when a reference library holds the anime or a
 	// member of its franchise; OwnedPolicy is the setting that applies.
 	OwnedElsewhere *library.Ownership `json:"owned_elsewhere"`
@@ -562,6 +564,7 @@ func (e *Engine) search(ctx context.Context, aid int, wanted []domain.EpisodeRef
 	if failures != nil {
 		out.Failures = failures
 	}
+	out.partial = len(clients) < len(all)
 	return out, err
 }
 
@@ -946,9 +949,9 @@ func (e *Engine) RunMonitorSearchWith(ctx context.Context, monitorID int64, opt 
 		for _, ch := range res.Plan.Chosen {
 			found = found || len(ch.Covers) > 1
 		}
-		// An indexer that did not answer may list one: only a search that
-		// every indexer answered says there is no pack.
-		if found || len(res.Failures) == 0 {
+		// An indexer that was left out or did not answer may list one: only
+		// a search that every indexer answered says there is no pack.
+		if found || (len(res.Failures) == 0 && !res.partial) {
 			rep.Pack = &PackSearch{At: e.Store.Now(), Found: found}
 		}
 		// What the pack search left: single episodes, or, after a pack,

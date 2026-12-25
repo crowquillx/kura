@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/crowquillx/kura/internal/acquire"
+	"github.com/crowquillx/kura/internal/indexer"
 	"github.com/crowquillx/kura/internal/store"
 	"github.com/crowquillx/kura/internal/store/db"
 	"github.com/crowquillx/kura/internal/testfakes"
@@ -217,6 +218,12 @@ func TestPackFirst(t *testing.T) {
 		t.Fatalf("search with a failing indexer: %+v", rep)
 	}
 	r.prow.Fail = 0
+	// Nor does one that was left out of the search.
+	rep, err = r.engine().RunMonitorSearchWith(ctx, r.monitor, acquire.SearchOptions{Force: true, Indexers: func(*indexer.Client) bool { return false }})
+	r.must(err)
+	if rep.Pack != nil || rep.Queries == 0 {
+		t.Fatalf("search without the indexer: %+v", rep)
+	}
 
 	// The indexer lists single releases of episode 3 and a dubbed pack the
 	// profile rejects: no acceptable pack. Episode 3 is taken from what the
