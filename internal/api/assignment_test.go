@@ -275,8 +275,10 @@ func TestDecisionSurvivesAFailedPublish(t *testing.T) {
 	r.want(r.do("POST", fmt.Sprintf("/identifications/%v/confirm", ident()), M{"episodes": []M{ep(2)}}), 200)
 	r.want(r.do("POST", fmt.Sprintf("/identifications/%v/reopen", ident()), nil), 200)
 	r.want(r.do("POST", fmt.Sprintf("/identifications/%v/confirm", ident()), M{"provisional": M{"title": "Unknown Show", "type": "TV"}, "episodes": []M{{"kind": "R", "number": 1}}}), 200)
-	if n := strings.Count(r.logs.String(), "queue a publish after"); n != 4 {
-		t.Errorf("%d warnings about the publish, want 4", n)
+	r.want(r.do("POST", fmt.Sprintf("/identifications/%v/reject", ident()), nil), 200)
+	r.want(r.do("POST", fmt.Sprintf("/identifications/%v/ignore", ident()), nil), 200)
+	if n := strings.Count(r.logs.String(), "queue a publish after"); n != 6 {
+		t.Errorf("%d warnings about the publish, want 6", n)
 	}
 }
 

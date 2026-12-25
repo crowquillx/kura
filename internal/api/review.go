@@ -743,9 +743,7 @@ func (s *Server) setStatus(w http.ResponseWriter, r *http.Request, status string
 		return err
 	}
 	// The links of the asset are gone from the plan: publish when asked to.
-	if err := s.app.AutoPublish(r.Context()); err != nil {
-		return err
-	}
+	s.autoPublish(r.Context(), "a reject or an ignore")
 	return s.writeCurrent(w, r, ident.AssetID, nil)
 }
 
@@ -908,7 +906,7 @@ func (s *Server) handleBulkIdentify(w http.ResponseWriter, r *http.Request) erro
 				err = fmt.Errorf("confirm asset %d after %d were confirmed: %w", pl.id, confirmed, err)
 				if confirmed > 0 {
 					// The files confirmed before the failure stay confirmed.
-					err = errors.Join(err, s.app.AutoPublish(context.WithoutCancel(ctx)))
+					s.autoPublish(ctx, "a bulk confirm")
 				}
 				return err
 			}
@@ -924,9 +922,7 @@ func (s *Server) handleBulkIdentify(w http.ResponseWriter, r *http.Request) erro
 		out["rerun_job_id"] = s.queueFolderRerun(ctx, in.ReleaseFolder)
 	}
 	if confirmed > 0 {
-		if err := s.app.AutoPublish(ctx); err != nil {
-			return err
-		}
+		s.autoPublish(ctx, "a bulk confirm")
 	}
 	return writeJSON(w, http.StatusOK, out)
 }

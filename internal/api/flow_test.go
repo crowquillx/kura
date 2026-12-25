@@ -528,4 +528,12 @@ func TestReviewDecisionsPublish(t *testing.T) {
 	published("a reject", 3)
 	h.want(h.do("POST", fmt.Sprintf("/identifications/%v/ignore", confirmed[1]["id"]), nil), 200)
 	published("an ignore", 4)
+
+	// The confirms are stored, so a publish that cannot be queued does not
+	// make the request fail.
+	_, err = raw.Exec(`CREATE TRIGGER no_publish BEFORE INSERT ON jobs WHEN NEW.kind = 'publish' BEGIN SELECT RAISE(ABORT, 'disk full'); END`)
+	h.must(err)
+	if res := h.want(h.do("POST", "/identifications/bulk", body), 200); res.Body["confirmed"] == float64(0) {
+		t.Fatalf("bulk confirm: %s", res.Raw)
+	}
 }
