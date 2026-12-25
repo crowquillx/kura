@@ -2,9 +2,12 @@ package api
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"testing"
 
+	"github.com/crowquillx/kura/internal/datasets"
 	"github.com/crowquillx/kura/internal/domain"
 	"github.com/crowquillx/kura/internal/store/db"
 	"github.com/crowquillx/kura/internal/testfakes"
@@ -118,4 +121,42 @@ func TestWantedReportsAFailedRead(t *testing.T) {
 			t.Errorf("%s: %d %s", path, r.Status, r.Raw)
 		}
 	}
+}
+
+// TestDatasetsLoadError: datasets that cannot be read are an internal error,
+// not a missing dataset.
+func TestDatasetsLoadError(t *testing.T) {
+	h, key, _ := radarrHarness(t)
+	raw, err := sql.Open("sqlite", h.rt.Store.Path())
+	h.must(err)
+	defer raw.Close()
+	expect := func(what string, status, compatStatus int, code string) {
+		t.Helper()
+		for _, c := range []struct {
+			path   string
+			status int
+			do     func() response
+		}{
+			{"/monitors", status, func() response { return h.do("POST", "/monitors", M{"aid": testfakes.AIDShiro}) }},
+			{"/search", status, func() response { return h.do("POST", "/search", M{"aid": testfakes.AIDShiro}) }},
+			{"/api/v3/series", compatStatus, func() response { return h.sonarr("GET", "/api/v3/series", key, nil) }},
+			{"/radarr/api/v3/movie", compatStatus, func() response { return h.sonarr("GET", "/radarr/api/v3/movie", key, nil) }},
+		} {
+			if r := c.do(); r.Status != c.status || r.errCode() != code {
+				t.Errorf("%s, %s: %d %s", c.path, what, r.Status, r.Raw)
+			}
+		}
+	}
+	_, err = raw.Exec(`PRAGMA busy_timeout = 10000; UPDATE dataset_imports SET status = 'superseded'`)
+	h.must(err)
+	if err := h.rt.Reload(h.ctx); !errors.Is(err, datasets.ErrNoActive) {
+		t.Fatal(err)
+	}
+	expect("no dataset", 409, 503, "no_datasets")
+	_, err = raw.Exec(`ALTER TABLE dataset_imports RENAME TO dataset_imports_away`)
+	h.must(err)
+	if err := h.rt.Reload(h.ctx); err == nil {
+		t.Fatal("the datasets loaded without their table")
+	}
+	expect("a failed load", 500, 500, "internal")
 }
