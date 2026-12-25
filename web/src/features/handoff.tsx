@@ -80,15 +80,20 @@ export function HandoffDialog({ aid, title, onClose }: { aid: number; title: str
   const [file, setFile] = useState<PickedFile | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [name, setName] = useState("");
+  const [typedName, setTypedName] = useState("");
   const [episodes, setEpisodes] = useState("");
   const [edited, setEdited] = useState(false);
   const [override, setOverride] = useState(false);
 
-  // The text is read after a pause, not at every key.
+  // The text and the name are read after a pause, not at every key.
   useEffect(() => {
-    const t = setTimeout(() => setTyped(text), 400);
+    const t = setTimeout(() => {
+      setTyped(text);
+      setTypedName(name);
+    }, 400);
     return () => clearTimeout(t);
-  }, [text]);
+  }, [text, name]);
+  const settled = text === typed && name === typedName;
 
   const fromText = textSource(typed);
   const source: Source | null = file
@@ -98,7 +103,7 @@ export function HandoffDialog({ aid, title, onClose }: { aid: number; title: str
     : fromText && fromText !== "unknown"
       ? fromText
       : null;
-  const extra = name.trim() ? { title: name.trim() } : {};
+  const extra = typedName.trim() ? { title: typedName.trim() } : {};
   // A file can be megabytes of base64: the key names it instead of holding it.
   const sourceKey = file ? `file:${file.kind}:${file.name}:${file.base64.length}:${file.base64.slice(0, 64)}` : source ? JSON.stringify(source) : "";
 
@@ -109,6 +114,8 @@ export function HandoffDialog({ aid, title, onClose }: { aid: number; title: str
     retry: false,
     gcTime: 0,
     staleTime: Infinity,
+    // Another name for the same release keeps the last answer on screen while it is read again.
+    placeholderData: (last, query) => (query?.queryKey[2] === sourceKey ? last : undefined),
   });
 
   // The episodes follow what Kura read until the person changes them.
@@ -147,10 +154,11 @@ export function HandoffDialog({ aid, title, onClose }: { aid: number; title: str
 
   function go(e: FormEvent) {
     e.preventDefault();
-    if (source && refs !== null) submit.mutate();
+    if (canSubmit) submit.mutate();
   }
 
-  const canSubmit = source !== null && read !== undefined && refs !== null && (read.coverage.length > 0 || (refs?.length ?? 0) > 0) && read.backends.length > 0 && (!ownedRefused || override);
+  // What is sent is what the server read, and that is what the form shows now.
+  const canSubmit = settled && !preview.isPlaceholderData && source !== null && read !== undefined && refs !== null && (read.coverage.length > 0 || (refs?.length ?? 0) > 0) && read.backends.length > 0 && (!ownedRefused || override);
 
   return (
     <Dialog
