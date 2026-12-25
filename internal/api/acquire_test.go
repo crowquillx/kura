@@ -516,3 +516,20 @@ func TestSettingsThatCannotBeStored(t *testing.T) {
 		}
 	}
 }
+
+// TestManualDirectoryName: only a ".." element is refused, not a name with
+// an ellipsis.
+func TestManualDirectoryName(t *testing.T) {
+	h, _ := syntheticHarness(t)
+	h.must(h.mem.AddFile(mountRoot+"/manual/[Grp] Kura... no Shiro (BD 1080p)/[Grp] Kura no Shiro - 01.mkv", 900<<20))
+	backend := h.want(h.do("POST", "/backends", M{"name": "by hand", "kind": "manual", "download_dir": mountRoot + "/manual"}), 201).Body["id"]
+	add := func(dir string) response {
+		return h.do("POST", "/acquisitions", M{"backend_id": backend, "directory": dir, "aid": testfakes.AIDShiro})
+	}
+	h.want(add("[Grp] Kura... no Shiro (BD 1080p)"), 201)
+	for _, bad := range []string{"..", "../manual", "a/../b"} {
+		if r := add(bad); r.Status != 422 {
+			t.Errorf("%s: %d %s", bad, r.Status, r.Raw)
+		}
+	}
+}

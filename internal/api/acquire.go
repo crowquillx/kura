@@ -1306,8 +1306,8 @@ func (s *Server) handleCreateAcquisition(w http.ResponseWriter, r *http.Request)
 	if in.AID <= 0 {
 		fields["aid"] = "the AniDB anime ID is required"
 	}
-	if in.Directory == "" || len(in.Directory) > 1024 || strings.Contains(in.Directory, "..") {
-		fields["directory"] = "a directory inside the manual backend's folder, without .."
+	if in.Directory == "" || len(in.Directory) > 1024 || slices.Contains(strings.Split(in.Directory, "/"), "..") {
+		fields["directory"] = "a directory inside the manual backend's folder, without a .. element"
 	}
 	if _, err := s.app.Store.Q().GetBackend(ctx, in.BackendID); errors.Is(err, sql.ErrNoRows) {
 		fields["backend_id"] = "no such backend"
