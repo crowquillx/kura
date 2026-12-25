@@ -1642,9 +1642,11 @@ func (q *Queries) ListBrokenReplacedAssets(ctx context.Context) ([]ListBrokenRep
 
 const listEpisodeAssets = `-- name: ListEpisodeAssets :many
 SELECT a.id AS asset_id, a.storage_root_id, a.rel_path, a.state, a.size, a.release, a.quality_score, a.acquisition_id, a.info_hash, a.ident_hints,
-       i.manual, an.anidb_aid, e.kind, e.number
+       i.manual, an.anidb_aid, e.kind, e.number,
+       EXISTS (SELECT 1 FROM published_links pl WHERE pl.target = r.media_path || '/' || a.rel_path) AS published
 FROM asset_episodes ae
 JOIN media_assets a ON a.id = ae.asset_id
+JOIN storage_roots r ON r.id = a.storage_root_id
 JOIN identifications i ON i.id = ae.identification_id
 JOIN episodes e ON e.id = ae.episode_id
 JOIN anime an ON an.id = e.anime_id
@@ -1667,8 +1669,11 @@ type ListEpisodeAssetsRow struct {
 	AnidbAid      sql.NullInt64
 	Kind          string
 	Number        int64
+	Published     bool
 }
 
+// published says whether a link points at the media path and the relative
+// path joined by a slash. That is importer.MediaPath for a clean path only.
 func (q *Queries) ListEpisodeAssets(ctx context.Context, anidbAid sql.NullInt64) ([]ListEpisodeAssetsRow, error) {
 	rows, err := q.query(ctx, q.listEpisodeAssetsStmt, listEpisodeAssets, anidbAid)
 	if err != nil {
@@ -1693,6 +1698,7 @@ func (q *Queries) ListEpisodeAssets(ctx context.Context, anidbAid sql.NullInt64)
 			&i.AnidbAid,
 			&i.Kind,
 			&i.Number,
+			&i.Published,
 		); err != nil {
 			return nil, err
 		}

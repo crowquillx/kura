@@ -27,6 +27,10 @@ const (
 	libNow   = "2026-11-01T12:00:00.000Z"
 )
 
+// libMedia are the media paths of the rig's storage roots, from ID 1. Only
+// the first is what filepath.Clean makes of it and joins with one slash.
+var libMedia = []string{"/media/lib", "/", "/media/other/", "/media//x/../twisted"}
+
 // libRig is a store whose asset rows are written with plain SQL, so that a
 // test can store what the importer never would.
 type libRig struct {
@@ -51,7 +55,12 @@ func newLibRig(t *testing.T) *libRig {
 	}
 	t.Cleanup(func() { w.Close() })
 	r := &libRig{t: t, st: st, w: w}
-	r.exec(`INSERT INTO storage_roots (id, name, kind, path, media_path, created_at) VALUES (1, 'lib', 'library', '/lib', '/lib', ?)`, libNow)
+	for i, media := range libMedia {
+		r.exec(`INSERT INTO storage_roots (id, name, kind, path, media_path, created_at) VALUES (?1, 'lib' || ?1, 'library', '/lib' || ?1, ?2, ?3)`, i+1, media, libNow)
+	}
+	for id := 1; id <= 2; id++ {
+		r.exec(`INSERT INTO presentations (id, name, root_path, mode, created_at) VALUES (?1, 'p' || ?1, '/pub' || ?1, 'anidb', ?2)`, id, libNow)
+	}
 	for i, aid := range []int{libAID, otherAID} {
 		r.exec(`INSERT INTO anime (id, anidb_aid, main_title, created_at, updated_at) VALUES (?, ?, 'x', ?, ?)`, i+1, aid, libNow, libNow)
 		for n := 1; n <= 12; n++ {
@@ -72,6 +81,8 @@ func (r *libRig) exec(q string, args ...any) {
 // status and hints mean available, auto and the column's default.
 type libAsset struct {
 	name, state, status, hints string
+	rel                        string // replaces the path made from name
+	root                       int    // default 1
 	superseded, manual         bool
 	acquisition                int64
 	episodes                   []int // rows of episodes: 1xx is libAID, 2xx otherAID
@@ -89,6 +100,12 @@ func (r *libRig) add(a libAsset) int64 {
 	if a.status == "" {
 		a.status = "auto"
 	}
+	if a.rel == "" {
+		a.rel = fmt.Sprintf("d%d/%s", r.n, a.name)
+	}
+	if a.root == 0 {
+		a.root = 1
+	}
 	var missing, acq any
 	if a.state == "missing" {
 		missing = libNow
@@ -97,7 +114,7 @@ func (r *libRig) add(a libAsset) int64 {
 		acq = a.acquisition
 	}
 	r.exec(`INSERT INTO media_assets (id, storage_root_id, rel_path, size, state, first_seen_at, last_seen_at, missing_since, release, info_hash, acquisition_id)
-		VALUES (?, 1, ?, 1000, ?, ?, ?, ?, ?, ?, ?)`, r.n, fmt.Sprintf("d%d/%s", r.n, a.name), a.state, libNow, libNow, missing, parse.Parse(a.name).Compact(""),
+		VALUES (?, ?, ?, 1000, ?, ?, ?, ?, ?, ?, ?)`, r.n, a.root, a.rel, a.state, libNow, libNow, missing, parse.Parse(a.name).Compact(""),
 		fmt.Sprintf("%040d", r.n), acq)
 	if a.hints != "default" {
 		r.exec(`UPDATE media_assets SET ident_hints = ? WHERE id = ?`, a.hints, r.n)
@@ -108,6 +125,38 @@ func (r *libRig) add(a libAsset) int64 {
 		r.exec(`INSERT INTO asset_episodes (asset_id, episode_id, identification_id) VALUES (?, ?, ?)`, r.n, ep, r.n)
 	}
 	return r.n
+}
+
+// publish records a link of a presentation that points at target.
+func (r *libRig) publish(presentation int, target string) {
+	r.t.Helper()
+	r.exec(`INSERT INTO published_links (presentation_id, rel_path, key, target) SELECT ?1, 'l' || COUNT(*), 'k', ?2 FROM published_links`, presentation, target)
+}
+
+// checkPublished compares Published of every held episode with a count of
+// the links to the media path of the asset that holds it.
+func (r *libRig) checkPublished(lib Library) (published, not int) {
+	r.t.Helper()
+	ctx := context.Background()
+	for ref, ex := range lib.Have {
+		a, err := r.st.R().GetAsset(ctx, ex.AssetID)
+		if err != nil {
+			r.t.Fatal(err)
+		}
+		n, err := r.st.R().CountPublishedLinksTo(ctx, importer.MediaPath(db.StorageRoot{MediaPath: libMedia[a.StorageRootID-1]}, a.RelPath))
+		if err != nil {
+			r.t.Fatal(err)
+		}
+		if got := lib.State[ref].Published; got != (n > 0) {
+			r.t.Errorf("%v: published %v with %d links to root %d, %q", ref, got, n, a.StorageRootID, a.RelPath)
+		}
+		if n > 0 {
+			published++
+		} else {
+			not++
+		}
+	}
+	return published, not
 }
 
 func (r *libRig) library(aid int, p quality.Profile, l seadex.Listing) Library {
@@ -245,9 +294,48 @@ func TestLibraryHints(t *testing.T) {
 	}
 }
 
+// TestLibraryPublished: an episode is published when a link points at the
+// cleaned media path of its asset, however the two paths are stored.
+func TestLibraryPublished(t *testing.T) {
+	cases := []struct {
+		name  string
+		root  int
+		rel   string
+		links []string
+		want  bool
+	}{
+		{"linked", 1, "a/1.mkv", []string{"/media/lib/a/1.mkv"}, true},
+		{"no link", 1, "a/2.mkv", nil, false},
+		{"two links", 1, "a/3.mkv", []string{"/media/lib/a/3.mkv", "/media/lib/a/3.mkv"}, true},
+		{"case and prefix are not enough", 1, "a/4.mkv", []string{"/media/lib/A/4.mkv", "/media/lib/a/4.mkv.x", "/media/lib/a"}, false},
+		{"a pattern is a name", 1, "a/%_*.mkv", []string{"/media/lib/a/xyz.mkv"}, false},
+		{"not UTF-8", 1, "a/\xff\xfe.mkv", []string{"/media/lib/a/\xff\xfe.mkv"}, true},
+		{"root is /", 2, "a/7.mkv", []string{"/a/7.mkv"}, true},
+		{"root ends in a slash", 3, "a/8.mkv", []string{"/media/other/a/8.mkv"}, true},
+		{"unclean root", 4, "a/9.mkv", []string{"/media/twisted/a/9.mkv"}, true},
+		{"unclean relative path", 1, "a//x/../10.mkv", []string{"/media/lib/a/10.mkv"}, true},
+		{"a link to the unclean path does not count", 1, "a//11.mkv", []string{"/media/lib/a//11.mkv"}, false},
+	}
+	r := newLibRig(t)
+	for i, c := range cases {
+		r.add(libAsset{root: c.root, rel: c.rel, hints: "{}", episodes: []int{101 + i}})
+		for j, l := range c.links {
+			r.publish(1+j%2, l)
+		}
+	}
+	lib := r.library(libAID, quality.Default(), seadex.Listing{AID: libAID})
+	for i, c := range cases {
+		if got := lib.State[domain.EpisodeRef{AID: libAID, Kind: domain.KindRegular, Number: 1 + i}].Published; got != c.want {
+			t.Errorf("%s: published %v, want %v", c.name, got, c.want)
+		}
+	}
+	r.checkPublished(lib)
+}
+
 // TestLibraryMatchesScanRule compares random libraries with the rule that
-// read the hints of every asset.
+// read the hints of every asset, and counted the links of every episode.
 func TestLibraryMatchesScanRule(t *testing.T) {
+	var published, not int
 	names := []string{"[Judas] Show - 01 [WEB 480p].mkv", "[Kulot] Show - 02 [BD 1080p HEVC FLAC].mkv", "[SubsPlease] Show - 03 (1080p) [ABCD1234].mkv", "x.mkv"}
 	hints := []string{"default", "default", "{}", "", "{", "null", "[]", `{"attrs":5}`, `{"attrs":null}`, `{"attrs":{"group":7},"seadex":"best"}`, `{"seadex":"alt"}`, `{"grab_files":3}`}
 	for _, n := range names {
@@ -273,7 +361,12 @@ func TestLibraryMatchesScanRule(t *testing.T) {
 					break
 				}
 			}
-			r.add(libAsset{name: pick(names), state: pick(states), status: pick(statuses), hints: pick(hints), superseded: rnd.Intn(8) == 0, manual: rnd.Intn(8) == 0, episodes: eps})
+			root := 1 + rnd.Intn(len(libMedia))
+			rel := fmt.Sprintf("%s%d/%s", pick([]string{"d", "d/", "x/../d"}), r.n, pick(names))
+			if rnd.Intn(2) == 0 {
+				r.publish(1+rnd.Intn(2), importer.MediaPath(db.StorageRoot{MediaPath: libMedia[root-1]}, rel))
+			}
+			r.add(libAsset{name: pick(names), root: root, rel: rel, state: pick(states), status: pick(statuses), hints: pick(hints), superseded: rnd.Intn(8) == 0, manual: rnd.Intn(8) == 0, episodes: eps})
 		}
 		for _, aid := range []int{libAID, otherAID} {
 			for _, l := range []seadex.Listing{{AID: aid}, listedSomewhere()} {
@@ -288,8 +381,13 @@ func TestLibraryMatchesScanRule(t *testing.T) {
 				if !reflect.DeepEqual(got.Have, have) {
 					t.Errorf("seed %d aid %d: episodes\n%+v\nwant\n%+v", seed, aid, got.Have, have)
 				}
+				p, n := r.checkPublished(got)
+				published, not = published+p, not+n
 			}
 		}
+	}
+	if published == 0 || not == 0 {
+		t.Errorf("%d episodes published, %d not: want both", published, not)
 	}
 }
 
@@ -316,7 +414,7 @@ func (r *recorder) QueryRowContext(ctx context.Context, q string, args ...any) *
 
 // TestLibraryScansNoAssets: what a monitor costs must not grow with the rest
 // of the library. The only table read from end to end is storage_roots, and
-// assets that belong to other anime add no query.
+// neither more episodes nor assets of other anime add a query.
 func TestLibraryScansNoAssets(t *testing.T) {
 	ctx := context.Background()
 	r := newLibRig(t)
@@ -354,6 +452,9 @@ func TestLibraryScansNoAssets(t *testing.T) {
 	}
 	for range 30 {
 		r.add(libAsset{hints: `{"seadex":"best"}`, episodes: []int{201}})
+	}
+	for ep := 102; ep <= 112; ep++ {
+		r.add(libAsset{hints: "{}", episodes: []int{ep}})
 	}
 	if more := run(); len(more.queries) != len(rec.queries) {
 		t.Errorf("%d queries with a larger library, %d before", len(more.queries), len(rec.queries))

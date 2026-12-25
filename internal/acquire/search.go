@@ -147,11 +147,18 @@ func readLibrary(ctx context.Context, q *db.Queries, aid int, p quality.Profile,
 		} else {
 			delete(lib.AcquisitionOf, ref)
 		}
-		links, err := q.CountPublishedLinksTo(ctx, importer.MediaPath(rootOf[r.StorageRootID], r.RelPath))
-		if err != nil {
-			return lib, err
+		published := r.Published
+		// The row's answer is for the two paths as stored. Where cleaning
+		// changes the joined path, the link is looked up by the clean one.
+		root := rootOf[r.StorageRootID]
+		if target := importer.MediaPath(root, r.RelPath); target != root.MediaPath+"/"+r.RelPath {
+			links, err := q.CountPublishedLinksTo(ctx, target)
+			if err != nil {
+				return lib, err
+			}
+			published = links > 0
 		}
-		lib.State[ref] = monitor.Have{Identified: true, Published: links > 0, MeetsCutoff: ex.MeetsCutoff, Manual: ex.Manual}
+		lib.State[ref] = monitor.Have{Identified: true, Published: published, MeetsCutoff: ex.MeetsCutoff, Manual: ex.Manual}
 	}
 	for ref, id := range brokenOf {
 		if _, had := lib.Have[ref]; !had {
