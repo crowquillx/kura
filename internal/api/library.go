@@ -936,7 +936,8 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) error {
 			pendingUpgrades += n
 		}
 	}
-	if err := ar.Close(); err != nil {
+	ar.Close()
+	if err := ar.Err(); err != nil {
 		return err
 	}
 	since := store.FormatTime(s.app.Store.Clock().Add(-24 * time.Hour))

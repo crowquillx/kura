@@ -340,6 +340,9 @@ func (s *Server) handleRootHealth(w http.ResponseWriter, r *http.Request) error 
 		}
 		states[st] = n
 	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
 	out["assets_by_state"] = states
 	if root.Kind == importer.RootReference {
 		n, err := s.app.Store.R().CountReferenceEntriesOfRoot(ctx, root.ID)

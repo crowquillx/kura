@@ -360,7 +360,8 @@ func (s *Store) Dump(ctx context.Context, tables ...string) (string, error) {
 			}
 			sb.WriteByte('\n')
 		}
-		if err := rows.Close(); err != nil {
+		rows.Close()
+		if err := rows.Err(); err != nil {
 			return "", err
 		}
 	}
