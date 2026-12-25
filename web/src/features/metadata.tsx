@@ -327,7 +327,7 @@ function TMDBForm({ initial }: { initial: TMDBSettings }) {
     onSuccess: (_, body) => {
       toast.ok(body.clear_api_key ? "TMDB key removed" : "TMDB settings saved");
       setApiKey("");
-      void client.invalidateQueries({ queryKey: qk.tmdb });
+      return client.invalidateQueries({ queryKey: qk.tmdb });
     },
   });
   const fields = put.error instanceof ApiError ? put.error.fields : {};
@@ -340,7 +340,7 @@ function TMDBForm({ initial }: { initial: TMDBSettings }) {
   }
   return (
     <Card>
-      <form onSubmit={submit} className="flex flex-col gap-3 p-4" aria-label="TMDB">
+      <form onSubmit={submit} className="flex flex-col gap-3 p-4" aria-label="TMDB" inert={put.isPending}>
         <Checkbox label="Ask TMDB for season posters" hint="Off, nothing is asked; posters already downloaded stay in use." checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
         <Field label="API key or read access token" hint={initial.api_key_set ? "A key is stored. Leave empty to keep it." : "No key is stored: TMDB is not asked."} error={fields.api_key}>
           {(a) => (

@@ -1,7 +1,7 @@
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { refusal, renderWithQuery, stubApi } from "../test/server";
+import { type Answer, refusal, renderWithQuery, stubApi } from "../test/server";
 import { SeaDexSettings } from "./seadex";
 
 const STORED = { enabled: true, base_url: "https://seadex.test", cache_hours: 24 };
@@ -53,5 +53,17 @@ describe("SeaDex settings", () => {
     await user.clear(id);
     await user.click(run);
     await waitFor(() => expect(tests()).toEqual([{ anilist_id: 12 }, {}]));
+  });
+
+  it("takes no edits while a save runs, because its answer replaces the form", async () => {
+    let answer: (a: Answer) => void = () => undefined;
+    stubApi((c) => (c.method === "PUT" ? new Promise<Answer>((r) => (answer = r)) : { status: 200, body: STORED }));
+    const user = userEvent.setup();
+    renderWithQuery(<SeaDexSettings />);
+    const form = await screen.findByRole("form", { name: "SeaDex" });
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(form).toHaveAttribute("inert"));
+    answer({ status: 200, body: STORED });
+    await waitFor(() => expect(form).not.toHaveAttribute("inert"));
   });
 });

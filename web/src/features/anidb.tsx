@@ -278,7 +278,7 @@ export function AniDBForm({ initial }: { initial: AniDBSettings }) {
   }
 
   return (
-    <form onSubmit={submit} className="flex flex-col gap-5 p-4" aria-label="AniDB settings">
+    <form onSubmit={submit} className="flex flex-col gap-5 p-4" aria-label="AniDB settings" inert={save.isPending}>
       <Checkbox
         label="Use AniDB"
         hint="The switch for everything. Off, nothing leaves Kura for AniDB; stored metadata and identifications stay as they are."

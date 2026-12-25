@@ -269,11 +269,12 @@ export function SettingsForm({ data, names, label, text = {}, groups }: { data: 
   const term = filter.trim().toLowerCase();
   const changed = Object.entries(draft).filter(([k, v]) => !same(v, data.settings[k]?.value));
   const save = useMutation({
-    mutationFn: () => api.patch<Settings>("/settings", { body: Object.fromEntries(changed) }),
-    onSuccess: (next) => {
+    mutationFn: (sent: Record<string, unknown>) => api.patch<Settings>("/settings", { body: sent }),
+    onSuccess: (next, sent) => {
       client.setQueryData(qk.settings, next);
       for (const key of [qk.metadata, qk.backups, qk.ownership]) void client.invalidateQueries({ queryKey: key });
-      setDraft({});
+      // What was edited while the request ran stays, as an unsaved change.
+      setDraft((d) => Object.fromEntries(Object.entries(d).filter(([k, v]) => !(k in sent && same(v, sent[k])))));
       toast.ok("Settings saved");
     },
   });
@@ -296,7 +297,7 @@ export function SettingsForm({ data, names, label, text = {}, groups }: { data: 
   }
   function submit(e: FormEvent) {
     e.preventDefault();
-    save.mutate();
+    save.mutate(Object.fromEntries(changed));
   }
   return (
     <>

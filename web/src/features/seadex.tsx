@@ -50,7 +50,7 @@ function SeaDexForm({ initial }: { initial: SeaDexConfig }) {
   }
 
   return (
-    <form onSubmit={submit} className="flex flex-col gap-3" aria-label="SeaDex">
+    <form onSubmit={submit} className="flex flex-col gap-3" aria-label="SeaDex" inert={save.isPending}>
       <Checkbox
         label="Ask SeaDex which releases it recommends"
         hint="Used by profiles whose SeaDex mode is not “ignore”. A release is a pick by info hash, or by an exact file list when SeaDex hides the hash."

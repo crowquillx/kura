@@ -182,7 +182,7 @@ export function AniListConnection({ settings, go = (url) => void (window.locatio
         <li>Enter the client's ID and secret below, save, then connect.</li>
       </ol>
 
-      <form onSubmit={submit} className="flex flex-col gap-3" aria-label="AniList client">
+      <form onSubmit={submit} className="flex flex-col gap-3" aria-label="AniList client" inert={save.isPending}>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Client ID" error={fields.client_id}>
             {(a) => <Input {...a} value={clientId} onChange={(e) => setClientId(e.target.value)} autoComplete="off" spellCheck={false} inputMode="numeric" className="tnum" />}
@@ -323,7 +323,7 @@ export function AniListInbound({ settings, profiles }: { settings: AniListSettin
   }
 
   return (
-    <div className="flex flex-col" data-testid="anilist-inbound">
+    <div className="flex flex-col" data-testid="anilist-inbound" inert={save.isPending}>
       <div className="flex flex-col gap-2 border-b border-line p-4">
         <Checkbox
           label="Read the lists and apply the rules below"

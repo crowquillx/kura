@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { renderWithQuery, stubApi } from "../test/server";
+import { type Answer, renderWithQuery, stubApi } from "../test/server";
 import { ApiKeys } from "./Settings";
 
 function server() {
@@ -101,6 +101,32 @@ describe("General", () => {
     expect(field).toHaveValue(0.8);
     // Metadata keys have their own page.
     expect(screen.queryByText("metadata.images")).toBeNull();
+  });
+
+  it("keeps what is edited while a save runs, as an unsaved change", async () => {
+    const { General } = await import("./Settings");
+    const settings = (minutes: number) => ({
+      settings: {
+        "acquire.min_confidence": { value: 0.7, default: 0.7, type: "number", description: "" },
+        "scan.interval_minutes": { value: minutes, default: 15, type: "int", description: "" },
+      },
+    });
+    let answer: (a: Answer) => void = () => undefined;
+    stubApi((c) => (c.method === "PATCH" ? new Promise<Answer>((r) => (answer = r)) : { status: 200, body: settings(15) }));
+    renderWithQuery(<General />);
+    const user = userEvent.setup();
+    const scan = await screen.findByLabelText("Library scan interval (minutes)");
+    await user.clear(scan);
+    await user.type(scan, "30");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    const confidence = screen.getByLabelText("Confidence needed to grab a release without a person");
+    await user.clear(confidence);
+    await user.type(confidence, "0.9");
+    answer({ status: 200, body: settings(30) });
+    expect(await screen.findByText("Settings saved")).toBeInTheDocument();
+    expect(scan).toHaveValue(30);
+    expect(confidence).toHaveValue(0.9);
+    expect(screen.getByText("1 unsaved change")).toBeInTheDocument();
   });
 
   it("offers the obfuscated usenet pack policy as a choice under Searching", async () => {

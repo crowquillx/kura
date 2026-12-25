@@ -190,16 +190,17 @@ export function ProfileForm({ profile, initial, sourceTiers, view, onView, onSav
   const settled = checked === doc && !validation.isFetching;
 
   const save = useMutation({
-    mutationFn: () => {
-      const body = { name: name.trim(), document: doc };
+    mutationFn: (sent: { name: string; doc: ProfileDocument }) => {
+      const body = { name: sent.name.trim(), document: sent.doc };
       return profile ? api.put<QualityProfile>("/quality-profiles/{id}", { params: { id: profile.id }, body }) : api.post<QualityProfile>("/quality-profiles", { body });
     },
-    onSuccess: (p) => {
+    onSuccess: (p, sent) => {
       toast.ok(profile ? "Profile saved" : "Profile created", p.name);
       const next = typedDocument(p.document);
-      setDoc(next);
+      // What was edited while the request ran stays, as an unsaved change.
+      setDoc((d) => (d === sent.doc ? next : d));
       setSaved(JSON.stringify(next));
-      setName(p.name);
+      setName((n) => (n === sent.name ? p.name : n));
       void client.invalidateQueries({ queryKey: qk.profiles });
       onSaved(p);
     },
@@ -230,7 +231,8 @@ export function ProfileForm({ profile, initial, sourceTiers, view, onView, onSav
   const problems = Object.entries(errors);
 
   return (
-    <div className="flex flex-col gap-4" data-testid="profile-form">
+    // Creating leaves this form for the new profile's own, which edits made meanwhile would not reach.
+    <div className="flex flex-col gap-4" data-testid="profile-form" inert={!profile && save.isPending}>
       <div>
         <button type="button" onClick={onBack} className="inline-flex items-center gap-1 rounded-sm text-sm text-muted hover:text-fg">
           <IconChevronLeft /> Quality profiles
@@ -242,7 +244,7 @@ export function ProfileForm({ profile, initial, sourceTiers, view, onView, onSav
           className="flex flex-wrap items-start gap-3 p-4"
           onSubmit={(e) => {
             e.preventDefault();
-            save.mutate();
+            save.mutate({ name, doc });
           }}
         >
           <Field label="Profile name" error={saveFields.name} className="min-w-48 flex-1 sm:max-w-sm">
