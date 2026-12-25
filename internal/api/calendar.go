@@ -111,8 +111,10 @@ func (s *Server) calendar(ctx context.Context, start, end, today time.Time, moni
 		monitorOf[int(m.AnidbAid)] = m
 	}
 	aids := map[int]bool{}
-	for aid := range monitorOf {
-		aids[aid] = true
+	for aid, m := range monitorOf {
+		if m.Enabled != 0 || !monitoredOnly {
+			aids[aid] = true
+		}
 	}
 	if !monitoredOnly {
 		for aid := range view.inLib {

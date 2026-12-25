@@ -47,7 +47,7 @@ func TestCalendarThroughTheAPI(t *testing.T) {
 	}
 
 	prof := h.defaultProfile()
-	h.want(h.do("POST", "/monitors", M{"aid": testfakes.AIDNagai, "mode": "missing", "profile_id": prof}), 201)
+	mon := h.want(h.do("POST", "/monitors", M{"aid": testfakes.AIDNagai, "mode": "missing", "profile_id": prof}), 201).Body["id"]
 	only := h.want(h.do("GET", rng+"&monitored_only=true", nil), 200)
 	if len(items(only)) != 1 || items(only)[0]["aid"] != float64(testfakes.AIDNagai) || items(only)[0]["monitored"] != true || items(only)[0]["anime_id"] != nil || items(only)[0]["status"] != "missing" {
 		t.Fatalf("monitored only: %s", only.Raw)
@@ -55,6 +55,11 @@ func TestCalendarThroughTheAPI(t *testing.T) {
 	if all := h.want(h.do("GET", rng, nil), 200); all.Body["total"] != float64(4) {
 		t.Fatalf("after monitoring: %s", all.Raw)
 	}
+	h.want(h.do("PATCH", fmt.Sprintf("/monitors/%v", mon), M{"enabled": false}), 200)
+	if r := h.want(h.do("GET", rng+"&monitored_only=true", nil), 200); len(items(r)) != 0 {
+		t.Fatalf("monitored only, with the monitor switched off: %s", r.Raw)
+	}
+	h.want(h.do("PATCH", fmt.Sprintf("/monitors/%v", mon), M{"enabled": true}), 200)
 
 	for _, bad := range []string{"/calendar", "/calendar?start=" + day(0), "/calendar?start=" + day(0) + "&end=" + day(-1), "/calendar?start=2026-01-01&end=2027-01-02", "/calendar?start=yesterday&end=" + day(0)} {
 		if r := h.do("GET", bad, nil); r.Status != 422 {
