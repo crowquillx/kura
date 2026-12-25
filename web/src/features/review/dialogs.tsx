@@ -379,7 +379,7 @@ export function BulkConfirmDialog({ item, onClose }: { item: IdentificationListI
   const [note, setNote] = useState("");
   const [preview, setPreview] = useState<{ sig: string; result: BulkResult } | null>(null);
 
-  const offsetNumber = Number(offset);
+  const offsetNumber = Number(offset.replace("−", "-"));
   const valid = anime !== null && Number.isInteger(offsetNumber);
   const input: BulkInput | null = valid && anime ? { root_id: item.asset.storage_root_id, release_folder: item.asset.release_folder, aid: anime.aid, kind, offset: offsetNumber } : null;
   const current = input && preview && preview.sig === signature(input) ? preview.result : null;
@@ -452,8 +452,8 @@ export function BulkConfirmDialog({ item, onClose }: { item: IdentificationListI
               </Select>
             )}
           </Field>
-          <Field label="Offset" hint="Added to the number in each name. Use −12 when a release numbers a second season from 13." error={fields.offset ?? (Number.isInteger(offsetNumber) ? undefined : "A whole number.")}>
-            {(a) => <Input {...a} value={offset} onChange={(e) => setOffset(e.target.value)} inputMode="numeric" />}
+          <Field label="Offset" hint="Added to the number in each name. Use -12 when a release numbers a second season from 13." error={fields.offset ?? (Number.isInteger(offsetNumber) ? undefined : "A whole number.")}>
+            {(a) => <Input {...a} value={offset} onChange={(e) => setOffset(e.target.value)} />}
           </Field>
           <Field label="Note (optional)" error={fields.note}>
             {(a) => <Input {...a} value={note} onChange={(e) => setNote(e.target.value)} maxLength={2000} />}

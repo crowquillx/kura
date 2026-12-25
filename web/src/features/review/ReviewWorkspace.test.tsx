@@ -238,6 +238,20 @@ describe("review keyboard flow", () => {
     expect(api.decisions()).toHaveLength(1);
   });
 
+  it("takes a negative offset for a whole folder, also with the minus sign of a text", async () => {
+    server();
+    const { user } = setup();
+    await screen.findByTestId("review-list");
+    await user.keyboard("b");
+    const field = within(await screen.findByRole("dialog")).getByLabelText("Offset");
+    expect(field).not.toHaveAttribute("inputmode", "numeric");
+    await user.clear(field);
+    await user.type(field, "\u221212");
+    expect(field).not.toBeInvalid();
+    await user.type(field, "x");
+    expect(field).toBeInvalid();
+  });
+
   it("puts the item back when the server refuses", async () => {
     const api = server({ failConfirm: true });
     const { user, client } = setup();
