@@ -1066,8 +1066,8 @@ func (s *Server) handleCandidates(w http.ResponseWriter, r *http.Request) error 
 func (s *Server) haveEpisodes(ctx context.Context) (map[domain.EpisodeRef]bool, error) {
 	rows, err := s.app.Store.ReadDB().QueryContext(ctx, `SELECT DISTINCT an.anidb_aid, e.kind, e.number
 		FROM asset_episodes ae JOIN episodes e ON e.id = ae.episode_id JOIN anime an ON an.id = e.anime_id
-		JOIN identifications i ON i.id = ae.identification_id
-		WHERE an.anidb_aid IS NOT NULL AND i.current = 1 AND i.status IN ('auto', 'confirmed')`)
+		JOIN identifications i ON i.id = ae.identification_id JOIN media_assets a ON a.id = ae.asset_id
+		WHERE a.state <> 'retired' AND an.anidb_aid IS NOT NULL AND i.current = 1 AND i.status IN ('auto', 'confirmed')`)
 	if err != nil {
 		return nil, err
 	}

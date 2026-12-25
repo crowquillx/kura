@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"testing"
 
@@ -141,6 +142,28 @@ func TestReviewHelpThroughTheAPI(t *testing.T) {
 		if m := e.(map[string]any); m["kind"] == "R" && m["number"] == float64(103) && m["title"] != "A Made-up Title" {
 			t.Errorf("episode list: %v", m)
 		}
+	}
+	// A file counts until it is retired.
+	inLibrary := func() any {
+		t.Helper()
+		for _, e := range items(h.want(h.do("GET", path, nil), 200))[0]["episodes"].([]any) {
+			if m := e.(map[string]any); m["kind"] == "R" && m["number"] == float64(1) {
+				return m["in_library"]
+			}
+		}
+		t.Fatal("episode 1 is not listed")
+		return nil
+	}
+	if inLibrary() != true {
+		t.Error("episode 1 is in the library")
+	}
+	held, err := h.rt.Store.Q().ListEpisodeAssets(ctx, sql.NullInt64{Int64: 239, Valid: true})
+	h.must(err)
+	for _, a := range held {
+		h.must(h.rt.Store.Q().SetAssetState(ctx, db.SetAssetStateParams{State: "retired", LastSeenAt: h.rt.Store.Now(), ID: a.AssetID}))
+	}
+	if inLibrary() != false {
+		t.Error("episode 1 is in the library, though its file is retired")
 	}
 	// A search answers with the anime alone.
 	if s := h.want(h.do("GET", path+"?q=naruto", nil), 200); len(s.Body["refs"].([]any)) != 0 || len(s.Body["suggestions"].([]any)) != 0 {
