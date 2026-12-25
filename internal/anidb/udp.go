@@ -201,6 +201,18 @@ func (u *UDP) send(ctx context.Context, cmd string, params []param) (Reply, erro
 		u.metrics.request("udp", "error")
 		return Reply{}, fmt.Errorf("anidb: sending %s failed", cmd)
 	}
+	// A cancelled context ends the read at once. The deadline is not touched
+	// after send returns: the next exchange sets its own.
+	conn, woken := u.conn, make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(woken)
+		_ = conn.SetReadDeadline(time.Now())
+	})
+	defer func() {
+		if !stop() {
+			<-woken
+		}
+	}()
 	buf := make([]byte, maxPacket)
 	for {
 		n, from, err := u.conn.ReadFromUDP(buf)
