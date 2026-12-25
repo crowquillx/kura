@@ -66,6 +66,46 @@ type seen struct {
 	roots  []int64
 }
 
+// authRestored reports whether an acquisition in auth_failure can go on:
+// the backend it needs next accepts its credential. An acquisition stopped
+// before a submission has no backend recorded; the one that refused is the
+// one the submission would choose again.
+func (e *Engine) authRestored(ctx context.Context, a db.Acquisition) (bool, error) {
+	id := a.BackendID
+	cands := e.decodeCandidates(a.Candidates)
+	switch a.ResumeState {
+	case "":
+		return false, nil
+	case StSearching:
+		if int(a.CandidateIndex) >= len(cands) {
+			return true, nil // nothing left to submit
+		}
+		rows, err := e.backendsFor(ctx, cands[a.CandidateIndex].Protocol, false, e.profileOf(ctx, a.ProfileID))
+		if err != nil || len(rows) == 0 {
+			return false, err
+		}
+		id = store.NullInt(rows[0].ID)
+	case StNotCached:
+		choices, err := e.uncachedChoices(ctx, a, cands)
+		if err != nil {
+			return false, err
+		}
+		if len(choices) == 0 {
+			return true, nil // no uncached download any more: the next candidate
+		}
+		id = store.NullInt(choices[0].backend.ID)
+	}
+	if !id.Valid {
+		return false, nil
+	}
+	b, _, err := e.Backend(ctx, id.Int64)
+	if err != nil {
+		return false, nil
+	}
+	_, err = b.Ping(ctx)
+	return err == nil, nil
+}
+
 // Reconcile compares what Kura believes with what is there, with metadata
 // calls only.
 //
@@ -246,14 +286,9 @@ func (e *Engine) Reconcile(ctx context.Context) (ReconcileReport, error) {
 				settle[a.AnidbAid] = true
 				continue
 			case StAuthFailure:
-				if !a.BackendID.Valid || a.ResumeState == "" {
-					continue
-				}
-				b, _, err := e.Backend(ctx, a.BackendID.Int64)
-				if err != nil {
-					continue
-				}
-				if _, err := b.Ping(ctx); err != nil {
+				if back, err := e.authRestored(ctx, a); err != nil {
+					return rep, err
+				} else if !back {
 					continue
 				}
 				resume := a.ResumeState

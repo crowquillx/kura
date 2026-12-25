@@ -377,3 +377,44 @@ func TestUncachedFallbackSkipsBlocklisted(t *testing.T) {
 		t.Fatalf("state %s hash %s index %d adds %v", a.State, a.InfoHash, a.CandidateIndex, second.Adds)
 	}
 }
+
+// TestAuthFailureBeforeSubmission: a backend that refuses the credential at
+// the first submission has no job and is not recorded; the acquisition
+// still resumes when the credential is right.
+func TestAuthFailureBeforeSubmission(t *testing.T) {
+	for _, c := range []struct {
+		resume, hash string
+		backend      int // which backend's token is wrong
+	}{
+		{acquire.StSearching, h40('a'), 0},
+		{acquire.StNotCached, h40('1'), 1},
+	} {
+		t.Run(c.resume, func(t *testing.T) {
+			r := newAcqRig(t)
+			fakes := []*testfakes.Decypharr{r.dec, r.uncachedRig(quality.UncachedFallback)}
+			cands := []acquire.Candidate{torrentCand("a", relSubs, 'a')}
+			if c.resume == acquire.StNotCached {
+				cands = []acquire.Candidate{torrentCand("x", "x", '1'), torrentCand("y", "y", '2')}
+			}
+			fakes[c.backend].Token = "another-token"
+			id := r.grab3(cands...)
+			r.must(r.drive())
+			a, err := r.a.Store.Q().GetAcquisition(r.ctx, id)
+			r.must(err)
+			if a.State != acquire.StAuthFailure || a.ResumeState != c.resume || a.BackendID.Valid {
+				t.Fatalf("state %s resume %q backend %v", a.State, a.ResumeState, a.BackendID)
+			}
+			if rep, err := r.engine().Reconcile(r.ctx); err != nil || rep.AuthRestored != 0 {
+				t.Fatalf("reconcile with the bad token: %+v %v", rep, err)
+			}
+			fakes[c.backend].Token = acqToken
+			if rep, err := r.engine().Reconcile(r.ctx); err != nil || rep.AuthRestored != 1 {
+				t.Fatalf("reconcile with the good token: %+v %v", rep, err)
+			}
+			r.must(r.drive())
+			if a, err = r.a.Store.Q().GetAcquisition(r.ctx, id); err != nil || a.InfoHash != c.hash || fakes[c.backend].Adds[c.hash] != 1 {
+				t.Fatalf("after the return: %s hash %s adds %v: %v", a.State, a.InfoHash, fakes[c.backend].Adds, err)
+			}
+		})
+	}
+}
