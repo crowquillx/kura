@@ -210,6 +210,10 @@ func TestStatusFollowsTheDates(t *testing.T) {
 		{"2026-10-01", "2027-03-01", "Continuing"},
 		{"2027-01-01", "", "Upcoming"},
 		{"2026", "", ""},
+		{"2002-10-03", "2007-02", "Ended"},
+		{"2002-10-03", "2007", "Ended"},
+		{"2026-10-01", now.Format("2006-01"), "Continuing"},
+		{"2026-10-01", now.Format("2006"), "Continuing"},
 		{"", "", ""},
 	} {
 		if got := status(&Meta{StartDate: c.start, EndDate: c.end}, now); got != c.want {

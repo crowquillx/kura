@@ -54,7 +54,7 @@ func (x libraryExtras) airing(aid int64) string {
 	switch {
 	case m.StartDate != "" && m.StartDate > x.today:
 		return "upcoming"
-	case m.EndDate != "" && m.EndDate <= x.today:
+	case library.Ended(m.EndDate, x.today):
 		return "finished"
 	case m.StartDate != "":
 		return "airing"

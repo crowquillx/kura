@@ -122,6 +122,14 @@ func TestAiringSchedule(t *testing.T) {
 			// No AniList record: AniDB's end date, which has passed, says
 			// the anime has finished.
 			[]string{"R1 day 12-05"}, true},
+		{"AniDB's end date is only a month, and past",
+			func(t *testing.T, a *App) {
+				if err := a.Store.Q().UpsertAniDBAnime(ctx, db.UpsertAniDBAnimeParams{Aid: aid, Type: "TV Series", EpisodeCount: 1, StartDate: "2002-10-03", EndDate: "2007-02",
+					Ratings: "{}", Tags: "[]", Source: "http", FetchedAt: a.Store.Now(), ChangedAt: a.Store.Now()}); err != nil {
+					t.Fatal(err)
+				}
+			},
+			[]string{}, true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

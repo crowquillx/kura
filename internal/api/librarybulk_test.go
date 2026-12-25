@@ -6,8 +6,23 @@ import (
 	"time"
 
 	"github.com/crowquillx/kura/internal/domain"
+	"github.com/crowquillx/kura/internal/library"
 	"github.com/crowquillx/kura/internal/testfakes"
 )
+
+// TestAiringReadsPartialEndDates: an end date may be only a year, or a year
+// and a month; the anime is finished once that whole period is past.
+func TestAiringReadsPartialEndDates(t *testing.T) {
+	for end, want := range map[string]string{
+		"": "airing", "2026-12-24": "finished", "2026-12-26": "airing",
+		"2026-11": "finished", "2026-12": "airing", "2025": "finished", "2026": "airing",
+	} {
+		x := libraryExtras{today: "2026-12-25", merged: map[int]*library.Meta{1: {StartDate: "2020-01-05", EndDate: end}}}
+		if got := x.airing(1); got != want {
+			t.Errorf("end date %q: %s, want %s", end, got, want)
+		}
+	}
+}
 
 // TestLibraryFiltersAndBulkMonitors: the library list says whether each
 // anime is monitored, whether it airs and when next, filters by those,
