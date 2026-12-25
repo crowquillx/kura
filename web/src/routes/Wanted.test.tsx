@@ -1,8 +1,9 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { WantedAll, WantedAllItem, WantedMonitorSummary } from "../api/types";
-import { renderRouted, stubApi } from "../test/server";
+import type { QualityProfile, WantedAll, WantedAllItem, WantedMonitorSummary } from "../api/types";
+import { MonitorForm } from "../features/monitor";
+import { refusal, renderRouted, stubApi } from "../test/server";
 import { Waiting } from "./Library";
 import { WantedPage } from "./Wanted";
 
@@ -101,6 +102,17 @@ describe("Wanted", () => {
     renderRouted(<WantedPage />);
     expect(await screen.findByTestId("wanted-empty")).toHaveTextContent("Nothing is monitored");
     expect(screen.queryByTestId("wanted-search-all")).toBeNull();
+  });
+});
+
+describe("MonitorForm", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("shows the refusal of an anime the datasets do not know", async () => {
+    stubApi((c) => (c.path === "/monitors" ? refusal(422, "validation_failed", "invalid", { aid: "the datasets do not know this AniDB anime" }) : undefined));
+    renderRouted(<MonitorForm aid={999999} profiles={[{ id: 1, name: "Default" } as QualityProfile]} />);
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Start monitoring" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("the datasets do not know this AniDB anime");
   });
 });
 

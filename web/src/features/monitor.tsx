@@ -97,7 +97,9 @@ export function MonitorForm({ aid, monitor, profiles, onSaved }: MonitorFormProp
     },
   });
   const fields = save.error instanceof ApiError ? save.error.fields : {};
-  const other = save.error && Object.keys(fields).length === 0 ? save.error : null;
+  // The form has no field for the anime itself: a problem with it is shown as a whole.
+  const known = ["mode", "profile_id", "episodes"];
+  const other = save.error && !Object.keys(fields).some((f) => known.includes(f)) ? save.error : null;
 
   function submit(e: FormEvent) {
     e.preventDefault();
