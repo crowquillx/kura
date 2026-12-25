@@ -524,6 +524,9 @@ func Compare(p Profile, c Candidate, d Decision, wanted map[domain.EpisodeRef]bo
 		case !p.UpgradesAllowed():
 			v.Needless = append(v.Needless, ref)
 			why = append(why, "the profile does not allow upgrades")
+		case p.SeaDex == SeaDexUpgradeTarget && c.SeaDexListed && c.SeaDex == SeaDexBest:
+			// The target itself, and the library holds something else.
+			v.Upgrade = append(v.Upgrade, ref)
 		case ex.Group != "" && strings.EqualFold(ex.Group, c.Attrs.Group.Value) && ex.SourceTier == c.Attrs.SourceTier() && c.Attrs.Version.Value > ex.Version:
 			v.Upgrade = append(v.Upgrade, ref) // a higher version of the same release
 		case p.Arr != nil:

@@ -240,7 +240,7 @@ The profile's `seadex` mode keeps its meaning: `ignore` adds nothing, `require` 
 ### Cutoff and upgrades
 
 - An episode is at the cutoff when its quality item is at or above the profile's cutoff item **and** its format score is at or above `cutoff_format_score` (`UpgradableSpecification.CutoffNotMet`).
-- A release upgrades an episode below the cutoff when its quality item ranks higher, or, within the same item, when its format score is higher by at least `min_upgrade_format_score` and the library's is below `cutoff_format_score`. A lower quality item never upgrades (`UpgradableSpecification.IsUpgradable`).
+- A release upgrades an episode below the cutoff when its quality item ranks higher, or, within the same item, when its format score is higher by at least `min_upgrade_format_score` and the library's is below `cutoff_format_score`. A lower quality item never upgrades (`UpgradableSpecification.IsUpgradable`). One exception: with `seadex` at `upgrade_target`, the best pick replaces anything that is not one, whatever its quality item and score.
 - Upgrades happen only when **both** Sonarr's `upgradeAllowed` and Kura's `upgrades.allowed` are on. A pinned asset is never replaced.
 - A higher version of the same group still replaces a lower one (`prefer_higher_version`). Sonarr's own proper and repack rules are not implemented.
 - The library's side is scored from the file name and its folder's name, with the same formats.

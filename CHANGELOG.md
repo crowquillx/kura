@@ -76,6 +76,7 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 - **Webhook retries honour a `Retry-After` that is a date**, as they did one in seconds. The message no longer runs out of attempts before the time the receiver named.
 - **A publish recovers when a folder was replaced by a file.** After a crash with a directory or sidecar still to be made beneath such a path, every later publish failed until the path was repaired by hand.
 - **A smaller preference no longer outvotes a larger one.** In a profile with five or more group tiers, a 720p release of a top group could rank above a 1080p one. And a remux could rank above a SeaDex pick from a lower source. The resolution points double for such a profile, and the SeaDex points are now 20,000,000 and 10,000,000.
+- **`upgrade_target` works under a profile taken from Sonarr.** The best SeaDex pick was refused when the file in the library was at Sonarr's cutoff or scored as high. It now replaces it.
 
 ## [0.2.1] - 2026-12-11
 

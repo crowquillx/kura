@@ -232,6 +232,35 @@ func TestArrCutoffAndUpgrade(t *testing.T) {
 	}
 }
 
+// TestArrSeaDexUpgradeTarget: in mode upgrade_target the best pick replaces
+// anything else, whatever Sonarr's cutoff and scores say, and once.
+func TestArrSeaDexUpgradeTarget(t *testing.T) {
+	p := arrProfile(ArrFormat{Name: "Top", Score: 1000, Specifications: []ArrSpec{titleSpec(`\[top\]`, true, false)}})
+	p.SeaDex = SeaDexUpgradeTarget
+	ref := domain.EpisodeRef{AID: 1, Kind: domain.KindRegular, Number: 1}
+	action := func(have, haveMark, title, mark string) string {
+		h, c := arrCand(have), arrCand(title)
+		c.SeaDex, c.SeaDexListed = mark, true
+		ex := EvaluateExisting(p, 1, h.Attrs, []string{have}, haveMark, true, false)
+		return Compare(p, c, Evaluate(p, c), map[domain.EpisodeRef]bool{ref: true}, map[domain.EpisodeRef]Existing{ref: ex}).Action
+	}
+	const top, pick = "[top] Show - 01 [BD 1080p]", "[pick] Show - 01 [BD 1080p]"
+	for _, tc := range []struct{ name, have, haveMark, cand, mark, want string }{
+		{"the pick over a release at Sonarr's cutoff", top, "", pick, SeaDexBest, ActionUpgrade},
+		{"the pick in a lower quality", top, "", "[pick] Show - 01 [WEB-DL 1080p]", SeaDexBest, ActionUpgrade},
+		{"an alternative is not the target", top, "", pick, SeaDexAlt, ActionSkip},
+		{"the pick is in the library", pick, SeaDexBest, pick, SeaDexBest, ActionSkip},
+	} {
+		if got := action(tc.have, tc.haveMark, tc.cand, tc.mark); got != tc.want {
+			t.Errorf("%s: %s, want %s", tc.name, got, tc.want)
+		}
+	}
+	p.Upgrades.Allowed = false
+	if got := action(top, "", pick, SeaDexBest); got != ActionSkip {
+		t.Errorf("with upgrades off: %s", got)
+	}
+}
+
 // TestArrOptimiserMargins pins the two meanings a band has for the
 // optimiser under an arr profile: comparable is 100 format points, and a
 // whole band is a quality item or 1000 format points.
