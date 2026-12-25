@@ -17,6 +17,14 @@ export interface TooltipProps {
 /** Half the widest tooltip (max-w-64) plus a margin: how close to the viewport edge its centre may come. */
 const HALF = 136;
 
+function placement(trigger: Element): { left: number; top: number; below: boolean } {
+  const r = trigger.getBoundingClientRect();
+  const vw = window.innerWidth || 1024;
+  const below = r.top < 72;
+  const left = Math.min(Math.max(r.left + r.width / 2, Math.min(HALF, vw / 2)), Math.max(vw - HALF, vw / 2));
+  return { left, top: below ? r.bottom + 6 : r.top - 6, below };
+}
+
 function keyboardFocus(el: Element): boolean {
   try {
     return el.matches(":focus-visible");
@@ -42,16 +50,12 @@ export function Tooltip({ text, children, toggle = false }: TooltipProps) {
   const [hover, setHover] = useState(false);
   const [focus, setFocus] = useState(false);
   const [pinned, setPinned] = useState(false);
-  const [pos, setPos] = useState<{ left: number; top: number; below: boolean } | null>(null);
+  const [pos, setPos] = useState<ReturnType<typeof placement> | null>(null);
   const open = hover || focus || pinned;
 
   useLayoutEffect(() => {
     if (!open || !wrap.current) return;
-    const r = wrap.current.getBoundingClientRect();
-    const vw = window.innerWidth || 1024;
-    const below = r.top < 72;
-    const left = Math.min(Math.max(r.left + r.width / 2, Math.min(HALF, vw / 2)), Math.max(vw - HALF, vw / 2));
-    setPos({ left, top: below ? r.bottom + 6 : r.top - 6, below });
+    setPos(placement(wrap.current));
   }, [open]);
 
   useEffect(() => {
@@ -61,15 +65,21 @@ export function Tooltip({ text, children, toggle = false }: TooltipProps) {
       setFocus(false);
       setPinned(false);
     };
+    // Focus outlasts a scroll: the browser scrolls a newly focused trigger into view.
+    const scrolled = () => {
+      setHover(false);
+      setPinned(false);
+      if (wrap.current) setPos(placement(wrap.current));
+    };
     const outside = (e: PointerEvent) => {
       const t = e.target as Node;
       if (wrap.current && !wrap.current.contains(t) && !tip.current?.contains(t)) hide();
     };
-    window.addEventListener("scroll", hide, true);
+    window.addEventListener("scroll", scrolled, true);
     window.addEventListener("resize", hide);
     document.addEventListener("pointerdown", outside);
     return () => {
-      window.removeEventListener("scroll", hide, true);
+      window.removeEventListener("scroll", scrolled, true);
       window.removeEventListener("resize", hide);
       document.removeEventListener("pointerdown", outside);
     };
@@ -124,16 +134,13 @@ export function Tooltip({ text, children, toggle = false }: TooltipProps) {
           : {}),
       })}
       {createPortal(
-        // The text can be pointed at too, so the pointer can rest on it while reading.
+        // The text can be pointed at too, so the pointer can rest on it while reading:
+        // React counts it as inside the wrapper, whose enter and leave cover it.
         <span
           ref={tip}
           role="tooltip"
           id={id}
           hidden={!open}
-          onPointerEnter={() => window.clearTimeout(leave.current)}
-          onPointerLeave={(e) => {
-            if (e.pointerType === "mouse") leave.current = window.setTimeout(() => setHover(false), 120);
-          }}
           style={pos ? { left: pos.left, top: pos.top } : undefined}
           className={cx(
             "fixed z-[60] w-max max-w-64 -translate-x-1/2 whitespace-normal rounded-md border border-line-strong bg-raised px-2 py-1 text-left text-xs font-normal leading-snug text-fg shadow-pop",
