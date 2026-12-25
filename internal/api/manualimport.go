@@ -53,7 +53,7 @@ func realFolders(ctx context.Context, fsys fsmeta.FS, root db.StorageRoot, rel s
 	cur := root.Path
 	for _, part := range strings.Split(rel, "/") {
 		next := path.Join(cur, part)
-		typ := fsmeta.TypeOther
+		var typ fsmeta.Type
 		if root.Kind == importer.RootReference {
 			entries, err := fsys.ReadDir(ctx, cur)
 			if err != nil {
