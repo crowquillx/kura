@@ -289,19 +289,20 @@ function Conflicts({ aid }: { aid: number | undefined }) {
   const [text, setText] = useState(aid ? String(aid) : "");
   const [offset, setOffset] = useState(0);
   const q = useQuery(mappingConflictsQuery(aid, CONFLICTS_PAGE, offset));
+  const wanted = text.trim();
+  const wrong = wanted !== "" && !/^[1-9]\d*$/.test(wanted);
   function submit(e: FormEvent) {
     e.preventDefault();
-    const n = Number(text);
     setOffset(0);
-    void navigate({ search: (prev) => ({ ...prev, aid: Number.isInteger(n) && n > 0 ? n : undefined }) });
+    void navigate({ search: (prev) => ({ ...prev, aid: wanted === "" ? undefined : Number(wanted) }) });
   }
   return (
     <div className="flex flex-col gap-3">
       <form onSubmit={submit} className="flex flex-wrap items-end gap-2" aria-label="Filter conflicts">
-        <Field label="AniDB anime ID" className="w-40" error={numberError(text)}>
+        <Field label="AniDB anime ID" className="w-40" error={wrong ? "A positive whole number." : undefined}>
           {(a) => <Input {...a} value={text} onChange={(e) => setText(e.target.value)} inputMode="numeric" placeholder="all anime" />}
         </Field>
-        <Button type="submit" disabled={numberError(text) !== undefined}>
+        <Button type="submit" disabled={wrong}>
           Filter
         </Button>
         {q.data ? <span className="pb-2 text-sm text-muted tnum">{num(q.data.total)} conflicts</span> : null}

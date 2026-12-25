@@ -218,6 +218,20 @@ describe("AniDB test with a draft", () => {
     expect(calls.some((c) => c.method === "PUT")).toBe(false);
   });
 
+  it("refuses a number that is none, instead of keeping the stored one unsaid", async () => {
+    const user = userEvent.setup();
+    renderWithQuery(<AniDBForm initial={SETTINGS} />);
+    const version = screen.getByLabelText("HTTP client version");
+    await user.clear(version);
+    await user.type(version, "v2");
+    expect(version).toBeInvalid();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(screen.getByTestId("anidb-test-button")).toBeDisabled();
+    await user.clear(version);
+    expect(version).toBeValid();
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
   it("sends a typed password with the draft, and shows the server's field errors at the fields", async () => {
     const calls = stubApi((c) => (c.path === "/settings/anidb/test" ? refusal(422, "validation_failed", "invalid", { http_client: "lower-case letters and digits only" }) : undefined));
     const user = userEvent.setup();
