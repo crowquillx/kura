@@ -1394,6 +1394,19 @@ func TestMissingRoot(t *testing.T) {
 	if _, err := e.pub.Plan(bg, Desired{}, NewOwned()); !errors.Is(err, ErrRootUnavailable) {
 		t.Errorf("Plan on a file = %v", err)
 	}
+	// Only a library that is yet to be created is planned without a root.
+	must(t, os.Remove(e.root))
+	cfg := e.pub.cfg
+	cfg.NewRoot = true
+	pub, err := New(cfg)
+	must(t, err)
+	pl, err := pub.Plan(bg, scenario.first(e), NewOwned())
+	if err != nil || len(pl.Ops) == 0 {
+		t.Errorf("Plan of a new root = %d operations, %v", len(pl.Ops), err)
+	}
+	if _, err := os.Lstat(e.root); !os.IsNotExist(err) {
+		t.Errorf("Plan created the root: %v", err)
+	}
 }
 
 func TestManifestOnlyCleanup(t *testing.T) {

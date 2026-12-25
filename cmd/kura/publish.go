@@ -67,14 +67,29 @@ func (a *env) cmdPublish(args []string) error {
 		if err != nil {
 			return err
 		}
-		if err := os.MkdirAll(abs, 0o755); err != nil {
+		others, err := q.ListPresentations(ctx)
+		if err != nil {
 			return err
 		}
-		if _, err := q.InsertPresentation(ctx, db.InsertPresentationParams{Name: *name, RootPath: abs, Mode: *mode, NamingOptions: "{}", CreatedAt: a.store.Now()}); err != nil {
-			return err
+		for _, o := range others {
+			if o.RootPath == abs {
+				return fmt.Errorf("presentation %q already has root %s", o.Name, abs)
+			}
 		}
-		if pres, err = q.GetPresentationByName(ctx, *name); err != nil {
-			return err
+		if *dryRun {
+			// Not stored: ID 0 stands for a presentation that is yet to be
+			// created, with the defaults of its columns.
+			pres = db.Presentation{Name: *name, RootPath: abs, Mode: *mode, NamingOptions: "{}", ShowIDMode: library.ShowIDNone, SeasonOrder: library.SeasonOrderRelease}
+		} else {
+			if err := os.MkdirAll(abs, 0o755); err != nil {
+				return err
+			}
+			if _, err := q.InsertPresentation(ctx, db.InsertPresentationParams{Name: *name, RootPath: abs, Mode: *mode, NamingOptions: "{}", CreatedAt: a.store.Now()}); err != nil {
+				return err
+			}
+			if pres, err = q.GetPresentationByName(ctx, *name); err != nil {
+				return err
+			}
 		}
 	} else if err != nil {
 		return err

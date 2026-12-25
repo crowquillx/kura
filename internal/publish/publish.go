@@ -216,6 +216,10 @@ type Config struct {
 	// size. Without it such entries are reported in Plan.Drifted and left
 	// alone. Use it after a power loss or a database restore.
 	RepairDrift bool
+	// NewRoot lets Plan take a Root that does not exist for an empty one: a
+	// dry run for a library that is yet to be created. Any other missing
+	// root is an error, because it may be a mount that is down.
+	NewRoot bool
 }
 
 // Publisher plans and applies changes to one library root. It is safe for

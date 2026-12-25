@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"path"
 	"slices"
@@ -94,6 +95,9 @@ type tree struct {
 // never follows a symlink and never looks at a target.
 func (p *Publisher) scan(ctx context.Context, needTarget, needSize func(rel string) bool) (*tree, error) {
 	ri, err := p.fs.Stat(ctx, p.root)
+	if p.cfg.NewRoot && errors.Is(err, fs.ErrNotExist) {
+		return &tree{entries: map[string]*actual{}, nchild: map[string]int{}}, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrRootUnavailable, err)
 	}

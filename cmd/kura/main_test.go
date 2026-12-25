@@ -99,11 +99,18 @@ func TestSmoke(t *testing.T) {
 	if out := k.run(0, "publish", "--presentation", "anidb", "--root", lib, "--mode", "anidb", "--dry-run"); !strings.Contains(out, "create_link=3") || !strings.Contains(out, "changed=0") {
 		t.Errorf("dry run:\n%s", out)
 	}
-	if entries, _ := os.ReadDir(lib); len(entries) != 0 {
-		t.Fatalf("dry run wrote %d entries", len(entries))
+	if _, err := os.Lstat(lib); !os.IsNotExist(err) {
+		t.Fatalf("the dry run created the library root: %v", err)
 	}
-	if out := k.run(0, "publish", "--presentation", "anidb"); !strings.Contains(out, "new folder names 1") || !strings.Contains(out, "missing kept 1") || !strings.Contains(out, "failed=0") {
+	if out := k.run(0, "presentation", "list"); strings.Contains(out, lib) {
+		t.Fatalf("the dry run stored the presentation:\n%s", out)
+	}
+	k.run(0, "publish", "--presentation", "anidb", "--root", lib+"-new", "--dry-run") // mode franchise
+	if out := k.run(0, "publish", "--presentation", "anidb", "--root", lib, "--mode", "anidb"); !strings.Contains(out, "new folder names 1") || !strings.Contains(out, "missing kept 1") || !strings.Contains(out, "failed=0") {
 		t.Errorf("publish:\n%s", out)
+	}
+	if out := k.run(1, "publish", "--presentation", "other", "--root", lib, "--dry-run"); !strings.Contains(out, "already has root") {
+		t.Errorf("dry run on the root of another presentation:\n%s", out)
 	}
 	link := filepath.Join(lib, "Naruto [anidb-239]", "Season 01", "Naruto - S01E104.mkv")
 	if target, err := os.Readlink(link); err != nil || target != rel+"Naruto.104.v4.480p.DVD.Dual-Audio.FLAC2.0.Hi10P.x264-JySzE.mkv" {
@@ -476,7 +483,7 @@ func TestPublishQueuesMediaServerScan(t *testing.T) {
 	if out := k.run(0, "publish", "--presentation", "anidb", "--root", lib, "--mode", "anidb", "--dry-run"); strings.Contains(out, "media server") || len(pending()) != 0 {
 		t.Fatalf("a dry run queued a scan request:\n%s", out)
 	}
-	out := k.run(0, "publish", "--presentation", "anidb")
+	out := k.run(0, "publish", "--presentation", "anidb", "--root", lib, "--mode", "anidb")
 	jobs := pending()
 	if !strings.Contains(out, "media server: 1 directories queued") || len(jobs) != 1 || jobs[0].State != "queued" ||
 		!strings.Contains(jobs[0].Payload, filepath.Join(lib, "Naruto")) {
