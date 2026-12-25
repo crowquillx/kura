@@ -8988,6 +8988,8 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
+                    /** @description The first page is 1, which 0 also means. */
+                    page?: components["parameters"]["compatPage"];
                     pageSize?: components["parameters"]["pageSize"];
                 };
                 header?: never;
@@ -9706,6 +9708,8 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
+                    /** @description The first page is 1, which 0 also means. */
+                    page?: components["parameters"]["compatPage"];
                     pageSize?: components["parameters"]["pageSize"];
                 };
                 header?: never;
@@ -12318,6 +12322,8 @@ export interface components {
         term: string;
         tvdbIdQuery: number;
         seriesId: number;
+        /** @description The first page is 1, which 0 also means. */
+        compatPage: number;
         pageSize: number;
         id: number;
         show_id: number;

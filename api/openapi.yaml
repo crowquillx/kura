@@ -5955,6 +5955,7 @@ paths:
         - apiKey: []
         - apiKeyQuery: []
       parameters:
+        - $ref: "#/components/parameters/compatPage"
         - $ref: "#/components/parameters/pageSize"
       responses:
         "200":
@@ -6451,6 +6452,7 @@ paths:
         - apiKey: []
         - apiKeyQuery: []
       parameters:
+        - $ref: "#/components/parameters/compatPage"
         - $ref: "#/components/parameters/pageSize"
       responses:
         "200":
@@ -6602,6 +6604,14 @@ components:
       required: true
       schema:
         type: integer
+    compatPage:
+      name: page
+      in: query
+      description: The first page is 1, which 0 also means.
+      schema:
+        type: integer
+        minimum: 0
+        maximum: 1000000
     pageSize:
       name: pageSize
       in: query
