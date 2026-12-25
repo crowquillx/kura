@@ -87,9 +87,10 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 - **A replacement is compared with the file it replaces on one scale.** The library compared stored scores that could be from another profile or an older version, and could keep publishing the old file. The other files of an episode are now scored again when a release for it is imported.
 - **The per-minute size bounds of a quality profile work.** They could be set and were never applied. They now use the episode length of the stored AniDB or ani.zip metadata, and replace the per-episode bounds when it is known. A profile without them is judged as before.
 - **The search boxes of Library and Add follow the address.** With a text in the box, the Library link in the sidebar or a choice in the global search was undone a quarter of a second later: the page put its old text back.
-- **The event log keeps every row while many events arrive.** With Activity, Events open, more than 200 new events left a hole in the list that nothing showed. The log is now read again before that happens.
+- **The event log keeps every row while many events arrive.** With Activity, Events open, more than 200 new events left a hole in the list that nothing showed. The log is now read again when that happens.
 - **A webhook with no kind chosen is not saved.** Unticking "Every kind" without choosing one stored an empty list, which means every kind. The form now asks for a choice.
 - **A webhook's priority can go back to the service's default.** Choosing "Default" for a stored priority reported success and kept the old one. In the API, `priority: null` in `PATCH /webhooks/{id}` now does this; an absent `priority` still keeps what is stored.
+- **The secret choices of a webhook say what will happen.** After a change of format to Generic the form offered to keep the stored secret, which the server forgets; it now offers a new one, and the priority of the former format is not carried over either. "Enter my own" with an empty field is refused instead of being saved without effect.
 
 ## [0.2.1] - 2026-12-11
 

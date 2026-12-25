@@ -273,6 +273,41 @@ describe("WebhookManager", () => {
     expect(writes(calls)[0]).toEqual({ method: "PATCH", path: "/webhooks/1", body: { name: "ops", format: "generic", enabled: true, kinds: [] } });
   });
 
+  it("does not offer to keep a secret or a priority that a changed format forgets", async () => {
+    const calls = server({ items: [hook({ format: "ntfy", priority: 5 })] });
+    const user = userEvent.setup();
+    renderWithQuery(<WebhookManager />);
+    await user.click(await screen.findByRole("button", { name: "Edit ops" }));
+    const form = screen.getByRole("form", { name: "Edit webhook ops" });
+    const format = within(form).getByLabelText("Format");
+    await user.selectOptions(format, "pushover");
+    expect(within(form).getByLabelText("Priority")).toHaveValue("");
+    await user.selectOptions(format, "ntfy");
+    expect(within(form).getByLabelText("Priority")).toHaveValue("5");
+    await user.selectOptions(format, "generic");
+    expect(within(form).queryByRole("radio", { name: "Keep the stored secret" })).not.toBeInTheDocument();
+    expect(within(form).getByRole("radio", { name: "Let Kura generate one (shown once after saving)" })).toBeChecked();
+    await user.click(within(form).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(writes(calls)).toHaveLength(1));
+    expect(writes(calls)[0]?.body).toEqual({ name: "ops", format: "generic", enabled: true, kinds: [], generate_secret: true });
+  });
+
+  it("does not save an own secret that is empty", async () => {
+    const calls = server();
+    const user = userEvent.setup();
+    renderWithQuery(<WebhookManager />);
+    await user.click(await screen.findByRole("button", { name: "Edit ops" }));
+    const form = screen.getByRole("form", { name: "Edit webhook ops" });
+    await user.click(within(form).getByRole("radio", { name: "Enter my own" }));
+    await user.click(within(form).getByRole("button", { name: "Save" }));
+    expect(within(form).getByLabelText("Secret")).toBeInvalid();
+    expect(writes(calls)).toHaveLength(0);
+    await user.type(within(form).getByLabelText("Secret"), "my-own-secret-0123456789");
+    await user.click(within(form).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(writes(calls)).toHaveLength(1));
+    expect(writes(calls)[0]?.body).toMatchObject({ secret: "my-own-secret-0123456789" });
+  });
+
   it("shows a test that passed and one the receiver refused", async () => {
     server({ test: { ok: true, http_status: 204 } });
     const user = userEvent.setup();
