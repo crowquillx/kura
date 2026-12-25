@@ -396,7 +396,7 @@ function objectChange(obj_kind: string): Pick<SegmentDraft, "obj_kind" | "orderi
   return { obj_kind, ordering: obj_kind === "series" ? "aired" : "entry" };
 }
 
-const emptySegment: SegmentDraft = { kind: "R", obj_kind: "series", external_id: "", ordering: "aired", season: "1", src_start: "1", src_end: "0", tgt_start: "1", tgt_end: "0" };
+const emptySegment = { external_id: "", season: "1", src_start: "1", src_end: "0", tgt_start: "1", tgt_end: "0" };
 
 function draftOf(s: Segment): SegmentDraft {
   return {
@@ -413,8 +413,8 @@ function draftOf(s: Segment): SegmentDraft {
   };
 }
 
-function newSegment(provider: string): SegmentDraft {
-  return { ...emptySegment, ...objectChange(objectOf(provider)) };
+function newSegment(provider: string, kind: string): SegmentDraft {
+  return { ...emptySegment, kind: kind || "R", ...objectChange(objectOf(provider)) };
 }
 
 /** Creates an override, or with `override` changes one: every field, and whether it is in force. */
@@ -428,7 +428,7 @@ export function OverrideForm({ override, onDone }: { override?: MappingOverride 
   const [srcEnd, setSrcEnd] = useState(override ? String(override.src_end) : "0");
   const [reason, setReason] = useState(override?.reason ?? "");
   const [enabled, setEnabled] = useState(override?.enabled ?? true);
-  const [segments, setSegments] = useState<SegmentDraft[]>(override?.segments && override.segments.length > 0 ? override.segments.map(draftOf) : [newSegment(provider)]);
+  const [segments, setSegments] = useState<SegmentDraft[]>(override?.segments && override.segments.length > 0 ? override.segments.map(draftOf) : [newSegment(provider, kind)]);
 
   const create = useMutation({
     mutationFn: () => {
@@ -436,7 +436,7 @@ export function OverrideForm({ override, onDone }: { override?: MappingOverride 
       if (action !== "suppress") {
         body.segments = segments.map((s) => ({
           ...s.kept,
-          ...(kind === "" ? { kind: s.kind } : {}),
+          kind: s.kind,
           obj_kind: s.obj_kind,
           external_id: s.external_id.trim(),
           ordering: s.ordering,
@@ -447,7 +447,7 @@ export function OverrideForm({ override, onDone }: { override?: MappingOverride 
           tgt_start: Number(s.tgt_start),
           tgt_end: Number(s.tgt_end),
         }));
-      }
+      } else body.segments = []; // left out of an edit, the stored ones would stay
       if (override) return api.patch<MappingOverride>("/mapping/overrides/{id}", { params: { id: override.id }, body: { ...body, enabled } });
       return api.post<MappingOverride>("/mapping/overrides", { body });
     },
@@ -469,6 +469,10 @@ export function OverrideForm({ override, onDone }: { override?: MappingOverride 
     const object = objectOf(next);
     setSegments(segments.map((s) => ({ ...withoutEpisodeIDs(s), ...(object === objectOf(provider) ? {} : objectChange(object)) })));
     setProvider(next);
+  }
+  function changeKind(next: string) {
+    if (next !== "") setSegments(segments.map((s) => ({ ...s, kind: next })));
+    setKind(next);
   }
 
   return (
@@ -505,7 +509,7 @@ export function OverrideForm({ override, onDone }: { override?: MappingOverride 
         </Field>
         <Field label="Kind" error={fields.kind}>
           {(a) => (
-            <Select {...a} value={kind} onChange={(e) => setKind(e.target.value)}>
+            <Select {...a} value={kind} onChange={(e) => changeKind(e.target.value)}>
               <option value="">Every kind</option>
               <Options values={KIND_ORDER} names={KIND_NAMES} />
             </Select>
@@ -525,7 +529,7 @@ export function OverrideForm({ override, onDone }: { override?: MappingOverride 
           <p className="text-xs text-faint">Each maps a run of AniDB episodes onto a run of provider episodes. An end of 0 is open ended.</p>
           {segments.map((s, i) => (
             <div key={i} className="grid grid-cols-2 items-end gap-2 rounded-md border border-line p-2 sm:grid-cols-4 lg:grid-cols-5">
-              {kind === "" ? (
+              {kind === "" || s.kind !== kind ? (
                 <Field label="Kind">
                   {(a) => (
                     <Select {...a} value={s.kind} onChange={(e) => patch(i, { kind: e.target.value })}>
@@ -565,7 +569,7 @@ export function OverrideForm({ override, onDone }: { override?: MappingOverride 
             </p>
           ))}
           <div>
-            <Button size="sm" icon={<IconPlus />} onClick={() => setSegments([...segments, newSegment(provider)])}>
+            <Button size="sm" icon={<IconPlus />} onClick={() => setSegments([...segments, newSegment(provider, kind)])}>
               Add segment
             </Button>
           </div>

@@ -72,7 +72,7 @@ describe("Mapping overrides", () => {
     const form = await openCreate(user);
     await user.type(within(form).getByLabelText("Provider ID"), "78857");
     await user.click(within(form).getByRole("button", { name: "Create override" }));
-    expect((await sent(calls, "POST")).segments).toEqual([{ obj_kind: "series", external_id: "78857", ordering: "aired", season: 1, has_season: true, src_start: 1, src_end: 0, tgt_start: 1, tgt_end: 0 }]);
+    expect((await sent(calls, "POST")).segments).toEqual([{ kind: "R", obj_kind: "series", external_id: "78857", ordering: "aired", season: 1, has_season: true, src_start: 1, src_end: 0, tgt_start: 1, tgt_end: 0 }]);
   });
 
   it("follows the provider to its usual object", async () => {
@@ -95,6 +95,34 @@ describe("Mapping overrides", () => {
     await user.type(within(segment).getByLabelText("Provider ID"), "78857");
     await user.click(within(form).getByRole("button", { name: "Create override" }));
     expect(await sent(calls, "POST")).toMatchObject({ kind: "", segments: [{ kind: "S" }] });
+  });
+
+  it("keeps a segment's own kind until the override's kind changes", async () => {
+    const user = userEvent.setup();
+    const calls = mountOverrides([{ ...OVERRIDE, segments: [{ ...SEGMENT, kind: "S" }] }]);
+    await user.click(await screen.findByRole("button", { name: "Edit override 7" }));
+    let form = await screen.findByRole("form", { name: "Edit override" });
+    expect(within(within(form).getByRole("group", { name: "Segments" })).getByLabelText("Kind")).toHaveValue("S");
+    await user.click(within(form).getByRole("button", { name: "Save override" }));
+    expect(await sent(calls, "PATCH")).toMatchObject({ kind: "R", segments: [{ kind: "S" }] });
+
+    calls.length = 0;
+    await waitFor(() => expect(screen.queryByRole("form", { name: "Edit override" })).toBeNull());
+    await user.click(screen.getByRole("button", { name: "Edit override 7" }));
+    form = await screen.findByRole("form", { name: "Edit override" });
+    await user.selectOptions(within(form).getAllByLabelText("Kind")[0] as HTMLElement, "C");
+    await user.click(within(form).getByRole("button", { name: "Save override" }));
+    expect(await sent(calls, "PATCH")).toMatchObject({ kind: "C", segments: [{ kind: "C" }] });
+  });
+
+  it("clears the stored segments when an edit turns the override into Suppress", async () => {
+    const user = userEvent.setup();
+    const calls = mountOverrides([OVERRIDE]);
+    await user.click(await screen.findByRole("button", { name: "Edit override 7" }));
+    const form = await screen.findByRole("form", { name: "Edit override" });
+    await user.selectOptions(within(form).getByLabelText("Action"), "suppress");
+    await user.click(within(form).getByRole("button", { name: "Save override" }));
+    expect(await sent(calls, "PATCH")).toMatchObject({ action: "suppress", segments: [] });
   });
 
   it("keeps what an edit does not show, and drops episode IDs only when the target changes", async () => {
