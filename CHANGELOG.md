@@ -86,6 +86,7 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 - **`upgrade_target` works under a profile taken from Sonarr.** The best SeaDex pick was refused when the file in the library was at Sonarr's cutoff or scored as high. It now replaces it, in the library as well as in the search. And a quality item now outweighs any difference in format score, in the plan and in what the library publishes.
 - **A replacement is compared with the file it replaces on one scale.** The library compared stored scores that could be from another profile or an older version, and could keep publishing the old file. The other files of an episode are now scored again when a release for it is imported.
 - **The per-minute size bounds of a quality profile work.** They could be set and were never applied. They now use the episode length of the stored AniDB or ani.zip metadata, and replace the per-episode bounds when it is known. A profile without them is judged as before.
+- **The search boxes of Library and Add follow the address.** With a text in the box, the Library link in the sidebar or a choice in the global search was undone a quarter of a second later: the page put its old text back.
 
 ## [0.2.1] - 2026-12-11
 

@@ -1,12 +1,13 @@
 import { type UseQueryResult, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useState } from "react";
 import { catalogSearchQuery, profilesQuery, qk } from "../api/queries";
 import type { CatalogItem, CatalogSearch, Monitor } from "../api/types";
 import { MonitorForm, useCreateDefaultProfile, useMonitorSearch } from "../features/monitor";
 import { OwnedBadge } from "../features/ownership";
 import { anidbAnimeUrl } from "../lib/anidb";
 import { cx, num } from "../lib/format";
+import { useSearchText } from "../lib/useSearchText";
 import { Cover } from "../ui/Cover";
 import { IconExternal, IconPlus, IconSearch } from "../ui/icons";
 import { Badge, Button, buttonClass, Card, Checkbox, EmptyState, ErrorState, Input, Loading, PageHeader } from "../ui/primitives";
@@ -28,19 +29,11 @@ const VIA: Record<CatalogItem["via"], string> = {
 export function AddPage() {
   const search = route.useSearch();
   const navigate = route.useNavigate();
-  const [text, setText] = useState(search.q ?? "");
+  // A new text is searched locally until AniList is asked again.
+  const [text, setText] = useSearchText(search.q, (next) => void navigate({ search: { q: next }, replace: true }));
   const q = search.q ?? "";
   const online = !!search.online;
   const results = useQuery(catalogSearchQuery(q, online));
-
-  // Typing writes to the URL after a pause, and a new text is searched
-  // locally until AniList is asked again.
-  useEffect(() => {
-    const next = text.trim() || undefined;
-    if (next === search.q) return;
-    const t = setTimeout(() => void navigate({ search: { q: next }, replace: true }), 250);
-    return () => clearTimeout(t);
-  }, [text, search.q, navigate]);
 
   function askOnline(e?: FormEvent) {
     e?.preventDefault();

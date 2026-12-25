@@ -1,8 +1,10 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AnimeListItem, AnimeListPage } from "../api/types";
 import { type Call, renderRouted, stubApi } from "../test/server";
+import type { LibrarySearch } from "../router";
 import { LibraryView } from "./Library";
 
 const anime = (over: Partial<AnimeListItem>): AnimeListItem =>
@@ -56,6 +58,33 @@ describe("Library", () => {
     expect(within(screen.getByRole("combobox", { name: "Type" })).getAllByRole("option").map((o) => o.textContent)).toEqual(["Any type", "Movie", "TV"]);
     await user.selectOptions(screen.getByRole("combobox", { name: "Monitored" }), "no");
     expect(onSearch).toHaveBeenLastCalledWith({ monitored: "no", profile: 2, type: "TV", airing: "airing", page: undefined }, false);
+  });
+
+  it("follows a query that changes from elsewhere instead of writing the old text back", async () => {
+    const user = userEvent.setup();
+    const onSearch = vi.fn();
+    stubApi(answer);
+    function Host() {
+      const [search, setSearch] = useState<LibrarySearch>({ q: "naruto" });
+      return (
+        <>
+          <button onClick={() => setSearch({})}>Library link</button>
+          <button onClick={() => setSearch({ q: "bleach" })}>Global search</button>
+          <LibraryView search={search} onSearch={onSearch} />
+        </>
+      );
+    }
+    renderRouted(<Host />);
+    const box = await screen.findByRole("searchbox", { name: "Search titles" });
+    expect(box).toHaveValue("naruto");
+    await user.click(screen.getByRole("button", { name: "Library link" }));
+    expect(box).toHaveValue("");
+    await user.click(screen.getByRole("button", { name: "Global search" }));
+    expect(box).toHaveValue("bleach");
+    await act(() => new Promise((r) => setTimeout(r, 400)));
+    expect(onSearch).not.toHaveBeenCalled();
+    await user.type(box, "!");
+    await waitFor(() => expect(onSearch).toHaveBeenCalledWith({ q: "bleach!", page: undefined }, true));
   });
 
   it("counts and clears filters while keeping the search and sort", async () => {
