@@ -89,6 +89,7 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 - **The search boxes of Library and Add follow the address.** With a text in the box, the Library link in the sidebar or a choice in the global search was undone a quarter of a second later: the page put its old text back.
 - **The event log keeps every row while many events arrive.** With Activity, Events open, more than 200 new events left a hole in the list that nothing showed. The log is now read again before that happens.
 - **A webhook with no kind chosen is not saved.** Unticking "Every kind" without choosing one stored an empty list, which means every kind. The form now asks for a choice.
+- **A webhook's priority can go back to the service's default.** Choosing "Default" for a stored priority reported success and kept the old one. In the API, `priority: null` in `PATCH /webhooks/{id}` now does this; an absent `priority` still keeps what is stored.
 
 ## [0.2.1] - 2026-12-11
 

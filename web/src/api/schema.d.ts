@@ -11009,8 +11009,8 @@ export interface components {
             secret?: string;
             /** @description pushover the user or group key, telegram the chat ID. Stored encrypted. */
             recipient?: string;
-            /** @description ntfy 1 to 5, gotify 0 to 10, pushover -2 to 1. */
-            priority?: number;
+            /** @description ntfy 1 to 5, gotify 0 to 10, pushover -2 to 1. Null goes back to the service's default. */
+            priority?: number | null;
             generate_secret?: boolean;
             /**
              * @default generic

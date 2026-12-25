@@ -159,7 +159,8 @@ export function WebhookForm({ webhook, onSaved, onCancel }: WebhookFormProps) {
         // Secret and recipient are write-only: an empty value keeps the stored one.
         if (secret !== "" && service.secret !== "unused") body.secret = secret;
         if (recipient.trim() !== "" && service.recipient !== "unused") body.recipient = recipient.trim();
-        if (priority !== "" && service.priority) body.priority = Number(priority);
+        // An absent priority keeps the stored one; null is the service's default.
+        if (service.priority && (priority !== "" || webhook?.priority != null)) body.priority = priority === "" ? null : Number(priority);
       }
       return webhook ? api.patch<Webhook>("/webhooks/{id}", { params: { id: webhook.id }, body }) : api.post<Webhook>("/webhooks", { body });
     },

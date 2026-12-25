@@ -83,10 +83,23 @@ type WebhookInput struct {
 	// Recipient is the Pushover user or group key, or the Telegram chat.
 	Recipient *string `json:"recipient"`
 	// Priority sets the priority option of ntfy, Gotify and Pushover.
-	Priority *int `json:"priority"`
+	Priority PriorityInput `json:"priority"`
 	// GenerateSecret replaces the secret by a random one, which the
 	// answer carries once.
 	GenerateSecret bool `json:"generate_secret"`
+}
+
+// PriorityInput tells an absent priority, which keeps what is stored, from
+// null, which goes back to the service's default.
+type PriorityInput struct {
+	Set   bool
+	Value *int
+}
+
+// UnmarshalJSON is called only when the field is present, also for null.
+func (p *PriorityInput) UnmarshalJSON(b []byte) error {
+	p.Set = true
+	return json.Unmarshal(b, &p.Value)
 }
 
 // ErrInvalidWebhook carries the invalid fields of a webhook.
@@ -203,9 +216,8 @@ func (a *App) SaveWebhook(ctx context.Context, id int64, in WebhookInput) (Webho
 	if in.Recipient != nil {
 		recipient = strings.TrimSpace(*in.Recipient)
 	}
-	if in.Priority != nil {
-		p := *in.Priority
-		opts.Priority = &p
+	if in.Priority.Set {
+		opts.Priority = in.Priority.Value
 	}
 	generated := ""
 	switch {
@@ -238,7 +250,7 @@ func (a *App) SaveWebhook(ctx context.Context, id int64, in WebhookInput) (Webho
 				bad[field] = msg
 			}
 		}
-	} else if in.Priority != nil {
+	} else if in.Priority.Value != nil {
 		bad["priority"] = "this format has no priority"
 	}
 	if in.Kinds != nil {

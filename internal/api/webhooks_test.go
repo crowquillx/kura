@@ -191,6 +191,19 @@ func TestNotificationServicesThroughTheAPI(t *testing.T) {
 			t.Errorf("message %d: %s %s", i, got[i].Service, got[i].Raw)
 		}
 	}
+	// An absent priority is kept, null goes back to the service's default.
+	for _, it := range items(h.want(h.do("GET", "/webhooks", nil), 200)) {
+		if it["name"] != "ntfy" {
+			continue
+		}
+		path := fmt.Sprintf("/webhooks/%v", it["id"])
+		if r := h.want(h.do("PATCH", path, M{"name": "ntfy"}), 200); r.Body["priority"] != 4.0 {
+			t.Errorf("priority after an update without one: %s", r.Raw)
+		}
+		if r := h.want(h.do("PATCH", path, M{"priority": nil}), 200); r.Body["priority"] != nil {
+			t.Errorf("priority after null: %s", r.Raw)
+		}
+	}
 	// A changed format forgets the secret: a Gotify token is no Pushover
 	// token.
 	list := h.want(h.do("GET", "/webhooks", nil), 200)

@@ -192,6 +192,18 @@ describe("WebhookManager", () => {
     });
   });
 
+  it("sets a stored priority back to the default", async () => {
+    const calls = server({ items: [hook({ format: "pushover", recipient_set: true, priority: 1 })] });
+    const user = userEvent.setup();
+    renderWithQuery(<WebhookManager />);
+    await user.click(await screen.findByRole("button", { name: "Edit ops" }));
+    const form = screen.getByRole("form", { name: "Edit webhook ops" });
+    await user.selectOptions(await within(form).findByLabelText("Priority"), "Default (0)");
+    await user.click(within(form).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(writes(calls)).toHaveLength(1));
+    expect(writes(calls)[0]?.body).toMatchObject({ priority: null });
+  });
+
   it("hides the secret for Discord and sends the chosen kinds", async () => {
     const calls = server();
     const user = userEvent.setup();

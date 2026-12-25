@@ -8710,8 +8710,8 @@ components:
           writeOnly: true
           description: pushover the user or group key, telegram the chat ID. Stored encrypted.
         priority:
-          type: integer
-          description: ntfy 1 to 5, gotify 0 to 10, pushover -2 to 1.
+          type: [integer, "null"]
+          description: ntfy 1 to 5, gotify 0 to 10, pushover -2 to 1. Null goes back to the service's default.
         generate_secret:
           type: boolean
         format:
