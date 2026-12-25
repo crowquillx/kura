@@ -474,9 +474,7 @@ func (s *Server) handlePostAssignment(w http.ResponseWriter, r *http.Request) er
 		confirmed = len(todo)
 		// The links follow the decisions: one publish for all of them.
 		s.assignPublishes.Add(1)
-		if err := s.app.AutoPublish(ctx); err != nil {
-			return err
-		}
+		s.autoPublish(ctx, "an assignment")
 	}
 	return writeJSON(w, http.StatusOK, M{"dry_run": in.DryRun, "acquisition_id": a.ID, "would_confirm": len(todo), "unchanged": unchanged,
 		"confirmed": confirmed, "items": items})

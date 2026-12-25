@@ -256,6 +256,30 @@ func TestAssignmentSubmit(t *testing.T) {
 	}
 }
 
+// TestDecisionSurvivesAFailedPublish: a decision is stored before its
+// publish is queued, so a publish that cannot be queued does not make the
+// request fail.
+func TestDecisionSurvivesAFailedPublish(t *testing.T) {
+	r := newAssignRig(t, 2)
+	r.want(r.do("POST", "/presentations", M{"name": "anidb", "root_path": t.TempDir(), "mode": "anidb"}), 201)
+	r.want(r.do("PATCH", "/settings", M{"publish.auto": true}), 200)
+	mustExec(t, r.rawDB(), `CREATE TRIGGER no_publish BEFORE INSERT ON jobs WHEN NEW.kind = 'publish' BEGIN SELECT RAISE(ABORT, 'disk full'); END`)
+	first, second := r.byName[r.files[0].Name], r.byName[r.files[1].Name]
+	res := r.want(r.do("POST", fmt.Sprintf("/acquisitions/%v/assignment", r.acq), M{"assignments": []M{{"asset_id": first, "episodes": []M{ep(1)}}}}), 200)
+	if res.Body["confirmed"] != float64(1) {
+		t.Fatalf("assignment: %s", res.Raw)
+	}
+	ident := func() any {
+		return r.want(r.do("GET", fmt.Sprintf("/assets/%v", second), nil), 200).Body["identification"].(map[string]any)["id"]
+	}
+	r.want(r.do("POST", fmt.Sprintf("/identifications/%v/confirm", ident()), M{"episodes": []M{ep(2)}}), 200)
+	r.want(r.do("POST", fmt.Sprintf("/identifications/%v/reopen", ident()), nil), 200)
+	r.want(r.do("POST", fmt.Sprintf("/identifications/%v/confirm", ident()), M{"provisional": M{"title": "Unknown Show", "type": "TV"}, "episodes": []M{{"kind": "R", "number": 1}}}), 200)
+	if n := strings.Count(r.logs.String(), "queue a publish after"); n != 4 {
+		t.Errorf("%d warnings about the publish, want 4", n)
+	}
+}
+
 // TestReviewItemsNameTheirAcquisition: a review item says which
 // acquisition its file came from and how many of that acquisition's files
 // are in review.

@@ -291,9 +291,7 @@ func (s *Server) handlePromoteAnime(w http.ResponseWriter, r *http.Request) erro
 	}
 	// The show's NFO now states the AniDB ID; with publish.auto that is
 	// published at once.
-	if err := s.app.AutoPublish(ctx); err != nil {
-		s.log.Warn("queue a publish after a promotion", "error", err)
-	}
+	s.autoPublish(ctx, "a promotion")
 	a, err := s.animeByID(ctx, id)
 	if err != nil {
 		return err

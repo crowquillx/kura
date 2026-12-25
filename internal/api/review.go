@@ -608,9 +608,7 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		if err := s.app.AutoPublish(ctx); err != nil {
-			return err
-		}
+		s.autoPublish(ctx, "a confirm")
 		return s.writeCurrent(w, r, ident.AssetID, M{"remembered": false, "provisional_anime_id": animeID})
 	}
 	refs, err := validateEpisodes(in.Episodes, data)
@@ -650,10 +648,18 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) error {
 	}
 	// The asset's links follow the decision: publish when asked to, as a
 	// reopen does. A re-identification from an anime's page relies on it.
-	if err := s.app.AutoPublish(ctx); err != nil {
-		return err
-	}
+	s.autoPublish(ctx, "a confirm")
 	return s.writeCurrent(w, r, ident.AssetID, extra)
+}
+
+// autoPublish queues the publish that follows a decision when publish.auto is
+// on. The decision is already stored and sending it again would publish
+// nothing, so a client that left does not cancel this, and a failure is
+// logged instead of returned.
+func (s *Server) autoPublish(ctx context.Context, after string) {
+	if err := s.app.AutoPublish(context.WithoutCancel(ctx)); err != nil {
+		s.log.Warn("queue a publish after "+after, "error", err)
+	}
 }
 
 // setPercents replaces the even split a confirm wrote with the explicit
@@ -767,9 +773,7 @@ func (s *Server) handleReopen(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	// The links of the asset are gone from the plan: publish when asked to.
-	if err := s.app.AutoPublish(r.Context()); err != nil {
-		return err
-	}
+	s.autoPublish(r.Context(), "a reopen")
 	return s.writeCurrent(w, r, ident.AssetID, M{"reopened_identification_id": ident.ID})
 }
 
