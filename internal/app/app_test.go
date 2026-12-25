@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -14,10 +16,12 @@ import (
 	"github.com/crowquillx/kura/internal/acquire"
 	"github.com/crowquillx/kura/internal/datasets"
 	"github.com/crowquillx/kura/internal/fsmeta"
+	"github.com/crowquillx/kura/internal/importer"
 	"github.com/crowquillx/kura/internal/mediaserver"
 	"github.com/crowquillx/kura/internal/publish"
 	"github.com/crowquillx/kura/internal/store/db"
 	"github.com/crowquillx/kura/internal/store/storetest"
+	"github.com/crowquillx/kura/internal/worker"
 )
 
 func TestNoContentReads(t *testing.T) { fsmeta.AssertNoContentReads(t, ".") }
@@ -91,6 +95,45 @@ func TestIndexSwap(t *testing.T) {
 	}
 	if st := a.DataStatus(); !st.Loaded || st.Version != after.Version || len(st.Sources) != 2 {
 		t.Fatalf("status: %+v", st)
+	}
+}
+
+// TestUpdateReloadsAfterRepair: an update that puts back a damaged dataset
+// file also loads it when the last reload had failed on it.
+func TestUpdateReloadsAfterRepair(t *testing.T) {
+	ctx := context.Background()
+	srv := httptest.NewTLSServer(http.FileServer(http.Dir(filepath.Join("..", "mapping", "testdata"))))
+	defer srv.Close()
+	a, err := Open(ctx, Options{DataDir: storetest.Dir(t), ConfigureDatasets: func(m *datasets.Manager) {
+		m.Client, m.URLs = srv.Client(), map[string]string{"anime-lists": srv.URL + "/anime-lists.xml"}
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	importFixtures(t, a)
+	if err := a.Reload(ctx); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := filepath.Glob(filepath.Join(a.DataDir, "datasets", "anime-lists", "*"))
+	if err != nil || len(stored) != 1 {
+		t.Fatal(stored, err)
+	}
+	if err := os.WriteFile(stored[0], []byte("damaged"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Reload(ctx); err == nil || !a.DataStatus().Loaded {
+		t.Fatalf("reload of a damaged file: %v, %+v", err, a.DataStatus())
+	}
+	payload, _ := json.Marshal(datasetsPayload{Sources: []string{"anime-lists"}})
+	if _, err := a.runDatasets(ctx, worker.Job{Payload: payload}); err != nil {
+		t.Fatal(err)
+	}
+	if st := a.DataStatus(); !st.Loaded || st.Error != "" {
+		t.Errorf("after the repair: %+v", st)
+	}
+	if n, err := a.Store.Q().LatestJobByDedupeKey(ctx, RerunDedupeKey(importer.Scope{})); err != nil || n.State != "queued" {
+		t.Errorf("no re-identification: %+v %v", n, err)
 	}
 }
 
