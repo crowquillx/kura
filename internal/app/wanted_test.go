@@ -209,11 +209,20 @@ func TestPackFirst(t *testing.T) {
 		testfakes.AniZipEpisode{Label: "1", AirDate: "2020-01-05"}, testfakes.AniZipEpisode{Label: "2", AirDate: "2020-01-12"},
 		testfakes.AniZipEpisode{Label: "3", AirDate: "2020-01-19"}, testfakes.AniZipEpisode{Label: "4", AirDate: "2020-01-26"})
 
+	// An indexer that answers no query says nothing about packs.
+	r.prow.Fail, r.prow.FailStatus = 1000, 403 // not retried, so the test is quick
+	rep, err := r.engine().RunMonitorSearch(ctx, r.monitor, true)
+	r.must(err)
+	if rep.Pack != nil || len(rep.Failures) == 0 {
+		t.Fatalf("search with a failing indexer: %+v", rep)
+	}
+	r.prow.Fail = 0
+
 	// The indexer lists single releases of episode 3 and a dubbed pack the
 	// profile rejects: no acceptable pack. Episode 3 is taken from what the
 	// pack search found; the rest is searched for one by one.
 	n := r.prow.Searches()
-	rep, err := r.engine().RunMonitorSearch(ctx, r.monitor, true)
+	rep, err = r.engine().RunMonitorSearch(ctx, r.monitor, true)
 	r.must(err)
 	if rep.Pack == nil || rep.Pack.Found || len(rep.Grabbed) != 1 {
 		t.Fatalf("first search: %+v", rep)

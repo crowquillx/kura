@@ -151,7 +151,8 @@ type Settings struct {
 	// PackMin is the number of missing regular episodes of a finished
 	// anime from which a search looks for packs first (default 3;
 	// negative: never). PackRetry is how long a pack search that found
-	// nothing is not repeated (default 7 days).
+	// nothing, with every indexer answering, is not repeated (default 7
+	// days).
 	PackMin   int
 	PackRetry time.Duration
 	// StallTimeout is how long a backend job's progress may stay the same

@@ -40,6 +40,7 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 - **A usenet release the backend keeps refusing no longer blocks its acquisition.** Its errors were forgotten at every attempt, so Kura asked for the same release for ever. After three refusals the next candidate is now tried, as for a torrent.
 - **An acquisition stopped by a wrong backend credential at its first submission resumes.** It stayed in `auth_failure` until a person cancelled it, although the credential had been corrected.
 - **The uncached policy `fallback` keeps to its choice.** When the uncached backend was busy at the first attempt, the download was given up. A release a person had blocklisted, or that was skipped for another reason, could be downloaded. Kura now takes the best release that missed the cache, and asks again for the same one.
+- **An indexer outage no longer suspends pack searches for a week.** A pack search that an indexer did not answer counted as one that found nothing.
 
 ## [0.2.1] - 2026-12-11
 

@@ -946,7 +946,11 @@ func (e *Engine) RunMonitorSearchWith(ctx context.Context, monitorID int64, opt 
 		for _, ch := range res.Plan.Chosen {
 			found = found || len(ch.Covers) > 1
 		}
-		rep.Pack = &PackSearch{At: e.Store.Now(), Found: found}
+		// An indexer that did not answer may list one: only a search that
+		// every indexer answered says there is no pack.
+		if found || len(res.Failures) == 0 {
+			rep.Pack = &PackSearch{At: e.Store.Now(), Found: found}
+		}
 		// What the pack search left: single episodes, or, after a pack,
 		// the usual plan for the few it did not cover.
 		if rest := res.Plan.Uncovered; len(rest) > 0 {
