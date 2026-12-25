@@ -3,7 +3,7 @@ import { type FormEvent, useState } from "react";
 import { api, ApiError } from "../api/client";
 import { anidbSettingsQuery, anidbStatusQuery, qk } from "../api/queries";
 import type { AniDBLimiter, AniDBSettings, AniDBSettingsInput, AniDBStatus, AniDBTestResult, AniDBTestStep } from "../api/types";
-import { bytes, cx, dateTime, num, relative } from "../lib/format";
+import { bytes, cx, dateTime, num, numberError, relative } from "../lib/format";
 import { ExternalLink } from "../ui/ExternalLink";
 import { IconAlert, IconCheck, IconX } from "../ui/icons";
 import { Badge, Button, Card, CardHeader, Checkbox, ErrorState, Field, Input, Loading, Progress, Skeleton, Stat, type Tone } from "../ui/primitives";
@@ -179,7 +179,7 @@ export function AniDBTestResultView({ result }: { result: AniDBTestResult }) {
   );
 }
 
-const intOf = (v: string): number | undefined => (/^\d+$/.test(v.trim()) ? Number(v.trim()) : undefined);
+const NUMBERS = ["http_client_version", "udp_client_version", "http_daily_budget", "udp_daily_budget", "udp_local_port"] as const;
 
 function draftOf(initial: AniDBSettings) {
   return {
@@ -225,11 +225,8 @@ export function AniDBForm({ initial }: { initial: AniDBSettings }) {
       metadata_backfill: d.metadata_backfill,
       file_lookups: d.file_lookups,
     };
-    // A number left empty keeps its stored value; a wrong one is the server's to refuse.
-    for (const k of ["http_client_version", "udp_client_version", "http_daily_budget", "udp_daily_budget", "udp_local_port"] as const) {
-      const n = intOf(d[k]);
-      if (n !== undefined) body[k] = n;
-    }
+    // A number left empty keeps its stored value; one out of range is the server's to refuse.
+    for (const k of NUMBERS) if (d[k].trim() !== "") body[k] = Number(d[k]);
     // The password is write-only: an empty value keeps the stored one.
     if (clearPassword) body.clear_password = true;
     else if (password !== "") body.password = password;
@@ -265,7 +262,13 @@ export function AniDBForm({ initial }: { initial: AniDBSettings }) {
   });
   const testFields = test.error instanceof ApiError ? test.error.fields : {};
   const saveFields = save.error instanceof ApiError ? save.error.fields : {};
-  const fields = Object.keys(saveFields).length > 0 ? saveFields : testFields;
+  const wrong: Record<string, string> = {};
+  for (const k of NUMBERS) {
+    const problem = numberError(d[k]);
+    if (problem) wrong[k] = problem;
+  }
+  const invalid = Object.keys(wrong).length > 0;
+  const fields = { ...(Object.keys(saveFields).length > 0 ? saveFields : testFields), ...wrong };
   const other = save.error && Object.keys(saveFields).length === 0 ? save.error : null;
 
   function submit(e: FormEvent) {
@@ -364,10 +367,10 @@ export function AniDBForm({ initial }: { initial: AniDBSettings }) {
             : "The test uses the saved settings."}{" "}
           One UDP ping, one UDP login and one HTTP request. It takes several seconds, counts against the budgets and is refused during a back-off.
         </p>
-        <Button busy={test.isPending} onClick={() => test.mutate()} data-testid="anidb-test-button" data-draft={dirty || undefined}>
+        <Button busy={test.isPending} disabled={invalid} onClick={() => test.mutate()} data-testid="anidb-test-button" data-draft={dirty || undefined}>
           {dirty ? "Test these values (not saved)" : "Test saved settings"}
         </Button>
-        <Button type="submit" variant="primary" busy={save.isPending}>
+        <Button type="submit" variant="primary" busy={save.isPending} disabled={invalid}>
           Save
         </Button>
       </div>

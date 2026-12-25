@@ -234,3 +234,34 @@ describe("AniDB test with a draft", () => {
     expect(calls[0]?.body).toMatchObject({ http_client: "Bad Name", password: "new-secret" });
   });
 });
+
+describe("AniDB number fields", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each(["5O", "-5"])("refuses %s instead of keeping the stored number", async (text) => {
+    const calls = stubApi(() => undefined);
+    const user = userEvent.setup();
+    renderWithQuery(<AniDBForm initial={SETTINGS} />);
+    const budget = screen.getByLabelText("HTTP requests per day");
+    await user.clear(budget);
+    await user.type(budget, `${text}{Enter}`);
+    expect(budget).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(screen.getByTestId("anidb-test-button")).toBeDisabled();
+    expect(calls).toEqual([]);
+  });
+
+  it("sends a number out of range for the server to refuse, and leaves an empty one out", async () => {
+    const calls = stubApi(() => refusal(422, "validation_failed", "invalid", { http_daily_budget: "a whole number from 1 to 200" }));
+    const user = userEvent.setup();
+    renderWithQuery(<AniDBForm initial={SETTINGS} />);
+    const budget = screen.getByLabelText("HTTP requests per day");
+    await user.clear(budget);
+    await user.type(budget, "900");
+    await user.clear(screen.getByLabelText("UDP packets per day"));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("a whole number from 1 to 200")).toBeInTheDocument();
+    expect(calls[0]?.body).toMatchObject({ http_daily_budget: 900 });
+    expect(calls[0]?.body).not.toHaveProperty("udp_daily_budget");
+  });
+});

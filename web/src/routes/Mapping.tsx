@@ -5,7 +5,7 @@ import { api, ApiError } from "../api/client";
 import { type LookupParams, mappingConflictsQuery, mappingLookupQuery, overridesQuery, qk } from "../api/queries";
 import type { LookupResult, MappingOverride, OverrideInput, Segment } from "../api/types";
 import { refsText } from "../features/why";
-import { dateTime, epLabel, KIND_NAMES, KIND_ORDER, num } from "../lib/format";
+import { dateTime, epLabel, KIND_NAMES, KIND_ORDER, num, numberError } from "../lib/format";
 import type { MappingTab } from "../router";
 import { Dialog } from "../ui/Dialog";
 import { IconPlus, IconTrash } from "../ui/icons";
@@ -417,6 +417,8 @@ function OverrideForm({ override, onDone }: { override?: MappingOverride | undef
   const fields = create.error instanceof ApiError ? create.error.fields : {};
   const segmentErrors = Object.entries(fields).filter(([k]) => k.startsWith("segments"));
   const other = create.error && Object.keys(fields).length === 0 ? create.error : null;
+  const numbers = [aid, srcStart, srcEnd, ...(action === "suppress" ? [] : segments.flatMap((s) => [s.ordering === "aired" ? s.season : "", s.src_start, s.src_end, s.tgt_start, s.tgt_end]))];
+  const invalid = numbers.some((v) => numberError(v) !== undefined);
   const patch = (i: number, change: Partial<SegmentDraft>) => setSegments(segments.map((s, j) => (j === i ? { ...s, ...change } : s)));
 
   return (
@@ -441,7 +443,7 @@ function OverrideForm({ override, onDone }: { override?: MappingOverride | undef
             </Select>
           )}
         </Field>
-        <Field label="AniDB anime ID" error={fields.aid}>
+        <Field label="AniDB anime ID" error={numberError(aid) ?? fields.aid}>
           {(a) => <Input {...a} value={aid} onChange={(e) => setAid(e.target.value)} inputMode="numeric" required data-autofocus="" />}
         </Field>
         <Field label="Provider" error={fields.provider}>
@@ -459,10 +461,10 @@ function OverrideForm({ override, onDone }: { override?: MappingOverride | undef
             </Select>
           )}
         </Field>
-        <Field label="From episode" error={fields.src_start}>
+        <Field label="From episode" error={numberError(srcStart) ?? fields.src_start}>
           {(a) => <Input {...a} value={srcStart} onChange={(e) => setSrcStart(e.target.value)} inputMode="numeric" />}
         </Field>
-        <Field label="To episode" hint="0 is open ended.">
+        <Field label="To episode" hint="0 is open ended." error={numberError(srcEnd)}>
           {(a) => <Input {...a} value={srcEnd} onChange={(e) => setSrcEnd(e.target.value)} inputMode="numeric" />}
         </Field>
       </div>
@@ -481,11 +483,11 @@ function OverrideForm({ override, onDone }: { override?: MappingOverride | undef
                   </Select>
                 )}
               </Field>
-              <Field label="Season">{(a) => <Input {...a} value={s.season} onChange={(e) => patch(i, { season: e.target.value })} inputMode="numeric" disabled={s.ordering !== "aired"} />}</Field>
-              <Field label="AniDB from">{(a) => <Input {...a} value={s.src_start} onChange={(e) => patch(i, { src_start: e.target.value })} inputMode="numeric" />}</Field>
-              <Field label="AniDB to">{(a) => <Input {...a} value={s.src_end} onChange={(e) => patch(i, { src_end: e.target.value })} inputMode="numeric" />}</Field>
-              <Field label="Provider from">{(a) => <Input {...a} value={s.tgt_start} onChange={(e) => patch(i, { tgt_start: e.target.value })} inputMode="numeric" />}</Field>
-              <Field label="Provider to">{(a) => <Input {...a} value={s.tgt_end} onChange={(e) => patch(i, { tgt_end: e.target.value })} inputMode="numeric" />}</Field>
+              <Field label="Season" error={s.ordering === "aired" ? numberError(s.season) : undefined}>{(a) => <Input {...a} value={s.season} onChange={(e) => patch(i, { season: e.target.value })} inputMode="numeric" disabled={s.ordering !== "aired"} />}</Field>
+              <Field label="AniDB from" error={numberError(s.src_start)}>{(a) => <Input {...a} value={s.src_start} onChange={(e) => patch(i, { src_start: e.target.value })} inputMode="numeric" />}</Field>
+              <Field label="AniDB to" error={numberError(s.src_end)}>{(a) => <Input {...a} value={s.src_end} onChange={(e) => patch(i, { src_end: e.target.value })} inputMode="numeric" />}</Field>
+              <Field label="Provider from" error={numberError(s.tgt_start)}>{(a) => <Input {...a} value={s.tgt_start} onChange={(e) => patch(i, { tgt_start: e.target.value })} inputMode="numeric" />}</Field>
+              <Field label="Provider to" error={numberError(s.tgt_end)}>{(a) => <Input {...a} value={s.tgt_end} onChange={(e) => patch(i, { tgt_end: e.target.value })} inputMode="numeric" />}</Field>
               <IconButton label={`Remove segment ${i + 1}`} disabled={segments.length === 1} onClick={() => setSegments(segments.filter((_, j) => j !== i))}>
                 <IconTrash />
               </IconButton>
@@ -512,7 +514,7 @@ function OverrideForm({ override, onDone }: { override?: MappingOverride | undef
         <Button variant="ghost" onClick={onDone}>
           Cancel
         </Button>
-        <Button type="submit" variant="primary" busy={create.isPending}>
+        <Button type="submit" variant="primary" busy={create.isPending} disabled={invalid}>
           {override ? "Save override" : "Create override"}
         </Button>
       </div>
