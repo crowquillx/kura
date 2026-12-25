@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/crowquillx/kura/internal/domain"
@@ -389,14 +390,15 @@ func (m *Manager) Status(ctx context.Context) ([]db.DatasetImport, error) {
 
 // Loaded is the in-memory mapping data built from the active imports.
 type Loaded struct {
-	Index     *mapping.Index
+	Index *mapping.Index
+	// Effective has no Episodes: EIDs holds what they say in less memory.
 	Effective *mapping.Effective
 	// Version identifies the inputs: the active checksums and the overrides.
 	Version string
 	// Sources names the datasets that were loaded.
 	Sources []string
 	// EIDs maps an episode to its AniDB episode ID, where a dataset has it.
-	EIDs map[domain.EpisodeRef]int
+	EIDs EIDIndex
 }
 
 // Load parses the active files, applies mapping_overrides and builds the
@@ -412,21 +414,25 @@ func (m *Manager) Load(ctx context.Context) (*Loaded, error) {
 	}
 	l := &Loaded{}
 	ver := sha256.New()
-	var sets []*mapping.Dataset
-	for _, src := range Sources {
+	// The files are parsed side by side, each result in its source's place.
+	sets, errs := make([]*mapping.Dataset, len(Sources)), make([]error, len(Sources))
+	var parsing sync.WaitGroup
+	for i, src := range Sources {
 		a, ok := bySource[src.Name]
 		if !ok {
 			continue
 		}
-		ds, err := m.parseFile(src, a.Sha256)
-		if err != nil {
-			return nil, fmt.Errorf("datasets: load %s: %w", src.Name, err)
-		}
-		sets = append(sets, ds)
+		parsing.Go(func() { sets[i], errs[i] = m.parseFile(src, a.Sha256) })
 		l.Sources = append(l.Sources, src.Name)
 		fmt.Fprintf(ver, "%s=%s\n", src.Name, a.Sha256)
 	}
-	if len(sets) == 0 {
+	parsing.Wait()
+	for i, err := range errs {
+		if err != nil {
+			return nil, fmt.Errorf("datasets: load %s: %w", Sources[i].Name, err)
+		}
+	}
+	if len(l.Sources) == 0 {
 		return nil, ErrNoActive
 	}
 	rows, err := m.Store.Q().ListMappingOverrides(ctx)
@@ -445,12 +451,8 @@ func (m *Manager) Load(ctx context.Context) (*Loaded, error) {
 	l.Effective = mapping.MergeWith(mapping.Options{Overrides: overrides}, sets...)
 	l.Index = mapping.NewIndex(l.Effective)
 	l.Version = hex.EncodeToString(ver.Sum(nil))[:16]
-	l.EIDs = make(map[domain.EpisodeRef]int, len(l.Effective.Episodes))
-	for _, e := range l.Effective.Episodes {
-		if e.EID > 0 {
-			l.EIDs[e.Ref] = e.EID
-		}
-	}
+	l.EIDs = NewEIDIndex(l.Effective.Episodes)
+	l.Effective.Episodes = nil
 	sort.Strings(l.Sources)
 	return l, nil
 }

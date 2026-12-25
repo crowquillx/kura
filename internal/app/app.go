@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -223,6 +224,9 @@ func (a *App) reloadLocked(ctx context.Context) error {
 		return err
 	}
 	a.data.Store(&dataState{loaded: loaded, titles: a.titleIndex(ctx, loaded), loadedAt: a.Store.Clock()})
+	// Parsing leaves several times the index in garbage. Give it back to the
+	// system now: an idle server allocates too little to do so by itself.
+	go debug.FreeOSMemory()
 	return nil
 }
 

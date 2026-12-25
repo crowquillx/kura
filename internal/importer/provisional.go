@@ -237,7 +237,7 @@ func (e *Engine) PromoteAnime(ctx context.Context, animeID int64, aid int) error
 		}
 		for _, ep := range eps {
 			ref := domain.EpisodeRef{AID: aid, Kind: domain.EpKind(ep.Kind), Number: int(ep.Number)}
-			if eid := e.Data.EIDs[ref]; eid != 0 && !ep.AnidbEid.Valid {
+			if eid := e.Data.EIDs.Get(ref); eid != 0 && !ep.AnidbEid.Valid {
 				if err := q.SetEpisodeEID(ctx, db.SetEpisodeEIDParams{AnidbEid: store.NullInt(int64(eid)), ID: ep.ID}); err != nil {
 					return fmt.Errorf("episode %s: %w", ref.Label(), err)
 				}

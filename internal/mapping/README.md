@@ -15,7 +15,7 @@ ix.FromProvider("tvdb", "78857", 3, 20)                                         
 ix.FromAbsolute("tvdb", "78857", 103)                                             // aid 239 R103
 ```
 
-Parsing both real files, merging and indexing takes about 0.8 s and about 150 MB of live heap on the 2026-11-30 downloads. On the 2026-12-07 downloads `TestRealDatasets` measures 192 MB with both parsed datasets, the merge and the index reachable, read after a collection (three runs, the same figure each time), against a bound of 300 MB; the parse allocates 938 MB on the way. Until 2026-12-14 the test read the heap in use without collecting first, a figure that depended on what else was running, and it went over the bound once in a full parallel test run. On the 2026-12-07 downloads, with Animap's reading rule applied, the merged index holds 184,000 segments (87,000 without the rule) and keeps about 95 MB of heap (62 MB without it).
+Parsing both real files, merging and indexing takes about 0.8 s and about 150 MB of live heap on the 2026-11-30 downloads. On the 2026-12-07 downloads `TestRealDatasets` measures 192 MB with both parsed datasets, the merge and the index reachable, read after a collection (three runs, the same figure each time), against a bound of 300 MB; the parse allocates 733 MB on the way (938 MB before 2026-12-24). Until 2026-12-14 the test read the heap in use without collecting first, a figure that depended on what else was running, and it went over the bound once in a full parallel test run. On the 2026-12-07 downloads, with Animap's reading rule applied, the merged index holds 184,000 segments (87,000 without the rule) and keeps about 95 MB of heap (62 MB without it).
 
 ## Formats handled
 

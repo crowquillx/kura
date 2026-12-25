@@ -331,10 +331,8 @@ func (s *Server) reviewHelp(ctx context.Context, out M, ident db.Identification,
 	for _, c := range suggestions {
 		collect(c.Refs)
 	}
-	for _, e := range data.Effective.Episodes {
-		if _, ok := wanted[e.Ref]; ok && e.EID > 0 {
-			wanted[e.Ref] = e.EID
-		}
+	for ref := range wanted {
+		wanted[ref] = data.EIDs.Get(ref)
 	}
 	refItems := []M{}
 	for _, r := range refs {

@@ -661,7 +661,7 @@ func alMovies(ds *Dataset, aid int, provider, attr, value string, rec *domain.An
 
 // sortSegments orders segments by source start, then target.
 func sortSegments(segs []domain.Segment) {
-	sort.SliceStable(segs, func(i, j int) bool { return segLess(&segs[i], &segs[j]) })
+	sortLarge(segs, segLess)
 }
 
 func segLess(a, b *domain.Segment) bool {

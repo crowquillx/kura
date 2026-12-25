@@ -3,6 +3,7 @@ package mapping
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"sort"
@@ -175,22 +176,38 @@ func (p *amParser) expect(d json.Delim) error {
 	return nil
 }
 
-// array streams one top-level array, handing each element to fn. An element
-// that does not fit the schema becomes a warning.
-func (p *amParser) array(name string, fn func(raw json.RawMessage) error) error {
+// array streams one top-level array, calling fn to read each element with
+// element. An element that does not fit the schema becomes a warning.
+func (p *amParser) array(name string, fn func() error) error {
 	if err := p.expect('['); err != nil {
 		return fmt.Errorf("%s: %w", name, err)
 	}
 	for i := 0; p.dec.More(); i++ {
-		var raw json.RawMessage
-		if err := p.dec.Decode(&raw); err != nil {
-			return fmt.Errorf("%s[%d]: %w", name, i, err)
+		err := fn()
+		var broken amStreamError
+		if errors.As(err, &broken) {
+			return fmt.Errorf("%s[%d]: %w", name, i, broken.error)
 		}
-		if err := fn(raw); err != nil {
+		if err != nil {
 			p.ds.warnf("%s[%d] skipped: %v", name, i, err)
 		}
 	}
 	return p.expect(']')
+}
+
+// amStreamError is an error of the JSON itself, after which nothing more
+// can be read, unlike one element with a value of the wrong type.
+type amStreamError struct{ error }
+
+// element decodes the next array element into v, straight from the stream:
+// decoding to a json.RawMessage first would copy and parse every row twice.
+func (p *amParser) element(v any) error {
+	err := p.dec.Decode(v)
+	var mismatch *json.UnmarshalTypeError
+	if err == nil || errors.As(err, &mismatch) {
+		return err // the decoder stands behind the element
+	}
+	return amStreamError{err}
 }
 
 // record returns the AnimeRecord for aid, creating a stub when needed.
@@ -208,9 +225,9 @@ func amLink(provider, kind string, id int) domain.AnimeLink {
 	return domain.AnimeLink{Provider: provider, ObjKind: kind, ExternalID: strconv.Itoa(id), Source: SourceAnimap}
 }
 
-func (p *amParser) anime(raw json.RawMessage) error {
+func (p *amParser) anime() error {
 	var a amAnime
-	if err := json.Unmarshal(raw, &a); err != nil {
+	if err := p.element(&a); err != nil {
 		return err
 	}
 	if a.AniDBID <= 0 {
@@ -512,9 +529,9 @@ func amCollapse(segs []domain.Segment) []domain.Segment {
 	return out
 }
 
-func (p *amParser) entry(raw json.RawMessage) error {
+func (p *amParser) entry() error {
 	var e amEntry
-	if err := json.Unmarshal(raw, &e); err != nil {
+	if err := p.element(&e); err != nil {
 		return err
 	}
 	if e.AniListID <= 0 {

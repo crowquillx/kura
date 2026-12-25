@@ -1116,7 +1116,7 @@ func (s *session) ensureEpisode(ctx context.Context, q *db.Queries, ref domain.E
 		return id, err
 	}
 	id, err := q.InsertEpisode(ctx, db.InsertEpisodeParams{AnimeID: animeID, Kind: string(ref.Kind), Number: int64(ref.Number),
-		AnidbEid: store.NullInt(int64(s.e.Data.EIDs[ref]))})
+		AnidbEid: store.NullInt(int64(s.e.Data.EIDs.Get(ref)))})
 	if err != nil {
 		return 0, fmt.Errorf("insert episode %+v: %w", ref, err)
 	}

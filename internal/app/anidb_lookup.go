@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/crowquillx/kura/internal/anidb"
+	"github.com/crowquillx/kura/internal/datasets"
 	"github.com/crowquillx/kura/internal/domain"
 	"github.com/crowquillx/kura/internal/identify"
 	"github.com/crowquillx/kura/internal/importer"
@@ -62,17 +63,13 @@ func (a *App) lookupTargets(ctx context.Context) (map[lookupKey][]int64, map[loo
 // where it can: stored metadata, the library's episode rows, the datasets.
 type eidResolver struct {
 	a       *App
-	dataset map[int]domain.EpisodeRef
+	dataset datasets.EIDIndex
 }
 
 func (a *App) newEIDResolver(ctx context.Context) *eidResolver {
-	r := &eidResolver{a: a, dataset: map[int]domain.EpisodeRef{}}
+	r := &eidResolver{a: a}
 	if data, _, err := a.Data(ctx); err == nil {
-		for ref, eid := range data.EIDs {
-			if eid > 0 {
-				r.dataset[eid] = ref
-			}
-		}
+		r.dataset = data.EIDs
 	}
 	return r
 }
@@ -85,8 +82,7 @@ func (r *eidResolver) local(ctx context.Context, eid int) (domain.EpisodeRef, bo
 	if e, err := q.GetEpisodeByEID(ctx, sql.NullInt64{Int64: int64(eid), Valid: true}); err == nil && e.AnidbAid.Valid {
 		return domain.EpisodeRef{AID: int(e.AnidbAid.Int64), Kind: domain.EpKind(e.Kind), Number: int(e.Number)}, true
 	}
-	ref, ok := r.dataset[eid]
-	return ref, ok
+	return r.dataset.Ref(eid)
 }
 
 // matchOf turns a file record into the match the identifier reads: the

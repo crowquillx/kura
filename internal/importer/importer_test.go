@@ -46,13 +46,7 @@ func loadFixtures(t testing.TB) *datasets.Loaded {
 }
 
 func loaded(eff *mapping.Effective) *datasets.Loaded {
-	l := &datasets.Loaded{Effective: eff, Index: mapping.NewIndex(eff), Version: "test", EIDs: map[domain.EpisodeRef]int{}}
-	for _, e := range eff.Episodes {
-		if e.EID > 0 {
-			l.EIDs[e.Ref] = e.EID
-		}
-	}
-	return l
+	return &datasets.Loaded{Effective: eff, Index: mapping.NewIndex(eff), Version: "test", EIDs: datasets.NewEIDIndex(eff.Episodes)}
 }
 
 const (

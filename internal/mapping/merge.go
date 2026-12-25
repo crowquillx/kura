@@ -171,6 +171,7 @@ func MergeWith(opts Options, datasets ...*Dataset) *Effective {
 			m.ds = append(m.ds, di)
 		}
 	}
+	m.eff.Segments = make([]EffectiveSegment, 0, len(m.segs)) // about as many; growing to it copies the list many times
 	m.run()
 	e := m.eff
 	e.Anime = mergeAnime(datasets)
@@ -715,7 +716,7 @@ func (e *Effective) ApplyOverrides(overrides []Override) {
 }
 
 func (e *Effective) sortAndCount() {
-	sort.SliceStable(e.Segments, func(i, j int) bool { return segLess(&e.Segments[i].Segment, &e.Segments[j].Segment) })
+	sortLarge(e.Segments, func(a, b *EffectiveSegment) bool { return segLess(&a.Segment, &b.Segment) })
 	sort.SliceStable(e.Conflicts, func(i, j int) bool {
 		a, b := &e.Conflicts[i], &e.Conflicts[j]
 		if a.AID != b.AID {
