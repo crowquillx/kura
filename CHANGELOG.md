@@ -24,6 +24,7 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 - **The asset list counts faster.** The total of `GET /assets` no longer joins tables it does not need: a page of 100 took 7.5 ms instead of 119 ms on a synthetic library of 204,000 files.
 - **`/metrics` answers faster.** The identifications by status and tier are counted in the order of their index: 38 ms instead of 152 ms on a synthetic library of 204,000 files.
 - **The identification list pages faster.** `GET /identifications` joined and sorted every match for each page. It now counts from an index, and reads a page of a common reason along the file paths. On a synthetic library of 204,000 files the first 100 `auto` identifications took 51 ms instead of 340 ms, and 100 from offset 60,000 took 178 ms instead of 582 ms. Pages, order, totals and cursors are unchanged. Lists filtered by storage root, release folder or asset are read as before.
+- **Pages of images no longer stall when the image index is renewed.** Kura keeps an index of which image belongs to which anime and episode, and renews it after 15 s. Every request that found it too old built its own from the metadata of the whole library. Now one build serves them all, and an index that is only too old is still used while it is renewed. A metadata refresh, an image download, a new dataset or mapping override and a change of `metadata.source_order` show at once, as before or sooner; a change made by another process, such as the command line, may show one request later than before.
 
 ### Fixed
 
