@@ -69,14 +69,6 @@ func (s *Server) handleOwnershipConflicts(w http.ResponseWriter, r *http.Request
 	if relation != "" && relation != library.OwnedSame && relation != library.OwnedFranchise {
 		return errField("relation", "one of same, franchise")
 	}
-	assets := map[int64]int64{}
-	lib, err := s.app.Store.R().ListLibraryAnime(ctx)
-	if err != nil {
-		return err
-	}
-	for _, a := range lib {
-		assets[a.ID] = a.Assets
-	}
 	items := []M{}
 	byRelation := map[string]int{library.OwnedSame: 0, library.OwnedFranchise: 0}
 	for _, c := range rows {
@@ -86,10 +78,26 @@ func (s *Server) handleOwnershipConflicts(w http.ResponseWriter, r *http.Request
 		}
 		o := c.Owned
 		items = append(items, M{"anime_id": c.AnimeID, "aid": c.AID, "title": c.Title, "owned_elsewhere": ownedDTO(&o), "detected_at": c.DetectedAt,
-			"assets": assets[c.AnimeID]})
+			"assets": int64(0)})
 	}
 	sort.SliceStable(items, func(i, j int) bool { return items[i]["title"].(string) < items[j]["title"].(string) })
-	out := p.envelope(slicePage(items, p), len(items))
+	shown := slicePage(items, p)
+	if len(shown) > 0 {
+		// Files are counted for the anime of this page, not for the library.
+		ids, at := make([]int64, len(shown)), make(map[int64]M, len(shown))
+		for i, it := range shown {
+			ids[i] = it["anime_id"].(int64)
+			at[ids[i]] = it
+		}
+		counts, err := s.app.Store.R().CountLibraryAssets(ctx, ids)
+		if err != nil {
+			return err
+		}
+		for _, c := range counts {
+			at[c.ID]["assets"] = c.Assets
+		}
+	}
+	out := p.envelope(shown, len(items))
 	out["by_relation"] = byRelation
 	out["policy"] = s.app.OwnedPolicy(ctx)
 	return writeJSON(w, http.StatusOK, out)

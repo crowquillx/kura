@@ -114,6 +114,8 @@ func (s *Server) handleListIdentifications(w http.ResponseWriter, r *http.Reques
 	}
 	q := r.URL.Query()
 	where, args := []string{"i.current = 1"}, []any{}
+	// Set by the filters the pager does not serve.
+	filesFiltered := false
 	if v := q.Get("status"); v != "" {
 		if !identStatuses[v] {
 			return errField("status", "one of auto, review, confirmed, rejected, ignored")
@@ -132,12 +134,12 @@ func (s *Server) handleListIdentifications(w http.ResponseWriter, r *http.Reques
 	if n, ok, err := queryInt(r, "asset_id", 1, 1<<31-1); err != nil {
 		return err
 	} else if ok {
-		where, args = append(where, "i.asset_id = ?"), append(args, n)
+		where, args, filesFiltered = append(where, "i.asset_id = ?"), append(args, n), true
 	}
 	if n, ok, err := queryInt(r, "root_id", 1, 1<<31-1); err != nil {
 		return err
 	} else if ok {
-		where, args = append(where, "a.storage_root_id = ?"), append(args, n)
+		where, args, filesFiltered = append(where, "a.storage_root_id = ?"), append(args, n), true
 	}
 	if v := q.Get("release_folder"); v != "" {
 		if len(v) > 1024 || strings.ContainsAny(v, "/\x00") {
@@ -149,32 +151,63 @@ func (s *Server) handleListIdentifications(w http.ResponseWriter, r *http.Reques
 		// directory has no release folder.
 		const relDir = `rtrim(a.rel_path, replace(a.rel_path, '/', ''))`
 		where = append(where, `r.kind = 'mount' AND (`+relDir+` = ? OR `+relDir+` LIKE ? ESCAPE '\') AND NOT (r.sentinel <> '' AND `+relDir+` = r.sentinel || '/')`)
-		args = append(args, v+"/", "%/"+likeEscape(v)+"/")
+		args, filesFiltered = append(args, v+"/", "%/"+likeEscape(v)+"/"), true
 	}
 	const from = ` FROM identifications i JOIN media_assets a ON a.id = i.asset_id JOIN storage_roots r ON r.id = a.storage_root_id WHERE `
 	cond := strings.Join(where, " AND ")
-	rd, ctx := s.app.Store.ReadDB(), r.Context()
-	var total int
-	if err := rd.QueryRowContext(ctx, `SELECT COUNT(*)`+from+cond, args...).Scan(&total); err != nil {
-		return err
-	}
 	// Paging by cursor: the position after the last item of the page
 	// before, in the list's own order. Unlike an offset it does not skip
 	// items when the ones before it leave the list, which is what happens
 	// to a review queue while it is being worked through.
-	pageCond, pageArgs, tail := cond, args, ` LIMIT ? OFFSET ?`
-	tailArgs := []any{p.Limit + 1, p.Offset}
+	var after *identCursor
 	if c := q.Get("cursor"); c != "" {
 		var pos identCursor
 		raw, err := base64.RawURLEncoding.DecodeString(c)
 		if err != nil || json.Unmarshal(raw, &pos) != nil || pos.ID <= 0 {
 			return errField("cursor", "not a cursor this list gave out")
 		}
-		pageCond += ` AND (i.reason, a.rel_path, i.id) > (?, ?, ?)`
-		pageArgs = append(append([]any(nil), args...), pos.Reason, pos.RelPath, pos.ID)
-		tail, tailArgs = ` LIMIT ?`, []any{p.Limit + 1}
+		after = &pos
 	}
-	rows, err := rd.QueryContext(ctx, `SELECT i.id, i.asset_id, i.status, i.tier, i.confidence, i.manual, i.reason, i.summary, i.created_at, i.decided_at,
+	rd, ctx := s.app.Store.ReadDB(), r.Context()
+	// One read transaction: the total and the page are about the same state.
+	tx, err := rd.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var total int
+	pageCond, pageArgs, tail, tailArgs := cond, args, ` LIMIT ? OFFSET ?`, []any{p.Limit + 1, p.Offset}
+	if filesFiltered {
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*)`+from+cond, args...).Scan(&total); err != nil {
+			return err
+		}
+		if after != nil {
+			pageCond += ` AND (i.reason, a.rel_path, i.id) > (?, ?, ?)`
+			pageArgs = append(append([]any(nil), args...), after.Reason, after.RelPath, after.ID)
+			tail, tailArgs = ` LIMIT ?`, []any{p.Limit + 1}
+		}
+	} else {
+		pager := identPager{tx: tx, cond: cond, args: args}
+		groups, n, err := pager.groups(ctx)
+		if err != nil {
+			return err
+		}
+		total = n
+		skip := p.Offset
+		if after != nil {
+			skip = 0
+		}
+		pageIDs, err := pager.page(ctx, groups, after, skip, p.Limit+1)
+		if err != nil {
+			return err
+		}
+		list, err := json.Marshal(pageIDs)
+		if err != nil {
+			return err
+		}
+		pageCond, pageArgs, tail, tailArgs = `i.id IN (SELECT value FROM json_each(?))`, []any{string(list)}, "", nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT i.id, i.asset_id, i.status, i.tier, i.confidence, i.manual, i.reason, i.summary, i.created_at, i.decided_at,
 		a.rel_path, a.state, a.size, a.acquisition_id, r.id, r.name, r.kind, r.sentinel`+from+pageCond+` ORDER BY i.reason, a.rel_path, i.id`+tail, append(pageArgs, tailArgs...)...)
 	if err != nil {
 		return err
@@ -217,6 +250,11 @@ func (s *Server) handleListIdentifications(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	if err := rows.Err(); err != nil {
+		return err
+	}
+	// What follows reads on other connections of the pool: give this one back.
+	_ = rows.Close()
+	if err := tx.Rollback(); err != nil {
 		return err
 	}
 	// How many files of each acquisition are in review: with two or more,

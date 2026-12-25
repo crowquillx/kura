@@ -8,7 +8,58 @@ package db
 import (
 	"context"
 	"database/sql"
+	"strings"
 )
+
+const countLibraryAssets = `-- name: CountLibraryAssets :many
+SELECT a.id, COUNT(DISTINCT ae.asset_id) AS assets
+FROM anime a
+JOIN episodes ep ON ep.anime_id = a.id
+JOIN asset_episodes ae ON ae.episode_id = ep.id
+JOIN media_assets m ON m.id = ae.asset_id AND m.state <> 'retired'
+WHERE a.anidb_aid IS NOT NULL AND a.id IN (/*SLICE:anime_ids*/?)
+GROUP BY a.id
+`
+
+type CountLibraryAssetsRow struct {
+	ID     int64
+	Assets int64
+}
+
+// The files ListLibraryAnime counts, for the named anime only. An anime
+// without one has no row.
+func (q *Queries) CountLibraryAssets(ctx context.Context, animeIds []int64) ([]CountLibraryAssetsRow, error) {
+	query := countLibraryAssets
+	var queryParams []interface{}
+	if len(animeIds) > 0 {
+		for _, v := range animeIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:anime_ids*/?", strings.Repeat(",?", len(animeIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:anime_ids*/?", "NULL", 1)
+	}
+	rows, err := q.query(ctx, nil, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountLibraryAssetsRow{}
+	for rows.Next() {
+		var i CountLibraryAssetsRow
+		if err := rows.Scan(&i.ID, &i.Assets); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
 
 const countOwnershipConflicts = `-- name: CountOwnershipConflicts :one
 SELECT COUNT(*) FROM ownership_conflicts

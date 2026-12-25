@@ -307,7 +307,7 @@ A quality profile carries `arr_sync` (`source`, `arr_profile`, the three times, 
 
 - A web interface exists under `web/` (see `docs/development-status.md`, "Web interface") and uses the routes of both sessions of 2026-12-01.
 - `GET /webhooks` says nothing about a webhook's last delivery; the interface would need one more request per row. The `convert` answer has counts and no sample of moves. `GET /anime/{id}/related` rows carry no `poster_url`.
-- `GET /identifications?status=auto&limit=100` takes about 90 ms on 50,000 files and offset paging far into it about 180 ms (`docs/testing.md`, "Store size and route timings").
+- `GET /identifications` filtered by `root_id` or `release_folder` still joins and sorts every match, and so does a page far into the list within its reason (`docs/testing.md`, "Store size and route timings").
 - One role (`admin`), one user created by setup. No user management. Two API-key scopes (`read:mapping`, `read:calendar`); no scope for anything that writes. A password change does not revoke API keys.
 - The login rate limiter trusts `X-Forwarded-For` only from the configured proxies; behind a proxy that is not configured, every client shares the proxy's address and its limit.
 - The Host allow-list accepts every IP address literal when the server listens on a wildcard address. That is safe against rebinding and means a name must be configured before a browser can use it.

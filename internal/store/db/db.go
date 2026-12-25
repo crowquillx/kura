@@ -99,6 +99,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.countJobsByStateStmt, err = db.PrepareContext(ctx, countJobsByState); err != nil {
 		return nil, fmt.Errorf("error preparing query CountJobsByState: %w", err)
 	}
+	if q.countLibraryAssetsStmt, err = db.PrepareContext(ctx, countLibraryAssets); err != nil {
+		return nil, fmt.Errorf("error preparing query CountLibraryAssets: %w", err)
+	}
 	if q.countMonitorsOfProfileStmt, err = db.PrepareContext(ctx, countMonitorsOfProfile); err != nil {
 		return nil, fmt.Errorf("error preparing query CountMonitorsOfProfile: %w", err)
 	}
@@ -1322,6 +1325,11 @@ func (q *Queries) Close() error {
 	if q.countJobsByStateStmt != nil {
 		if cerr := q.countJobsByStateStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing countJobsByStateStmt: %w", cerr)
+		}
+	}
+	if q.countLibraryAssetsStmt != nil {
+		if cerr := q.countLibraryAssetsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing countLibraryAssetsStmt: %w", cerr)
 		}
 	}
 	if q.countMonitorsOfProfileStmt != nil {
@@ -3213,6 +3221,7 @@ type Queries struct {
 	countFoundAniDBFileLookupsBySourceStmt *sql.Stmt
 	countIdentificationsByStatusTierStmt   *sql.Stmt
 	countJobsByStateStmt                   *sql.Stmt
+	countLibraryAssetsStmt                 *sql.Stmt
 	countMonitorsOfProfileStmt             *sql.Stmt
 	countOpenSourceFindingsStmt            *sql.Stmt
 	countOtherAssetsWithHashStmt           *sql.Stmt
@@ -3609,6 +3618,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		countFoundAniDBFileLookupsBySourceStmt: q.countFoundAniDBFileLookupsBySourceStmt,
 		countIdentificationsByStatusTierStmt:   q.countIdentificationsByStatusTierStmt,
 		countJobsByStateStmt:                   q.countJobsByStateStmt,
+		countLibraryAssetsStmt:                 q.countLibraryAssetsStmt,
 		countMonitorsOfProfileStmt:             q.countMonitorsOfProfileStmt,
 		countOpenSourceFindingsStmt:            q.countOpenSourceFindingsStmt,
 		countOtherAssetsWithHashStmt:           q.countOtherAssetsWithHashStmt,
