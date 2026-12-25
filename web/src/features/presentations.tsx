@@ -571,7 +571,7 @@ export function PlanDialog({ presentation, onClose }: { presentation: Presentati
       footer={
         <>
           {overGate ? (
-            <div className="mr-auto flex min-w-0 flex-1 flex-col gap-1">
+            <div className="mr-auto flex min-w-60 flex-1 flex-col gap-1">
               <label htmlFor="force-confirm" className="text-xs text-muted">
                 To lift the removal gate, type <code className="text-fg">{phrase}</code>
               </label>
