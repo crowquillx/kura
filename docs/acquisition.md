@@ -153,7 +153,7 @@ With Decypharr the add is the cache check. A 404 with code `torrent_not_cached` 
 
 - The release goes on the blocklist for `acquire.not_cached_block_hours` (6).
 - The engine moves to the acquisition's next candidate.
-- When a backend instance is marked `uncached` and the profile's `uncached` policy allows it, the release is sent there instead: `prefer_best` at the first miss, `fallback` after every candidate missed.
+- When a backend instance is marked `uncached` and the profile's `uncached` policy allows it, the release is sent there instead: `prefer_best` at the first miss, `fallback` after the last candidate missed. `fallback` takes the best candidate that missed the cache; one that was skipped for another reason (blocklisted, refused, held by another acquisition) is not downloaded.
 - When nothing is left, the acquisition fails with cause `every_candidate_missed_the_cache`.
 
 The `uncached` flag on a backend instance replaces a second download client per category. The reasoning is [ADR 0013](adr/0013-not-cached-and-the-uncached-backend.md).

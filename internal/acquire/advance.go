@@ -314,10 +314,10 @@ func heldElsewhere(ctx context.Context, b Backend, cfg Config, hash string) stri
 	return st.Category
 }
 
-// submitTo sends a candidate to one backend and records the job.
+// submitTo sends candidate idx to one backend and records the job.
 // nzb, when set, is the NZB Kura fetched for the candidate: it is uploaded
 // instead of the link, and its file list is stored with the acquisition.
-func (e *Engine) submitTo(ctx context.Context, a db.Acquisition, c Candidate, row db.Backend, uncached bool, cause string, nzb *fetchedNZB) error {
+func (e *Engine) submitTo(ctx context.Context, a db.Acquisition, idx int, c Candidate, row db.Backend, uncached bool, cause string, nzb *fetchedNZB) error {
 	b, cfg, err := e.Backend(ctx, row.ID)
 	if err != nil {
 		return err
@@ -370,6 +370,11 @@ func (e *Engine) submitTo(ctx context.Context, a db.Acquisition, c Candidate, ro
 		return err
 	}
 	return e.Store.Tx(ctx, func(q *db.Queries) error {
+		// The uncached fallback may have gone back to an earlier candidate.
+		if err := q.SetAcquisitionCandidate(ctx, db.SetAcquisitionCandidateParams{CandidateIndex: int64(idx), InfoHash: c.InfoHash, Title: c.Shown(),
+			Score: int64(c.Score), UpdatedAt: e.Store.Now(), ID: a.ID}); err != nil {
+			return err
+		}
 		if err := q.SetAcquisitionJob(ctx, db.SetAcquisitionJobParams{BackendID: sql.NullInt64{Int64: row.ID, Valid: true}, JobID: string(job),
 			UncachedTried: store.Bool(uncached), UpdatedAt: e.Store.Now(), ID: a.ID}); err != nil {
 			return err
@@ -392,13 +397,11 @@ func (e *Engine) submitTo(ctx context.Context, a db.Acquisition, c Candidate, ro
 		if elsewhere != "" {
 			reason += ", where another manager holds it in category " + elsewhere + "; Kura only reads it"
 		}
-		// The candidate that was submitted is the one the index names now
-		// (the uncached fallback may have gone back to the best one).
 		cur, err := q.GetAcquisition(ctx, a.ID)
 		if err != nil {
 			return err
 		}
-		if err := e.setOutcome(ctx, q, &cur, int(cur.CandidateIndex), OutcomeSubmitted, reason); err != nil {
+		if err := e.setOutcome(ctx, q, &cur, idx, OutcomeSubmitted, reason); err != nil {
 			return err
 		}
 		detail := map[string]any{"backend": row.Name, "adopted": found, "uncached": uncached, "candidate": c.Title}
@@ -492,7 +495,7 @@ func (e *Engine) stepSubmit(ctx context.Context, a db.Acquisition) error {
 			return err
 		}
 	}
-	err = e.submitTo(ctx, a, c, row, false, cause, nzb)
+	err = e.submitTo(ctx, a, idx, c, row, false, cause, nzb)
 	switch {
 	case err == nil:
 		return e.hook("submitted")
@@ -546,6 +549,65 @@ func (e *Engine) refused(ctx context.Context, a db.Acquisition, cands []Candidat
 	return ferr
 }
 
+// uncachedChoice is a candidate the uncached policy sends to a backend
+// marked "uncached", and that backend.
+type uncachedChoice struct {
+	idx     int
+	backend db.Backend
+}
+
+// uncachedChoices lists, best first, what an acquisition in not_cached may
+// download: the current candidate (prefer_best) or, after the last one,
+// every candidate that missed the cache (fallback). One that was left for
+// another reason, or is kept off the plans for one, is not among them.
+func (e *Engine) uncachedChoices(ctx context.Context, a db.Acquisition, cands []Candidate) ([]uncachedChoice, error) {
+	idx := int(a.CandidateIndex)
+	p := e.profileOf(ctx, a.ProfileID)
+	if a.UncachedTried != 0 || idx >= len(cands) {
+		return nil, nil
+	}
+	from := idx
+	switch {
+	case p.Uncached == quality.UncachedBest:
+	case p.Uncached == quality.UncachedFallback && idx+1 >= len(cands):
+		from = 0
+	default:
+		return nil, nil
+	}
+	blocks, err := e.Store.Q().ListActiveBlocks(ctx, sql.NullString{String: e.Store.Now(), Valid: true})
+	if err != nil {
+		return nil, err
+	}
+	missedKey, barredKey := map[string]bool{}, map[string]bool{}
+	for _, b := range blocks {
+		if b.Reason == OutcomeNotCached {
+			missedKey[b.Key] = true
+		} else {
+			barredKey[b.Key] = true
+		}
+	}
+	var out []uncachedChoice
+	for i := from; i <= idx; i++ {
+		c := cands[i]
+		missed := i == idx || (c.Outcome != nil && c.Outcome.State == OutcomeNotCached)
+		barred := false
+		for _, k := range c.blockKeys() {
+			missed, barred = missed || missedKey[k], barred || barredKey[k]
+		}
+		if !missed || barred {
+			continue
+		}
+		rows, err := e.backendsFor(ctx, c.Protocol, true, p)
+		if err != nil {
+			return nil, err
+		}
+		if len(rows) > 0 {
+			out = append(out, uncachedChoice{i, rows[0]})
+		}
+	}
+	return out, nil
+}
+
 // stepNotCached decides what follows a cache miss: the uncached backend,
 // when one is configured and the profile allows it, or the next candidate.
 // This replaces a second download client per category: the backend marked
@@ -558,26 +620,29 @@ func (e *Engine) stepNotCached(ctx context.Context, a db.Acquisition) error {
 		e.afterFailure(ctx, a.ID)
 		return err
 	}
-	p := e.profileOf(ctx, a.ProfileID)
-	var uncached []db.Backend
-	if p.Uncached != quality.UncachedNever && a.UncachedTried == 0 {
-		var err error
-		if uncached, err = e.backendsFor(ctx, cands[idx].Protocol, true, p); err != nil {
+	choices, err := e.uncachedChoices(ctx, a, cands)
+	if err != nil {
+		return err
+	}
+	use := -1
+	var row db.Backend
+	for _, ch := range choices {
+		// Claim the hash only. The candidate changes with the submission, so
+		// an add that has to be repeated comes to the same choice again.
+		err := e.Store.Q().SetAcquisitionCandidate(ctx, db.SetAcquisitionCandidateParams{CandidateIndex: int64(idx), InfoHash: cands[ch.idx].InfoHash,
+			Title: cands[idx].Shown(), Score: int64(cands[idx].Score), UpdatedAt: e.Store.Now(), ID: a.ID})
+		if isUnique(err) {
+			continue // another live acquisition took it in the meantime
+		}
+		if err != nil {
 			return err
 		}
-	}
-	last := idx+1 >= len(cands)
-	use := -1
-	switch {
-	case len(uncached) == 0:
-	case p.Uncached == quality.UncachedBest:
-		use = idx
-	case p.Uncached == quality.UncachedFallback && last:
-		use = 0 // every candidate missed the cache: download the best one
+		use, row = ch.idx, ch.backend
+		break
 	}
 	if use < 0 {
 		cause := "next_candidate"
-		if last {
+		if idx+1 >= len(cands) {
 			cause = "every_candidate_missed_the_cache"
 		}
 		err := e.failOrNext(ctx, a, cands, cause, map[string]any{"candidate": cands[idx].Title})
@@ -585,33 +650,27 @@ func (e *Engine) stepNotCached(ctx context.Context, a db.Acquisition) error {
 		return err
 	}
 	c := cands[use]
-	if use != idx {
-		if err := e.Store.Q().SetAcquisitionCandidate(ctx, db.SetAcquisitionCandidateParams{CandidateIndex: int64(use), InfoHash: c.InfoHash, Title: c.Shown(),
-			Score: int64(c.Score), UpdatedAt: e.Store.Now(), ID: a.ID}); err != nil {
-			return err
-		}
-	}
 	nzb, err := e.nzbFor(ctx, a, c)
 	if err != nil {
 		return err
 	}
-	err = e.submitTo(ctx, a, c, uncached[0], true, "uncached_backend", nzb)
+	err = e.submitTo(ctx, a, use, c, row, true, "uncached_backend", nzb)
 	switch {
 	case err == nil:
 		return nil
 	case errors.Is(err, ErrAuth):
-		return e.move(ctx, &a, StAuthFailure, "backend_auth", map[string]any{"backend": uncached[0].Name})
+		return e.move(ctx, &a, StAuthFailure, "backend_auth", map[string]any{"backend": row.Name})
 	case errors.Is(err, ErrNotCached), errors.Is(err, ErrBlocked), errors.Is(err, ErrInvalidRelease):
 		// A backend marked uncached that still answers "not cached" is
 		// misconfigured; do not ask it again for this acquisition.
 		if serr := e.Store.Q().SetAcquisitionJob(ctx, db.SetAcquisitionJobParams{BackendID: a.BackendID, JobID: "", UncachedTried: 1, UpdatedAt: e.Store.Now(), ID: a.ID}); serr != nil {
 			return serr
 		}
-		ferr := e.move(ctx, &a, StFailed, "uncached_backend_refused", map[string]any{"backend": uncached[0].Name, "error": err.Error()})
+		ferr := e.move(ctx, &a, StFailed, "uncached_backend_refused", map[string]any{"backend": row.Name, "error": err.Error()})
 		e.afterFailure(ctx, a.ID)
 		return ferr
 	case errors.Is(err, ErrRefused):
-		return e.refused(ctx, a, cands, c, uncached[0].Name, err)
+		return e.refused(ctx, a, cands, c, row.Name, err)
 	}
 	return err
 }
