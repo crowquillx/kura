@@ -144,27 +144,6 @@ func buildMask(table [][8]string, want ...string) (mask string, order []string, 
 	return strings.ToUpper(hex.EncodeToString(raw)), order, nil
 }
 
-// maskOrder returns the fields a hex mask selects, in reply order.
-func maskOrder(table [][8]string, mask string) ([]string, error) {
-	raw, err := hex.DecodeString(mask)
-	if err != nil || len(raw) != len(table) {
-		return nil, fmt.Errorf("anidb: mask %q is not %d bytes of hex", mask, len(table))
-	}
-	var order []string
-	for i, row := range table {
-		for bit, name := range row {
-			if raw[i]&(1<<(7-bit)) == 0 {
-				continue
-			}
-			if name == "" {
-				return nil, fmt.Errorf("anidb: mask %q selects an unused bit", mask)
-			}
-			order = append(order, name)
-		}
-	}
-	return order, nil
-}
-
 // The fields Kura asks FILE for. Byte 2 (size and hashes) and the length
 // are what a client that did not hash the file needs to compare; the masks
 // are derived from the table and have not been sent to AniDB.
@@ -393,70 +372,5 @@ func decodeEpisode(line string) (*EpisodeRecord, error) {
 		Title: decodeField(f[6]), Romaji: decodeField(f[7]), Kanji: decodeField(f[8])}
 	r.Length, _ = strconv.Atoi(f[2])
 	r.Aired, _ = strconv.ParseInt(f[9], 10, 64)
-	return r, nil
-}
-
-// The ANIME mask. Unlike the FILE masks it is not in the research
-// document: the bit positions below are recalled from the UDP API
-// definition and are unverified (see README.md). Kura's flows do not depend
-// on this command.
-var animeMaskFields = [][8]string{
-	{"aid", "dateflags", "year", "type", "related_aid_list", "related_aid_type", "", ""},
-	{"romaji_name", "kanji_name", "english_name", "other_name", "short_name_list", "synonym_list", "", ""},
-	{"episodes", "highest_episode_number", "special_ep_count", "air_date", "end_date", "url", "picname", ""},
-	{"", "", "", "", "", "", "", ""},
-	{"", "", "", "", "", "", "", ""},
-	{"", "", "", "", "", "", "", ""},
-	{"", "", "", "", "", "", "", ""},
-}
-
-// AnimeAMask is the mask of Kura's minimal ANIME command.
-var AnimeAMask, animeOrder = func() (string, []string) {
-	m, o, err := buildMask(animeMaskFields, "aid", "year", "type", "romaji_name", "english_name", "episodes", "highest_episode_number")
-	if err != nil {
-		panic(err)
-	}
-	return m, o
-}()
-
-// AnimeRecord is the minimal reply of ANIME.
-type AnimeRecord struct {
-	AID            int    `json:"aid"`
-	Year           string `json:"year"`
-	Type           string `json:"type"`
-	Romaji         string `json:"title_romaji"`
-	English        string `json:"title_english"`
-	Episodes       int    `json:"episodes"`
-	HighestEpisode int    `json:"highest_episode_number"`
-}
-
-func decodeAnime(order []string, line string) (*AnimeRecord, error) {
-	f := splitFields(line)
-	if len(f) != len(order) {
-		return nil, fmt.Errorf("%w: ANIME returned %d fields, the mask selects %d", ErrProtocol, len(f), len(order))
-	}
-	r := &AnimeRecord{}
-	for i, name := range order {
-		v := f[i]
-		switch name {
-		case "aid":
-			r.AID, _ = strconv.Atoi(v)
-		case "year":
-			r.Year = v
-		case "type":
-			r.Type = decodeField(v)
-		case "romaji_name":
-			r.Romaji = decodeField(v)
-		case "english_name":
-			r.English = decodeField(v)
-		case "episodes":
-			r.Episodes, _ = strconv.Atoi(v)
-		case "highest_episode_number":
-			r.HighestEpisode, _ = strconv.Atoi(v)
-		}
-	}
-	if r.AID <= 0 {
-		return nil, fmt.Errorf("%w: ANIME returned no anime ID", ErrProtocol)
-	}
 	return r, nil
 }

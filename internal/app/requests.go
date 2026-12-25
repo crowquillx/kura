@@ -5,11 +5,13 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/crowquillx/kura/internal/acquire"
 	"github.com/crowquillx/kura/internal/datasets"
 	"github.com/crowquillx/kura/internal/domain"
 	"github.com/crowquillx/kura/internal/mapping"
@@ -265,11 +267,7 @@ func (s TVDBSeries) Resolve(seasons []int) (aids []int, problems []SeasonProblem
 				Message: fmt.Sprintf("the mapping datasets disagree about part of season %d; the anime of the winning dataset were taken (see the mapping conflicts)", n)})
 		}
 	}
-	for aid := range got {
-		aids = append(aids, aid)
-	}
-	sort.Ints(aids)
-	return aids, problems
+	return slices.Sorted(maps.Keys(got)), problems
 }
 
 // Holders lists every anime that either reading places in one of the
@@ -289,12 +287,7 @@ func (s TVDBSeries) Holders(seasons []int) []int {
 			}
 		}
 	}
-	out := make([]int, 0, len(got))
-	for aid := range got {
-		out = append(out, aid)
-	}
-	sort.Ints(out)
-	return out
+	return slices.Sorted(maps.Keys(got))
 }
 
 // TMDBOnlySeasons are the seasons of the series' TMDB layout that the
@@ -341,12 +334,7 @@ func TVDBSeriesOf(ix *mapping.Index, aid int) []int {
 			}
 		}
 	}
-	out := make([]int, 0, len(seen))
-	for n := range seen {
-		out = append(out, n)
-	}
-	sort.Ints(out)
-	return out
+	return slices.Sorted(maps.Keys(seen))
 }
 
 // DatasetTitle is the main title the datasets give an anime, or its first.
@@ -422,7 +410,7 @@ func (a *App) RequestMonitors(ctx context.Context, req MonitorRequest) ([]Monito
 	if err != nil {
 		return nil, err
 	}
-	refuse := a.OwnedPolicy(ctx) == OwnedRefuse && !req.OverrideOwned
+	refuse := a.OwnedPolicy(ctx) == acquire.OwnedRefuse && !req.OverrideOwned
 	out := make([]MonitorOutcome, 0, len(req.AIDs))
 	var touched []int64
 	err = a.Store.Tx(ctx, func(q *db.Queries) error {
@@ -491,11 +479,6 @@ func (a *App) RequestMonitors(ctx context.Context, req MonitorRequest) ([]Monito
 		}
 	}
 	return out, nil
-}
-
-// MonitorsOfOrigin lists the monitors one origin made for one reference.
-func (a *App) MonitorsOfOrigin(ctx context.Context, origin, ref string) ([]db.Monitor, error) {
-	return a.Store.Q().ListMonitorsByOrigin(ctx, db.ListMonitorsByOriginParams{Origin: origin, OriginRef: ref})
 }
 
 // SetOriginMonitorsEnabled switches the monitors of one origin and

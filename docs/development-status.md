@@ -116,7 +116,7 @@ Playwright passed on the synthetic seed. Details under "Interface polish B, adde
 | `internal/library` | Naming and layout of both presentation modes, stored franchise layout, metadata merge, sidecar writers, desired state, provisional anime included | Unit |
 | `internal/app` | Runtime wiring shared by the command line and the server: store, datasets, index with atomic swap, per-root counters, publish, job handlers, settings | Unit |
 | `internal/worker` | Job runner on fenced leases: heartbeat, backoff, cancel, graceful shutdown; a stateless scheduler | Unit, including lease expiry and stale completion |
-| `internal/mediaserver` | `Notifier`, Silo scan client, outbound address guard; a `Coalescer` type that `app` no longer uses | Unit against `httptest`. Not validated against a live Silo |
+| `internal/mediaserver` | `Notifier`, Silo scan client, outbound address guard | Unit against `httptest`. Not validated against a live Silo |
 | `internal/api` | REST API v1, sessions, API keys, CSRF, SSE, metrics, embedded-interface serving | Integration through `httptest` on a real SQLite file and a `MemFS` |
 | `cmd/kura` | Command line; `serve` and `healthcheck` | Smoke test in manifest mode; a test that starts and stops the real server |
 | `internal/netguard` | Outbound address rule and a polite HTTP client (rate limit, retries with `Retry-After`, body cap, URL-free errors) | Unit against `httptest` |
@@ -125,7 +125,7 @@ Playwright passed on the synthetic seed. Details under "Interface polish B, adde
 | `internal/indexer` | Prowlarr JSON, Torznab and Newznab clients; search planning; resolution to AniDB coordinates | Against fakes. Not validated live |
 | `internal/seadex` | SeaDex client; marks by info hash or exact file list; manifest evidence | Against a fake. Not validated live |
 | `internal/extindex` | AnimeTosho-successor client by info hash; manifest evidence; `AniDBFile` through a lookup the application installs; off by default | Against a fake. Not validated live |
-| `internal/anidb` | AniDB HTTP API client (`request=anime`), UDP API client (`AUTH`, `LOGOUT`, `PING`, `FILE`, `EPISODE`, minimal `ANIME`), the persisted limiter, the poster downloader. Disabled until configured | Protocol tables, limiter on a fake clock, both clients against in-process fakes, fuzz seeds. **Never run against AniDB** |
+| `internal/anidb` | AniDB HTTP API client (`request=anime`), UDP API client (`AUTH`, `LOGOUT`, `PING`, `FILE`, `EPISODE`), the persisted limiter, the poster downloader. Disabled until configured | Protocol tables, limiter on a fake clock, both clients against in-process fakes, fuzz seeds. **Never run against AniDB** |
 | `internal/anilist` | AniList GraphQL client: batched media query, franchise walk, per-minute limit, cache through an interface | Against a fake on a fake clock. Run by hand against the live API once |
 | `internal/anizip` | ani.zip client: episode metadata by AniDB ID, tolerant parser, cache through an interface | Against a fake on a fake clock; fuzz. Run by hand against the live service once |
 | `internal/artwork` | Image cache: https, allow-listed hosts, type and size checks, atomic write | Against a TLS fake |

@@ -15,7 +15,7 @@ func TestTitleSearch(t *testing.T) {
 		}
 		return r
 	}
-	ix := NewTitleIndexWith([]domain.AnimeRecord{
+	ix := NewTitleIndexMeta([]domain.AnimeRecord{
 		rec(1, "Black Clover"),
 		rec(2, "Black Clover (2017)"),
 		rec(3, "Black Clover: Mahou Tei no Ken"),
@@ -24,7 +24,7 @@ func TestTitleSearch(t *testing.T) {
 		rec(6, "Blackjack"),
 	}, map[int][]domain.Title{
 		4: {{Lang: "en", Type: "official", Value: "Attack on Titan"}, {Type: "short", Value: "AoT"}},
-	})
+	}, nil)
 	type hit struct {
 		aid  int
 		rank int

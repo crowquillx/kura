@@ -13,8 +13,10 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -441,12 +443,7 @@ func (e *Engine) Run(ctx context.Context, rootName string, jobID int64) (Report,
 						return err
 					}
 				}
-				ids := make([]int64, 0, len(reidentify))
-				for id := range reidentify {
-					ids = append(ids, id)
-				}
-				sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
-				for _, id := range ids {
+				for _, id := range slices.Sorted(maps.Keys(reidentify)) {
 					// Identify again from the links that remain. An asset with
 					// no link left keeps its identification.
 					links := append(append([]string(nil), linksOf[id]...), obsLinks[id]...)
@@ -660,7 +657,7 @@ func (e *Engine) applyAsset(ctx context.Context, q *db.Queries, s *session, old 
 			missing = now
 		}
 		id, err := q.InsertAsset(ctx, db.InsertAssetParams{StorageRootID: oa.rootID, RelPath: oa.rel, Size: oa.size, Mtime: store.NullString(oa.mtime),
-			State: oa.state, FirstSeenAt: now, LastSeenAt: now, MissingSince: store.NullString(missing), Release: stored(rel, releaseName(s.roots[oa.rootID], oa.rel)),
+			State: oa.state, FirstSeenAt: now, LastSeenAt: now, MissingSince: store.NullString(missing), Release: stored(rel, ReleaseName(s.roots[oa.rootID], oa.rel)),
 			Resolution: int64(rel.Resolution), ReleaseVersion: int64(rel.Version)})
 		if err != nil {
 			return old, fmt.Errorf("asset %s: %w", oa.rel, err)

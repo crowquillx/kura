@@ -124,8 +124,7 @@ func (b *sab) Submit(ctx context.Context, p Payload, category string) (JobID, er
 		return "", fmt.Errorf("%w: a category is required", ErrInvalidRelease)
 	}
 	var out struct {
-		Status bool     `json:"status"`
-		IDs    []string `json:"nzo_ids"`
+		IDs []string `json:"nzo_ids"`
 	}
 	var err error
 	switch {
@@ -163,7 +162,6 @@ type sabSlot struct {
 	ID          string `json:"nzo_id"`
 	Name        string `json:"name"`
 	Filename    string `json:"filename"`
-	NZBName     string `json:"nzb_name"`
 	Status      string `json:"status"`
 	Category    string `json:"category"`
 	Cat         string `json:"cat"`

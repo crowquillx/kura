@@ -218,10 +218,7 @@ func (s *Server) handleTestArrSource(w http.ResponseWriter, r *http.Request) err
 		return err
 	}
 	st, err := s.app.ArrClient(r.Context(), row).Test(r.Context())
-	out := M{"ok": err == nil, "app_name": st.AppName, "version": st.Version, "profiles": st.Profiles, "code": "", "detail": ""}
-	if st.Profiles == nil {
-		out["profiles"] = []string{}
-	}
+	out := M{"ok": err == nil, "app_name": st.AppName, "version": st.Version, "profiles": orEmpty(st.Profiles), "code": "", "detail": ""}
 	var ae *arr.Error
 	switch {
 	case errors.As(err, &ae):

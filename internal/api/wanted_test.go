@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"fmt"
 	"testing"
 
 	"github.com/crowquillx/kura/internal/domain"
@@ -58,10 +57,7 @@ func TestWantedThroughTheAPI(t *testing.T) {
 	ep1 := "[SubsPlease] Kura no Shiro - 01 (1080p) [ABCD1234].mkv"
 	dec.Torrent(hx('c'), ep1, true, testfakes.FakeFile{Name: ep1, Size: 700 << 20})
 	id := h.want(h.do("POST", "/acquisitions/handoff", M{"aid": testfakes.AIDShiro, "magnet": magnetFor('c', ep1)}), 201).Body["acquisition_id"]
-	h.eventually("the episode to be imported", func() bool {
-		a := h.want(h.do("GET", fmt.Sprintf("/acquisitions/%v", id), nil), 200).Body
-		return a["state"] == "available" && a["import_step"] == "settled"
-	})
+	h.waitImported("the episode to be imported", id)
 	h.seedAirDates(testfakes.AIDNagai, map[domain.EpisodeRef]string{{AID: testfakes.AIDNagai, Kind: domain.KindRegular, Number: 1}: "2019-04-05"})
 
 	r := h.want(h.do("GET", "/wanted", nil), 200)

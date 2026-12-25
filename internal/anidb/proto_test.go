@@ -109,8 +109,8 @@ func TestMasks(t *testing.T) {
 		t.Fatalf("field order = %v", fileOrder)
 	}
 	// The masks of another client and the mask proposed for a hashless one,
-	// both quoted in the research (section 1.2), decode to the fields the
-	// research names for them.
+	// both quoted in the research (section 1.2), are built from the fields the
+	// research names for them, in that order.
 	for _, c := range []struct {
 		table [][8]string
 		mask  string
@@ -121,20 +121,17 @@ func TestMasks(t *testing.T) {
 		{fileMaskFields, "77F8C0F900", "aid eid gid other_episodes deprecated state size ed2k md5 sha1 crc32 quality source dub_language sub_language length description aired_date anidb_file_name"},
 		{fileAnimeMaskFields, "000080C0", "epno group_name group_short_name"},
 	} {
-		got, err := maskOrder(c.table, c.mask)
-		if err != nil || strings.Join(got, " ") != c.want {
-			t.Errorf("maskOrder(%s) = %v (%v)", c.mask, got, err)
+		mask, order, err := buildMask(c.table, strings.Fields(c.want)...)
+		if err != nil || mask != c.mask || strings.Join(order, " ") != c.want {
+			t.Errorf("buildMask(%s) = %s %v (%v)", c.want, mask, order, err)
 		}
 	}
-	// Unused and reserved bits are "illegal input" at AniDB; they must not
-	// be built or accepted.
-	for _, mask := range []string{"8000000000", "0004000000", "0001000000", "xx", "77"} {
-		if _, err := maskOrder(fileMaskFields, mask); err == nil {
-			t.Errorf("maskOrder(%s) was accepted", mask)
+	// Unused and reserved bits, which have no name, are "illegal input" at
+	// AniDB; they must not be built.
+	for _, name := range []string{"no_such_field", ""} {
+		if _, _, err := buildMask(fileMaskFields, "aid", name); err == nil {
+			t.Errorf("buildMask accepted the unknown field %q", name)
 		}
-	}
-	if _, _, err := buildMask(fileMaskFields, "aid", "no_such_field"); err == nil {
-		t.Error("buildMask accepted an unknown field")
 	}
 }
 
@@ -262,7 +259,6 @@ func FuzzParseReply(f *testing.F) {
 		for _, l := range r.Lines {
 			_, _ = decodeFile(fileOrder, l)
 			_, _ = decodeEpisode(l)
-			_, _ = decodeAnime(animeOrder, l)
 		}
 	})
 }

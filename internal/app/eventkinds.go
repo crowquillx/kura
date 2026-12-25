@@ -106,6 +106,3 @@ func EventKinds() []EventKind {
 	sort.Slice(out, func(i, j int) bool { return out[i].Kind < out[j].Kind })
 	return out
 }
-
-// KnownEventKind reports whether kind is one Kura writes.
-func KnownEventKind(kind string) bool { _, ok := eventKindText[kind]; return ok }

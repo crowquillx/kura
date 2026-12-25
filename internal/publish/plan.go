@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"path"
+	"slices"
 	"sort"
 	"strings"
 
@@ -111,10 +114,7 @@ func (p *Publisher) scan(ctx context.Context, needTarget, needSize func(rel stri
 			if strings.HasPrefix(e.Name, TempPrefix) {
 				continue // Recover owns these
 			}
-			rel := e.Name
-			if dir != "" {
-				rel = dir + "/" + e.Name
-			}
+			rel := path.Join(dir, e.Name)
 			a := &actual{typ: e.Type}
 			switch e.Type {
 			case fsmeta.TypeDir:
@@ -516,12 +516,7 @@ func sortIssues(s []Issue) {
 }
 
 func sortedKeys[V any](m map[string]V) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
+	return slices.Sorted(maps.Keys(m))
 }
 
 // validateOp checks one op of a plan before anything is changed.

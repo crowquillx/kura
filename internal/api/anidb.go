@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"github.com/crowquillx/kura/internal/app"
@@ -274,11 +276,7 @@ func (s *Server) handleRelatedAnime(w http.ResponseWriter, r *http.Request) erro
 		return err
 	}
 	return writeJSON(w, http.StatusOK, M{"aid": aid, "franchise_id": f.ID, "franchise_members": f.Members, "franchise_override": f.Override,
-		"related": related, "franchise_relations": franchiseRelationList()})
-}
-
-func franchiseRelationList() []string {
-	return []string{"alternative_setting", "alternative_version", "full_story", "parent_story", "prequel", "sequel", "side_story", "summary"}
+		"related": related, "franchise_relations": slices.Sorted(maps.Keys(app.FranchiseRelations))})
 }
 
 func (s *Server) handlePutFranchise(w http.ResponseWriter, r *http.Request) error {

@@ -29,37 +29,11 @@ func (c *memCache) Put(_ context.Context, e Entry) error {
 	return nil
 }
 
-type clock struct {
-	mu    sync.Mutex
-	now   time.Time
-	slept []time.Duration
-}
-
-func (c *clock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.now
-}
-
-func (c *clock) Sleep(_ context.Context, d time.Duration) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.now = c.now.Add(d)
-	c.slept = append(c.slept, d)
-	return nil
-}
-
-func (c *clock) advance(d time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.now = c.now.Add(d)
-}
-
-func setup(t *testing.T) (*testfakes.AniZip, *Client, *clock) {
+func setup(t *testing.T) (*testfakes.AniZip, *Client, *testfakes.FakeClock) {
 	t.Helper()
 	fake := testfakes.NewAniZip()
 	t.Cleanup(fake.Close)
-	ck := &clock{now: time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)}
+	ck := testfakes.NewFakeClock()
 	c := New(Config{BaseURL: fake.URL + "/", AllowPrivate: true}, &memCache{m: map[int]Entry{}})
 	c.HTTP.Now, c.HTTP.Sleep = ck.Now, ck.Sleep
 	return fake, c, ck
@@ -85,8 +59,8 @@ func TestParse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.Titles["en"] != "Naruto" || len(m.Titles) != 2 || m.AniListID != 20 || m.Skipped != 2 || len(m.Episodes) != 4 {
-		t.Errorf("mapping: titles %v, anilist %d, skipped %d, %d episodes", m.Titles, m.AniListID, m.Skipped, len(m.Episodes))
+	if m.Titles["en"] != "Naruto" || len(m.Titles) != 2 || m.AniListID != 20 || len(m.Episodes) != 4 {
+		t.Errorf("mapping: titles %v, anilist %d, %d episodes", m.Titles, m.AniListID, len(m.Episodes))
 	}
 	if m.Image("fanart") != "https://artworks.thetvdb.com/f.jpg" || m.Image("Poster") == "" || m.Image("Clearlogo") != "" || len(m.Images) != 3 {
 		t.Errorf("images: %+v", m.Images)
@@ -163,7 +137,7 @@ func TestCacheAges(t *testing.T) {
 		t.Fatalf("%d requests", fake.Total())
 	}
 	// Inside twelve hours nothing is asked again, forced or not.
-	ck.advance(11 * time.Hour)
+	ck.Advance(11 * time.Hour)
 	for _, aid := range []int{239, 500, 7} {
 		if r, err := c.Get(ctx, aid, true); (err != nil && !errors.Is(err, ErrNotFound)) || (err == nil && !r.Cached) {
 			t.Errorf("aid %d inside 12 h: %+v %v", aid, r, err)
@@ -173,7 +147,7 @@ func TestCacheAges(t *testing.T) {
 		t.Errorf("%d requests inside 12 h", fake.Total())
 	}
 	// After a day: the airing one only.
-	ck.advance(14 * time.Hour)
+	ck.Advance(14 * time.Hour)
 	for _, aid := range []int{239, 500, 7} {
 		_, _ = c.Get(ctx, aid, false)
 	}
@@ -185,7 +159,7 @@ func TestCacheAges(t *testing.T) {
 		t.Errorf("forced: %+v %v %v", r, err, fake.Hits)
 	}
 	// After a week: the finished one and the unknown one.
-	ck.advance(8 * 24 * time.Hour)
+	ck.Advance(8 * 24 * time.Hour)
 	_, _ = c.Get(ctx, 239, false)
 	_, _ = c.Get(ctx, 7, false)
 	if fake.Hits[239] != 3 || fake.Hits[7] != 2 {
@@ -211,7 +185,7 @@ func TestSpacingFailuresAndOffSwitch(t *testing.T) {
 	}
 	// The service is down: an older reply is served with the error, and a
 	// failure is not cached.
-	ck.advance(48 * time.Hour)
+	ck.Advance(48 * time.Hour)
 	fake.Broken = true
 	fake.Replies[1] = testfakes.AniZipReply(1, 0, "T", nil, testfakes.AniZipEpisode{Label: "1", AirDate: "2026-11-29"})
 	r, err := c.Get(ctx, 2, true)
@@ -229,7 +203,7 @@ func TestSpacingFailuresAndOffSwitch(t *testing.T) {
 	before := fake.Total()
 	off := New(Config{}, c.cache)
 	off.HTTP.Now = ck.Now
-	ck.advance(30 * 24 * time.Hour)
+	ck.Advance(30 * 24 * time.Hour)
 	if r, err := off.Get(ctx, 3, false); !errors.Is(err, ErrDisabled) || r.Mapping == nil {
 		t.Errorf("disabled with a cached reply: %+v %v", r, err)
 	}

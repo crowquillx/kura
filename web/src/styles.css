@@ -168,10 +168,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-@utility wrap-anywhere {
-  overflow-wrap: anywhere;
-}
-
 /*
  * A table that becomes stacked rows on a phone: each cell shows its column
  * name (data-label) before the value, and the header row is hidden from

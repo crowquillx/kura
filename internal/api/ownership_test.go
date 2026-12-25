@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -144,17 +143,7 @@ func TestGrabOwnedElsewhere(t *testing.T) {
 		appOptions: func(o *app.Options) {
 			o.TuneIndexer = func(c *indexer.Config) { c.RatePerMinute, c.CacheTTL = -1, -1 }
 		},
-		datasets: func(rt *app.App) error {
-			lists, animap, err := testfakes.WriteDatasets(t.TempDir())
-			if err != nil {
-				return err
-			}
-			if _, err := rt.Datasets().ImportFile(context.Background(), "anime-lists", lists); err != nil {
-				return err
-			}
-			_, err = rt.Datasets().ImportFile(context.Background(), "animap", animap)
-			return err
-		}})
+		datasets: syntheticDatasets(t)})
 	h.rt.SetAcquireHook(nil, func(s *acquire.Settings) { s.PollInterval, s.Polls = 5*time.Millisecond, 3 })
 	h.setupAndLogin()
 	h.addRoots()

@@ -1,11 +1,12 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
 	"net/http"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -163,21 +164,9 @@ func (s *Server) calendar(ctx context.Context, start, end, today time.Time, moni
 			out = append(out, ent)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool {
-		a, b := out[i], out[j]
-		if a.AirDate != b.AirDate {
-			return a.AirDate < b.AirDate
-		}
-		if a.Title != b.Title {
-			return a.Title < b.Title
-		}
-		if a.AID != b.AID {
-			return a.AID < b.AID
-		}
-		if a.Kind != b.Kind {
-			return a.Kind < b.Kind
-		}
-		return a.Number < b.Number
+	slices.SortFunc(out, func(a, b calendarEntry) int {
+		return cmp.Or(cmp.Compare(a.AirDate, b.AirDate), cmp.Compare(a.Title, b.Title), cmp.Compare(a.AID, b.AID),
+			cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Number, b.Number))
 	})
 	return out, nil
 }

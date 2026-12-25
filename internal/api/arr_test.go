@@ -64,19 +64,11 @@ func TestArrSyncFlow(t *testing.T) {
 	}
 
 	// A dry run stores nothing.
-	dryR := h.do("POST", "/quality-profiles/from-arr", M{"source": "sonarr", "dry_run": true})
-	if dryR.Status != 200 {
-		t.Log(h.logs.String())
-	}
-	dry := h.want(dryR, 200)
+	dry := h.want(h.do("POST", "/quality-profiles/from-arr", M{"source": "sonarr", "dry_run": true}), 200)
 	if dry.Body["profile"] != nil || len(items(h.want(h.do("GET", "/quality-profiles", nil), 200))) != 0 {
 		t.Fatalf("dry run: %s", dry.Raw)
 	}
-	createdR := h.do("POST", "/quality-profiles/from-arr", M{"source": "sonarr"})
-	if createdR.Status != 201 {
-		t.Log(h.logs.String())
-	}
-	created := h.want(createdR, 201)
+	created := h.want(h.do("POST", "/quality-profiles/from-arr", M{"source": "sonarr"}), 201)
 	prof := created.Body["profile"].(map[string]any)
 	id := prof["id"].(float64)
 	res := created.Body["result"].(map[string]any)

@@ -153,36 +153,6 @@ func (q *Queries) GetWebhook(ctx context.Context, id int64) (Webhook, error) {
 	return i, err
 }
 
-const getWebhookDelivery = `-- name: GetWebhookDelivery :one
-SELECT id, webhook_id, event_id, last_event_id, kind, subject, count, event_ts, data, status, attempts, http_status, last_error, window_ends_at, next_attempt_at, created_at, updated_at, delivered_at FROM webhook_deliveries WHERE id = ?
-`
-
-func (q *Queries) GetWebhookDelivery(ctx context.Context, id int64) (WebhookDelivery, error) {
-	row := q.queryRow(ctx, q.getWebhookDeliveryStmt, getWebhookDelivery, id)
-	var i WebhookDelivery
-	err := row.Scan(
-		&i.ID,
-		&i.WebhookID,
-		&i.EventID,
-		&i.LastEventID,
-		&i.Kind,
-		&i.Subject,
-		&i.Count,
-		&i.EventTs,
-		&i.Data,
-		&i.Status,
-		&i.Attempts,
-		&i.HttpStatus,
-		&i.LastError,
-		&i.WindowEndsAt,
-		&i.NextAttemptAt,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.DeliveredAt,
-	)
-	return i, err
-}
-
 const insertWebhook = `-- name: InsertWebhook :one
 INSERT INTO webhooks (name, url, url_host, secret, recipient, options, format, enabled, kinds, since_event_id, created_at, updated_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id

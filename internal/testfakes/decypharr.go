@@ -7,12 +7,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"path"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -175,7 +176,6 @@ type Decypharr struct {
 	QueueDeletes  int
 	DebridRemoves []string
 	ConfigCalls   int
-	Unauthorized  int
 	mountPaths    map[string]int64
 }
 
@@ -287,11 +287,7 @@ func (d *Decypharr) ReleaseLink(id string) {
 func (d *Decypharr) MountPaths() map[string]int64 {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	out := make(map[string]int64, len(d.mountPaths))
-	for k, v := range d.mountPaths {
-		out[k] = v
-	}
-	return out
+	return maps.Clone(d.mountPaths)
 }
 
 // Expire removes an entry at the provider: its folder leaves the mount and
@@ -326,13 +322,7 @@ func (d *Decypharr) Restore(id string) {
 		return
 	}
 	d.library[id] = true
-	for _, f := range e.files {
-		p := path.Join(d.MountDir, "__all__", e.name, path.Base(f.Name))
-		if _, ok := d.mountPaths[p]; !ok {
-			_ = d.tree.AddFile(p, f.Size)
-			d.mountPaths[p] = f.Size
-		}
-	}
+	d.mountFiles(e)
 }
 
 // QueueLen returns the number of queue entries.
@@ -355,6 +345,17 @@ func (d *Decypharr) linkDir(e *fakeEntry) string {
 	return path.Join(d.DownloadDir, e.category, stem(e.name))
 }
 
+// mountFiles puts the entry's files on the mount if they are not there yet.
+func (d *Decypharr) mountFiles(e *fakeEntry) {
+	for _, f := range e.files {
+		p := path.Join(d.MountDir, "__all__", e.name, path.Base(f.Name))
+		if _, ok := d.mountPaths[p]; !ok {
+			_ = d.tree.AddFile(p, f.Size)
+			d.mountPaths[p] = f.Size
+		}
+	}
+}
+
 // complete puts the entry's files on the mount and, unless held, builds
 // the symlink folder.
 func (d *Decypharr) complete(e *fakeEntry) {
@@ -364,13 +365,7 @@ func (d *Decypharr) complete(e *fakeEntry) {
 	}
 	e.state = "pausedUP"
 	d.library[e.id] = true
-	for _, f := range e.files {
-		p := path.Join(d.MountDir, "__all__", e.name, path.Base(f.Name))
-		if _, ok := d.mountPaths[p]; !ok {
-			_ = d.tree.AddFile(p, f.Size)
-			d.mountPaths[p] = f.Size
-		}
-	}
+	d.mountFiles(e)
 	if c := d.content[e.id]; c != nil && len(c.parts) > 0 && !e.usenet {
 		e.split = true
 		sizes := map[string]int64{}
@@ -423,9 +418,6 @@ func (d *Decypharr) unlink(e *fakeEntry) {
 
 func (d *Decypharr) dropLibrary(id string) {
 	delete(d.library, id)
-	for _, c := range d.content {
-		_ = c
-	}
 	var name string
 	if e := d.queue[id]; e != nil {
 		name = e.name
@@ -470,9 +462,6 @@ func (d *Decypharr) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !d.authorized(r) {
-		d.mu.Lock()
-		d.Unauthorized++
-		d.mu.Unlock()
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
@@ -553,11 +542,7 @@ func (d *Decypharr) serve(w http.ResponseWriter, r *http.Request) {
 	case p == "/api/torrents" && r.Method == http.MethodGet:
 		search := strings.ToLower(r.URL.Query().Get("search"))
 		out := []map[string]any{}
-		ids := make([]string, 0, len(d.queue))
-		for id := range d.queue {
-			ids = append(ids, id)
-		}
-		sort.Strings(ids)
+		ids := slices.Sorted(maps.Keys(d.queue))
 		for _, id := range ids {
 			e := d.queue[id]
 			if d.Starting || (search != "" && !strings.Contains(strings.ToLower(e.name+" "+e.id), search)) {
@@ -655,11 +640,7 @@ func (d *Decypharr) qbitInfo(w http.ResponseWriter, r *http.Request) {
 	}
 	category := r.Form.Get("category")
 	out := []map[string]any{}
-	ids := make([]string, 0, len(d.queue))
-	for id := range d.queue {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
+	ids := slices.Sorted(maps.Keys(d.queue))
 	for _, id := range ids {
 		e := d.queue[id]
 		if e.usenet || (len(want) > 0 && !want[id]) || (category != "" && e.category != category) {
@@ -700,11 +681,7 @@ func (d *Decypharr) sab(w http.ResponseWriter, r *http.Request) {
 	}
 	usenet := func(states ...string) []map[string]any {
 		out := []map[string]any{}
-		ids := make([]string, 0, len(d.queue))
-		for id := range d.queue {
-			ids = append(ids, id)
-		}
-		sort.Strings(ids)
+		ids := slices.Sorted(maps.Keys(d.queue))
 		filter := map[string]bool{}
 		for _, id := range strings.Split(q.Get("nzo_ids"), ",") {
 			if id != "" {
@@ -823,11 +800,7 @@ func (d *Decypharr) repairHealth(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(d.HealthStatus)
 		return
 	}
-	hashes := make([]string, 0, len(d.Broken))
-	for h := range d.Broken {
-		hashes = append(hashes, h)
-	}
-	sort.Strings(hashes)
+	hashes := slices.Sorted(maps.Keys(d.Broken))
 	list := []map[string]any{}
 	for _, h := range hashes {
 		name := h

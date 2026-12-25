@@ -76,16 +76,13 @@ func TestParse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.ID != 61663 || s.Name != "Fake Show" || s.PosterPath != "/show.jpg" || len(s.Seasons) != 6 {
+	if s.ID != 61663 || len(s.Seasons) != 6 {
 		t.Fatalf("series: %+v", s)
 	}
 	for n, want := range map[int]string{0: "/sp.jpg", 1: "/s1.png", 2: "", 3: "", 4: "", 5: ""} {
 		if x, ok := s.Season(n); !ok || x.PosterPath != want {
 			t.Errorf("season %d: %+v %v, want poster %q", n, x, ok, want)
 		}
-	}
-	if x, _ := s.Season(1); x.EpisodeCount != 24 {
-		t.Errorf("an episode count written as a string: %+v", x)
 	}
 	if _, ok := s.Season(9); ok {
 		t.Error("a season that is not there")

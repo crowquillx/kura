@@ -8,20 +8,6 @@ import (
 	"github.com/crowquillx/kura/internal/store"
 )
 
-// scopeList is the repeatable --scope flag.
-type scopeList []string
-
-func (s *scopeList) String() string { return strings.Join(*s, ",") }
-
-func (s *scopeList) Set(v string) error {
-	for _, part := range strings.Split(v, ",") {
-		if part = strings.TrimSpace(part); part != "" {
-			*s = append(*s, part)
-		}
-	}
-	return nil
-}
-
 type apiKeyJSON struct {
 	ID         int64    `json:"id"`
 	Name       string   `json:"name"`
@@ -68,7 +54,7 @@ func (a *env) cmdAPIKey(args []string) error {
 	asJSON := fs.Bool("json", false, "print JSON")
 	switch args[0] {
 	case "create":
-		var scopes scopeList
+		var scopes listFlag
 		name := fs.String("name", "", "what the key is for (required), 1 to 100 characters")
 		fs.Var(&scopes, "scope", "limit the key to a scope; may be repeated. Without it the key has full access. Scopes: "+strings.Join(store.APIKeyScopes, ", "))
 		if err := fs.Parse(args[1:]); err != nil {

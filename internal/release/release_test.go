@@ -1,6 +1,7 @@
 package release
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -24,7 +25,7 @@ func TestNormalize(t *testing.T) {
 				if r.Attrs.Resolution.Value != 1080 || r.Attrs.Resolution.Provenance != Parsed || r.Attrs.Group.Value != "SubsPlease" {
 					t.Errorf("attrs %+v", r.Attrs)
 				}
-				if r.Attrs.AudioLanguages.Provenance != Inferred || !r.Attrs.AudioLanguages.Has("ja") {
+				if r.Attrs.AudioLanguages.Provenance != Inferred || !slices.Contains(r.Attrs.AudioLanguages.Value, "ja") {
 					t.Errorf("audio %+v: Japanese must be inferred, not parsed", r.Attrs.AudioLanguages)
 				}
 				if r.Attrs.SubtitleFormat.Provenance != Unknown {
@@ -43,7 +44,7 @@ func TestNormalize(t *testing.T) {
 		{"russian dub is parsed, and dub only", Release{Title: "[AniLibria] Kura no Shiro - 03 [WEBRip 1080p] [RUS Dub]"},
 			func(t *testing.T, r Release) {
 				a := r.Attrs
-				if !a.AudioLanguages.Has("ru") || a.AudioLanguages.Has("ja") || a.AudioLanguages.Provenance != Parsed || !a.DubOnly.Value {
+				if !slices.Contains(a.AudioLanguages.Value, "ru") || slices.Contains(a.AudioLanguages.Value, "ja") || a.AudioLanguages.Provenance != Parsed || !a.DubOnly.Value {
 					t.Errorf("audio %+v dub %+v", a.AudioLanguages, a.DubOnly)
 				}
 				if a.SourceTier() != "webrip" {
@@ -104,7 +105,7 @@ func TestDeclareOutranksParse(t *testing.T) {
 	r := Release{Title: "[G] Show - 01 [1080p]"}
 	r.Normalize()
 	r.Declare([]string{"Japanese, English"}, []string{"eng"}, "newznab attr")
-	if r.Attrs.AudioLanguages.Provenance != Declared || !r.Attrs.AudioLanguages.Has("en") || !r.Attrs.SubtitleLanguages.Has("en") {
+	if r.Attrs.AudioLanguages.Provenance != Declared || !slices.Contains(r.Attrs.AudioLanguages.Value, "en") || !slices.Contains(r.Attrs.SubtitleLanguages.Value, "en") {
 		t.Errorf("%+v %+v", r.Attrs.AudioLanguages, r.Attrs.SubtitleLanguages)
 	}
 	if !Declared.Known() || !Parsed.Known() || Inferred.Known() || Unknown.Known() {

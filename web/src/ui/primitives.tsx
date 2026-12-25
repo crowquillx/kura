@@ -64,16 +64,15 @@ export function Button({ variant, size, busy, icon, className, children, disable
 export interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   label: string;
   size?: Size;
-  variant?: Variant;
 }
 
-export function IconButton({ label, size = "md", variant = "ghost", className, children, type, ...rest }: IconButtonProps) {
+export function IconButton({ label, size = "md", className, children, type, ...rest }: IconButtonProps) {
   return (
     <button
       type={type ?? "button"}
       aria-label={label}
       title={label}
-      className={buttonClass(variant, size, cx(size === "sm" ? "w-7 px-0" : "w-8.5 px-0", className))}
+      className={buttonClass("ghost", size, cx(size === "sm" ? "w-7 px-0" : "w-8.5 px-0", className))}
       {...rest}
     >
       {children}
@@ -352,18 +351,6 @@ export function ErrorState({ error, retry, title = "This could not be loaded" }:
         </Button>
       ) : null}
     </div>
-  );
-}
-
-/** A note that something is not in the API yet. Never a stand-in for data. */
-export function NotAvailable({ children }: { children: ReactNode }) {
-  return (
-    <p className="flex items-start gap-2 rounded-md border border-dashed border-line-strong px-3 py-2 text-xs text-faint">
-      <span className="mt-px shrink-0 rounded-sm bg-raised px-1 text-2xs font-medium uppercase tracking-wide text-muted">
-        Not available yet
-      </span>
-      <span className="min-w-0">{children}</span>
-    </p>
   );
 }
 

@@ -7,7 +7,6 @@ import (
 
 	"github.com/crowquillx/kura/internal/anilist"
 	"github.com/crowquillx/kura/internal/anizip"
-	"github.com/crowquillx/kura/internal/datasets"
 	"github.com/crowquillx/kura/internal/domain"
 	"github.com/crowquillx/kura/internal/library"
 	"github.com/crowquillx/kura/internal/monitor"
@@ -80,10 +79,7 @@ func (a *App) AiringSchedule(ctx context.Context, aid int) monitor.Schedule {
 		ids = decodeIDs(st.AnilistIds)
 	}
 	if len(ids) == 0 {
-		var data *datasets.Loaded
-		if d, _, err := a.Data(ctx); err == nil {
-			data = d
-		}
+		data, _, _ := a.Data(ctx)
 		ids = animeLinks(data, aid)
 	}
 	ext := &externalMeta{media: map[int]*anilist.Media{}}

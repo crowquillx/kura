@@ -396,7 +396,6 @@ func TestVerifiedTier(t *testing.T) {
 	}
 	// The same lookup through identify.ExternalIndex, as the index client
 	// offers it.
-	raw := func(v any) json.RawMessage { b, _ := json.Marshal(v); return b }
 	if bad, err := r.a.SetSettings(r.ctx, map[string]json.RawMessage{SettingAnimeToshoEnabled: raw(true)}); err != nil || len(bad) != 0 {
 		t.Fatal(bad, err)
 	}
@@ -861,7 +860,6 @@ func TestMetadataReplanIsWriteOnly(t *testing.T) {
 	if got := plan(); !reflect.DeepEqual(got, map[string]int{string(publish.OpWriteFile): 2}) {
 		t.Fatalf("plan after changed metadata: %v", got)
 	}
-	raw := func(v any) json.RawMessage { b, _ := json.Marshal(v); return b }
 	if bad, err := r.a.SetSettings(r.ctx, map[string]json.RawMessage{"metadata.title_language_order": raw("ja, x-jat")}); err != nil || len(bad) != 0 {
 		t.Fatal(bad, err)
 	}
@@ -972,7 +970,6 @@ func TestPosterIsOffByDefault(t *testing.T) {
 	if _, files := r.tree(); len(r.http.Images) != 0 || files[shiroFolder+"/poster.png"] != "" {
 		t.Fatalf("an image was requested or published with the setting off: %v", r.http.Images)
 	}
-	raw := func(v any) json.RawMessage { b, _ := json.Marshal(v); return b }
 	if bad, err := r.a.SetSettings(r.ctx, map[string]json.RawMessage{SettingAniDBImages: raw(true)}); err != nil || len(bad) != 0 {
 		t.Fatal(bad, err)
 	}

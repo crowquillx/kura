@@ -19,61 +19,35 @@ var ErrStaleLease = errors.New("store: job lease is stale")
 
 // Lease is a worker's claim on a job. Epoch fences every later write.
 type Lease struct {
-	JobID    int64
-	Kind     string
-	Payload  string
-	Attempt  int64
-	Epoch    int64
-	Owner    string
-	Deadline time.Time
+	JobID   int64
+	Kind    string
+	Payload string
+	Attempt int64
+	Epoch   int64
+}
+
+// fenced is the outcome of a write fenced by the lease that changed n rows:
+// err, or ErrStaleLease when the job no longer has the lease's epoch.
+func (l *Lease) fenced(n int64, err error) error {
+	if err == nil && n != 1 {
+		return fmt.Errorf("%w: job %d epoch %d", ErrStaleLease, l.JobID, l.Epoch)
+	}
+	return err
 }
 
 // Enqueue adds a job unless a queued or running job with the same dedupe key
 // exists; in that case it returns that job's ID and created=false.
 func (s *Store) Enqueue(ctx context.Context, kind, dedupeKey string, payload any) (id int64, created bool, err error) {
-	b, err := json.Marshal(payload)
-	if err != nil {
-		return 0, false, err
-	}
-	err = s.Tx(ctx, func(q *db.Queries) error {
-		j, err := q.GetActiveJobByDedupeKey(ctx, dedupeKey)
-		if err == nil {
-			id = j.ID
-			return nil
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		now := s.Now()
-		id, err = q.InsertJob(ctx, db.InsertJobParams{Kind: kind, DedupeKey: dedupeKey, Payload: string(b), MaxAttempts: 3, RunAfter: now, CreatedAt: now, UpdatedAt: now})
-		created = err == nil
-		return err
-	})
-	return id, created, err
+	return s.EnqueueWith(ctx, kind, dedupeKey, payload, EnqueueOptions{})
 }
 
 // LeaseJob claims the oldest runnable job of a kind: a queued job whose
 // run_after has passed, or a running job whose lease expired. It returns nil
 // when there is none. Every lease increments the job's epoch.
 func (s *Store) LeaseJob(ctx context.Context, kind, owner string, ttl time.Duration) (*Lease, error) {
-	var lease *Lease
-	err := s.Tx(ctx, func(q *db.Queries) error {
-		now := s.Clock()
-		if _, err := q.FailExhaustedJobs(ctx, NullString(FormatTime(now))); err != nil {
-			return err
-		}
-		until := now.Add(ttl)
-		j, err := q.LeaseJob(ctx, db.LeaseJobParams{Owner: owner, LeaseUntil: NullString(FormatTime(until)), Now: FormatTime(now), Kind: kind})
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		lease = &Lease{JobID: j.ID, Kind: j.Kind, Payload: j.Payload, Attempt: j.Attempts, Epoch: j.LeaseEpoch, Owner: owner, Deadline: until}
-		return nil
+	return s.lease(ctx, ttl, func(q *db.Queries, now string, until sql.NullString) (db.Job, error) {
+		return q.LeaseJob(ctx, db.LeaseJobParams{Owner: owner, LeaseUntil: until, Now: now, Kind: kind})
 	})
-	return lease, err
 }
 
 // LeaseJobByID claims one job by its ID, under the same conditions as
@@ -81,21 +55,28 @@ func (s *Store) LeaseJob(ctx context.Context, kind, owner string, ttl time.Durat
 // returns nil when the job is not claimable, for example because another
 // worker holds it.
 func (s *Store) LeaseJobByID(ctx context.Context, id int64, owner string, ttl time.Duration) (*Lease, error) {
+	return s.lease(ctx, ttl, func(q *db.Queries, now string, until sql.NullString) (db.Job, error) {
+		return q.LeaseJobByID(ctx, db.LeaseJobByIDParams{Owner: owner, LeaseUntil: until, Now: now, ID: id})
+	})
+}
+
+// lease claims the job that claim selects, after failing the jobs that have
+// no attempt left. It returns nil when claim finds none.
+func (s *Store) lease(ctx context.Context, ttl time.Duration, claim func(q *db.Queries, now string, until sql.NullString) (db.Job, error)) (*Lease, error) {
 	var lease *Lease
 	err := s.Tx(ctx, func(q *db.Queries) error {
 		now := s.Clock()
 		if _, err := q.FailExhaustedJobs(ctx, NullString(FormatTime(now))); err != nil {
 			return err
 		}
-		until := now.Add(ttl)
-		j, err := q.LeaseJobByID(ctx, db.LeaseJobByIDParams{Owner: owner, LeaseUntil: NullString(FormatTime(until)), Now: FormatTime(now), ID: id})
+		j, err := claim(q, FormatTime(now), NullString(FormatTime(now.Add(ttl))))
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		lease = &Lease{JobID: j.ID, Kind: j.Kind, Payload: j.Payload, Attempt: j.Attempts, Epoch: j.LeaseEpoch, Owner: owner, Deadline: until}
+		lease = &Lease{JobID: j.ID, Kind: j.Kind, Payload: j.Payload, Attempt: j.Attempts, Epoch: j.LeaseEpoch}
 		return nil
 	})
 	return lease, err
@@ -300,14 +281,7 @@ func (s *Store) PruneEvents(ctx context.Context, cutoff time.Time, keepFromID in
 func (s *Store) Heartbeat(ctx context.Context, l *Lease, ttl time.Duration) error {
 	now := s.Clock()
 	n, err := s.q.HeartbeatJob(ctx, db.HeartbeatJobParams{LeaseUntil: NullString(FormatTime(now.Add(ttl))), UpdatedAt: FormatTime(now), ID: l.JobID, LeaseEpoch: l.Epoch})
-	if err != nil {
-		return err
-	}
-	if n != 1 {
-		return fmt.Errorf("%w: job %d epoch %d", ErrStaleLease, l.JobID, l.Epoch)
-	}
-	l.Deadline = now.Add(ttl)
-	return nil
+	return l.fenced(n, err)
 }
 
 // SaveJobPayload replaces the payload of a running job, for a handler that
@@ -321,11 +295,8 @@ func (s *Store) SaveJobPayload(ctx context.Context, l *Lease, payload any) error
 		return err
 	}
 	n, err := s.q.SetRunningJobPayload(ctx, db.SetRunningJobPayloadParams{Payload: string(b), UpdatedAt: s.Now(), ID: l.JobID, LeaseEpoch: l.Epoch})
-	if err != nil {
+	if err := l.fenced(n, err); err != nil {
 		return err
-	}
-	if n != 1 {
-		return fmt.Errorf("%w: job %d epoch %d", ErrStaleLease, l.JobID, l.Epoch)
 	}
 	l.Payload = string(b)
 	return nil
@@ -339,13 +310,7 @@ func (s *Store) CompleteJob(ctx context.Context, l *Lease, result any) error {
 	}
 	now := s.Now()
 	n, err := s.q.CompleteJob(ctx, db.CompleteJobParams{Result: string(b), FinishedAt: NullString(now), UpdatedAt: now, ID: l.JobID, LeaseEpoch: l.Epoch})
-	if err != nil {
-		return err
-	}
-	if n != 1 {
-		return fmt.Errorf("%w: job %d epoch %d", ErrStaleLease, l.JobID, l.Epoch)
-	}
-	return nil
+	return l.fenced(n, err)
 }
 
 // FailJob records a failed attempt. The job is queued again after retryIn
@@ -363,13 +328,7 @@ func (s *Store) FailJob(ctx context.Context, l *Lease, cause error, retryIn time
 			p.State, p.RunAfter, p.FinishedAt = "failed", j.RunAfter, NullString(FormatTime(now))
 		}
 		n, err := q.FailJob(ctx, p)
-		if err != nil {
-			return err
-		}
-		if n != 1 {
-			return fmt.Errorf("%w: job %d epoch %d", ErrStaleLease, l.JobID, l.Epoch)
-		}
-		return nil
+		return l.fenced(n, err)
 	})
 }
 
@@ -483,11 +442,5 @@ func (s *Store) RetryJob(ctx context.Context, id int64) error {
 func (s *Store) FailJobPermanent(ctx context.Context, l *Lease, cause error) error {
 	now := s.Now()
 	n, err := s.q.FailJob(ctx, db.FailJobParams{State: "failed", LastError: cause.Error(), RunAfter: now, FinishedAt: NullString(now), UpdatedAt: now, ID: l.JobID, LeaseEpoch: l.Epoch})
-	if err != nil {
-		return err
-	}
-	if n != 1 {
-		return fmt.Errorf("%w: job %d epoch %d", ErrStaleLease, l.JobID, l.Epoch)
-	}
-	return nil
+	return l.fenced(n, err)
 }

@@ -1,11 +1,11 @@
 import type { Candidate, CandidateAnimeInfo, CandidateRef, CandidateSearch, CandidateSuggestion, EpisodeRef, Evidence } from "../../api/types";
 import { anidbAnimeUrl, anidbEpisodeUrl, anidbFileUrl } from "../../lib/anidb";
 import { basename, cx, episodeText, num } from "../../lib/format";
-import { originName, viaText } from "../../lib/identification";
+import { evidenceKindName, originName, viaText } from "../../lib/identification";
 import { Cover } from "../../ui/Cover";
 import { ExternalLink } from "../../ui/ExternalLink";
 import { Badge, Button, Skeleton, StateBadge } from "../../ui/primitives";
-import { evidenceName, sameRefs, splitProvenance } from "../why";
+import { sameRefs, splitProvenance } from "../why";
 
 /** How many episodes of one candidate are described; the rest are counted. */
 const MAX_DESCRIBED = 3;
@@ -106,7 +106,6 @@ export function CandidateCard({
   titles,
   help,
   evidence,
-  disabled,
   onConfirm,
 }: {
   index: number;
@@ -114,7 +113,6 @@ export function CandidateCard({
   titles: Map<number, string>;
   help: CandidateSearch | undefined;
   evidence: Evidence[] | undefined;
-  disabled: boolean;
   onConfirm: () => void;
 }) {
   const rows = evidence ? supporting(evidence, candidate) : undefined;
@@ -123,7 +121,7 @@ export function CandidateCard({
       <div className="flex items-start gap-3 border-b border-line p-3">
         <kbd className="mt-0.5">{index + 1}</kbd>
         <EpisodeSet refs={candidate.refs} titles={titles} help={help} />
-        <Button size="sm" variant="primary" disabled={disabled} onClick={onConfirm} aria-label={`Confirm candidate ${index + 1}: ${candidate.label}`}>
+        <Button size="sm" variant="primary" onClick={onConfirm} aria-label={`Confirm candidate ${index + 1}: ${candidate.label}`}>
           Confirm
         </Button>
       </div>
@@ -141,7 +139,7 @@ export function CandidateCard({
               return (
                 <li key={e.id} className="text-xs">
                   <p className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-medium text-fg">{evidenceName(e.kind)}</span>
+                    <span className="font-medium text-fg">{evidenceKindName(e.kind)}</span>
                     {origin ? <Badge>{originName(origin)}</Badge> : null}
                     {confidence ? <StateBadge value={confidence} /> : null}
                     <span className="text-faint">by {viaText(via)}</span>
@@ -159,7 +157,7 @@ export function CandidateCard({
 }
 
 /** Episodes no evidence names that the file could still be: offered, never counted as evidence. */
-export function Suggestions({ help, titles, disabled, onConfirm }: { help: CandidateSearch; titles: Map<number, string>; disabled: boolean; onConfirm: (s: CandidateSuggestion) => void }) {
+export function Suggestions({ help, titles, onConfirm }: { help: CandidateSearch; titles: Map<number, string>; onConfirm: (s: CandidateSuggestion) => void }) {
   if (help.suggestions.length === 0) return null;
   return (
     <div data-testid="review-suggestions">
@@ -170,7 +168,7 @@ export function Suggestions({ help, titles, disabled, onConfirm }: { help: Candi
           <li key={s.label} className="flex min-w-0 items-start gap-3 rounded-lg border border-dashed border-line-strong p-3" data-testid="suggestion">
             <EpisodeSet refs={s.refs} titles={titles} help={help} />
             <div className="flex w-28 shrink-0 flex-col items-end gap-1.5">
-              <Button size="sm" disabled={disabled} onClick={() => onConfirm(s)} aria-label={`Confirm other possibility: ${s.label}`}>
+              <Button size="sm" onClick={() => onConfirm(s)} aria-label={`Confirm other possibility: ${s.label}`}>
                 Confirm
               </Button>
               <p className="text-right text-2xs text-faint">{SUGGESTED[s.reason]}</p>

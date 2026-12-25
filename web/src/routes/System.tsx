@@ -7,6 +7,7 @@ import type { BackendTest, Dashboard, IndexerTest, MediaServerTest, SystemTask }
 import { backendKindName, useBackendTest } from "../features/backends";
 import { useIndexerTest } from "../features/indexers";
 import { bytes, dateTime, num, relative } from "../lib/format";
+import type { SettingsSection } from "../router";
 import { IconCheck, IconPlay, IconX } from "../ui/icons";
 import { Badge, Button, Card, CardHeader, EmptyState, ErrorState, Loading, PageHeader, Stat, StateBadge, type Tone } from "../ui/primitives";
 import { toast } from "../ui/Toast";
@@ -152,6 +153,14 @@ function HealthRow({ name, state, tone, detail, action, testId }: { name: string
   );
 }
 
+function SettingsLink({ section, children }: { section: SettingsSection; children: ReactNode }) {
+  return (
+    <Link to="/settings/$section" params={{ section }} className="text-xs text-accent underline underline-offset-2">
+      {children}
+    </Link>
+  );
+}
+
 function TestOutcome({ ok, detail }: { ok: boolean; detail?: string | undefined }) {
   return (
     <span role="status" className={ok ? "flex items-center gap-1 text-xs text-ok" : "flex items-center gap-1 text-xs text-danger"}>
@@ -174,11 +183,7 @@ function IndexerHealth() {
         state="none"
         tone="warn"
         detail="Without an indexer Kura cannot find new releases."
-        action={
-          <Link to="/settings/$section" params={{ section: "indexers" }} className="text-xs text-accent underline underline-offset-2">
-            Add one
-          </Link>
-        }
+        action={<SettingsLink section="indexers">Add one</SettingsLink>}
       />
     );
   return (
@@ -222,11 +227,7 @@ function BackendHealth() {
         state="none"
         tone="warn"
         detail="Without a backend Kura cannot download what it finds."
-        action={
-          <Link to="/settings/$section" params={{ section: "backends" }} className="text-xs text-accent underline underline-offset-2">
-            Add one
-          </Link>
-        }
+        action={<SettingsLink section="backends">Add one</SettingsLink>}
       />
     );
   return (
@@ -278,9 +279,7 @@ function MediaServerHealth() {
             </Button>
           </span>
         ) : (
-          <Link to="/settings/$section" params={{ section: "media-server" }} className="text-xs text-accent underline underline-offset-2">
-            Set up
-          </Link>
+          <SettingsLink section="media-server">Set up</SettingsLink>
         )
       }
     />
@@ -301,11 +300,7 @@ export function SystemHealth({ d }: { d: Dashboard | undefined }) {
           state={h ? (h.datasets.loaded ? "loaded" : "not loaded") : "…"}
           tone={h?.datasets.loaded ? "ok" : h ? "danger" : "neutral"}
           detail={h?.datasets.loaded ? (h.datasets.sources ?? []).join(", ") : "Nothing can be identified or searched without them."}
-          action={
-            <Link to="/settings/$section" params={{ section: "datasets" }} className="text-xs text-accent underline underline-offset-2">
-              Datasets
-            </Link>
-          }
+          action={<SettingsLink section="datasets">Datasets</SettingsLink>}
         />
         {d?.secrets === "locked" ? <HealthRow name="Stored secrets" state="locked" tone="danger" detail="The key file does not fit the database: keys and passwords cannot be read." /> : null}
         {(d?.storage_roots ?? []).map((r) => (
@@ -324,11 +319,7 @@ export function SystemHealth({ d }: { d: Dashboard | undefined }) {
             state="none"
             tone="warn"
             detail="No storage root is defined."
-            action={
-              <Link to="/settings/$section" params={{ section: "storage" }} className="text-xs text-accent underline underline-offset-2">
-                Add one
-              </Link>
-            }
+            action={<SettingsLink section="storage">Add one</SettingsLink>}
           />
         ) : null}
         <IndexerHealth />

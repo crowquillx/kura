@@ -1,9 +1,9 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ArrSection, QualityProfile } from "../../api/types";
 import { PROFILE_DEFAULT } from "../../test/fixtures";
+import { renderWithQuery, stubApi } from "../../test/server";
 import { toast } from "../../ui/Toast";
 import { ArrFormats } from "./decision";
 import { ArrPanel, profileSummary, typedDocument } from "./profiles";
@@ -37,15 +37,6 @@ const PROFILE: QualityProfile = {
   arr_sync: { source_id: 1, source: "sonarr", arr_profile: "Anime Remux", last_success_at: "2026-11-30T00:00:00Z", last_attempt_at: "2026-11-30T00:00:00Z", last_error: "", state: "ok" },
 };
 
-function renderPanel(profile: QualityProfile) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
-    <QueryClientProvider client={client}>
-      <ArrPanel profile={profile} />
-    </QueryClientProvider>,
-  );
-}
-
 describe("ArrPanel", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -53,7 +44,7 @@ describe("ArrPanel", () => {
   });
 
   it("says where the scoring comes from, with counts, the score limits and what was skipped", () => {
-    renderPanel(PROFILE);
+    renderWithQuery(<ArrPanel profile={PROFILE} />);
     const panel = within(screen.getByTestId("arr-panel"));
     expect(panel.getByText("Scoring from Sonarr: Anime Remux")).toBeInTheDocument();
     expect(panel.getByText("http://sonarr.test:8989")).toBeInTheDocument();
@@ -65,25 +56,18 @@ describe("ArrPanel", () => {
   });
 
   it("shows a failed sync and that the last good copy is in use", () => {
-    renderPanel({ ...PROFILE, arr_sync: { ...PROFILE.arr_sync!, state: "failing", last_error: "sonarr: unavailable" } });
+    renderWithQuery(<ArrPanel profile={{ ...PROFILE, arr_sync: { ...PROFILE.arr_sync!, state: "failing", last_error: "sonarr: unavailable" } }} />);
     expect(screen.getByRole("alert")).toHaveTextContent("sonarr: unavailable");
     expect(screen.getByRole("alert")).toHaveTextContent("last good one");
   });
 
   it("syncs now through the API", async () => {
-    const calls: string[] = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn<typeof fetch>(async (input, init) => {
-        calls.push(`${init?.method ?? "GET"} ${new URL(String(input), "http://kura.test").pathname}`);
-        const body = { result: { stored: true, dry_run: false, summary: ["1 score changed"], diff: { changed: true, formats: 2 } }, profile: PROFILE };
-        return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
-      }),
-    );
+    const body = { result: { stored: true, dry_run: false, summary: ["1 score changed"], diff: { changed: true, formats: 2 } }, profile: PROFILE };
+    const calls = stubApi(() => ({ status: 200, body }));
     const ok = vi.spyOn(toast, "ok");
-    renderPanel(PROFILE);
+    renderWithQuery(<ArrPanel profile={PROFILE} />);
     await userEvent.setup().click(screen.getByRole("button", { name: "Sync now" }));
-    await waitFor(() => expect(calls).toContain("POST /api/v1/quality-profiles/3/sync-arr"));
+    await waitFor(() => expect(calls).toContainEqual(expect.objectContaining({ method: "POST", path: "/quality-profiles/3/sync-arr" })));
     await waitFor(() => expect(ok).toHaveBeenCalledWith("Synced: the profile changed", "1 score changed"));
     ok.mockRestore();
   });

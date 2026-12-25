@@ -14,7 +14,6 @@ import (
 // listing is what one backend said about its jobs in Kura's category, read
 // once per reconciliation pass.
 type listing struct {
-	read bool
 	jobs map[string]State // by lower-case job ID
 }
 
@@ -38,7 +37,7 @@ func (e *Engine) pollListings(ctx context.Context, backendIDs []int64, rep *Reco
 			continue
 		}
 		rep.Listings++
-		l := &listing{read: true, jobs: map[string]State{}}
+		l := &listing{jobs: map[string]State{}}
 		for _, j := range jobs {
 			l.jobs[strings.ToLower(string(j.ID))] = j.State
 		}
@@ -54,7 +53,7 @@ func listedAs(listings map[int64]*listing, a db.Acquisition) State {
 		return ""
 	}
 	l := listings[a.BackendID.Int64]
-	if l == nil || !l.read {
+	if l == nil {
 		return ""
 	}
 	if s, ok := l.jobs[strings.ToLower(a.JobID)]; ok && a.JobID != "" {

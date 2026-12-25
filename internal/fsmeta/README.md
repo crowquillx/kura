@@ -23,9 +23,9 @@ A system call on a hung FUSE mount cannot be interrupted from Go. `OSFS` runs ea
 
 ## Other pieces
 
-- `PathMap` translates absolute paths between namespaces (media-server container paths and Kura's paths), longest prefix first, in both directions. It is lexical. It rejects relative paths, any path with a `..` component, and paths under no mapping.
+- `PathMap` translates absolute paths between namespaces (media-server container paths and Kura's paths), longest prefix first. It is lexical. It rejects relative paths, any path with a `..` component, and paths under no mapping.
 - `MountProbe.Check(ctx, root, sentinel)` returns `healthy`, `empty`, `missing`, `timeout` or `error`. `empty` covers the three ways an unmounted path looks: the root has the same device ID as its parent, it lists nothing, or the sentinel is missing (a sentinel directory must be non-empty). The zero `Health` is not healthy.
-- `MemFS` is an in-memory `FS` for tests: sized files with no content, directories, symlinks, mountpoints with their own device ID, per-path and per-subtree errors, latency, and a "mount down" switch that makes a subtree vanish or hang. `MemFS.Open` is not part of `FS`; it records a violation and fails, and `Violations()` lists them.
+- `MemFS` is an in-memory `FS` for tests: sized files with no content, directories, symlinks, mountpoints with their own device ID, per-path errors, latency, and a "mount down" switch that makes a subtree vanish or hang. `MemFS.Open` is not part of `FS`; it records a violation and fails, and `Violations()` lists them.
 
 ## What is not checked
 

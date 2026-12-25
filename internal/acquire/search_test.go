@@ -2,6 +2,7 @@ package acquire
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -320,7 +321,7 @@ func TestOtherWorksAreNotGrabbed(t *testing.T) {
 				t.Errorf("year=%v %q can be grabbed automatically: confidence %.2f reason %s rejections %+v",
 					withYear, lr.Title, f.Resolution.Confidence, f.Resolution.Reason, f.Decision.Rejections)
 			}
-			if len(f.Resolution.Coverage) > 0 && (!hasFlag(f.Flags, "low_confidence") || !hasFlag(f.Flags, "likely_other_work")) {
+			if len(f.Resolution.Coverage) > 0 && (!slices.Contains(f.Flags, "low_confidence") || !slices.Contains(f.Flags, "likely_other_work")) {
 				t.Errorf("year=%v %q: flags %v", withYear, lr.Title, f.Flags)
 			}
 		}
@@ -332,7 +333,7 @@ func TestOtherWorksAreNotGrabbed(t *testing.T) {
 		}
 		for _, lr := range anime {
 			f := find(lr.Title)
-			if !f.Decision.Accepted || f.Resolution.Confidence != indexer.ConfBatchSized || len(f.Resolution.Coverage) != 26 || hasFlag(f.Flags, "low_confidence") || hasFlag(f.Flags, "likely_other_work") {
+			if !f.Decision.Accepted || f.Resolution.Confidence != indexer.ConfBatchSized || len(f.Resolution.Coverage) != 26 || slices.Contains(f.Flags, "low_confidence") || slices.Contains(f.Flags, "likely_other_work") {
 				t.Errorf("year=%v %q is not grabbable: confidence %.2f reason %s flags %v rejections %+v",
 					withYear, lr.Title, f.Resolution.Confidence, f.Resolution.Reason, f.Flags, f.Decision.Rejections)
 			}
@@ -373,17 +374,8 @@ func TestInFlightFlag(t *testing.T) {
 		flags[f.Release.InfoHash] = f.Flags
 	}
 	for i, want := range []struct{ inLibrary, inFlight bool }{{true, true}, {true, false}, {false, false}} {
-		if got := flags[hashes[i]]; hasFlag(got, "in_library") != want.inLibrary || hasFlag(got, "in_flight") != want.inFlight {
+		if got := flags[hashes[i]]; slices.Contains(got, "in_library") != want.inLibrary || slices.Contains(got, "in_flight") != want.inFlight {
 			t.Errorf("release %d: flags %v, want in_library %v in_flight %v", i, got, want.inLibrary, want.inFlight)
 		}
 	}
-}
-
-func hasFlag(flags []string, want string) bool {
-	for _, f := range flags {
-		if f == want {
-			return true
-		}
-	}
-	return false
 }

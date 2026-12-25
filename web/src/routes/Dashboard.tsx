@@ -114,8 +114,6 @@ export function OwnershipCard({ count }: { count: number }) {
 
 /* ---------- Setup ---------- */
 
-export { LIBRARY_ONLY_PREF };
-
 type SetupGap = { step: WelcomeStep; text: string };
 
 /** What is missing for Kura to work, and for it to download by itself. */

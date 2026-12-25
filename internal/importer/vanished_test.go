@@ -171,11 +171,7 @@ func TestReplacedEpisodes(t *testing.T) {
 					t.Errorf("old asset of episode %d still has source rows: %+v", n, srcs)
 				}
 				repl := v.asset(filepath.Base(newFile(n)))
-				wantState := StateAvailable
-				if c.down {
-					wantState = StateMountUnavailable
-				}
-				if repl.State != wantState || repl.Unreferenced != 0 || strings.Join(repl.Eps, ",") != fmt.Sprint(n) {
+				if repl.State != wantLinked(c.down) || repl.Unreferenced != 0 || strings.Join(repl.Eps, ",") != fmt.Sprint(n) {
 					t.Errorf("replacement of episode %d: state %s, unreferenced %d, eps %v", n, repl.State, repl.Unreferenced, repl.Eps)
 				}
 			}

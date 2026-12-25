@@ -1,6 +1,7 @@
 package parse
 
 import (
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -91,10 +92,8 @@ func (p *parser) mark(i int, class Class, rule string) {
 
 func (p *parser) amb(field string, values ...string) {
 	s := field + ": " + strings.Join(values, " | ")
-	for _, a := range p.res.Ambiguities {
-		if a == s {
-			return
-		}
+	if slices.Contains(p.res.Ambiguities, s) {
+		return
 	}
 	p.res.Ambiguities = append(p.res.Ambiguities, s)
 }
@@ -116,12 +115,9 @@ func (p *parser) setInt(field string, dst *int, v int) {
 }
 
 func addUnique(dst *[]string, v string) {
-	for _, s := range *dst {
-		if s == v {
-			return
-		}
+	if !slices.Contains(*dst, v) {
+		*dst = append(*dst, v)
 	}
-	*dst = append(*dst, v)
 }
 
 func (p *parser) reindex() {
@@ -217,8 +213,6 @@ type numInfo struct {
 	ok       bool
 }
 
-type num = numInfo
-
 func (n numInfo) pure() bool   { return n.ok && n.frac == "" && n.ver == 0 }
 func (n numInfo) padded() bool { return n.ok && n.width >= 2 && n.lead0 }
 
@@ -250,11 +244,11 @@ func parseNum(s string) (out numInfo) {
 	return numInfo{n: n, width: i, frac: frac, ver: ver, lead0: s[0] == '0', ok: true}
 }
 
-func yearLike(n num) bool { return n.pure() && n.width == 4 && n.n >= 1930 && n.n <= 2039 }
+func yearLike(n numInfo) bool { return n.pure() && n.width == 4 && n.n >= 1930 && n.n <= 2039 }
 
 // rangeEnd returns the token that closes a number range starting at i, or i.
-func (p *parser) rangeEnd(i int) (int, num) {
-	var none num
+func (p *parser) rangeEnd(i int) (int, numInfo) {
+	var none numInfo
 	a := parseNum(p.toks[i].norm)
 	if !a.ok || a.frac != "" || a.ver != 0 || !p.sameSeq(i) || p.toks[i+1].used || !isRangeSep(p.toks[i+1].pre) {
 		return i, none
@@ -296,6 +290,18 @@ func (p *parser) setVersion(v int) {
 	if v > 0 {
 		p.setInt("version", &p.res.Version, v)
 	}
+}
+
+// takeNumber records the number at token i, or the range it starts.
+func (p *parser) takeNumber(i int, marker, rule string) {
+	n := parseNum(p.toks[i].norm)
+	ep := Episode{Start: n.n, End: n.n, Marker: marker, Width: n.width, Fraction: n.frac}
+	last, b := p.rangeEnd(i)
+	if last > i {
+		ep.End, n.ver = b.n, b.ver
+	}
+	p.setVersion(n.ver)
+	p.addEpisode(ep, i, last, rule)
 }
 
 func (p *parser) setSeason(n int, raw string) {
@@ -501,7 +507,7 @@ func splitCodecChannels(low string) (codec, ch string, cut int, ok bool) {
 	}
 	cut = len(low) - 3
 	ch, ok = channelLayouts[low[cut:]]
-	if !ok || len(low[cut:]) != 3 {
+	if !ok {
 		return "", "", 0, false
 	}
 	codec, ok = audioPrefixes[low[:cut]]
@@ -1025,10 +1031,10 @@ func (p *parser) ruleSxxEyy() {
 			if p.sameSeq(i) && !p.toks[i+1].used && p.toks[i+1].pre == "-" && len(x.eps) == 1 {
 				n := p.toks[i+1].norm
 				if y, ok := parseSxxEyy(n); ok && y.kind == "" && y.season == x.season && y.eps[0].n > ep.Start {
-					ep.End, last = max(chainEnd(y.eps), y.eps[0].n), i+1
+					ep.End, last = chainEnd(y.eps), i+1
 					x.ver = y.ver
 				} else if eps, m, v, ok := parseMarked(n); ok && m == MarkerE && eps[0].n > ep.Start {
-					ep.End, last = max(chainEnd(eps), eps[0].n), i+1
+					ep.End, last = chainEnd(eps), i+1
 					x.ver = v
 				} else if b := parseNum(n); b.ok && b.frac == "" && b.width == ep.Width && b.n > ep.Start {
 					ep.End, last = b.n, i+1
@@ -1082,7 +1088,7 @@ func (p *parser) ruleEpisodeMarker(inGroups bool) {
 			if len(eps) == 1 && p.sameSeq(i) && !p.toks[i+1].used && isRangeSep(p.toks[i+1].pre) {
 				n := p.toks[i+1].norm
 				if e2, m, v, ok := parseMarked(n); ok && m == marker && e2[0].n > ep.Start {
-					ep.End, last, ver = max(chainEnd(e2), e2[0].n), i+1, v
+					ep.End, last, ver = chainEnd(e2), i+1, v
 				} else if b := parseNum(n); b.ok && b.frac == "" && b.n > ep.Start {
 					ep.End, last, ver = b.n, i+1, b.ver
 				}
@@ -1169,16 +1175,6 @@ func (p *parser) ruleEpisodeDash() {
 			cands = append(cands, i)
 		}
 	}
-	take := func(i int, rule string) {
-		n := parseNum(p.toks[i].norm)
-		ep := Episode{Start: n.n, End: n.n, Marker: MarkerDash, Width: n.width, Fraction: n.frac}
-		last, b := p.rangeEnd(i)
-		if last > i {
-			ep.End, n.ver = b.n, b.ver
-		}
-		p.setVersion(n.ver)
-		p.addEpisode(ep, i, last, rule)
-	}
 	if p.primary >= 0 {
 		// "S01E03 - 003 - Title": a second numbering right after the first.
 		// "Title - 049 - S02E24": one right before it, set off by dashes on
@@ -1192,9 +1188,9 @@ func (p *parser) ruleEpisodeDash() {
 			end, _ := p.rangeEnd(c)
 			switch {
 			case c == p.epTail+1:
-				take(c, "episode_alt_dash")
+				p.takeNumber(c, MarkerDash, "episode_alt_dash")
 			case c < p.primary && end+1 == p.primary && isDashSep(pt.pre) && parseNum(p.toks[c].norm).width >= 2:
-				take(c, "episode_alt_dash")
+				p.takeNumber(c, MarkerDash, "episode_alt_dash")
 			}
 		}
 		return
@@ -1221,7 +1217,7 @@ func (p *parser) ruleEpisodeDash() {
 			return
 		}
 	}
-	take(pick, "episode_dash")
+	p.takeNumber(pick, MarkerDash, "episode_dash")
 }
 
 // ruleWeakKind decides kind keywords that are also words ("Movie", "ED",
@@ -1504,20 +1500,10 @@ func (p *parser) ruleEpisodeBare() {
 			tier2 = i
 		}
 	}
-	take := func(i int) {
-		n := parseNum(p.toks[i].norm)
-		ep := Episode{Start: n.n, End: n.n, Marker: MarkerNone, Width: n.width, Fraction: n.frac}
-		last, b := p.rangeEnd(i)
-		if last > i {
-			ep.End, n.ver = b.n, b.ver
-		}
-		p.setVersion(n.ver)
-		p.addEpisode(ep, i, last, "episode_bare")
-	}
 	if tier1 < 0 {
 		if tier2 >= 0 {
 			p.amb("title/episodes", "episode "+p.toks[tier2].norm+" (bare number inside the name)", "number is part of the title")
-			take(tier2)
+			p.takeNumber(tier2, MarkerNone, "episode_bare")
 		}
 		return
 	}
@@ -1527,12 +1513,12 @@ func (p *parser) ruleEpisodeBare() {
 		(p.sameSeq(end) && p.toks[end+1].used && p.toks[end+1].class == ClassVersion)
 	switch {
 	case sure:
-		take(tier1)
+		p.takeNumber(tier1, MarkerNone, "episode_bare")
 	case n.frac != "":
 		// "12B" without padding is not a number we trust.
 	case n.width >= 2 && p.hasExt:
 		p.amb("title/episodes", "episode "+p.toks[tier1].norm+" (bare number after the title)", "number is part of the title")
-		take(tier1)
+		p.takeNumber(tier1, MarkerNone, "episode_bare")
 	case n.width >= 2 || p.hasExt:
 		p.amb("title/episodes", "number "+p.toks[tier1].norm+" is part of the title", "episode "+p.toks[tier1].norm)
 	}
@@ -1769,14 +1755,8 @@ func (p *parser) ruleTitle() {
 			for m >= pt.a && hasCJK(p.toks[m].text) {
 				m--
 			}
-			rest := func(x, y int) bool { // tokens x..y hold no CJK
-				for i := x; i <= y; i++ {
-					if hasCJK(p.toks[i].text) {
-						return false
-					}
-				}
-				return true
-			}
+			// rest: tokens x..y hold no CJK
+			rest := func(x, y int) bool { return !hasCJK(p.base[p.toks[x].start:p.toks[y].end]) }
 			switch {
 			case k > pt.a && k <= pt.b && rest(k, pt.b):
 				split = append(split, part{pt.a, k - 1}, part{k, pt.b})

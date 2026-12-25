@@ -8,6 +8,7 @@ import (
 	"maps"
 	"math/rand/v2"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -223,7 +224,7 @@ func (m *mutator) mkdir(rel string) error {
 	if err := m.step(Step{Kind: StepMkdir, Path: abs}); err != nil {
 		return err
 	}
-	return m.root.Mkdir(rel, m.p.cfg.DirMode)
+	return m.root.Mkdir(rel, dirMode)
 }
 
 func (m *mutator) symlink(target, rel string) error {
@@ -343,7 +344,7 @@ func (m *mutator) writeTemp(rel string, content []byte) error {
 	if err := m.step(Step{Kind: StepWriteTemp, Path: abs}); err != nil {
 		return err
 	}
-	f, err := m.root.OpenFile(rel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, m.p.cfg.FileMode) //kura:allow-content-io write-only create of Kura's own sidecar temp file inside the library root
+	f, err := m.root.OpenFile(rel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, fileMode) //kura:allow-content-io write-only create of Kura's own sidecar temp file inside the library root
 	if err != nil {
 		return err
 	}
@@ -377,10 +378,7 @@ func (m *mutator) syncDir(rel string) error {
 
 func tempName(rel string) string {
 	name := TempPrefix + strconv.FormatUint(rand.Uint64(), 36)
-	if dir := parentRel(rel); dir != "" {
-		return dir + "/" + name
-	}
-	return name
+	return path.Join(parentRel(rel), name)
 }
 
 const defaultJournalBatch = 256
@@ -561,21 +559,13 @@ func (p *Publisher) Apply(ctx context.Context, plan Plan, j Journal, opts Option
 		if refused == nil {
 			return false
 		}
-		if op.Kind == OpRemoveLink && refused[op.RelPath] {
+		switch op.Kind {
+		case OpRemoveLink:
 			return true
-		}
-		if op.Kind == OpRemoveLink || op.Kind == OpRemoveFile || op.Kind == OpRmdirEmpty {
+		case OpRemoveFile, OpRmdirEmpty:
 			return false
 		}
-		if refused[op.RelPath] {
-			return true
-		}
-		for _, a := range ancestors(op.RelPath) {
-			if refused[a] {
-				return true
-			}
-		}
-		return false
+		return refused[op.RelPath] || slices.ContainsFunc(ancestors(op.RelPath), func(a string) bool { return refused[a] })
 	}
 	if opts.DryRun {
 		skipAll("dry run")

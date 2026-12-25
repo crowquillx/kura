@@ -387,14 +387,14 @@ func (a *env) cmdMetadata(args []string) error {
 					r.Related, r.Changed, r.Images, strings.Join(r.Errors, "; "))
 			}
 		}
-		if out.Images, err = a.app.DownloadImages(ctx, 0, *thumbs, nil); err != nil {
+		if out.Images, err = a.app.DownloadImages(ctx, *thumbs, nil); err != nil {
 			return err
 		}
 		if len(tieAssets) > 0 {
 			// The new titles reach the title index, and the files of the
 			// ties are identified again.
 			a.app.RefreshTitles(ctx)
-			e, err := a.engine()
+			e, err := a.app.Engine(ctx)
 			if err != nil {
 				return err
 			}

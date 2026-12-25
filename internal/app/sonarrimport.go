@@ -5,10 +5,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/crowquillx/kura/internal/acquire"
 	"github.com/crowquillx/kura/internal/arr"
 	"github.com/crowquillx/kura/internal/monitor"
 	"github.com/crowquillx/kura/internal/store/db"
@@ -194,24 +196,30 @@ func (a *App) PreviewSonarrImport(ctx context.Context, opt SonarrImportOptions) 
 	if err != nil {
 		return out, err
 	}
-	refuse := a.OwnedPolicy(ctx) == OwnedRefuse
+	refuse := a.OwnedPolicy(ctx) == acquire.OwnedRefuse
 	out.Series = len(series)
 	sort.Slice(series, func(i, j int) bool { return strings.ToLower(series[i].Title) < strings.ToLower(series[j].Title) })
 	for _, s := range series {
 		if opt.Filter == "anime" && s.SeriesType != "anime" {
 			continue
 		}
-		if tagID >= 0 && !containsInt(s.Tags, tagID) {
+		if tagID >= 0 && !slices.Contains(s.Tags, tagID) {
 			continue
 		}
 		out.Considered++
 		base := SonarrImportRow{SeriesID: s.ID, Title: s.Title, TVDBID: s.TVDBID, SeriesType: s.SeriesType, Monitored: s.Monitored,
 			MonitoredSeasons: []int{}, Seasons: []int{}, Problems: []SeasonProblem{}, Mode: monitor.ModeNone}
-		var all []int
+		// Every anime of every season Sonarr lists; those of a monitored
+		// season are proposed with the import's mode, the others with none.
+		// Season 0 (specials) is left out unless Sonarr monitors it.
+		var listed []int
 		for _, se := range s.Seasons {
-			all = append(all, se.SeasonNumber)
-			if se.Monitored && s.Monitored {
+			monitored := se.Monitored && s.Monitored
+			if monitored {
 				base.MonitoredSeasons = append(base.MonitoredSeasons, se.SeasonNumber)
+			}
+			if se.SeasonNumber != 0 || monitored {
+				listed = append(listed, se.SeasonNumber)
 			}
 		}
 		if kp, ok := byProfile[s.QualityProfileID]; ok {
@@ -226,15 +234,6 @@ func (a *App) PreviewSonarrImport(ctx context.Context, opt SonarrImportOptions) 
 			row.Reason = "the mapping datasets tie no AniDB anime to this TVDB series"
 			out.Rows = append(out.Rows, row)
 			continue
-		}
-		// Every anime of every season Sonarr lists; those of a monitored
-		// season are proposed with the import's mode, the others with none.
-		// Season 0 (specials) is left out unless Sonarr monitors it.
-		var listed []int
-		for _, n := range all {
-			if n != 0 || containsInt(base.MonitoredSeasons, n) {
-				listed = append(listed, n)
-			}
 		}
 		if len(tv.Seasons) == 0 {
 			listed = nil // the series is its one anime, or ambiguous
@@ -268,7 +267,7 @@ func (a *App) PreviewSonarrImport(ctx context.Context, opt SonarrImportOptions) 
 			row := base
 			row.Key, row.AID, row.AnimeTitle, row.Problems = fmt.Sprintf("%d:%d", s.ID, aid), aid, DatasetTitle(data, aid), problems
 			for _, se := range tv.Seasons {
-				if containsInt(se.AIDs, aid) {
+				if slices.Contains(se.AIDs, aid) {
 					row.Seasons = append(row.Seasons, se.Number)
 				}
 			}
@@ -296,15 +295,6 @@ func (a *App) PreviewSonarrImport(ctx context.Context, opt SonarrImportOptions) 
 		}
 	}
 	return out, nil
-}
-
-func containsInt(l []int, v int) bool {
-	for _, x := range l {
-		if x == v {
-			return true
-		}
-	}
-	return false
 }
 
 func mergeProblems(a, b []SeasonProblem) []SeasonProblem {

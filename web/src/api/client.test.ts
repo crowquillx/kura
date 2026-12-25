@@ -100,7 +100,7 @@ describe("error mapping", () => {
     expect(lost).not.toHaveBeenCalled();
     mockFetch(respond(401, { error: { code: "unauthenticated", message: "sign in" } }));
     const e = (await api.get("/dashboard").catch((x: unknown) => x)) as ApiError;
-    expect(e.isUnauthenticated).toBe(true);
+    expect(e.status).toBe(401);
     expect(lost).toHaveBeenCalledTimes(1);
   });
 });

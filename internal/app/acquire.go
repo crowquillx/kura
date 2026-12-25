@@ -139,7 +139,6 @@ type acquireState struct {
 type cachedIndexer struct {
 	stamp  string
 	client *indexer.Client
-	rss    bool
 }
 
 type cachedBackend struct {
@@ -203,7 +202,7 @@ func (a *App) IndexerClient(ctx context.Context, r db.Indexer) *indexer.Client {
 	if a.opts.TuneIndexerClient != nil {
 		a.opts.TuneIndexerClient(c)
 	}
-	st.indexers[r.ID] = cachedIndexer{stamp: stamp, client: c, rss: r.Rss != 0}
+	st.indexers[r.ID] = cachedIndexer{stamp: stamp, client: c}
 	return c
 }
 
@@ -370,31 +369,22 @@ func (a *App) AcquireEngine(ctx context.Context) (*acquire.Engine, error) {
 		e.Settings.ObfuscatedPacks = v
 	}
 	e.Uploads = uploadStore{dir: filepath.Join(a.DataDir, "uploads")}
-	if h := a.SettingInt(ctx, SettingStallTimeout); h > 0 {
-		e.Settings.StallTimeout = time.Duration(h) * time.Hour
-	} else {
-		e.Settings.StallTimeout = -1
+	// The settings' 0 is "never", which the engine takes as -1.
+	hoursOrOff := func(key string) time.Duration {
+		if h := a.SettingInt(ctx, key); h > 0 {
+			return time.Duration(h) * time.Hour
+		}
+		return -1
 	}
-	if h := a.SettingInt(ctx, SettingRemovedRecheck); h > 0 {
-		e.Settings.RemovedRecheck = time.Duration(h) * time.Hour
-	} else {
-		e.Settings.RemovedRecheck = -1
-	}
-	if h := a.SettingInt(ctx, SettingBrokenGrace); h > 0 {
-		e.Settings.BrokenGrace = time.Duration(h) * time.Hour
-	} else {
-		e.Settings.BrokenGrace = -1
-	}
+	e.Settings.StallTimeout = hoursOrOff(SettingStallTimeout)
+	e.Settings.RemovedRecheck = hoursOrOff(SettingRemovedRecheck)
+	e.Settings.BrokenGrace = hoursOrOff(SettingBrokenGrace)
 	if p := a.SettingInt(ctx, SettingMissingBrake); p > 0 {
 		e.Settings.MissingBrake = float64(p) / 100
 	} else {
 		e.Settings.MissingBrake = -1
 	}
-	if h := a.SettingInt(ctx, SettingResolveTimeout); h > 0 {
-		e.Settings.ResolveTimeout = time.Duration(h) * time.Hour
-	} else {
-		e.Settings.ResolveTimeout = -1
-	}
+	e.Settings.ResolveTimeout = hoursOrOff(SettingResolveTimeout)
 	if tune != nil {
 		tune(&e.Settings)
 	}
@@ -499,7 +489,7 @@ func (a *App) AcquireEngine(ctx context.Context) (*acquire.Engine, error) {
 			out, err := a.Publish(ctx, p, PublishOptions{ExpectedRemovals: expected[p.ID]})
 			// Whatever changed before a failure is still reported.
 			if len(out.Result.ChangedDirs) > 0 {
-				a.NotifyChanged(ctx, p.ID, a.scanDirs(ctx, p.RootPath, out.Result))
+				a.NotifyChanged(ctx, p.ID, a.ScanDirs(ctx, p.RootPath, out.Result))
 			}
 			if err != nil {
 				return fmt.Errorf("publish %s: %w", p.Name, err)
@@ -577,17 +567,6 @@ func (a *App) EnqueueMonitorSearch(ctx context.Context, monitorID int64, force b
 // EnqueueRSSSync queues an RSS sync.
 func (a *App) EnqueueRSSSync(ctx context.Context) (int64, bool, error) {
 	return a.enqueue(ctx, KindRSSSync, KindRSSSync, struct{}{}, store.EnqueueOptions{})
-}
-
-// EnqueueAcquisitionSweep queues a pass over the acquisitions that wait.
-func (a *App) EnqueueAcquisitionSweep(ctx context.Context) (int64, bool, error) {
-	return a.enqueue(ctx, KindAcquisitionSweep, KindAcquisitionSweep, struct{}{}, store.EnqueueOptions{})
-}
-
-// EnqueueAcquisitionHealth queues a reconciliation of acquisitions with
-// their mounts and backends.
-func (a *App) EnqueueAcquisitionHealth(ctx context.Context) (int64, bool, error) {
-	return a.enqueue(ctx, KindAcquisitionHealth, KindAcquisitionHealth, struct{}{}, store.EnqueueOptions{})
 }
 
 func (a *App) acquireHandlers() map[string]worker.Handler {

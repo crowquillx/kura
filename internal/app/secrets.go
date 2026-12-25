@@ -41,7 +41,6 @@ type secretsState struct {
 	keyPath string
 	keyID   string
 	created bool
-	locked  bool
 	warned  map[string]bool
 }
 
@@ -90,7 +89,6 @@ func (a *App) openSecrets(ctx context.Context) error {
 	}
 	box, err := secretbox.Unwrap(kek, rec.Wrapped)
 	if errors.Is(err, secretbox.ErrLocked) {
-		st.locked = true
 		a.Log.Error("the secret key file does not match this database; stored secrets cannot be read until the original key file is back or `kura secrets reset` is run",
 			"key_file", st.keyPath, "key_id", st.keyID, "database_key_id", rec.KeyID)
 		return nil
@@ -126,7 +124,7 @@ type SecretsStatus struct {
 func (a *App) SecretsStatus() SecretsStatus {
 	st := &a.secrets
 	out := SecretsStatus{State: "ok", KeyFile: st.keyPath, KeyID: st.keyID, Created: st.created}
-	if st.locked || st.box == nil {
+	if st.box == nil {
 		out.State = "locked"
 	}
 	return out
@@ -463,6 +461,6 @@ func (a *App) ResetSecrets(ctx context.Context) (int, error) {
 	if err != nil {
 		return n, err
 	}
-	a.secrets.box, a.secrets.locked, a.secrets.keyID = box, false, secretbox.KeyID(kek)
+	a.secrets.box, a.secrets.keyID = box, secretbox.KeyID(kek)
 	return n, a.Store.Emit(ctx, a.Store.Q(), "secrets.reset", map[string]any{"values_removed": n, "key_id": a.secrets.keyID})
 }

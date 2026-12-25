@@ -2,6 +2,7 @@ package mapping
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -72,7 +73,7 @@ func TestParseAnimeLists(t *testing.T) {
 		"4880 R 459-500 -> tvdb series 79824 aired s22 1-42 1:1 mapped",
 		"4880 S 1-1 -> tvdb series 79824 absent",
 	} {
-		if !contains(shTVDB, want) {
+		if !slices.Contains(shTVDB, want) {
 			t.Errorf("Shippuden tvdb lacks %q in\n  %s", want, strings.Join(shTVDB, "\n  "))
 		}
 	}
@@ -84,7 +85,7 @@ func TestParseAnimeLists(t *testing.T) {
 		"4880 R 414-500 -> tmdb series 31910 aired s20 1-87 1:1 mapped",
 		"4880 S 1-1 -> tmdb series 31910 absent",
 	} {
-		if !contains(shTMDB, want) {
+		if !slices.Contains(shTMDB, want) {
 			t.Errorf("Shippuden tmdb lacks %q in\n  %s", want, strings.Join(shTMDB, "\n  "))
 		}
 	}
@@ -238,15 +239,6 @@ func TestParseAnimeLists(t *testing.T) {
 			t.Errorf("aid %d type = %q, want %q", a.AID, a.Type, want)
 		}
 	}
-}
-
-func contains(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
 }
 
 func TestParseAnimeListsErrors(t *testing.T) {

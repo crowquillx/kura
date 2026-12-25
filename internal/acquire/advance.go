@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -125,10 +126,8 @@ func (e *Engine) backendsFor(ctx context.Context, protocol string, uncached bool
 		if !caps.Submit {
 			continue
 		}
-		for _, pr := range caps.Protocols {
-			if pr == protocol {
-				out = append(out, r)
-			}
+		if slices.Contains(caps.Protocols, protocol) {
+			out = append(out, r)
 		}
 	}
 	rank := func(name string) int {
@@ -158,10 +157,7 @@ func (e *Engine) failOrNext(ctx context.Context, a db.Acquisition, cands []Candi
 			if back := e.lastResort(a); back >= 0 && back < len(cands) {
 				return e.goBack(ctx, q, a, cands, back, cause, detail)
 			}
-			if err := e.transition(ctx, q, &a, StFailed, cause, detail); err != nil {
-				return err
-			}
-			return nil
+			return e.transition(ctx, q, &a, StFailed, cause, detail)
 		}
 		if err := q.SetAcquisitionCandidate(ctx, db.SetAcquisitionCandidateParams{CandidateIndex: int64(next), InfoHash: "", Title: cands[next].Shown(),
 			Score: int64(cands[next].Score), BackendID: sql.NullInt64{}, JobID: "", UpdatedAt: e.Store.Now(), ID: a.ID}); err != nil {
@@ -1086,6 +1082,19 @@ func (e *Engine) scoreSiblings(ctx context.Context, a db.Acquisition, rep import
 	return nil
 }
 
+// rootsByID returns every storage root by its ID.
+func rootsByID(ctx context.Context, q *db.Queries) (map[int64]db.StorageRoot, error) {
+	roots, err := q.ListStorageRoots(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := map[int64]db.StorageRoot{}
+	for _, r := range roots {
+		out[r.ID] = r
+	}
+	return out, nil
+}
+
 // assetTargets returns the content paths of an acquisition's assets in the
 // media server's namespace: what published links point at.
 func (e *Engine) assetTargets(ctx context.Context, acquisitionID int64) ([]string, error) {
@@ -1094,13 +1103,9 @@ func (e *Engine) assetTargets(ctx context.Context, acquisitionID int64) ([]strin
 	if err != nil {
 		return nil, err
 	}
-	roots, err := q.ListStorageRoots(ctx)
+	rootOf, err := rootsByID(ctx, q)
 	if err != nil {
 		return nil, err
-	}
-	rootOf := map[int64]db.StorageRoot{}
-	for _, r := range roots {
-		rootOf[r.ID] = r
 	}
 	var out []string
 	for _, as := range assets {
@@ -1125,13 +1130,9 @@ func (e *Engine) referenced(ctx context.Context, a db.Acquisition) (bool, string
 		// content at the backend now.
 		return e.sameReleaseLive(ctx, a)
 	}
-	roots, err := q.ListStorageRoots(ctx)
+	rootOf, err := rootsByID(ctx, q)
 	if err != nil {
 		return false, "", err
-	}
-	rootOf := map[int64]db.StorageRoot{}
-	for _, r := range roots {
-		rootOf[r.ID] = r
 	}
 	mine := map[int64]bool{}
 	for _, as := range assets {
@@ -1374,27 +1375,10 @@ func (e *Engine) Cancel(ctx context.Context, id int64, reason string) error {
 	if !InFlight(a.State) && a.State != StAuthFailure {
 		return fmt.Errorf("%w: it is %s", ErrNotAllowed, a.State)
 	}
-	if a.JobID != "" && a.BackendID.Valid && a.Ownership == Managed {
-		b, cfg, err := e.Backend(ctx, a.BackendID.Int64)
-		if err == nil {
-			if err := e.audit(ctx, e.Store.Q(), a, cfg.Name, "cancel", reason, "requested", ""); err != nil {
-				return err
-			}
-			outcome, errText := "ok", ""
-			if cerr := b.Cancel(ctx, JobID(a.JobID)); cerr != nil {
-				outcome, errText = "error", cerr.Error()
-			}
-			if err := e.audit(ctx, e.Store.Q(), a, cfg.Name, "cancel", reason, outcome, errText); err != nil {
-				return err
-			}
-		}
+	if _, err := e.cancelAtBackend(ctx, a, reason); err != nil {
+		return err
 	}
-	if a.State == StAuthFailure {
-		err = e.move(ctx, &a, StFailed, "cancelled", map[string]any{"reason": reason})
-	} else if a.State == StPending || CanTransition(a.State, StFailed) {
-		err = e.move(ctx, &a, StFailed, "cancelled", map[string]any{"reason": reason})
-	}
-	if err != nil {
+	if err := e.move(ctx, &a, StFailed, "cancelled", map[string]any{"reason": reason}); err != nil {
 		return err
 	}
 	return e.settle(ctx, int(a.AnidbAid))

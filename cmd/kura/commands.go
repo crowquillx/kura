@@ -6,8 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -32,7 +33,7 @@ func (a *env) cmdDatasets(args []string) error {
 	if len(args) == 0 {
 		return errors.New("datasets needs a subcommand: update, import-file or status")
 	}
-	m := a.datasets()
+	m := a.app.Datasets()
 	fs := a.flags("datasets " + args[0])
 	asJSON := fs.Bool("json", false, "print JSON")
 	if err := fs.Parse(args[1:]); err != nil {
@@ -127,11 +128,6 @@ func (m *mapFlag) Set(v string) error {
 	return nil
 }
 
-// upsertRoot creates a storage root or updates its paths.
-func (a *env) upsertRoot(name, kind, path, mediaPath, sentinel string, sameDevice bool) error {
-	return a.app.UpsertRoot(a.ctx, name, kind, path, mediaPath, sentinel, sameDevice)
-}
-
 func (a *env) cmdImport(args []string) error {
 	fs := a.flags("import")
 	root := fs.String("root", "", "name of the library storage root to import (required)")
@@ -156,7 +152,7 @@ func (a *env) cmdImport(args []string) error {
 	if *refPath != "" {
 		// A reference root is listed, never imported: no link in it is
 		// read and nothing in it is statted or written.
-		if err := a.upsertRoot(*refName, importer.RootReference, *refPath, "", "", false); err != nil {
+		if err := a.app.UpsertRoot(a.ctx, *refName, importer.RootReference, *refPath, "", "", false); err != nil {
 			return err
 		}
 		res, err := a.scanReference(*refName, *asJSON)
@@ -171,12 +167,12 @@ func (a *env) cmdImport(args []string) error {
 		}
 	}
 	if *libPath != "" {
-		if err := a.upsertRoot(*root, "library", *libPath, *libMedia, "", false); err != nil {
+		if err := a.app.UpsertRoot(a.ctx, *root, "library", *libPath, *libMedia, "", false); err != nil {
 			return err
 		}
 	}
 	if *mountPath != "" {
-		if err := a.upsertRoot(*mountName, "mount", *mountPath, *mountMedia, *sentinel, *notMountpoint); err != nil {
+		if err := a.app.UpsertRoot(a.ctx, *mountName, "mount", *mountPath, *mountMedia, *sentinel, *notMountpoint); err != nil {
 			return err
 		}
 	}
@@ -188,7 +184,7 @@ func (a *env) cmdImport(args []string) error {
 			return err
 		}
 	}
-	e, err := a.engine()
+	e, err := a.app.Engine(a.ctx)
 	if err != nil {
 		return err
 	}
@@ -215,26 +211,23 @@ func (a *env) cmdImport(args []string) error {
 	if err != nil {
 		return err
 	}
-	reports := []importer.Report{rep}
 	if *asJSON {
-		return a.printJSON(reports)
+		return a.printJSON([]importer.Report{rep})
 	}
 	defer a.printOwnership(owned)
-	for _, r := range reports {
-		fmt.Fprintf(a.out, "import %s: %d links, %d local files, %d assets (%d new, %d changed), sources %d new / %d changed / %d gone\n",
-			r.Root, r.Links, r.LocalFiles, r.Assets, r.AssetsNew, r.AssetsChanged, r.SourcesNew, r.SourcesChanged, r.SourcesGone)
-		fmt.Fprintf(a.out, "  observed states: %v; mounts: %v\n", r.ByState, r.Mounts)
-		fmt.Fprintf(a.out, "  assets without a library link: %d checked, %d gone\n", r.Unreferenced, r.UnreferencedMissing)
-		fmt.Fprintf(a.out, "  identifications: %d considered, %d created %v, %d unchanged, %d superseded, %d manual kept\n",
-			r.Identify.Considered, r.Identify.Created, r.Identify.ByStatus, r.Identify.Unchanged, r.Identify.Superseded, r.Identify.ManualKept)
-		fmt.Fprintf(a.out, "  skipped entries %d, unmapped targets %d, targets not files %d, walk errors %d\n",
-			r.SkippedEntries, r.UnmappedTarget, r.TargetNotFile, len(r.WalkErrors))
-		for name, s := range r.IO {
-			fmt.Fprintf(a.out, "  io %s: readdir=%d lstat=%d stat=%d readlink=%d content_opens=%d content_bytes_read=%d\n",
-				name, s.ReadDir.Calls, s.Lstat.Calls, s.Stat.Calls, s.Readlink.Calls, s.ContentOpens, s.ContentBytesRead)
-		}
-		fmt.Fprintf(a.out, "  events written %d, changed=%v, took %s\n", r.Events, r.Changed(), r.Duration.Round(1e6))
+	fmt.Fprintf(a.out, "import %s: %d links, %d local files, %d assets (%d new, %d changed), sources %d new / %d changed / %d gone\n",
+		rep.Root, rep.Links, rep.LocalFiles, rep.Assets, rep.AssetsNew, rep.AssetsChanged, rep.SourcesNew, rep.SourcesChanged, rep.SourcesGone)
+	fmt.Fprintf(a.out, "  observed states: %v; mounts: %v\n", rep.ByState, rep.Mounts)
+	fmt.Fprintf(a.out, "  assets without a library link: %d checked, %d gone\n", rep.Unreferenced, rep.UnreferencedMissing)
+	fmt.Fprintf(a.out, "  identifications: %d considered, %d created %v, %d unchanged, %d superseded, %d manual kept\n",
+		rep.Identify.Considered, rep.Identify.Created, rep.Identify.ByStatus, rep.Identify.Unchanged, rep.Identify.Superseded, rep.Identify.ManualKept)
+	fmt.Fprintf(a.out, "  skipped entries %d, unmapped targets %d, targets not files %d, walk errors %d\n",
+		rep.SkippedEntries, rep.UnmappedTarget, rep.TargetNotFile, len(rep.WalkErrors))
+	for name, s := range rep.IO {
+		fmt.Fprintf(a.out, "  io %s: readdir=%d lstat=%d stat=%d readlink=%d content_opens=%d content_bytes_read=%d\n",
+			name, s.ReadDir.Calls, s.Lstat.Calls, s.Stat.Calls, s.Readlink.Calls, s.ContentOpens, s.ContentBytesRead)
 	}
+	fmt.Fprintf(a.out, "  events written %d, changed=%v, took %s\n", rep.Events, rep.Changed(), rep.Duration.Round(1e6))
 	return nil
 }
 
@@ -248,7 +241,7 @@ func (a *env) cmdIdentify(args []string) error {
 	if !*rerun {
 		return errors.New("identify needs --rerun (new assets are identified by import)")
 	}
-	e, err := a.engine()
+	e, err := a.app.Engine(a.ctx)
 	if err != nil {
 		return err
 	}
@@ -324,7 +317,7 @@ func (a *env) cmdReview(args []string) error {
 		if err != nil {
 			return err
 		}
-		e, err := a.engine()
+		e, err := a.app.Engine(a.ctx)
 		if err != nil {
 			return err
 		}
@@ -464,12 +457,7 @@ func (a *env) cmdReport(args []string) error {
 	}
 	w := a.table()
 	fmt.Fprintf(w, "anime\t%d\nepisodes\t%d\nsource links\t%d\nevents\t%d\n", rep.Anime, rep.Episodes, rep.Sources, rep.Events)
-	keys := make([]string, 0, len(rep.AssetsByState))
-	for k := range rep.AssetsByState {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
+	for _, k := range slices.Sorted(maps.Keys(rep.AssetsByState)) {
 		fmt.Fprintf(w, "assets %s\t%d\n", k, rep.AssetsByState[k])
 	}
 	fmt.Fprintf(w, "assets available, unreferenced\t%d\n", rep.Unreferenced)

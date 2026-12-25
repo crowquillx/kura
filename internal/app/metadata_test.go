@@ -5,10 +5,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -116,12 +118,7 @@ func (m *metaRig) plan() PublishOutcome {
 }
 
 func keys(m map[string]string) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
+	return slices.Sorted(maps.Keys(m))
 }
 
 func TestMetadataEndToEnd(t *testing.T) {
@@ -390,7 +387,6 @@ func TestPublishDoesNotWaitForMetadata(t *testing.T) {
 func TestSourcesCanBeSwitchedOff(t *testing.T) {
 	m := newMetaRig(t, library.ModeFranchise)
 	m.acquire(shiro1, shiroSize+1, "")
-	raw := func(v any) json.RawMessage { b, _ := json.Marshal(v); return b }
 	set := func(kv map[string]json.RawMessage) {
 		t.Helper()
 		if bad, err := m.a.SetSettings(m.ctx, kv); err != nil || len(bad) != 0 {
@@ -472,10 +468,7 @@ func TestFranchiseGroups(t *testing.T) {
 	}
 	// The relation set decides: with CHARACTER included, all three join
 	// (Shiro - Cameo - Nagai), once the walk has fetched the records.
-	raw := func(v any) json.RawMessage { b, _ := json.Marshal(v); return b }
-	if bad, err := m.a.SetSettings(m.ctx, map[string]json.RawMessage{SettingFranchiseRelations: raw([]string{"PREQUEL", "SEQUEL", "CHARACTER"})}); err != nil || len(bad) != 0 {
-		t.Fatal(bad, err)
-	}
+	m.must(m.a.SetSettingText(m.ctx, SettingFranchiseRelations, `["PREQUEL","SEQUEL","CHARACTER"]`))
 	m.clock.Advance(13 * time.Hour)
 	if _, err := m.a.RefreshMetadata(m.ctx, testfakes.AIDShiro, true); err != nil {
 		t.Fatal(err)
@@ -484,15 +477,11 @@ func TestFranchiseGroups(t *testing.T) {
 		t.Errorf("with CHARACTER included: %v", g)
 	}
 	// Without sequels nothing joins.
-	if bad, err := m.a.SetSettings(m.ctx, map[string]json.RawMessage{SettingFranchiseRelations: raw([]string{"SUMMARY"})}); err != nil || len(bad) != 0 {
-		t.Fatal(bad, err)
-	}
+	m.must(m.a.SetSettingText(m.ctx, SettingFranchiseRelations, `["SUMMARY"]`))
 	if g := groups(); g[testfakes.AIDShiroZoku] == g[testfakes.AIDShiro] && g[testfakes.AIDShiro] != 0 {
 		t.Errorf("with SUMMARY only: %v", g)
 	}
-	if bad, err := m.a.SetSettings(m.ctx, map[string]json.RawMessage{SettingFranchiseRelations: raw(DefaultFranchiseRelations)}); err != nil || len(bad) != 0 {
-		t.Fatal(bad, err)
-	}
+	m.must(m.a.SetSettingText(m.ctx, SettingFranchiseRelations, strings.Join(DefaultFranchiseRelations, ",")))
 	// Overrides: Zoku as a show of its own, then Nagai into Shiro's.
 	m.must(m.a.SetFranchiseOverride(m.ctx, testfakes.AIDShiroZoku, testfakes.AIDShiroZoku, "own show"))
 	if g := groups(); g[testfakes.AIDShiroZoku] == g[testfakes.AIDShiro] {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"maps"
 	"sort"
 	"strconv"
 
@@ -54,10 +55,7 @@ func (a *App) franchiseIndex(ctx context.Context) (ids map[int]int, overridden m
 	if err != nil {
 		return nil, nil, err
 	}
-	var data *datasets.Loaded
-	if d, _, derr := a.Data(ctx); derr == nil {
-		data = d
-	}
+	data, _, _ := a.Data(ctx) // nil when no dataset is loaded
 	ids, overrides, err := a.franchiseRoots(ctx, ext, data)
 	if err != nil {
 		return nil, nil, err
@@ -205,10 +203,7 @@ func (a *App) franchiseGroups(ctx context.Context, ext *externalMeta, data *data
 	if err != nil {
 		return nil, err
 	}
-	groups := map[int]int{}
-	for aid, root := range roots {
-		groups[aid] = root
-	}
+	groups := maps.Clone(roots)
 	own := func(aid int) bool { return overrides[aid] == aid }
 	for aid, target := range overrides {
 		switch {

@@ -21,10 +21,7 @@ func TestLibraryFiltersAndBulkMonitors(t *testing.T) {
 		aid := []int{testfakes.AIDShiro, testfakes.AIDShiroZoku}[i]
 		dec.Torrent(hx(c), name, true, testfakes.FakeFile{Name: name, Size: 700 << 20})
 		id := h.want(h.do("POST", "/acquisitions/handoff", M{"aid": aid, "magnet": magnetFor(c, name)}), 201).Body["acquisition_id"]
-		h.eventually("the episode to be imported", func() bool {
-			a := h.want(h.do("GET", fmt.Sprintf("/acquisitions/%v", id), nil), 200).Body
-			return a["state"] == "available" && a["import_step"] == "settled"
-		})
+		h.waitImported("the episode to be imported", id)
 	}
 	h.seedAniDB(testfakes.AIDShiro, day(-30), "", map[domain.EpisodeRef]string{{AID: testfakes.AIDShiro, Kind: domain.KindRegular, Number: 4}: day(5), {AID: testfakes.AIDShiro, Kind: domain.KindRegular, Number: 3}: day(12)})
 	h.seedAniDB(testfakes.AIDShiroZoku, "2019-01-01", "2019-03-30", nil)

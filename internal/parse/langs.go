@@ -1,6 +1,7 @@
 package parse
 
 import (
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -240,25 +241,10 @@ func hanLanguages(text string) (audio, subs []string) {
 		}
 	}
 	// "简中" and "繁中" already said which Chinese.
-	if len(subs) > 1 {
-		out := subs[:0]
-		for _, c := range subs {
-			if c != "zh" || !(hasStr(subs, "zh-Hans") || hasStr(subs, "zh-Hant")) {
-				out = append(out, c)
-			}
-		}
-		subs = out
+	if slices.Contains(subs, "zh-Hans") || slices.Contains(subs, "zh-Hant") {
+		subs = slices.DeleteFunc(subs, func(c string) bool { return c == "zh" })
 	}
 	return audio, subs
-}
-
-func hasStr(list []string, v string) bool {
-	for _, x := range list {
-		if x == v {
-			return true
-		}
-	}
-	return false
 }
 
 // scriptWord is how many letters in a row make a word of a script.

@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -466,10 +467,7 @@ func TestPermanentlyRemovedRetiredWhenReplaced(t *testing.T) {
 	}
 	// Even with removal of replaced content on, the release the new
 	// acquisition holds is not deleted at the provider.
-	raw, _ := json.Marshal(true)
-	if invalid, err := r.a.SetSettings(ctx, map[string]json.RawMessage{SettingRemoveReplaced: raw}); err != nil || len(invalid) != 0 {
-		t.Fatal(invalid, err)
-	}
+	r.must(r.a.SetSettingText(ctx, SettingRemoveReplaced, "true"))
 	r.a.Store.Clock = func() time.Time { return start.Add(30 * time.Hour) }
 	out, err := r.engine().Reconcile(ctx)
 	r.must(err)
@@ -521,11 +519,7 @@ func TestReconcileBrake(t *testing.T) {
 				t.Fatalf("default brake %d", got)
 			}
 			if tc.brake >= 0 {
-				raw, _ := json.Marshal(tc.brake)
-				invalid, err := r.a.SetSettings(ctx, map[string]json.RawMessage{SettingMissingBrake: raw})
-				if err != nil || len(invalid) != 0 {
-					t.Fatal(invalid, err)
-				}
+				r.must(r.a.SetSettingText(ctx, SettingMissingBrake, strconv.Itoa(tc.brake)))
 			}
 			rep, err := r.engine().RunMonitorSearch(ctx, r.monitor, true)
 			r.must(err)

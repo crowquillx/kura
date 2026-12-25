@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -400,12 +401,7 @@ func wantsKind(w db.Webhook, kind string) bool {
 	if err := json.Unmarshal([]byte(w.Kinds), &kinds); err != nil || len(kinds) == 0 {
 		return true
 	}
-	for _, k := range kinds {
-		if k == kind {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(kinds, kind)
 }
 
 // DispatchWebhooks reads the events after the cursor and writes the

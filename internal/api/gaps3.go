@@ -2,8 +2,9 @@ package api
 
 import (
 	"errors"
+	"maps"
 	"net/http"
-	"sort"
+	"slices"
 	"strconv"
 
 	"github.com/crowquillx/kura/internal/app"
@@ -33,11 +34,7 @@ func (s *Server) handleEpisodeStill(w http.ResponseWriter, r *http.Request) erro
 // the poster of the anime placed there; for season 0, the poster of the
 // show's first season. It never fetches anything.
 func (s *Server) handleSeasonPoster(w http.ResponseWriter, r *http.Request) error {
-	p, err := s.presentationByID(r)
-	if err != nil {
-		return err
-	}
-	show, err := pathID(r, "show_id")
+	p, show, err := s.showOfPath(r)
 	if err != nil {
 		return err
 	}
@@ -105,12 +102,7 @@ func (s *Server) handleEventKinds(w http.ResponseWriter, r *http.Request) error 
 		delete(counts, k.Kind)
 		items = append(items, M{"kind": k.Kind, "description": k.Description, "known": true, "count": c.count, "last_event_id": c.last})
 	}
-	unknown := make([]string, 0, len(counts))
-	for k := range counts {
-		unknown = append(unknown, k)
-	}
-	sort.Strings(unknown)
-	for _, k := range unknown {
+	for _, k := range slices.Sorted(maps.Keys(counts)) {
 		items = append(items, M{"kind": k, "description": "", "known": false, "count": counts[k].count, "last_event_id": counts[k].last})
 	}
 	return writeJSON(w, http.StatusOK, M{"items": items, "total": len(items)})

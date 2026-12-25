@@ -94,7 +94,7 @@ function fieldIndex(key: string): number | null {
   return m ? Number(m[1]) : null;
 }
 
-export function AssignFilesDialog({ acquisitionId, onClose, onDone }: { acquisitionId: number; onClose: () => void; onDone?: () => void }) {
+export function AssignFilesDialog({ acquisitionId, onClose }: { acquisitionId: number; onClose: () => void }) {
   const client = useQueryClient();
   const [include, setInclude] = useState(false);
   const q = useQuery(assignmentQuery(acquisitionId, include));
@@ -129,7 +129,6 @@ export function AssignFilesDialog({ acquisitionId, onClose, onDone }: { acquisit
       const left = result.unchanged > 0 ? `${num(result.unchanged)} already so` : undefined;
       toast.ok(`${num(result.confirmed)} file${result.confirmed === 1 ? "" : "s"} confirmed`, left);
       for (const key of [qk.identifications, qk.acquisitions, qk.dashboard, qk.anime, qk.assets, qk.jobs]) void client.invalidateQueries({ queryKey: key });
-      onDone?.();
       onClose();
     },
   });

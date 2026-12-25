@@ -29,8 +29,6 @@ export interface OrderedListProps<T> {
   /** Rendered under the row at full width. */
   body?: (item: T, index: number) => ReactNode;
   itemError?: (index: number) => string | undefined;
-  /** Leaves at least this many items. */
-  min?: number;
   testId?: string;
 }
 
@@ -40,7 +38,7 @@ export interface OrderedListProps<T> {
  * the up or down arrow moves the focused item too. Focus follows the moved
  * item and the new position is announced.
  */
-export function OrderedList<T>({ label, items, onChange, itemKey, itemName, render, body, itemError, min = 0, testId }: OrderedListProps<T>) {
+export function OrderedList<T>({ label, items, onChange, itemKey, itemName, render, body, itemError, testId }: OrderedListProps<T>) {
   const list = useRef<HTMLOListElement>(null);
   const focus = useRef<{ index: number; dir: "up" | "down" } | null>(null);
   const [said, setSaid] = useState("");
@@ -94,7 +92,6 @@ export function OrderedList<T>({ label, items, onChange, itemKey, itemName, rend
                   <IconButton
                     size="sm"
                     label={`Remove ${name}`}
-                    disabled={items.length <= min}
                     onClick={() => {
                       setSaid(`${name} removed`);
                       onChange(items.filter((_, j) => j !== i));

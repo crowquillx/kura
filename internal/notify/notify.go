@@ -16,9 +16,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -201,7 +203,7 @@ func FromEvent(kind string, payload []byte) []Notification {
 	case "library.entry_changed":
 		base := pick(p, "presentation", "aid", "anime_id", "title", "anime")
 		var out []Notification
-		all := copyMap(base)
+		all := maps.Clone(base)
 		for _, f := range []string{"created", "retargeted", "moved"} {
 			all[f] = num(p[f])
 		}
@@ -209,7 +211,7 @@ func FromEvent(kind string, payload []byte) []Notification {
 		out = append(out, Notification{Kind: KindEntryChanged, Subject: aidSubject(p), Data: all})
 		for _, part := range []struct{ field, kind string }{{"created", KindEpisodeAvailable}, {"retargeted", KindEpisodeUpgraded}} {
 			if n := num(p[part.field]); n > 0 {
-				d := copyMap(base)
+				d := maps.Clone(base)
 				d["episodes"], d["paths"] = n, paths(p[part.field+"_paths"])
 				out = append(out, Notification{Kind: part.kind, Subject: aidSubject(p), Data: d})
 			}
@@ -275,14 +277,6 @@ func FromEvent(kind string, payload []byte) []Notification {
 		return one(KindOwnershipConflict, aidSubject(p), pick(p, "aid", "anime_id", "title", "root", "show_folder", "season_folder", "via_aid", "relation", "assets"))
 	}
 	return nil
-}
-
-func copyMap(m map[string]any) map[string]any {
-	out := make(map[string]any, len(m)+4)
-	for k, v := range m {
-		out[k] = v
-	}
-	return out
 }
 
 // summed are the fields Merge adds up; every other field keeps the value
@@ -413,16 +407,43 @@ func show(v any) string {
 	return ""
 }
 
+// headline is a message's title, with the number of events when it stands
+// for more than one.
+func headline(m Message) string {
+	title := titleOf(m.Kind)
+	if m.Count > 1 {
+		title = fmt.Sprintf("%s (%d)", title, m.Count)
+	}
+	return title
+}
+
+type shortField struct{ label, value string }
+
+// shortFields are the at most eight labelled fields a rendered message
+// shows. A zero number is left out.
+func shortFields(m Message) []shortField {
+	var out []shortField
+	for _, f := range fieldLabels {
+		v, ok := m.Data[f.key]
+		if !ok || len(out) >= 8 {
+			continue
+		}
+		if n, isNum := v.(float64); isNum && n == 0 {
+			continue
+		}
+		if s := show(v); s != "" {
+			out = append(out, shortField{f.label, clip(s, 200)})
+		}
+	}
+	return out
+}
+
 // Discord renders a message as one compact embed for a Discord webhook:
 // a title, the anime's title when there is one, a few short fields and at
 // most five library-relative paths. It carries nothing a generic message
 // does not, and mentions are switched off.
 func Discord(m Message) ([]byte, error) {
-	title := titleOf(m.Kind)
-	if m.Count > 1 {
-		title = fmt.Sprintf("%s (%d)", title, m.Count)
-	}
-	embed := map[string]any{"title": clip(title, 256), "color": colours[m.Kind], "footer": map[string]any{"text": fmt.Sprintf("Kura · %s · event %d", Version, m.ID)}}
+	embed := map[string]any{"title": clip(headline(m), 256), "color": colours[m.Kind], "footer": map[string]any{"text": fmt.Sprintf("Kura · %s · event %d", Version, m.ID)}}
 	if t, err := time.Parse(time.RFC3339Nano, m.Timestamp); err == nil {
 		embed["timestamp"] = t.UTC().Format(time.RFC3339)
 	}
@@ -438,17 +459,8 @@ func Discord(m Message) ([]byte, error) {
 		embed["description"] = strings.Join(desc, "\n")
 	}
 	fields := []map[string]any{}
-	for _, f := range fieldLabels {
-		v, ok := m.Data[f.key]
-		if !ok || len(fields) >= 8 {
-			continue
-		}
-		if n, isNum := v.(float64); isNum && n == 0 {
-			continue
-		}
-		if s := show(v); s != "" {
-			fields = append(fields, map[string]any{"name": f.label, "value": clip(s, 200), "inline": true})
-		}
+	for _, f := range shortFields(m) {
+		fields = append(fields, map[string]any{"name": f.label, "value": f.value, "inline": true})
 	}
 	embed["fields"] = fields
 	return json.Marshal(map[string]any{"username": "Kura", "embeds": []any{embed}, "allowed_mentions": map[string]any{"parse": []string{}}})
@@ -529,7 +541,7 @@ func (s *Sender) Send(ctx context.Context, t Target, m Message, deliveryID int64
 		body, err = Body(m)
 	default:
 		if bad := CheckTarget(t); len(bad) > 0 {
-			return Outcome{Err: fmt.Errorf("the %s settings are not complete: %s", t.Format, strings.Join(sortedKeys(bad), ", "))}
+			return Outcome{Err: fmt.Errorf("the %s settings are not complete: %s", t.Format, strings.Join(slices.Sorted(maps.Keys(bad)), ", "))}
 		}
 		target, body, headers, err = serviceRequest(t, m)
 	}
@@ -580,15 +592,6 @@ func retryAfterOf(h http.Header) (time.Duration, bool) {
 		return 0, false
 	}
 	return time.Duration(n * float64(time.Second)), true
-}
-
-func sortedKeys(m map[string]string) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
 }
 
 // Backoff is the wait before attempt number attempts+1: 30 s doubling to

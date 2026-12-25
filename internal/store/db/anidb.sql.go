@@ -1187,21 +1187,6 @@ func (q *Queries) SetAniZipFileLookupOutcome(ctx context.Context, arg SetAniZipF
 	return err
 }
 
-const setAnimeMainTitle = `-- name: SetAnimeMainTitle :exec
-UPDATE anime SET main_title = ?, updated_at = ? WHERE id = ?
-`
-
-type SetAnimeMainTitleParams struct {
-	MainTitle string
-	UpdatedAt string
-	ID        int64
-}
-
-func (q *Queries) SetAnimeMainTitle(ctx context.Context, arg SetAnimeMainTitleParams) error {
-	_, err := q.exec(ctx, q.setAnimeMainTitleStmt, setAnimeMainTitle, arg.MainTitle, arg.UpdatedAt, arg.ID)
-	return err
-}
-
 const setEpisodeMetadata = `-- name: SetEpisodeMetadata :exec
 UPDATE episodes SET anidb_eid = ?, title = ?, title_romaji = ?, title_native = ? WHERE id = ?
 `

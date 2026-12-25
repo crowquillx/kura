@@ -185,7 +185,7 @@ func (a *App) EnqueueMetadataAll(ctx context.Context, force bool) (LibraryRefres
 	if !al && !az && !cfg.HTTPConfigured() {
 		return out, ErrNoMetadataSource
 	}
-	aids, err := a.libraryAIDs(ctx)
+	aids, err := a.LibraryAIDs(ctx)
 	if err != nil {
 		return out, err
 	}

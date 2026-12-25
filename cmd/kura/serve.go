@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -246,7 +247,7 @@ func (a *env) cmdServe(args []string) error {
 // healthcheck asks a running server for /api/v1/health and reports through
 // the exit code. It exists because the container image has no shell and no
 // HTTP client.
-func healthcheck(args []string, errOut *os.File) int {
+func healthcheck(args []string, errOut io.Writer) int {
 	fs := flag.NewFlagSet("kura healthcheck", flag.ContinueOnError)
 	fs.SetOutput(errOut)
 	addr := fs.String("addr", envOr("KURA_LISTEN", defaultListen), "address the server listens on (env KURA_LISTEN)")

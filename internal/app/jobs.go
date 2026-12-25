@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -141,15 +143,9 @@ func (a *App) Handlers() map[string]worker.Handler {
 		KindAniListSync:    a.runAniListSync,
 		KindArrSync:        a.runArrSync,
 	}
-	for k, h := range a.acquireHandlers() {
-		out[k] = h
-	}
-	for k, h := range a.anidbHandlers() {
-		out[k] = h
-	}
-	for k, h := range a.metadataHandlers() {
-		out[k] = h
-	}
+	maps.Copy(out, a.acquireHandlers())
+	maps.Copy(out, a.anidbHandlers())
+	maps.Copy(out, a.metadataHandlers())
 	return out
 }
 
@@ -297,7 +293,7 @@ func (a *App) runPublish(ctx context.Context, j worker.Job) (any, error) {
 		res.Warnings = append(res.Warnings, out.Result.Gate+"; the removals were held back and everything else applied; publish with force to remove them")
 	}
 	if len(out.Result.ChangedDirs) > 0 {
-		res.Notified = a.NotifyChanged(ctx, pres.ID, a.scanDirs(ctx, pres.RootPath, out.Result))
+		res.Notified = a.NotifyChanged(ctx, pres.ID, a.ScanDirs(ctx, pres.RootPath, out.Result))
 	}
 	if res.ChangedDirs == nil {
 		res.ChangedDirs = []string{}
@@ -490,7 +486,7 @@ func (a *App) runNotify(ctx context.Context, j worker.Job) (any, error) {
 			// the next one is tried, so nothing that happens to this
 			// attempt or this process sends it a second time.
 			p.Accepted = append(p.Accepted, r)
-			p.Dirs = without(p.Dirs, dir)
+			p.Dirs = slices.DeleteFunc(p.Dirs, func(d string) bool { return d == dir })
 			if j.Save != nil {
 				if err := j.Save(ctx, p); errors.Is(err, store.ErrStaleLease) {
 					return nil, err
@@ -518,17 +514,6 @@ func (a *App) runNotify(ctx context.Context, j worker.Job) (any, error) {
 		res.Accepted = []mediaserver.ScanResult{}
 	}
 	return res, nil
-}
-
-// without returns list with every occurrence of s left out, in a new slice.
-func without(list []string, s string) []string {
-	out := make([]string, 0, len(list))
-	for _, v := range list {
-		if v != s {
-			out = append(out, v)
-		}
-	}
-	return out
 }
 
 // PruneInterval is how often retention runs.

@@ -74,16 +74,11 @@ type HealthChecker interface {
 // (docs/research/acquisition-and-storage.md, "Repair"). InfoHash on the
 // entry itself is not in the research text; it is read when present.
 type decypharrHealth struct {
-	EntryName   string `json:"entry_name"`
-	Status      string `json:"status"`
-	InfoHash    string `json:"info_hash"`
-	BrokenFiles []struct {
-		FileName string `json:"file_name"`
-		InfoHash string `json:"info_hash"`
-		Reason   string `json:"reason"`
-		Size     int64  `json:"size"`
-	} `json:"broken_files"`
-	LastCheckedAt string `json:"last_checked_at"`
+	EntryName     string       `json:"entry_name"`
+	Status        string       `json:"status"`
+	InfoHash      string       `json:"info_hash"`
+	BrokenFiles   []BrokenFile `json:"broken_files"`
+	LastCheckedAt string       `json:"last_checked_at"`
 }
 
 // decodeDecypharrHealth reads the reply of GET /api/repair/health. The
@@ -149,7 +144,8 @@ func (b *qbit) Broken(ctx context.Context) ([]BrokenEntry, error) {
 		add(h.InfoHash)
 		for _, f := range h.BrokenFiles {
 			add(f.InfoHash)
-			e.Files = append(e.Files, BrokenFile{Name: f.FileName, InfoHash: strings.ToLower(f.InfoHash), Reason: f.Reason, Size: f.Size})
+			f.InfoHash = strings.ToLower(f.InfoHash)
+			e.Files = append(e.Files, f)
 		}
 		sort.Strings(e.InfoHashes)
 		if len(e.InfoHashes) > 0 {
@@ -243,7 +239,7 @@ type brokenIndex struct {
 // broken at all. A report that names files marks only those files; a report
 // that names none marks the whole entry.
 func (ix *brokenIndex) brokenFor(backendID int64, infoHash string, names []string) (files []BrokenFile, broken bool) {
-	if ix == nil || infoHash == "" {
+	if infoHash == "" {
 		return nil, false
 	}
 	entries, ids := ix.entriesOf(backendID, infoHash)
@@ -284,12 +280,10 @@ func (ix *brokenIndex) entriesOf(backendID int64, infoHash string) (entries []Br
 		return nil, nil
 	}
 	hash := strings.ToLower(infoHash)
-	ids = map[string]bool{hash: true}
-	for _, id := range seasonPartIDs(JobID(hash)) {
-		ids[id] = true
-	}
+	ids = map[string]bool{}
 	seen := map[string]bool{}
-	add := func(id string) {
+	for _, id := range append([]string{hash}, seasonPartIDs(JobID(hash))...) {
+		ids[id] = true
 		for _, e := range m[id] {
 			// An entry is listed under every hash it names; take it once.
 			key := e.Name + "\x00" + strings.Join(e.InfoHashes, ",")
@@ -298,10 +292,6 @@ func (ix *brokenIndex) entriesOf(backendID int64, infoHash string) (entries []Br
 				entries = append(entries, e)
 			}
 		}
-	}
-	add(hash)
-	for _, id := range seasonPartIDs(JobID(hash)) {
-		add(id)
 	}
 	return entries, ids
 }

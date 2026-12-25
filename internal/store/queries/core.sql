@@ -5,9 +5,6 @@ SELECT value FROM settings WHERE key = ?;
 INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
 ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at;
 
--- name: ListSettings :many
-SELECT key, value, updated_at FROM settings ORDER BY key;
-
 -- name: InsertDatasetImport :one
 INSERT INTO dataset_imports (source, upstream_ref, etag, sha256, size, fetched_at, row_counts, status, reject_reason)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)

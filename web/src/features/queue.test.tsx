@@ -2,9 +2,10 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Acquisition, AcquisitionPage } from "../api/types";
+import { STUCK_REASONS } from "../lib/reasons";
 import { ACQUISITION } from "../test/fixtures";
 import { type Call, renderRouted, stubApi } from "../test/server";
-import { etaText, Queue, STUCK_TEXT } from "./queue";
+import { etaText, Queue } from "./queue";
 
 const base: Acquisition = { ...ACQUISITION, candidates_total: 1 } as Acquisition;
 
@@ -50,10 +51,9 @@ describe("Queue", () => {
     expect(within(first).getByTestId("queue-progress")).toHaveTextContent("40% · 400 B of 1000 B");
     expect(within(first).getByTestId("queue-progress")).toHaveTextContent("1h 2m left");
     const second = rows[1] as HTMLElement;
-    expect(within(second).getByTestId("queue-stuck")).toHaveTextContent(`Failed. ${STUCK_TEXT.failed as string}`);
+    expect(within(second).getByTestId("queue-stuck")).toHaveTextContent(`Failed. ${STUCK_REASONS.failed?.text}`);
     expect(within(second).getByTestId("queue-stuck")).toHaveTextContent("no enabled backend accepts torrent");
-    const list = calls.find((c) => c.path === "/acquisitions");
-    expect(list).toBeDefined();
+    expect(calls.find((c) => c.path === "/acquisitions")?.query.get("queue")).toBe("true");
   });
 
   it("applies a bulk action to the selection, and asks first before removing", async () => {

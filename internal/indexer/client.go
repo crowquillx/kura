@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -428,7 +429,7 @@ func (c *Client) Search(ctx context.Context, q Query) ([]release.Release, error)
 	} else {
 		v := url.Values{"t": {"search"}, "q": {q.Text}, "cat": {strings.Join(c.cats(), ",")}, "limit": {strconv.Itoa(c.cfg.MaxResults)}, "extended": {"1"}}
 		if q.Type == "tvsearch" && q.Season > 0 && q.Episode > 0 {
-			if caps, cerr := c.Caps(ctx); cerr == nil && has(caps.TVSearchParams, "season") && has(caps.TVSearchParams, "ep") {
+			if caps, cerr := c.Caps(ctx); cerr == nil && slices.Contains(caps.TVSearchParams, "season") && slices.Contains(caps.TVSearchParams, "ep") {
 				v.Set("t", "tvsearch")
 				v.Set("season", strconv.Itoa(q.Season))
 				v.Set("ep", strconv.Itoa(q.Episode))

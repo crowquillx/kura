@@ -28,7 +28,7 @@ type PathMap struct {
 }
 
 // NewPathMap validates the pairs. Every side must be a clean absolute path,
-// and no From and no To may repeat, so both directions are unambiguous.
+// and no From and no To may repeat.
 func NewPathMap(pairs ...Mapping) (*PathMap, error) {
 	froms, tos := map[string]bool{}, map[string]bool{}
 	for _, p := range pairs {
@@ -47,12 +47,7 @@ func NewPathMap(pairs ...Mapping) (*PathMap, error) {
 
 // Forward translates a path under some From to the matching To. The longest
 // matching prefix wins.
-func (m *PathMap) Forward(path string) (string, error) { return m.translate(path, true) }
-
-// Reverse translates a path under some To back to the matching From.
-func (m *PathMap) Reverse(path string) (string, error) { return m.translate(path, false) }
-
-func (m *PathMap) translate(path string, forward bool) (string, error) {
+func (m *PathMap) Forward(path string) (string, error) {
 	if !filepath.IsAbs(path) {
 		return "", fmt.Errorf("%w: %q", ErrNotAbsolute, path)
 	}
@@ -65,12 +60,8 @@ func (m *PathMap) translate(path string, forward bool) (string, error) {
 	var src, dst string
 	found := false
 	for _, p := range m.pairs {
-		s, d := p.From, p.To
-		if !forward {
-			s, d = d, s
-		}
-		if within(path, s) && (!found || len(s) > len(src)) {
-			src, dst, found = s, d, true
+		if within(path, p.From) && (!found || len(p.From) > len(src)) {
+			src, dst, found = p.From, p.To, true
 		}
 	}
 	if !found {

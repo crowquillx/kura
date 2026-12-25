@@ -9,6 +9,7 @@ package monitor
 
 import (
 	"hash/fnv"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -32,12 +33,7 @@ var Modes = []string{ModeAll, ModeFuture, ModeMissing, ModeExistingUpgrades, Mod
 
 // ValidMode reports whether m is a mode.
 func ValidMode(m string) bool {
-	for _, x := range Modes {
-		if x == m {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(Modes, m)
 }
 
 // Have is what the library holds for one episode.
@@ -318,13 +314,7 @@ func Wanted(in Input) []Want {
 		return a.Number < b.Number
 	})
 	// A selected list may name an episode twice.
-	dedup := out[:0]
-	for i, w := range out {
-		if i == 0 || w.Ref != out[i-1].Ref {
-			dedup = append(dedup, w)
-		}
-	}
-	return dedup
+	return slices.CompactFunc(out, func(a, b Want) bool { return a.Ref == b.Ref })
 }
 
 // AirBackoff are the moments, after an episode became wanted by its air

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -67,12 +68,7 @@ var transitions = map[string][]string{
 
 // CanTransition reports whether the state machine has the edge.
 func CanTransition(from, to string) bool {
-	for _, t := range transitions[from] {
-		if t == to {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(transitions[from], to)
 }
 
 // InFlight reports whether an acquisition in the state is on its way and

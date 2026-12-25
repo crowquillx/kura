@@ -4,6 +4,7 @@ import { api, ApiError } from "../api/client";
 import { indexerCapsQuery, indexersQuery, qk } from "../api/queries";
 import type { Indexer, IndexerCaps, IndexerInput, IndexerKind, IndexerTest } from "../api/types";
 import { num, relative } from "../lib/format";
+import { parseNumbers } from "../lib/numbers";
 import { Dialog } from "../ui/Dialog";
 import { IconCheck, IconPlus, IconTrash, IconX } from "../ui/icons";
 import { Badge, Button, Checkbox, DefList, EmptyState, ErrorState, Field, Input, Loading, Select } from "../ui/primitives";
@@ -32,20 +33,6 @@ const KIND: Record<IndexerKind, { name: string; url: string; urlHint: string; ke
     keyRequired: false,
   },
 };
-
-/** "5070, 5000" → [5070, 5000]; null when a part is not a positive number. */
-export function parseCategories(text: string): number[] | null {
-  const parts = text
-    .split(/[\s,]+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-  const out: number[] = [];
-  for (const p of parts) {
-    if (!/^[1-9]\d*$/.test(p)) return null;
-    out.push(Number(p));
-  }
-  return out;
-}
 
 /** What an indexer says it can do. */
 export function CapabilitiesView({ caps }: { caps: IndexerCaps }) {
@@ -144,7 +131,7 @@ export function IndexerForm({ indexer, onSaved, onCancel }: IndexerFormProps) {
   const [rate, setRate] = useState(String(indexer?.rate_per_minute ?? 30));
   const [categories, setCategories] = useState((indexer?.categories ?? []).join(", "));
   const k = KIND[kind];
-  const cats = parseCategories(categories);
+  const cats = parseNumbers(categories);
 
   const save = useMutation({
     mutationFn: () => {

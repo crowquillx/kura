@@ -3,10 +3,8 @@ package api
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"slices"
 	"sort"
@@ -71,24 +69,7 @@ func sonarrError(status int, property, msg string, details any) *Error {
 
 // decodeLenient reads a JSON body and ignores fields it does not know:
 // clients send Sonarr's whole series object back.
-func decodeLenient(r *http.Request, dst any) error {
-	if ct := r.Header.Get("Content-Type"); ct != "" {
-		if base, _, _ := strings.Cut(ct, ";"); !strings.EqualFold(strings.TrimSpace(base), "application/json") {
-			return &Error{Status: http.StatusUnsupportedMediaType, Code: "unsupported_media_type", Message: "the body must be application/json"}
-		}
-	}
-	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
-		var tooBig *http.MaxBytesError
-		if errors.As(err, &tooBig) {
-			return err
-		}
-		if errors.Is(err, io.EOF) {
-			return errBadRequest("the request needs a JSON body")
-		}
-		return errBadRequest("invalid JSON body: " + err.Error())
-	}
-	return nil
-}
+func decodeLenient(r *http.Request, dst any) error { return decodeBody(r, dst, false) }
 
 func (s *Server) sonarrData(ctx context.Context) (*datasets.Loaded, error) {
 	data, _, err := s.app.Data(ctx)
@@ -422,21 +403,7 @@ func (s *Server) seriesView(ctx context.Context, st seriesState) M {
 			year = rec.Year
 		}
 	}
-	anime := make([]M, 0, len(st.series.AIDs))
-	profile, added := int64(0), ""
-	for _, aid := range st.series.AIDs {
-		a := M{"aid": aid, "title": st.titles[aid], "monitor_id": nil, "mode": nil, "enabled": false, "origin": nil}
-		if m, ok := st.monitors[aid]; ok {
-			a["monitor_id"], a["mode"], a["enabled"], a["origin"] = m.ID, m.Mode, m.Enabled != 0, m.Origin
-			if profile == 0 {
-				profile = m.ProfileID
-			}
-			if added == "" || m.CreatedAt < added {
-				added = m.CreatedAt
-			}
-		}
-		anime = append(anime, a)
-	}
+	anime, profile, added := compatAnime(st.series.AIDs, st.titles, st.monitors)
 	slug := fmt.Sprintf("tvdb-%d", st.series.TVDBID)
 	out := M{"title": title, "sortTitle": strings.ToLower(title), "status": "continuing", "ended": false, "overview": "", "network": "", "airTime": "",
 		"images": []any{}, "remotePoster": "", "seasons": seasons, "year": year, "path": "", "qualityProfileId": profile, "languageProfileId": 1,
@@ -449,13 +416,38 @@ func (s *Server) seriesView(ctx context.Context, st seriesState) M {
 	if st.inLibrary() {
 		out["id"] = st.series.TVDBID
 		out["added"] = added
-		if rows, err := s.app.Store.Q().ListPresentations(ctx); err == nil && len(rows) > 0 {
-			out["rootFolderPath"] = rootFolderPath(rows[0].Name)
-		} else {
-			out["rootFolderPath"] = "/kura"
-		}
+		out["rootFolderPath"] = s.compatRootFolder(ctx)
 	}
 	return out
+}
+
+// compatAnime lists the anime of a series or movie with their monitors, and
+// the first profile and the earliest creation time among the monitors.
+func compatAnime(aids []int, titles map[int]string, monitors map[int]db.Monitor) (anime []M, profile int64, added string) {
+	anime = make([]M, 0, len(aids))
+	for _, aid := range aids {
+		a := M{"aid": aid, "title": titles[aid], "monitor_id": nil, "mode": nil, "enabled": false, "origin": nil}
+		if m, ok := monitors[aid]; ok {
+			a["monitor_id"], a["mode"], a["enabled"], a["origin"] = m.ID, m.Mode, m.Enabled != 0, m.Origin
+			if profile == 0 {
+				profile = m.ProfileID
+			}
+			if added == "" || m.CreatedAt < added {
+				added = m.CreatedAt
+			}
+		}
+		anime = append(anime, a)
+	}
+	return anime, profile, added
+}
+
+// compatRootFolder is the root folder a series or movie is shown under: the
+// first presentation.
+func (s *Server) compatRootFolder(ctx context.Context) string {
+	if rows, err := s.app.Store.Q().ListPresentations(ctx); err == nil && len(rows) > 0 {
+		return rootFolderPath(rows[0].Name)
+	}
+	return "/kura"
 }
 
 // handleSonarrLookup finds series: "tvdb:<id>", "anidb:<aid>" (the TVDB
@@ -547,13 +539,7 @@ func (s *Server) handleSonarrListSeries(w http.ResponseWriter, r *http.Request) 
 		if err != nil || n <= 0 {
 			return sonarrError(http.StatusBadRequest, "TvdbId", "a TVDB ID is a positive whole number", nil)
 		}
-		kept := []int{}
-		for _, id := range ids {
-			if id == n {
-				kept = append(kept, id)
-			}
-		}
-		ids = kept
+		ids = slices.DeleteFunc(ids, func(id int) bool { return id != n })
 	}
 	out := make([]M, 0, len(ids))
 	for _, n := range ids {
@@ -610,15 +596,14 @@ type seriesInput struct {
 	} `json:"addOptions"`
 }
 
-func (in seriesInput) monitoredSeasons() (on, off []int) {
+func (in seriesInput) monitoredSeasons() []int {
+	var on []int
 	for _, se := range in.Seasons {
 		if se.Monitored {
 			on = append(on, se.SeasonNumber)
-		} else {
-			off = append(off, se.SeasonNumber)
 		}
 	}
-	return on, off
+	return on
 }
 
 func originRef(tvdbID int) string { return "tvdb:" + strconv.Itoa(tvdbID) }
@@ -627,22 +612,16 @@ func originRef(tvdbID int) string { return "tvdb:" + strconv.Itoa(tvdbID) }
 // It returns the outcomes and the season problems; it fails when nothing
 // at all could be mapped or monitored.
 func (s *Server) requestSeries(ctx context.Context, st seriesState, in seriesInput, search bool) ([]app.MonitorOutcome, []app.SeasonProblem, error) {
-	on, _ := in.monitoredSeasons()
+	on := in.monitoredSeasons()
 	if in.Monitored != nil && !*in.Monitored {
 		on = nil
 	}
-	var seasons []int
-	switch {
-	case len(on) > 0:
-		seasons = on
-	case len(st.series.Seasons) == 0 && (in.Monitored == nil || *in.Monitored):
-		// A series Kura shows without aired seasons: the request is for
-		// the series, which is its one anime or nothing.
-		seasons = nil
-	default:
+	// A series Kura shows without aired seasons may name none: the request is
+	// for the series, which is its one anime or nothing.
+	if len(on) == 0 && (len(st.series.Seasons) > 0 || (in.Monitored != nil && !*in.Monitored)) {
 		return nil, nil, sonarrError(http.StatusBadRequest, "Seasons", "no season is monitored, so there is nothing to request", nil)
 	}
-	aids, problems := st.series.Resolve(seasons)
+	aids, problems := st.series.Resolve(on)
 	if len(aids) == 0 {
 		return nil, problems, sonarrError(http.StatusBadRequest, "Seasons", "none of the requested seasons maps to an AniDB anime; nothing was guessed", M{"problems": problems})
 	}
@@ -739,7 +718,7 @@ func (s *Server) handleSonarrUpdateSeries(w http.ResponseWriter, r *http.Request
 	if !st.inLibrary() {
 		return errNotFound("series")
 	}
-	on, _ := in.monitoredSeasons()
+	on := in.monitoredSeasons()
 	var problems []app.SeasonProblem
 	var outcomes []app.MonitorOutcome
 	if (in.Monitored == nil || *in.Monitored) && (len(on) > 0 || len(st.series.Seasons) == 0) {
@@ -857,6 +836,12 @@ func queueStatus(state string) (status, tracked string) {
 // holds the release title, the state, the protocol and the backend's name:
 // never a magnet, a download URL, a path or a secret.
 func (s *Server) handleSonarrQueue(w http.ResponseWriter, r *http.Request) error {
+	return writeCompatQueue(w, r, s.sonarrQueue)
+}
+
+// writeCompatQueue answers the paged queue of Sonarr and Radarr with the
+// records of list.
+func writeCompatQueue(w http.ResponseWriter, r *http.Request, list func(ctx context.Context, id, limit int) ([]M, error)) error {
 	pageSize, _, err := queryInt(r, "pageSize", 1, 1000)
 	if err != nil {
 		return err
@@ -864,7 +849,7 @@ func (s *Server) handleSonarrQueue(w http.ResponseWriter, r *http.Request) error
 	if pageSize == 0 {
 		pageSize = 1000
 	}
-	records, err := s.sonarrQueue(r.Context(), 0, pageSize)
+	records, err := list(r.Context(), 0, pageSize)
 	if err != nil {
 		return err
 	}
@@ -1006,6 +991,12 @@ func (s *Server) handleSonarrCommand(w http.ResponseWriter, r *http.Request) err
 	default:
 		return sonarrError(http.StatusBadRequest, "Name", "Kura runs SeriesSearch, MissingEpisodeSearch, SeasonSearch and EpisodeSearch; it accepts RefreshMonitoredDownloads, RefreshSeries and RescanSeries", nil)
 	}
+	return s.runSearchCommand(ctx, w, in.Name, aids)
+}
+
+// runSearchCommand queues a search for every anime with a monitor that is
+// on, and answers with the command object of Sonarr and Radarr.
+func (s *Server) runSearchCommand(ctx context.Context, w http.ResponseWriter, name string, aids []int) error {
 	var jobs []int64
 	for _, aid := range aids {
 		m, err := s.app.Store.Q().GetMonitorByAID(ctx, int64(aid))
@@ -1026,6 +1017,6 @@ func (s *Server) handleSonarrCommand(w http.ResponseWriter, r *http.Request) err
 		first = jobs[0]
 	}
 	now := s.app.Store.Now()
-	return writeJSON(w, http.StatusCreated, M{"id": first, "name": in.Name, "commandName": in.Name, "status": "queued", "queued": now, "trigger": "manual",
+	return writeJSON(w, http.StatusCreated, M{"id": first, "name": name, "commandName": name, "status": "queued", "queued": now, "trigger": "manual",
 		"kura": M{"jobs": orEmpty(jobs)}})
 }

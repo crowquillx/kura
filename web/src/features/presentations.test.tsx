@@ -1,10 +1,8 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Conversion, Plan, PresentationShow } from "../api/types";
 import { refusal, renderWithQuery, stubApi } from "../test/server";
-import { Toaster } from "../ui/Toast";
 import { ConvertDialog, forcePhrase, PlanPreview, PresentationForm } from "./presentations";
 
 const base: Plan = {
@@ -101,39 +99,14 @@ describe("PlanPreview", () => {
   });
 });
 
-interface Call {
-  method: string;
-  path: string;
-  body: unknown;
-}
-
 /** A stand-in server that records what was asked of it. */
 function server() {
-  const calls: Call[] = [];
-  const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
   const show: PresentationShow = { id: 7, folder_name: "Naruto (2002)", title: "Naruto", year: 2002, current_folder_name: "Naruto (2002)", out_of_order: false, title_changed: false, seasons: [], show_id_mode: "", effective_show_id_mode: "none", synthetic_imdb_id: "", tmdb_id: "", tmdb_problem: "", nfo_id: null, show_id_error: "", season_order: "release", automatic_order: true, reordered_at: "" };
-  vi.stubGlobal(
-    "fetch",
-    vi.fn<typeof fetch>(async (input, init) => {
-      const path = new URL(String(input), "http://kura.test").pathname.replace("/api/v1", "");
-      const method = init?.method ?? "GET";
-      const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
-      calls.push({ method, path, body });
-      if (method === "POST" && path === "/presentations") return json(201, { ...base.presentation, ...(body as object) });
-      if (method === "POST" && /^\/presentations\/\d+\/shows\/\d+\/(renumber|rename)$/.test(path)) return json(200, show);
-      return json(404, { error: { code: "not_found", message: path } });
-    }),
-  );
-  return calls;
-}
-
-function wrap(ui: React.ReactNode) {
-  return render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      {ui}
-      <Toaster />
-    </QueryClientProvider>,
-  );
+  return stubApi(({ method, path, body }) => {
+    if (method === "POST" && path === "/presentations") return { status: 201, body: { ...base.presentation, ...(body as object) } };
+    if (method === "POST" && /^\/presentations\/\d+\/shows\/\d+\/(renumber|rename)$/.test(path)) return { status: 200, body: show };
+    return undefined;
+  });
 }
 
 afterEach(() => {
@@ -144,7 +117,7 @@ describe("PresentationForm", () => {
   it("preselects the franchise mode, marks it as the default and sends it", async () => {
     const calls = server();
     const user = userEvent.setup();
-    wrap(<PresentationForm />);
+    renderWithQuery(<PresentationForm />);
     const mode = screen.getByLabelText("Mode");
     expect(mode).toHaveValue("franchise");
     expect(within(mode).getByRole("option", { name: "Franchise (default)" })).toBeInTheDocument();
@@ -160,7 +133,7 @@ describe("PresentationForm", () => {
   it("sends the other mode when it is chosen", async () => {
     const calls = server();
     const user = userEvent.setup();
-    wrap(<PresentationForm />);
+    renderWithQuery(<PresentationForm />);
     await user.selectOptions(screen.getByLabelText("Mode"), "anidb");
     await user.type(screen.getByLabelText("Root path"), "/srv/lib");
     await user.click(screen.getByRole("button", { name: "Create presentation" }));
@@ -169,7 +142,7 @@ describe("PresentationForm", () => {
   });
 
   it("shows the mode of an existing presentation without offering to change it", () => {
-    wrap(<PresentationForm presentation={{ ...base.presentation, mode: "franchise" }} />);
+    renderWithQuery(<PresentationForm presentation={{ ...base.presentation, mode: "franchise" }} />);
     expect(screen.queryByLabelText("Mode")).not.toBeInTheDocument();
     expect(screen.getByText(/Mode: Franchise\./)).toBeInTheDocument();
   });
@@ -239,7 +212,7 @@ describe("PlanPreview layout", () => {
   });
 
   it("offers no action on a show that is not stored yet", () => {
-    wrap(<PlanPreview plan={layout} onLayoutChanged={() => undefined} />);
+    renderWithQuery(<PlanPreview plan={layout} onLayoutChanged={() => undefined} />);
     expect(screen.getAllByRole("button", { name: "Renumber this show" })).toHaveLength(1);
     expect(screen.getAllByRole("button", { name: "Rename from metadata" })).toHaveLength(1);
     expect(screen.getAllByText(/Not stored yet/)).toHaveLength(2);
@@ -249,7 +222,7 @@ describe("PlanPreview layout", () => {
     const calls = server();
     const changed = vi.fn();
     const user = userEvent.setup();
-    wrap(<PlanPreview plan={layout} onLayoutChanged={changed} />);
+    renderWithQuery(<PlanPreview plan={layout} onLayoutChanged={changed} />);
     await user.click(screen.getByRole("button", { name: "Renumber this show" }));
     expect(calls).toHaveLength(0);
     const confirm = screen.getByRole("group", { name: "Renumber this show: Naruto" });
@@ -264,7 +237,7 @@ describe("PlanPreview layout", () => {
     const calls = server();
     const changed = vi.fn();
     const user = userEvent.setup();
-    wrap(<PlanPreview plan={layout} onLayoutChanged={changed} />);
+    renderWithQuery(<PlanPreview plan={layout} onLayoutChanged={changed} />);
     await user.click(screen.getByRole("button", { name: "Rename from metadata" }));
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(calls).toHaveLength(0);

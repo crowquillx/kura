@@ -44,16 +44,31 @@ func layoutError(err error) error {
 	return err
 }
 
+// writeLayout answers a layout action: its result, or its error mapped by
+// layoutError.
+func writeLayout(w http.ResponseWriter, out any, err error) error {
+	if err != nil {
+		return layoutError(err)
+	}
+	return writeJSON(w, http.StatusOK, out)
+}
+
+// showOfPath reads the presentation and the show ID that the path names.
+func (s *Server) showOfPath(r *http.Request) (db.Presentation, int64, error) {
+	p, err := s.presentationByID(r)
+	if err != nil {
+		return db.Presentation{}, 0, err
+	}
+	show, err := pathID(r, "show_id")
+	return p, show, err
+}
+
 // handleSetShowID sets the show ID mode of one show: which provider ID its
 // tvshow.nfo carries. "inherit" makes the show follow its presentation. It
 // changes the stored option only; the next publish rewrites the show's
 // tvshow.nfo and nothing else.
 func (s *Server) handleSetShowID(w http.ResponseWriter, r *http.Request) error {
-	p, err := s.presentationByID(r)
-	if err != nil {
-		return err
-	}
-	show, err := pathID(r, "show_id")
+	p, show, err := s.showOfPath(r)
 	if err != nil {
 		return err
 	}
@@ -67,10 +82,7 @@ func (s *Server) handleSetShowID(w http.ResponseWriter, r *http.Request) error {
 		return errField("mode", "one of none, synthetic_imdb, tmdb, inherit")
 	}
 	out, err := s.app.SetShowIDModeOfShow(r.Context(), p, show, in.Mode)
-	if err != nil {
-		return layoutError(err)
-	}
-	return writeJSON(w, http.StatusOK, out)
+	return writeLayout(w, out, err)
 }
 
 // handleResolvePublishedEpisode translates a show's synthetic IMDb ID and
@@ -123,11 +135,7 @@ func (s *Server) handleListShows(w http.ResponseWriter, r *http.Request) error {
 // handleRenumberShow numbers the seasons of one show in the order of first
 // airing. It changes the stored layout; the next publish moves the links.
 func (s *Server) handleRenumberShow(w http.ResponseWriter, r *http.Request) error {
-	p, err := s.presentationByID(r)
-	if err != nil {
-		return err
-	}
-	show, err := pathID(r, "show_id")
+	p, show, err := s.showOfPath(r)
 	if err != nil {
 		return err
 	}
@@ -139,16 +147,10 @@ func (s *Server) handleRenumberShow(w http.ResponseWriter, r *http.Request) erro
 	}
 	if in.DryRun {
 		prev, err := s.app.PreviewRenumberShow(r.Context(), p, show)
-		if err != nil {
-			return layoutError(err)
-		}
-		return writeJSON(w, http.StatusOK, prev)
+		return writeLayout(w, prev, err)
 	}
 	out, err := s.app.RenumberShow(r.Context(), p, show)
-	if err != nil {
-		return layoutError(err)
-	}
-	return writeJSON(w, http.StatusOK, out)
+	return writeLayout(w, out, err)
 }
 
 // handleSetSeasonOrder sets the season order of one show: anime_ids, every
@@ -156,11 +158,7 @@ func (s *Server) handleRenumberShow(w http.ResponseWriter, r *http.Request) erro
 // returns it to the order of release. Either renumbers the show in the
 // stored layout; the next publish moves the links. dry_run previews.
 func (s *Server) handleSetSeasonOrder(w http.ResponseWriter, r *http.Request) error {
-	p, err := s.presentationByID(r)
-	if err != nil {
-		return err
-	}
-	show, err := pathID(r, "show_id")
+	p, show, err := s.showOfPath(r)
 	if err != nil {
 		return err
 	}
@@ -192,11 +190,7 @@ func (s *Server) handleSetSeasonOrder(w http.ResponseWriter, r *http.Request) er
 // handleReleaseSeasonOrder returns a show to the order of release: the same
 // as PUT with mode release. ?dry_run=true previews.
 func (s *Server) handleReleaseSeasonOrder(w http.ResponseWriter, r *http.Request) error {
-	p, err := s.presentationByID(r)
-	if err != nil {
-		return err
-	}
-	show, err := pathID(r, "show_id")
+	p, show, err := s.showOfPath(r)
 	if err != nil {
 		return err
 	}
@@ -212,26 +206,16 @@ func (s *Server) handleReleaseSeasonOrder(w http.ResponseWriter, r *http.Request
 func (s *Server) seasonOrder(w http.ResponseWriter, r *http.Request, p db.Presentation, show int64, in app.SeasonOrderInput, dryRun bool) error {
 	if dryRun {
 		prev, err := s.app.PreviewShowSeasonOrder(r.Context(), p, show, in)
-		if err != nil {
-			return layoutError(err)
-		}
-		return writeJSON(w, http.StatusOK, prev)
+		return writeLayout(w, prev, err)
 	}
 	out, err := s.app.SetShowSeasonOrder(r.Context(), p, show, in)
-	if err != nil {
-		return layoutError(err)
-	}
-	return writeJSON(w, http.StatusOK, out)
+	return writeLayout(w, out, err)
 }
 
 // handleRenameShow names one show and its seasons again: from the metadata
 // with an empty body, or as the body says.
 func (s *Server) handleRenameShow(w http.ResponseWriter, r *http.Request) error {
-	p, err := s.presentationByID(r)
-	if err != nil {
-		return err
-	}
-	show, err := pathID(r, "show_id")
+	p, show, err := s.showOfPath(r)
 	if err != nil {
 		return err
 	}
@@ -257,16 +241,10 @@ func (s *Server) handleRenameShow(w http.ResponseWriter, r *http.Request) error 
 	}
 	if in.DryRun {
 		prev, err := s.app.PreviewRenameShow(r.Context(), p, show, req)
-		if err != nil {
-			return layoutError(err)
-		}
-		return writeJSON(w, http.StatusOK, prev)
+		return writeLayout(w, prev, err)
 	}
 	out, err := s.app.RenameShow(r.Context(), p, show, req)
-	if err != nil {
-		return layoutError(err)
-	}
-	return writeJSON(w, http.StatusOK, out)
+	return writeLayout(w, out, err)
 }
 
 // handlePlaceSeason is the manual override of one anime's place: another
@@ -293,27 +271,17 @@ func (s *Server) handlePlaceSeason(w http.ResponseWriter, r *http.Request) error
 func (s *Server) placeSeason(w http.ResponseWriter, r *http.Request, p db.Presentation, anime int64, in app.PlaceInput, dryRun bool) error {
 	if dryRun {
 		prev, err := s.app.PreviewPlaceSeason(r.Context(), p, anime, in)
-		if err != nil {
-			return layoutError(err)
-		}
-		return writeJSON(w, http.StatusOK, prev)
+		return writeLayout(w, prev, err)
 	}
 	out, err := s.app.PlaceSeason(r.Context(), p, anime, in)
-	if err != nil {
-		return layoutError(err)
-	}
-	return writeJSON(w, http.StatusOK, out)
+	return writeLayout(w, out, err)
 }
 
 // handlePlaceInShow places an anime in the show the path names: the same
 // action as handlePlaceSeason, addressed by the show, so that the three
 // layout actions of a show sit side by side and each takes dry_run.
 func (s *Server) handlePlaceInShow(w http.ResponseWriter, r *http.Request) error {
-	p, err := s.presentationByID(r)
-	if err != nil {
-		return err
-	}
-	show, err := pathID(r, "show_id")
+	p, show, err := s.showOfPath(r)
 	if err != nil {
 		return err
 	}

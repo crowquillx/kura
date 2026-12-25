@@ -7,12 +7,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"path"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/crowquillx/kura/internal/netguard"
@@ -148,112 +146,11 @@ var ErrBlockedAddress = netguard.ErrBlockedAddress
 // credentials, query or fragment.
 func CheckURL(raw string) error { return netguard.CheckURL(raw) }
 
-// AddressAllowed is the outbound address rule; see netguard.AddressAllowed.
-func AddressAllowed(ip net.IP, allowPrivate bool) bool {
-	return netguard.AddressAllowed(ip, allowPrivate)
-}
-
 // NewHTTPClient returns a client whose every connection passes
-// AddressAllowed and that follows no redirect; see netguard.NewHTTPClient.
+// netguard.AddressAllowed and that follows no redirect; see
+// netguard.NewHTTPClient.
 func NewHTTPClient(allowPrivate bool, timeout time.Duration) *http.Client {
 	return netguard.NewHTTPClient(allowPrivate, timeout)
-}
-
-// Coalescer gathers directories reported in a burst and hands them on as one
-// batch: after Debounce without a new report, when MaxBatch directories are
-// waiting, or MaxWait after the first report, whichever comes first. A
-// directory whose ancestor is in the same batch is dropped, because a scan of
-// the ancestor covers it.
-type Coalescer struct {
-	Debounce time.Duration // default 5 s
-	MaxWait  time.Duration // default 30 s
-	MaxBatch int           // default 100
-	// Flush receives a sorted batch. It is called on a timer goroutine or on
-	// the caller of Add or FlushNow, never concurrently with itself.
-	Flush func(dirs []string)
-
-	mu      sync.Mutex
-	flushMu sync.Mutex
-	pending map[string]struct{}
-	first   time.Time
-	timer   *time.Timer
-	stopped bool
-}
-
-func (c *Coalescer) defaults() (debounce, maxWait time.Duration, maxBatch int) {
-	debounce, maxWait, maxBatch = c.Debounce, c.MaxWait, c.MaxBatch
-	if debounce <= 0 {
-		debounce = 5 * time.Second
-	}
-	if maxWait <= 0 {
-		maxWait = 30 * time.Second
-	}
-	if maxBatch <= 0 {
-		maxBatch = 100
-	}
-	return
-}
-
-// Add reports changed directories.
-func (c *Coalescer) Add(dirs ...string) {
-	if len(dirs) == 0 {
-		return
-	}
-	debounce, maxWait, maxBatch := c.defaults()
-	c.mu.Lock()
-	if c.stopped {
-		c.mu.Unlock()
-		return
-	}
-	if c.pending == nil {
-		c.pending = map[string]struct{}{}
-	}
-	if len(c.pending) == 0 {
-		c.first = time.Now()
-	}
-	for _, d := range dirs {
-		c.pending[d] = struct{}{}
-	}
-	full := len(c.pending) >= maxBatch
-	wait := debounce
-	if left := maxWait - time.Since(c.first); left < wait {
-		wait = max(left, 0)
-	}
-	if c.timer != nil {
-		c.timer.Stop()
-	}
-	if !full {
-		c.timer = time.AfterFunc(wait, c.FlushNow)
-	}
-	c.mu.Unlock()
-	if full {
-		c.FlushNow()
-	}
-}
-
-// FlushNow hands on whatever is waiting.
-func (c *Coalescer) FlushNow() {
-	c.flushMu.Lock()
-	defer c.flushMu.Unlock()
-	c.mu.Lock()
-	if c.timer != nil {
-		c.timer.Stop()
-		c.timer = nil
-	}
-	batch := Minimal(c.pending)
-	c.pending = nil
-	c.mu.Unlock()
-	if len(batch) > 0 && c.Flush != nil {
-		c.Flush(batch)
-	}
-}
-
-// Stop flushes what is waiting and refuses later reports.
-func (c *Coalescer) Stop() {
-	c.mu.Lock()
-	c.stopped = true
-	c.mu.Unlock()
-	c.FlushNow()
 }
 
 // Minimal returns the directories of a set that have no ancestor in the

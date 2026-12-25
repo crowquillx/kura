@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -79,14 +80,9 @@ func VerifyPassword(password, phc string) bool {
 	return subtle.ConstantTimeCompare(got, want) == 1
 }
 
-func hashToken(token string) string { return store.HashToken(token) }
-
-func newToken() (string, error) { return store.NewToken() }
-
 const (
 	sessionCookie = "kura_session"
 	apiKeyHeader  = "X-Api-Key"
-	apiKeyPrefix  = store.APIKeyPrefix
 )
 
 // ScopeReadMapping limits an API key to reading the mapping: GET
@@ -115,19 +111,8 @@ var Scopes = store.APIKeyScopes
 // scopeAllows reports whether a key with the scopes held may call a route
 // that names the scopes allowed.
 func scopeAllows(held, allowed []string) bool {
-	for _, h := range held {
-		for _, a := range allowed {
-			if h == a {
-				return true
-			}
-		}
-	}
-	return false
+	return slices.ContainsFunc(held, func(h string) bool { return slices.Contains(allowed, h) })
 }
-
-// parseScopes reads the stored scopes of a key; see
-// store.ParseAPIKeyScopes.
-func parseScopes(raw string) []string { return store.ParseAPIKeyScopes(raw) }
 
 // principal is the authenticated caller of a request.
 type principal struct {
@@ -219,14 +204,14 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request, sonarr, qu
 		inAddress = key != ""
 	}
 	if key != "" {
-		row, err := q.GetAPIKeyByHash(ctx, hashToken(key))
+		row, err := q.GetAPIKeyByHash(ctx, store.HashToken(key))
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, &Error{Status: http.StatusUnauthorized, Code: "invalid_api_key", Message: "the API key is not valid"}
 		}
 		if err != nil {
 			return nil, err
 		}
-		p := &principal{Username: store.SystemUsername, Via: "api_key", Scopes: parseScopes(row.Scopes)}
+		p := &principal{Username: store.SystemUsername, Via: "api_key", Scopes: store.ParseAPIKeyScopes(row.Scopes)}
 		if inAddress && (len(p.Scopes) != 1 || p.Scopes[0] != ScopeReadCalendar) {
 			return nil, &Error{Status: http.StatusForbidden, Code: "key_not_for_address",
 				Message: "only a key limited to the scope " + ScopeReadCalendar + " may be sent in the address"}
@@ -247,7 +232,7 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request, sonarr, qu
 	if err != nil || c.Value == "" {
 		return nil, nil
 	}
-	sess, err := q.GetSessionByHash(ctx, hashToken(c.Value))
+	sess, err := q.GetSessionByHash(ctx, store.HashToken(c.Value))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -617,7 +602,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) error {
 			return &Error{Status: http.StatusForbidden, Code: "setup_token_required",
 				Message: "first-run setup from another machine needs the setup token: it is in the server log and in the file setup-token in the data directory"}
 		}
-		if subtle.ConstantTimeCompare([]byte(hashToken(token)), []byte(hashToken(s.cfg.SetupToken))) != 1 {
+		if subtle.ConstantTimeCompare([]byte(store.HashToken(token)), []byte(store.HashToken(s.cfg.SetupToken))) != 1 {
 			s.limitIP.fail(ipKey, now)
 			return &Error{Status: http.StatusForbidden, Code: "setup_token_invalid", Message: "the setup token is not the one this server printed at start-up"}
 		}
@@ -778,13 +763,13 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) error {
 		return &Error{Status: http.StatusUnauthorized, Code: "invalid_credentials", Message: "wrong username or password"}
 	}
 	s.limitID.reset(idKey)
-	token, err := newToken()
+	token, err := store.NewToken()
 	if err != nil {
 		return err
 	}
 	// Expired sessions are removed here, at a low rate, instead of by a timer.
 	_, _ = st.Q().DeleteExpiredSessions(ctx, db.DeleteExpiredSessionsParams{Now: store.FormatTime(now), IdleCutoff: store.FormatTime(now.Add(-s.cfg.SessionIdle))})
-	if _, err := st.Q().InsertSession(ctx, db.InsertSessionParams{TokenHash: hashToken(token), UserID: u.ID, CreatedAt: store.FormatTime(now),
+	if _, err := st.Q().InsertSession(ctx, db.InsertSessionParams{TokenHash: store.HashToken(token), UserID: u.ID, CreatedAt: store.FormatTime(now),
 		LastSeenAt: store.FormatTime(now), ExpiresAt: store.FormatTime(now.Add(s.cfg.SessionAbsolute))}); err != nil {
 		return err
 	}

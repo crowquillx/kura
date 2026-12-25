@@ -39,17 +39,13 @@ export function goCommand(args: string[]): [string, string[]] {
 export interface Report {
   anime: number;
   episodes: number;
-  source_links: number;
   assets_by_state: Record<string, number>;
   identifications: { status: string; tier: string; n: number }[];
-  review_reasons: { reason: string; n: number }[] | null;
   io_total: { metadata_calls: number; content_opens: number; content_bytes_read: number };
 }
 
 export interface Seeded {
-  name: SeedName;
   dir: string;
-  dataDir: string;
   /** An empty directory for a presentation root. */
   presentationDir: string;
   globalArgs: string[];
@@ -103,9 +99,7 @@ export function seed(name: SeedName): Seeded {
   kura([...globalArgs, "import", "--root", "reference", "--library-path", "/library", "--mount-path", m.mount, "--mount-sentinel", "__all__"]);
   const report = JSON.parse(kura([...globalArgs, "report", "--json"])) as Report;
   return {
-    name,
     dir,
-    dataDir,
     presentationDir,
     globalArgs,
     report,

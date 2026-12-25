@@ -8,15 +8,6 @@ import (
 	"github.com/crowquillx/kura/internal/domain"
 )
 
-func anidbEvidence(res Result) *Evidence {
-	for i := range res.Evidence {
-		if res.Evidence[i].Kind == KindAniDBFile {
-			return &res.Evidence[i]
-		}
-	}
-	return nil
-}
-
 // TestAniDBFileRecord covers what an AniDB file record, found for the
 // file's exact size and a hash an index supplied, does to a claim.
 func TestAniDBFileRecord(t *testing.T) {
@@ -99,7 +90,7 @@ func TestAniDBFileRecord(t *testing.T) {
 			if !reflect.DeepEqual(res.Refs, c.refs) || !reflect.DeepEqual(res.Coverage, c.coverage) {
 				t.Errorf("refs %v coverage %v", res.Refs, res.Coverage)
 			}
-			ev := anidbEvidence(res)
+			ev := evidenceOf(res, KindAniDBFile)
 			if c.verdict == "" {
 				if ev != nil {
 					t.Error("anidb_file evidence on an ignored file")
@@ -152,10 +143,10 @@ func TestRicherTitles(t *testing.T) {
 			records = append(records, rec)
 		}
 	}
-	rich := NewTitleIndexWith(records, map[int][]domain.Title{
+	rich := NewTitleIndexMeta(records, map[int][]domain.Title{
 		4: {{Lang: "x-jat", Type: "main", Value: "Short Show"}, {Lang: "en", Type: "official", Value: "The Brief Programme"},
 			{Lang: "en", Type: "synonym", Value: "Briefly"}, {Lang: "en", Type: "short", Value: "TBP"}},
-	})
+	}, nil)
 	for _, c := range []struct {
 		name, release string
 		resolves      bool

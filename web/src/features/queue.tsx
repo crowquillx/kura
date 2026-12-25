@@ -6,16 +6,13 @@ import { acquisitionsQuery, backendsQuery, qk } from "../api/queries";
 import type { Acquisition, AcquisitionState, BulkAcquisitionAction, BulkAcquisitionResult, StuckReason } from "../api/types";
 import { ACQUISITION_STATES } from "../api/types";
 import { bytes, cx, dateTime, episodeText, humanize, num, percent, relative } from "../lib/format";
-import { reasonInfo, STUCK_REASONS } from "../lib/reasons";
+import { reasonInfo } from "../lib/reasons";
 import { Dialog } from "../ui/Dialog";
 import { IconPlus } from "../ui/icons";
 import { Pagination } from "../ui/Pagination";
 import { Button, buttonClass, Card, Checkbox, EmptyState, ErrorState, Field, Input, Loading, Progress, Select } from "../ui/primitives";
 import { toast } from "../ui/Toast";
 import { AcquisitionStateBadge, ManualAcquisitionDialog } from "./acquisitions";
-
-/** Why an acquisition is not moving, as a sentence for a person (lib/reasons). */
-export const STUCK_TEXT: Record<string, string> = Object.fromEntries(Object.entries(STUCK_REASONS).map(([code, r]) => [code, r.text]));
 
 export function stuckText(s: StuckReason): string {
   return reasonInfo(s.code, "stuck").text || humanize(s.code);

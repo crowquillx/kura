@@ -1,4 +1,5 @@
 import type { EpisodeInput, ImportFileInput, ImportPreviewFile } from "../api/types";
+import { parseNumbers } from "../lib/numbers";
 
 /**
  * What a person chose for one file of a preview: the identifier's own
@@ -20,16 +21,10 @@ export function initialChoice(row: ImportPreviewFile): Choice {
   return row.proposed && row.proposed.length > 0 ? { kind: "proposed" } : { kind: "skip" };
 }
 
-/** "1, 2 5" → [1, 2, 5]; null when a part is not a positive whole number. */
+/** "1, 2 5" → [1, 2, 5]; null when there is no number or a part is not a positive whole number. */
 export function numbersOf(text: string): number[] | null {
-  const parts = text.split(/[\s,]+/).filter(Boolean);
-  if (parts.length === 0) return null;
-  const out: number[] = [];
-  for (const p of parts) {
-    if (!/^[1-9]\d*$/.test(p)) return null;
-    out.push(Number(p));
-  }
-  return out;
+  const numbers = parseNumbers(text);
+  return numbers && numbers.length > 0 ? numbers : null;
 }
 
 /**

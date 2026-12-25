@@ -15,9 +15,7 @@ import (
 
 	"github.com/crowquillx/kura/internal/api"
 	"github.com/crowquillx/kura/internal/app"
-	"github.com/crowquillx/kura/internal/datasets"
 	"github.com/crowquillx/kura/internal/fsmeta"
-	"github.com/crowquillx/kura/internal/importer"
 	"github.com/crowquillx/kura/internal/store"
 )
 
@@ -224,12 +222,6 @@ func (a *env) flags(name string) *flag.FlagSet {
 	fs.SetOutput(a.errOut)
 	return fs
 }
-
-func (a *env) datasets() *datasets.Manager { return a.app.Datasets() }
-
-// engine loads the active datasets and builds the import engine over the
-// real filesystem or, in manifest mode, the in-memory one.
-func (a *env) engine() (*importer.Engine, error) { return a.app.Engine(a.ctx) }
 
 // filesystem returns the metadata-only filesystem every command uses to look
 // at library roots and mounts.

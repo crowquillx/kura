@@ -6,7 +6,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/crowquillx/kura/internal/datasets"
+	"github.com/crowquillx/kura/internal/acquire"
 	"github.com/crowquillx/kura/internal/importer"
 	"github.com/crowquillx/kura/internal/library"
 	"github.com/crowquillx/kura/internal/store"
@@ -18,18 +18,11 @@ import (
 // reference library already holds, itself or through its franchise.
 const SettingOwnedElsewhere = "acquire.owned_elsewhere"
 
-// Values of acquire.owned_elsewhere.
-const (
-	OwnedAllow  = "allow"
-	OwnedWarn   = "warn"
-	OwnedRefuse = "refuse"
-)
-
 // KindScanReference is the job that lists one reference root.
 const KindScanReference = importer.ReferenceJobKind
 
 func init() {
-	SettingDefs = append(SettingDefs, SettingDef{Key: SettingOwnedElsewhere, Type: "enum", Default: OwnedRefuse, Options: []string{OwnedAllow, OwnedWarn, OwnedRefuse},
+	SettingDefs = append(SettingDefs, SettingDef{Key: SettingOwnedElsewhere, Type: "enum", Default: acquire.OwnedRefuse, Options: []string{acquire.OwnedAllow, acquire.OwnedWarn, acquire.OwnedRefuse},
 		Description: "What acquisition does with an anime that a reference library already holds, itself or through its franchise. refuse: monitors and RSS skip it and an interactive grab needs an explicit override. warn: it is grabbed and the grab is recorded as a warning. allow: nothing is held back. The conflict is reported in every case."})
 }
 
@@ -37,7 +30,7 @@ func init() {
 func (a *App) OwnedPolicy(ctx context.Context) string {
 	v, _ := a.settingValue(ctx, SettingOwnedElsewhere).(string)
 	if v == "" {
-		return OwnedRefuse
+		return acquire.OwnedRefuse
 	}
 	return v
 }
@@ -74,10 +67,7 @@ func (a *App) OwnershipIndex(ctx context.Context) (*library.OwnershipIndex, erro
 	if err != nil {
 		return nil, err
 	}
-	var data *datasets.Loaded
-	if d, _, derr := a.Data(ctx); derr == nil {
-		data = d
-	}
+	data, _, _ := a.Data(ctx) // nil without a dataset
 	groups, err := a.franchiseGroups(ctx, ext, data)
 	if err != nil {
 		return nil, err

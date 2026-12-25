@@ -72,20 +72,15 @@ type Cache interface {
 
 // Season is one season of a series. Number 0 holds the specials.
 type Season struct {
-	Number       int
-	Name         string
-	AirDate      string
-	EpisodeCount int
+	Number int
 	// PosterPath is TMDB's path of the poster, "" when it has none.
 	PosterPath string
 }
 
 // Series is the part of a series record Kura reads.
 type Series struct {
-	ID         int
-	Name       string
-	PosterPath string
-	Seasons    []Season
+	ID      int
+	Seasons []Season
 }
 
 // Season returns the season with a number.
@@ -129,10 +124,8 @@ func (f *flexString) UnmarshalJSON(b []byte) error {
 // not a JSON object, or one without an ID, is an error.
 func Parse(body []byte) (*Series, error) {
 	var raw struct {
-		ID         flexInt           `json:"id"`
-		Name       flexString        `json:"name"`
-		PosterPath flexString        `json:"poster_path"`
-		Seasons    []json.RawMessage `json:"seasons"`
+		ID      flexInt           `json:"id"`
+		Seasons []json.RawMessage `json:"seasons"`
 	}
 	if err := json.Unmarshal(body, &raw); err != nil {
 		return nil, fmt.Errorf("tmdb: reply is not a series record: %w", err)
@@ -140,22 +133,18 @@ func Parse(body []byte) (*Series, error) {
 	if raw.ID <= 0 {
 		return nil, errors.New("tmdb: reply has no series ID")
 	}
-	s := &Series{ID: int(raw.ID), Name: string(raw.Name), PosterPath: cleanPath(string(raw.PosterPath))}
+	s := &Series{ID: int(raw.ID)}
 	seen := map[int]bool{}
 	for _, r := range raw.Seasons {
 		var x struct {
-			Number       *flexInt   `json:"season_number"`
-			Name         flexString `json:"name"`
-			AirDate      flexString `json:"air_date"`
-			EpisodeCount flexInt    `json:"episode_count"`
-			PosterPath   flexString `json:"poster_path"`
+			Number     *flexInt   `json:"season_number"`
+			PosterPath flexString `json:"poster_path"`
 		}
 		if json.Unmarshal(r, &x) != nil || x.Number == nil || seen[int(*x.Number)] {
 			continue
 		}
 		seen[int(*x.Number)] = true
-		s.Seasons = append(s.Seasons, Season{Number: int(*x.Number), Name: string(x.Name), AirDate: string(x.AirDate),
-			EpisodeCount: int(x.EpisodeCount), PosterPath: cleanPath(string(x.PosterPath))})
+		s.Seasons = append(s.Seasons, Season{Number: int(*x.Number), PosterPath: cleanPath(string(x.PosterPath))})
 	}
 	return s, nil
 }

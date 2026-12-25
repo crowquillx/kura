@@ -1,7 +1,9 @@
 package identify
 
 import (
+	"cmp"
 	"fmt"
+	"maps"
 	"math"
 	"path"
 	"slices"
@@ -11,6 +13,7 @@ import (
 	"github.com/crowquillx/kura/internal/domain"
 	"github.com/crowquillx/kura/internal/mapping"
 	"github.com/crowquillx/kura/internal/parse"
+	"github.com/crowquillx/kura/internal/release"
 )
 
 func (e *Evidence) has(key string) (Reading, bool) {
@@ -128,7 +131,7 @@ func (d *identifier) decide() Result {
 	var findings []SourceFinding
 	agreeing := 0
 	if len(consensus) == 0 {
-		if k, f, n, ok := d.linkConflict(resolved, refsOf); ok {
+		if k, f, n, ok := d.linkConflict(resolved, refsOf, keys); ok {
 			consensus[k] = true
 			findings, agreeing = f, n
 		}
@@ -163,16 +166,7 @@ func (d *identifier) decide() Result {
 		return true
 	}
 	if len(left) > 1 && len(d.titleAIDs) > 0 {
-		var byTitle []string
-		for _, k := range left {
-			all := true
-			for _, a := range aidsOf(refsOf[k]) {
-				all = all && d.titleAIDs[a]
-			}
-			if all {
-				byTitle = append(byTitle, k)
-			}
-		}
+		byTitle := keysWithin(left, refsOf, d.titleAIDs)
 		if len(byTitle) == 1 && follow(byTitle) {
 			if why, ok := d.titleTie(byTitle[0], left, refsOf, "index"); ok {
 				left = byTitle
@@ -184,16 +178,7 @@ func (d *identifier) decide() Result {
 		// Second tie-breaker: the release title against the dataset titles of
 		// the candidate anime themselves, as a subtitle of the series.
 		if named := d.candidateTitles(left, refsOf); len(named) > 0 {
-			var byTitle []string
-			for _, k := range left {
-				all := true
-				for _, a := range aidsOf(refsOf[k]) {
-					all = all && named[a]
-				}
-				if all {
-					byTitle = append(byTitle, k)
-				}
-			}
+			byTitle := keysWithin(left, refsOf, named)
 			if len(byTitle) == 1 && follow(byTitle) {
 				if why, ok := d.titleTie(byTitle[0], left, refsOf, "candidate"); ok {
 					left = byTitle
@@ -209,16 +194,7 @@ func (d *identifier) decide() Result {
 		// only: every reading inside the named anime stays, so two readings
 		// in one anime are still ambiguous_episode.
 		for _, hint := range d.animeHints() {
-			var in []string
-			for _, k := range left {
-				all := true
-				for _, a := range aidsOf(refsOf[k]) {
-					all = all && hint.aids[a]
-				}
-				if all {
-					in = append(in, k)
-				}
-			}
+			in := keysWithin(left, refsOf, hint.aids)
 			if len(in) > 0 && len(in) < len(left) && follow(in) {
 				left = in
 				note += "; " + hint.what + " broke a tie between anime"
@@ -275,11 +251,7 @@ func (d *identifier) decide() Result {
 		// One name only. A second account of the anime, from outside the
 		// names, raises the confidence; it never names the episode.
 		for _, hint := range d.animeHints() {
-			all := true
-			for _, a := range aidsOf(refs) {
-				all = all && hint.aids[a]
-			}
-			if all && hint.conf > conf {
+			if allIn(refs, hint.aids) && hint.conf > conf {
 				conf, basis = hint.conf, "one name, and "+hint.what+" names the same anime"
 			}
 		}
@@ -379,7 +351,9 @@ func (d *identifier) sizeCheck(refs []domain.EpisodeRef) (why string, bad bool) 
 //
 // When the release name itself is the dissenter, nothing here applies: the
 // file's own name is then in doubt, and that is a review.
-func (d *identifier) linkConflict(resolved []*Evidence, refsOf map[string][]domain.EpisodeRef) (key string, findings []SourceFinding, agreeing int, ok bool) {
+//
+// keys are the sorted keys of refsOf.
+func (d *identifier) linkConflict(resolved []*Evidence, refsOf map[string][]domain.EpisodeRef, keys []string) (key string, findings []SourceFinding, agreeing int, ok bool) {
 	type origin struct {
 		key     string
 		release bool
@@ -404,11 +378,6 @@ func (d *identifier) linkConflict(resolved []*Evidence, refsOf map[string][]doma
 			}
 		}
 	}
-	keys := make([]string, 0, len(refsOf))
-	for k := range refsOf {
-		keys = append(keys, k)
-	}
-	sort.Slice(keys, func(i, j int) bool { return refLess(refsOf[keys[i]], refsOf[keys[j]]) })
 	found := 0
 	for _, k := range keys {
 		releaseAgrees, links, dissent := false, 0, []*origin(nil)
@@ -451,10 +420,10 @@ func (d *identifier) linkConflict(resolved []*Evidence, refsOf map[string][]doma
 func (d *identifier) unionOfLinks(resolved []*Evidence) (string, []domain.EpisodeRef, bool) {
 	perLink := map[string]map[string][]domain.EpisodeRef{}
 	var order []string
-	var release []*Evidence
+	var named []*Evidence
 	for _, e := range resolved {
 		if e.origin != originLibrary {
-			release = append(release, e)
+			named = append(named, e)
 			continue
 		}
 		cur, seen := perLink[e.Provenance]
@@ -470,7 +439,7 @@ func (d *identifier) unionOfLinks(resolved []*Evidence) (string, []domain.Episod
 		}
 		perLink[e.Provenance] = next
 	}
-	if len(order) < 2 || len(release) == 0 {
+	if len(order) < 2 || len(named) == 0 {
 		return "", nil, false
 	}
 	var union []domain.EpisodeRef
@@ -490,9 +459,9 @@ func (d *identifier) unionOfLinks(resolved []*Evidence) (string, []domain.Episod
 			conf = worseConf(conf, best)
 		}
 	}
-	union = normRefs(union)
+	union = release.SortRefs(union)
 	key := refsKey(union)
-	for _, e := range release {
+	for _, e := range named {
 		if _, ok := e.has(key); !ok {
 			return "", nil, false
 		}
@@ -537,20 +506,27 @@ func (d *identifier) verdicts(key string, refs []domain.EpisodeRef) {
 	}
 }
 
-func refLess(a, b []domain.EpisodeRef) bool {
-	for i := 0; i < len(a) && i < len(b); i++ {
-		x, y := a[i], b[i]
-		if x.AID != y.AID {
-			return x.AID < y.AID
-		}
-		if x.Kind != y.Kind {
-			return x.Kind < y.Kind
-		}
-		if x.Number != y.Number {
-			return x.Number < y.Number
+// allIn reports whether every anime of refs is in aids.
+func allIn(refs []domain.EpisodeRef, aids map[int]bool) bool {
+	return !slices.ContainsFunc(refs, func(r domain.EpisodeRef) bool { return !aids[r.AID] })
+}
+
+// keysWithin filters keys down to the episode sets whose anime are all in
+// aids.
+func keysWithin(keys []string, refsOf map[string][]domain.EpisodeRef, aids map[int]bool) []string {
+	var out []string
+	for _, k := range keys {
+		if allIn(refsOf[k], aids) {
+			out = append(out, k)
 		}
 	}
-	return len(a) < len(b)
+	return out
+}
+
+func refLess(a, b []domain.EpisodeRef) bool {
+	return slices.CompareFunc(a, b, func(x, y domain.EpisodeRef) int {
+		return cmp.Or(cmp.Compare(x.AID, y.AID), cmp.Compare(x.Kind, y.Kind), cmp.Compare(x.Number, y.Number))
+	}) < 0
 }
 
 // titleTie decides whether a title match on exactly one candidate of a tie
@@ -579,7 +555,7 @@ func (d *identifier) titleTie(winner string, left []string, refsOf map[string][]
 	if d.in.HasRelease {
 		prov = "release:" + rel.Raw
 	}
-	e := Evidence{Kind: KindTitleMatch, Provenance: prov, Verdict: VerdictNeutral, Weight: 0.5, originKey: originRelease,
+	e := Evidence{Kind: KindTitleMatch, Provenance: prov, Verdict: VerdictNeutral, Weight: 0.5,
 		Detail: map[string]any{"title": d.title, "normalised": parse.NormalizeTitle(d.title), "stage": "tie_break", "matched_by": stage,
 			"anime": sortedKeys(won), "tie": sortedKeys(tie)}}
 	why := fmt.Sprintf("the title in the release name matches a title of exactly one candidate anime (%v) and broke the tie between anime %v", sortedKeys(won), sortedKeys(tie))
@@ -638,9 +614,6 @@ func (d *identifier) yearOf(aid int) int {
 // title, and the tie then stays a review until the application has fetched
 // the candidates' metadata. Nothing is guessed from word overlap.
 func (d *identifier) candidateTitles(left []string, refsOf map[string][]domain.EpisodeRef) map[int]bool {
-	if d.title == "" {
-		return nil
-	}
 	release := parse.NormalizeTitle(d.title)
 	if release == "" {
 		return nil
@@ -732,45 +705,30 @@ type animeHint struct {
 // manifests whose size equals the file's, then the search context.
 func (d *identifier) animeHints() []animeHint {
 	var out []animeHint
-	byProvider := map[string]map[int]bool{}
-	var order []string
-	for _, m := range d.in.Manifest {
-		if m.Size <= 0 || m.Size != d.in.Size || len(m.AIDs) == 0 || m.MatchedBy == MatchedBySize {
-			continue
+	collect := func(match func(ManifestEntry) bool, conf float64, what string) {
+		byProvider := map[string]map[int]bool{}
+		for _, m := range d.in.Manifest {
+			if m.Size != d.in.Size || len(m.AIDs) == 0 || !match(m) {
+				continue
+			}
+			if byProvider[m.Provider] == nil {
+				byProvider[m.Provider] = map[int]bool{}
+			}
+			for _, a := range m.AIDs {
+				byProvider[m.Provider][a] = true
+			}
 		}
-		if byProvider[m.Provider] == nil {
-			byProvider[m.Provider] = map[int]bool{}
-			order = append(order, m.Provider)
-		}
-		for _, a := range m.AIDs {
-			byProvider[m.Provider][a] = true
+		for _, p := range slices.Sorted(maps.Keys(byProvider)) {
+			out = append(out, animeHint{aids: byProvider[p], conf: conf, what: fmt.Sprintf(what, p)})
 		}
 	}
-	sort.Strings(order)
-	for _, p := range order {
-		out = append(out, animeHint{aids: byProvider[p], conf: ConfManifest,
-			what: fmt.Sprintf("the %s file list, which holds a file of this exact name and size,", p)})
-	}
+	collect(func(m ManifestEntry) bool { return m.Size > 0 && m.MatchedBy != MatchedBySize },
+		ConfManifest, "the %s file list, which holds a file of this exact name and size,")
 	// Entries matched by size alone count only when their name was read in
 	// place of the obfuscated one, and below an exact name-and-size match.
-	bySize := map[string]map[int]bool{}
-	var sizeOrder []string
-	for _, m := range d.in.Manifest {
-		if d.lent == nil || m.MatchedBy != MatchedBySize || m.Size != d.in.Size || len(m.AIDs) == 0 {
-			continue
-		}
-		if bySize[m.Provider] == nil {
-			bySize[m.Provider] = map[int]bool{}
-			sizeOrder = append(sizeOrder, m.Provider)
-		}
-		for _, a := range m.AIDs {
-			bySize[m.Provider][a] = true
-		}
-	}
-	sort.Strings(sizeOrder)
-	for _, p := range sizeOrder {
-		out = append(out, animeHint{aids: bySize[p], conf: ConfManifestSize,
-			what: fmt.Sprintf("the %s file list, whose only file of this exact size lent the name,", p)})
+	if d.lent != nil {
+		collect(func(m ManifestEntry) bool { return m.MatchedBy == MatchedBySize },
+			ConfManifestSize, "the %s file list, whose only file of this exact size lent the name,")
 	}
 	if c := d.in.Context; c != nil && c.AID > 0 {
 		out = append(out, animeHint{aids: map[int]bool{c.AID: true}, conf: ConfContext, what: "the search that found the release"})
@@ -797,7 +755,7 @@ func (d *identifier) hintEvidence(refs []domain.EpisodeRef) {
 		for _, a := range m.AIDs {
 			aids[a] = true
 		}
-		e := Evidence{Kind: KindManifestMatch, Provenance: m.Provider, Weight: 0.5, originKey: originManifest,
+		e := Evidence{Kind: KindManifestMatch, Provenance: m.Provider, Weight: 0.5,
 			Detail: map[string]any{"name": m.Name, "size": m.Size, "anime": m.AIDs,
 				"note": "exact name and size in a published file list; not a check of the content"}}
 		if m.Note != "" {
@@ -830,7 +788,7 @@ func (d *identifier) hintEvidence(refs []domain.EpisodeRef) {
 		d.ev = append(d.ev, e)
 	}
 	if c := d.in.Context; c != nil && c.AID > 0 {
-		d.ev = append(d.ev, Evidence{Kind: KindSearchContext, Provenance: "search", Weight: 0.25, originKey: originContext,
+		d.ev = append(d.ev, Evidence{Kind: KindSearchContext, Provenance: "search", Weight: 0.25,
 			Verdict: in(map[int]bool{c.AID: true}), Detail: map[string]any{"aid": c.AID, "wanted": len(c.Wanted),
 				"note": "the anime the search query was for; it names no episode"}})
 	}
@@ -857,7 +815,7 @@ func withAniDBFile(names Result, x *ExternalMatch) Result {
 	if names.Status == StatusIgnored {
 		return names
 	}
-	refs := normRefs(append([]domain.EpisodeRef(nil), x.Refs...))
+	refs := release.SortRefs(append([]domain.EpisodeRef(nil), x.Refs...))
 	key := refsKey(refs)
 	pct := map[domain.EpisodeRef]int{}
 	for _, e := range x.Episodes {
@@ -895,7 +853,7 @@ func withAniDBFile(names Result, x *ExternalMatch) Result {
 		Readings: []Reading{{Via: "anidb_file_record", Refs: refs}}}
 	evidence := append(append([]Evidence(nil), names.Evidence...), ev)
 	last := len(evidence) - 1
-	if names.Status == StatusAuto && refsKey(normRefs(append([]domain.EpisodeRef(nil), names.Refs...))) != key {
+	if names.Status == StatusAuto && refsKey(release.SortRefs(append([]domain.EpisodeRef(nil), names.Refs...))) != key {
 		evidence[last].Verdict, evidence[last].Weight = VerdictConflicts, 0
 		for i := range evidence[:last] {
 			if evidence[i].Verdict == VerdictSupports && len(evidence[i].Readings) > 0 {

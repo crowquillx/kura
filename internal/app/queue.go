@@ -85,7 +85,7 @@ func (a *App) AcquisitionProgress(id int64) (Progress, bool) {
 	if s == nil {
 		return Progress{}, false
 	}
-	p := Progress{BackendState: string(s.last.State), Fraction: clamp01(s.last.Progress), Size: s.last.Size, At: s.lastAt}
+	p := Progress{BackendState: string(s.last.State), Fraction: min(max(s.last.Progress, 0), 1), Size: s.last.Size, At: s.lastAt}
 	if p.Size > 0 {
 		p.Downloaded = int64(float64(p.Size) * p.Fraction)
 	}
@@ -94,14 +94,4 @@ func (a *App) AcquisitionProgress(id int64) (Progress, bool) {
 		p.ETASeconds = &eta
 	}
 	return p, true
-}
-
-func clamp01(v float64) float64 {
-	switch {
-	case v < 0:
-		return 0
-	case v > 1:
-		return 1
-	}
-	return v
 }

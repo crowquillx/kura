@@ -11,9 +11,11 @@
 package release
 
 import (
+	"encoding/base32"
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -42,27 +44,10 @@ const (
 	Unknown   Provenance = ""
 )
 
-func (p Provenance) rank() int {
-	switch p {
-	case Confirmed:
-		return 4
-	case Declared:
-		return 3
-	case Parsed:
-		return 2
-	case Inferred:
-		return 1
-	}
-	return 0
-}
-
 // Known reports whether a value with this provenance may satisfy a
 // requirement: it was confirmed, declared or parsed. An inferred or unknown
 // value may not.
-func (p Provenance) Known() bool { return p.rank() >= Parsed.rank() }
-
-// Stronger reports whether p outranks q.
-func (p Provenance) Stronger(q Provenance) bool { return p.rank() > q.rank() }
+func (p Provenance) Known() bool { return p == Confirmed || p == Declared || p == Parsed }
 
 // Str, Int, Flag and List are attribute values with their provenance and,
 // for people, the source of the value ("release name", "indexer field
@@ -93,16 +78,6 @@ type List struct {
 	Value      []string   `json:"value"`
 	Provenance Provenance `json:"provenance"`
 	Source     string     `json:"source,omitempty"`
-}
-
-// Has reports whether the list holds v.
-func (l List) Has(v string) bool {
-	for _, x := range l.Value {
-		if x == v {
-			return true
-		}
-	}
-	return false
 }
 
 // Source media.
@@ -256,31 +231,12 @@ func NormalizeInfoHash(s string) string {
 		return strings.ToLower(s)
 	}
 	if len(s) == 32 {
-		if b, ok := base32Decode(strings.ToUpper(s)); ok {
+		// The decoder skips line breaks, so the length is checked too.
+		if b, err := base32.StdEncoding.DecodeString(strings.ToUpper(s)); err == nil && len(b) == 20 {
 			return fmt.Sprintf("%x", b)
 		}
 	}
 	return ""
-}
-
-func base32Decode(s string) ([]byte, bool) {
-	const alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
-	var out []byte
-	var buf, bits uint
-	for _, c := range s {
-		i := strings.IndexRune(alpha, c)
-		if i < 0 {
-			return nil, false
-		}
-		buf = buf<<5 | uint(i)
-		bits += 5
-		if bits >= 8 {
-			bits -= 8
-			out = append(out, byte(buf>>bits))
-			buf &= 1<<bits - 1
-		}
-	}
-	return out, len(out) == 20
 }
 
 // InfoHashFromMagnet extracts the v1 info hash of a magnet link.
@@ -365,7 +321,7 @@ func (r *Release) Normalize() {
 	}
 	r.Parsed = parse.Parse(r.Title)
 	r.Attrs = FromParse(r.Parsed)
-	if r.Files > 1 && !r.Attrs.Batch.Provenance.Stronger(Declared) {
+	if r.Files > 1 {
 		r.Attrs.Batch = Flag{Value: true, Provenance: Declared, Source: "indexer field files=" + strconv.Itoa(r.Files)}
 	}
 }
@@ -453,20 +409,11 @@ var scriptLanguage = map[string]string{
 func parserLangs(in []string) []string {
 	var out []string
 	for _, s := range in {
-		if c := strings.ToLower(strings.TrimSpace(s)); c != "" && !has(out, c) {
+		if c := strings.ToLower(strings.TrimSpace(s)); c != "" && !slices.Contains(out, c) {
 			out = append(out, c)
 		}
 	}
 	return out
-}
-
-func has(list []string, v string) bool {
-	for _, x := range list {
-		if x == v {
-			return true
-		}
-	}
-	return false
 }
 
 // audioFromParse turns what a name says about its audio into the attribute.
@@ -486,7 +433,7 @@ func audioFromParse(p parse.Result) (List, Flag) {
 			others = append(others, l)
 		}
 	}
-	japanese := has(stated, "ja")
+	japanese := slices.Contains(stated, "ja")
 	dub := Flag{}
 	if p.Dubbed {
 		dub = Flag{Value: true, Provenance: Parsed, Source: name}
@@ -565,9 +512,7 @@ func FromParse(p parse.Result) Attrs {
 	a.AudioCodec = str(p.AudioCodec)
 	a.AudioChannels = str(p.AudioChannels)
 	a.DualAudio = flag(p.DualAudio || p.MultiAudio)
-	if p.Script != "" {
-		a.NameScript = Str{Value: p.Script, Provenance: Parsed, Source: name}
-	}
+	a.NameScript = str(p.Script)
 	a.AudioLanguages, a.DubOnly = audioFromParse(p)
 	switch {
 	case hasFlag(p.SubtitleFlags, "ass"):
@@ -585,7 +530,7 @@ func FromParse(p parse.Result) Attrs {
 	multiSubs := hasFlag(p.SubtitleFlags, "multisubs", "multisub", "multiplesubtitle", "multiplesubtitles")
 	subs := parserLangs(p.SubtitleLanguages)
 	switch {
-	case multiSubs && len(subs) < 2 && !has(subs, "en"):
+	case multiSubs && len(subs) < 2 && !slices.Contains(subs, "en"):
 		// "Multi-Subs" with one language named, or none: the list is not
 		// the whole of it.
 		a.SubtitleLanguages = List{Value: []string{"en"}, Provenance: Inferred, Source: "Multi-Subs is taken to include English"}

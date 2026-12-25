@@ -2,6 +2,8 @@ package notify
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -126,7 +128,7 @@ func TestCheckTarget(t *testing.T) {
 		{Target{Format: FormatApprise, URL: "http://apprise.example/notify/kura", Priority: intp(1)}, "priority"},
 	} {
 		bad := CheckTarget(c.target)
-		if got := strings.Join(sortedKeys(bad), ","); got != c.fields {
+		if got := strings.Join(slices.Sorted(maps.Keys(bad)), ","); got != c.fields {
 			t.Errorf("%+v: %q, want %q (%v)", c.target, got, c.fields, bad)
 		}
 		for _, msg := range bad {

@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -20,38 +19,8 @@ import (
 // held to its scope, the key is printed on standard output only, and a
 // revoked key stops working without a restart.
 func TestAPIKeyCLI(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := ln.Addr().String()
-	ln.Close()
-	devnull, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer devnull.Close()
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	dataDir := filepath.Join(t.TempDir(), "data")
-	serveOut, serveErr := &lockedBuffer{}, &lockedBuffer{}
-	exit := make(chan int, 1)
-	go func() {
-		exit <- run(ctx, []string{"--data-dir", dataDir, "--log-format", "json", "serve", "--listen", addr, "--no-scheduler"}, serveOut, serveErr)
-	}()
-	deadline := time.Now().Add(15 * time.Second)
-	for healthcheck([]string{"--addr", addr}, devnull) != 0 {
-		select {
-		case code := <-exit:
-			t.Fatalf("serve exited with %d: %s", code, serveErr.String())
-		default:
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the server did not become healthy: %s", serveErr.String())
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	srv := startServe(t)
+	addr, dataDir := srv.addr, srv.dataDir
 
 	// kura runs one command against the data directory the server holds
 	// open, and returns standard output and standard error apart.
@@ -160,17 +129,17 @@ func TestAPIKeyCLI(t *testing.T) {
 		t.Errorf("list after a revocation:\n%s", list)
 	}
 
-	cancel()
+	srv.cancel()
 	select {
-	case code := <-exit:
+	case code := <-srv.exit:
 		if code != 0 {
-			t.Errorf("serve exited with %d: %s", code, serveErr.String())
+			t.Errorf("serve exited with %d: %s", code, srv.errOut.String())
 		}
 	case <-time.After(15 * time.Second):
 		t.Fatal("serve did not stop")
 	}
 	// No key is in any log, in the list, or in the database.
-	for name, text := range map[string]string{"server log": serveErr.String() + serveOut.String(), "command log": cliLogs.String(), "list": list} {
+	for name, text := range map[string]string{"server log": srv.errOut.String() + srv.out.String(), "command log": cliLogs.String(), "list": list} {
 		for _, key := range []string{scoped, full} {
 			if strings.Contains(text, key) || strings.Contains(text, key[len("kura_"):]) {
 				t.Errorf("the %s holds an API key", name)

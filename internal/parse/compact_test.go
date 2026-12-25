@@ -2,6 +2,7 @@ package parse
 
 import (
 	"encoding/json"
+	"maps"
 	"reflect"
 	"testing"
 )
@@ -37,7 +38,7 @@ func TestCompactRoundTrip(t *testing.T) {
 				// The raw name was kept, or there is none to keep.
 				got.Raw = want.Raw
 			}
-			if !equalResults(got, want) {
+			if !equalResults(t, got, want) {
 				t.Errorf("%q (known %q):\n got  %+v\n want %+v\n text %s", name, known, got, want, text)
 			}
 		}
@@ -53,7 +54,7 @@ func TestCompactRoundTrip(t *testing.T) {
 	old := ParsePath(names[0])
 	old.Tokens = nil
 	b, _ := json.Marshal(old)
-	if got, err := Expand(string(b), "ignored"); err != nil || !equalResults(got, old) {
+	if got, err := Expand(string(b), "ignored"); err != nil || !equalResults(t, got, old) {
 		t.Errorf("a full rendering: %+v %v", got, err)
 	}
 	if _, err := Expand("{", ""); err == nil {
@@ -63,29 +64,11 @@ func TestCompactRoundTrip(t *testing.T) {
 
 // equalResults compares two results as a reader sees them: a nil list and
 // an empty list are the same.
-func equalResults(a, b Result) bool {
-	ja, _ := json.Marshal(a)
-	jb, _ := json.Marshal(b)
-	var ma, mb map[string]any
-	_ = json.Unmarshal(ja, &ma)
-	_ = json.Unmarshal(jb, &mb)
-	norm := func(m map[string]any) {
-		for k, v := range m {
-			switch x := v.(type) {
-			case nil:
-				delete(m, k)
-			case []any:
-				if len(x) == 0 {
-					delete(m, k)
-				}
-			case map[string]any:
-				if len(x) == 0 {
-					delete(m, k)
-				}
-			}
-		}
-	}
-	norm(ma)
-	norm(mb)
+func equalResults(t testing.TB, a, b Result) bool {
+	t.Helper()
+	ma, mb := asMap(t, a), asMap(t, b)
+	isEmpty := func(_ string, v any) bool { return empty(v) }
+	maps.DeleteFunc(ma, isEmpty)
+	maps.DeleteFunc(mb, isEmpty)
 	return reflect.DeepEqual(ma, mb)
 }

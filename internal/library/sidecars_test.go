@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crowquillx/kura/internal/domain"
 	"github.com/crowquillx/kura/internal/publish"
@@ -194,7 +195,7 @@ func TestMetadataChangesSidecarsOnly(t *testing.T) {
 	}
 	// Without metadata the tree is what it was before this feature: one
 	// tvshow.nfo, byte for byte.
-	if len(without.Files) != 1 || string(without.Files[0].Content) != string(TVShowNFO(Anime{ID: 1, AID: 800001, Title: "Kura no Shiro"})) {
+	if len(without.Files) != 1 || string(without.Files[0].Content) != string(tvShowNFO(Anime{ID: 1, AID: 800001, Title: "Kura no Shiro"}, time.Time{})) {
 		t.Errorf("sidecars without metadata: %+v", files(without))
 	}
 	if got := files(again); got["Kura no Shiro [anidb-800001]/poster.png"] == "" || !strings.Contains(got["Kura no Shiro [anidb-800001]/tvshow.nfo"], "Another Title") {

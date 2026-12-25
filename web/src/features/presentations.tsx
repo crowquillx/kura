@@ -117,6 +117,30 @@ function Count({ label, value, tone }: { label: string; value: number; tone?: "w
   );
 }
 
+function OpCounts({ counts, total, empty, testId }: { counts: [string, number][]; total: number; empty: string; testId: string }) {
+  return (
+    <section aria-label="Operation counts" className="flex flex-col gap-2">
+      <h3 className="flex items-baseline gap-2 text-sm font-semibold">
+        Operations <span className="text-xs font-normal text-faint tnum">{num(total)}</span>
+      </h3>
+      {counts.length === 0 ? (
+        <p className="text-sm text-muted">{empty}</p>
+      ) : (
+        <ul className="grid grid-cols-2 gap-2 sm:grid-cols-4" data-testid={testId}>
+          {counts.map(([kind, n]) => (
+            <li key={kind} className="rounded-md border border-line bg-raised px-3 py-2">
+              <p className="text-xs text-faint">{humanize(kind)}</p>
+              <p className="text-lg font-semibold tnum" data-op={kind}>
+                {num(n)}
+              </p>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 function Section({ title, total, shown, children }: { title: string; total: number; shown: number; children: React.ReactNode }) {
   return (
     <section aria-label={title} className="flex flex-col gap-2">
@@ -170,8 +194,7 @@ function ShowAction({ presentationId, showId, show, action, onChanged }: { prese
   const [confirming, setConfirming] = useState(false);
   const text = SHOW_ACTIONS[action];
   const run = useMutation({
-    // These paths are not in the generated schema yet, so the call goes through `request`.
-    mutationFn: () => request<PresentationShow>("post", `/presentations/{id}/shows/{show_id}/${action}`, { params: { id: presentationId, show_id: showId } }),
+    mutationFn: () => api.post<PresentationShow>(`/presentations/{id}/shows/{show_id}/${action}`, { params: { id: presentationId, show_id: showId } }),
     onSuccess: (s) => {
       toast.ok(text.done, s.title);
       setConfirming(false);
@@ -259,25 +282,7 @@ export function PlanPreview({ plan, onLayoutChanged }: { plan: Plan; onLayoutCha
         </div>
       ) : null}
 
-      <section aria-label="Operation counts" className="flex flex-col gap-2">
-        <h3 className="flex items-baseline gap-2 text-sm font-semibold">
-          Operations <span className="text-xs font-normal text-faint tnum">{num(plan.ops_total)}</span>
-        </h3>
-        {counts.length === 0 ? (
-          <p className="text-sm text-muted">Nothing to do: the published tree already matches.</p>
-        ) : (
-          <ul className="grid grid-cols-2 gap-2 sm:grid-cols-4" data-testid="plan-op-counts">
-            {counts.map(([kind, n]) => (
-              <li key={kind} className="rounded-md border border-line bg-raised px-3 py-2">
-                <p className="text-xs text-faint">{humanize(kind)}</p>
-                <p className="text-lg font-semibold tnum" data-op={kind}>
-                  {num(n)}
-                </p>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+      <OpCounts counts={counts} total={plan.ops_total} empty="Nothing to do: the published tree already matches." testId="plan-op-counts" />
 
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <Count label="Removals" value={plan.removals} tone={overGate ? "danger" : "warn"} />
@@ -1485,25 +1490,7 @@ export function ConversionPlan({ plan }: { plan: Conversion }) {
         A dry run: nothing was changed. In {modeLabel(plan.to_mode)} mode the published tree would hold <strong className="text-fg tnum">{num(plan.desired.links)}</strong> links in{" "}
         <strong className="text-fg tnum">{num(plan.desired.shows)}</strong> shows.
       </p>
-      <section aria-label="Operation counts" className="flex flex-col gap-2">
-        <h3 className="flex items-baseline gap-2 text-sm font-semibold">
-          Operations <span className="text-xs font-normal text-faint tnum">{num(plan.ops_total)}</span>
-        </h3>
-        {counts.length === 0 ? (
-          <p className="text-sm text-muted">No operation on disk: only the mode would change.</p>
-        ) : (
-          <ul className="grid grid-cols-2 gap-2 sm:grid-cols-4" data-testid="conversion-op-counts">
-            {counts.map(([kind, n]) => (
-              <li key={kind} className="rounded-md border border-line bg-raised px-3 py-2">
-                <p className="text-xs text-faint">{humanize(kind)}</p>
-                <p className="text-lg font-semibold tnum" data-op={kind}>
-                  {num(n)}
-                </p>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+      <OpCounts counts={counts} total={plan.ops_total} empty="No operation on disk: only the mode would change." testId="conversion-op-counts" />
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <Count label={`Removals (${percent(plan.remove_fraction)} of ${num(plan.owned_links)} links)`} value={plan.removals} tone={plan.remove_fraction > REMOVE_GATE ? "danger" : "warn"} />
         <Count label="Held operations" value={plan.held_total} tone="warn" />
@@ -1674,13 +1661,6 @@ export function ConvertDialog({ presentation, onClose }: { presentation: Present
 
 /* ---------- Delete ---------- */
 
-interface InUse {
-  shows?: number;
-  seasons?: number;
-  links?: number;
-  [key: string]: unknown;
-}
-
 /**
  * Deleting a presentation. One that owns nothing goes at once. One that
  * owns published entries is refused by the server until `unpublish` is
@@ -1702,7 +1682,7 @@ export function DeletePresentationDialog({ presentation, onClose }: { presentati
   const err = remove.error instanceof ApiError ? remove.error : null;
   const inUse = err?.code === "presentation_in_use";
   const incomplete = err?.code === "unpublish_incomplete";
-  const counts = inUse && err.details && typeof err.details === "object" ? Object.entries(err.details as InUse).filter(([, v]) => typeof v === "number" && v > 0) : [];
+  const counts = inUse && err.details && typeof err.details === "object" ? Object.entries(err.details).filter(([, v]) => typeof v === "number" && v > 0) : [];
   const ready = !inUse || (unpublish && typed === presentation.name);
   return (
     <Dialog
@@ -1758,8 +1738,7 @@ export function DeletePresentationDialog({ presentation, onClose }: { presentati
             <strong className="text-danger">The unpublish stopped part-way.</strong> The publisher held an entry back (it drifted, or its target is on a mount that is not healthy), so the presentation was kept. Preview its plan to see what is held.
           </p>
         ) : null}
-        {err && !inUse && !incomplete ? <ErrorState error={err} title="The presentation was not deleted" /> : null}
-        {remove.error && !err ? <ErrorState error={remove.error} title="The presentation was not deleted" /> : null}
+        {remove.error && !inUse && !incomplete ? <ErrorState error={remove.error} title="The presentation was not deleted" /> : null}
       </div>
     </Dialog>
   );

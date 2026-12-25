@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"net/http"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 
@@ -58,16 +59,11 @@ func realFolders(ctx context.Context, fsys fsmeta.FS, root db.StorageRoot, rel s
 			if err != nil {
 				return err
 			}
-			found := false
-			for _, e := range entries {
-				if e.Name == part {
-					typ, found = e.Type, true
-					break
-				}
-			}
-			if !found {
+			i := slices.IndexFunc(entries, func(e fsmeta.Entry) bool { return e.Name == part })
+			if i < 0 {
 				return fs.ErrNotExist
 			}
+			typ = entries[i].Type
 		} else {
 			info, err := fsys.Lstat(ctx, next)
 			if err != nil {
@@ -207,11 +203,7 @@ func refsDTO(refs []domain.EpisodeRef) any {
 	if len(refs) == 0 {
 		return nil
 	}
-	out := make([]M, len(refs))
-	for i, r := range refs {
-		out[i] = M{"aid": r.AID, "kind": string(r.Kind), "number": r.Number, "label": r.Label()}
-	}
-	return out
+	return refList(refs)
 }
 
 // handleImportPreview is POST /storage/roots/{id}/import/preview: what the
@@ -370,22 +362,7 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request) error {
 				fields[at+".episodes"] = "a percent range is set in Review, after the import"
 			}
 		}
-		refs, err := validateEpisodes(f.Episodes, data)
-		var apiErr *Error
-		if errors.As(err, &apiErr) {
-			if d, isMap := apiErr.Details.(map[string]any); isMap {
-				if fm, isFields := d["fields"].(map[string]string); isFields {
-					for k, v := range fm {
-						fields[at+"."+k] = v
-					}
-					continue
-				}
-			}
-			fields[at+".episodes"] = apiErr.Message
-			continue
-		} else if err != nil {
-			return err
-		}
+		refs := episodeFields(f.Episodes, data, at+".episodes", fields)
 		files = append(files, importer.ManualFile{Path: t.Path, Size: t.Size, Refs: refs})
 	}
 	if len(fields) > 0 {

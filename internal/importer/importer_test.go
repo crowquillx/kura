@@ -225,21 +225,19 @@ func TestImportIdentifiesAndIsIdempotent(t *testing.T) {
 	}
 	// File 103 has only the wrong link: the release name is the lone
 	// dissenter, and a person decides.
-	for _, suffix := range []string{"Naruto.103.v4.480p.DVD.Dual-Audio.FLAC2.0.Hi10P.x264-JySzE.mkv"} {
-		wrong := v.asset(suffix)
-		if wrong.Ident.Status != "review" || wrong.Ident.Tier != "weak" || wrong.Ident.Reason != "positional_conflict" || len(wrong.Eps) != 0 {
-			t.Errorf("%s: %+v eps %v", suffix, wrong.Ident, wrong.Eps)
+	wrong := v.asset("Naruto.103.v4.480p.DVD.Dual-Audio.FLAC2.0.Hi10P.x264-JySzE.mkv")
+	if wrong.Ident.Status != "review" || wrong.Ident.Tier != "weak" || wrong.Ident.Reason != "positional_conflict" || len(wrong.Eps) != 0 {
+		t.Errorf("file with only the wrong link: %+v eps %v", wrong.Ident, wrong.Eps)
+	}
+	ev, _ := v.st.Q().ListEvidence(v.ctx, wrong.Ident.ID)
+	conflicts := 0
+	for _, e := range ev {
+		if e.Verdict == "conflicts" && e.Candidates != "[]" {
+			conflicts++
 		}
-		ev, _ := v.st.Q().ListEvidence(v.ctx, wrong.Ident.ID)
-		conflicts := 0
-		for _, e := range ev {
-			if e.Verdict == "conflicts" && e.Candidates != "[]" {
-				conflicts++
-			}
-		}
-		if conflicts < 3 {
-			t.Errorf("%s: want conflicting evidence with candidates stored, got %d of %d rows", suffix, conflicts, len(ev))
-		}
+	}
+	if conflicts < 3 {
+		t.Errorf("want conflicting evidence with candidates stored, got %d of %d rows", conflicts, len(ev))
 	}
 	local := v.asset("S01E05 - 005 - You Failed! [DVD]-Local.mkv")
 	if local.Size != 555 || local.Ident.Status != "auto" || local.Ident.Confidence != 0.70 || strings.Join(local.Eps, ",") != "5" {

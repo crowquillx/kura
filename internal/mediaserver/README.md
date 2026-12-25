@@ -6,7 +6,6 @@ Tells a media server which directories of Kura's published library changed. It s
 
 - `Notifier` is the interface: `ScanDir(ctx, dir)` and `Check(ctx)`.
 - `silo.Client` is the Silo implementation.
-- `Coalescer` gathers bursts.
 - `NewHTTPClient` is the guarded HTTP client.
 
 ## The Silo request
@@ -39,7 +38,7 @@ Stored as one JSON value under the settings key `media_server`:
 
 ## Coalescing and retries
 
-- `Coalescer`: a batch is handed on after 5 s without a new report, at 100 directories, or 30 s after the first report, whichever comes first. A directory whose ancestor is in the batch is dropped. It holds its batch in memory. **`internal/app` no longer uses it**: since 2026-11-30 the pending batch is a `notify_media_server` job row created at publish time (see `internal/app/README.md`), which uses only `Minimal` from here. The type stays for callers that want an in-memory burst filter.
+- The pending batch is a `notify_media_server` job row created at publish time (see `internal/app/README.md`). It uses `Minimal` from here, which drops a directory whose ancestor is in the batch.
 - `silo.Client` tries a request up to three times, waiting 0.5 s, then 1 s (capped at 10 s), on a transport error, a `5xx` or a `429`. Any other `4xx`, a redirect and a refused address are `PermanentError`: not retried.
 - Every HTTP request is reported through `OnAttempt`; the application records each as an `events` row of kind `media_server.request` and counts it for the metrics endpoint.
 
@@ -47,7 +46,7 @@ Silo's documentation calls the scan operation non-retryable: it has no idempoten
 
 ## Outbound safety
 
-The rule lives in `internal/netguard` since 2026-11-30, because the indexer, backend, SeaDex and index clients share it. `CheckURL`, `AddressAllowed`, `NewHTTPClient` and `ErrBlockedAddress` here call it.
+The rule lives in `internal/netguard` since 2026-11-30, because the indexer, backend, SeaDex and index clients share it. `CheckURL`, `NewHTTPClient` and `ErrBlockedAddress` here call it.
 
 - Only `http` and `https` URLs.
 - The address check runs in the dialer, on the address actually connected to, after name resolution. A name that resolves to a refused address is refused too.

@@ -167,12 +167,6 @@ export const IconLogout = (p: P) => (
     <path d="M6.5 2.5h-3a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h3M10.5 5 13.5 8l-3 3M13.5 8H6.5" />
   </Svg>
 );
-export const IconKey = (p: P) => (
-  <Svg {...p}>
-    <circle cx="5.25" cy="10.75" r="2.75" />
-    <path d="m7.25 8.75 6-6M11 5l1.75 1.75M9.5 6.5l1.25 1.25" />
-  </Svg>
-);
 export const IconHelp = (p: P) => (
   <Svg {...p}>
     <circle cx="8" cy="8" r="5.75" />
@@ -192,11 +186,6 @@ export const IconLink = (p: P) => (
 export const IconPlay = (p: P) => (
   <Svg {...p}>
     <path d="M4.5 3.25v9.5L12.5 8z" />
-  </Svg>
-);
-export const IconDot = (p: P) => (
-  <Svg {...p}>
-    <circle cx="8" cy="8" r="3" fill="currentColor" stroke="none" />
   </Svg>
 );
 export const IconChevronUp = (p: P) => (

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crowquillx/kura/internal/store"
 	"github.com/crowquillx/kura/internal/store/db"
 )
 
@@ -110,8 +111,8 @@ func TestScopedKeyRouteTable(t *testing.T) {
 	// Scopes that cannot be read limit the key to nothing: they never
 	// widen it.
 	for raw, want := range map[string]string{"": "[]", "[]": "[]", `["read:mapping"]`: "[read:mapping]", "{}": "[invalid]", "nonsense": "[invalid]"} {
-		if got := fmt.Sprint(parseScopes(raw)); got != want {
-			t.Errorf("parseScopes(%q) = %s, want %s", raw, got, want)
+		if got := fmt.Sprint(store.ParseAPIKeyScopes(raw)); got != want {
+			t.Errorf("ParseAPIKeyScopes(%q) = %s, want %s", raw, got, want)
 		}
 	}
 	if scopeAllows([]string{"invalid"}, []string{ScopeReadMapping}) || scopeAllows([]string{ScopeReadMapping}, nil) {

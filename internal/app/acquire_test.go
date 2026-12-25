@@ -135,7 +135,6 @@ func newAcqRig(t *testing.T) *acqRig {
 	now := r.a.Store.Now()
 	_, err = q.InsertPresentation(ctx, db.InsertPresentationParams{Name: "anime", RootPath: r.pub, Mode: "anidb", NamingOptions: "{}", CreatedAt: now})
 	r.must(err)
-	raw := func(v any) json.RawMessage { b, _ := json.Marshal(v); return b }
 	invalid, err := r.a.SetSettings(ctx, map[string]json.RawMessage{SettingPublishAuto: raw(true)})
 	if err != nil || len(invalid) != 0 {
 		t.Fatal(invalid, err)
@@ -758,11 +757,7 @@ func TestRestartAtEveryStep(t *testing.T) {
 func TestUsenetSubmitIsNotRepeated(t *testing.T) {
 	r := newAcqRig(t)
 	ctx := r.ctx
-	q := r.a.Store.Q()
-	now := r.a.Store.Now()
-	_, err := q.InsertBackend(ctx, db.InsertBackendParams{Name: "decypharr-usenet", Kind: acquire.KindDecypharrUsenet, BaseUrl: r.dec.Server.URL, Secret: acqToken,
-		Category: "kura", DownloadDir: "/downloads", Enabled: 1, CreatedAt: now, UpdatedAt: now})
-	r.must(err)
+	r.addUsenetBackend()
 	item := testfakes.Item{Title: relUsenet, Size: 800 << 20, IndexerID: 2, Indexer: "Usenet", NyaaID: 107, Usenet: true, Published: at}
 	url := r.prow.DownloadURL(item)
 	r.dec.NZB(url, relUsenet, false, testfakes.FakeFile{Name: relUsenet + ".mkv", Size: 800 << 20})

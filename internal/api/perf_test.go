@@ -89,37 +89,13 @@ func TestRoutePerformance(t *testing.T) {
 	h.setupAndLogin()
 	libID, _ := h.addRoots()
 	start := time.Now()
-	job := h.want(h.do("POST", fmt.Sprintf("/storage/roots/%v/scan", libID), nil), 202)
-	jobID := job.Body["job_id"]
-	if jobID == nil {
-		jobID = job.Body["id"]
-	}
-	for deadline := time.Now().Add(10 * time.Minute); ; {
-		j := h.want(h.do("GET", fmt.Sprintf("/jobs/%v", jobID), nil), 200).Body
-		if j["state"] == "succeeded" {
-			break
-		}
-		if j["state"] == "failed" || time.Now().After(deadline) {
-			t.Fatalf("scan job: %v", j)
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
+	h.runJobWithin(fmt.Sprintf("/storage/roots/%v/scan", libID), nil, 10*time.Minute, 200*time.Millisecond)
 	t.Logf("scan of %d links through the API: %s", animeCount*perAnime*2, time.Since(start).Round(time.Millisecond))
 	pubRoot := filepath.Join(t.TempDir(), "published")
 	h.must(os.Mkdir(pubRoot, 0o755))
 	pres := h.want(h.do("POST", "/presentations", M{"name": "anime", "root_path": pubRoot, "mode": "anidb"}), 201).Body["id"]
 	start = time.Now()
-	pub := h.want(h.do("POST", fmt.Sprintf("/presentations/%v/publish", pres), nil), 202)
-	for deadline := time.Now().Add(10 * time.Minute); ; {
-		j := h.want(h.do("GET", fmt.Sprintf("/jobs/%v", pub.Body["job_id"]), nil), 200).Body
-		if j["state"] == "succeeded" {
-			break
-		}
-		if j["state"] == "failed" || time.Now().After(deadline) {
-			t.Fatalf("publish job: %v", j)
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
+	h.runJobWithin(fmt.Sprintf("/presentations/%v/publish", pres), nil, 10*time.Minute, 200*time.Millisecond)
 	t.Logf("publish of %d links through the API: %s", animeCount*perAnime, time.Since(start).Round(time.Millisecond))
 	doc := h.want(h.do("GET", "/quality-profiles/default", nil), 200)
 	profile := h.want(h.do("POST", "/quality-profiles", M{"name": "default", "document": doc.Body["document"]}), 201).Body["id"]

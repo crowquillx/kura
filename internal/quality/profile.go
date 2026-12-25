@@ -11,6 +11,7 @@ package quality
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -257,12 +258,7 @@ func DefaultGroups() GroupRule {
 }
 
 func oneOf(v string, allowed ...string) bool {
-	for _, a := range allowed {
-		if v == a {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(allowed, v)
 }
 
 // Normalize fills the empty fields of a profile with their neutral values,
@@ -463,10 +459,5 @@ func (g GroupRule) rejected(group string) bool {
 }
 
 func indexFold(list []string, v string) int {
-	for i, x := range list {
-		if strings.EqualFold(x, v) {
-			return i
-		}
-	}
-	return -1
+	return slices.IndexFunc(list, func(x string) bool { return strings.EqualFold(x, v) })
 }

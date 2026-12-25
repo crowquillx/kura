@@ -170,22 +170,16 @@ func (a *App) SystemTasks(ctx context.Context) ([]SystemTask, error) {
 		if !t.Scheduled {
 			continue
 		}
-		if t.Last == nil {
-			t.NextAt = now
-			continue
-		}
-		if t.Last.State == "queued" || t.Last.State == "running" {
+		if t.Last != nil && (t.Last.State == "queued" || t.Last.State == "running") {
 			continue
 		}
 		// The scheduler's own rule (worker.Scheduler.RunOnce): due once the
 		// newest job was created at least Every ago.
-		if created, err := store.ParseTime(t.Last.CreatedAt); err == nil {
-			t.NextAt = created.Add(t.Every)
-			if t.NextAt.Before(now) {
-				t.NextAt = now
+		t.NextAt = now
+		if t.Last != nil {
+			if created, err := store.ParseTime(t.Last.CreatedAt); err == nil && created.Add(t.Every).After(now) {
+				t.NextAt = created.Add(t.Every)
 			}
-		} else {
-			t.NextAt = now
 		}
 	}
 	return out, nil

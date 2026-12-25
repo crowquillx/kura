@@ -224,18 +224,6 @@ type IdentifyStats struct {
 	ByStatus   map[string]int `json:"by_status,omitempty"` // of those created
 }
 
-// setting reads a JSON setting as Store.Setting does, through the read pool.
-func (e *Engine) setting(ctx context.Context, key string, dst any) (found bool, err error) {
-	v, err := e.Store.R().GetSetting(ctx, key)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return true, json.Unmarshal([]byte(v), dst)
-}
-
 // newSession returns a session with the storage roots, the match rules and
 // the settings, and nothing of the library.
 func (e *Engine) newSession(ctx context.Context) (*session, error) {
@@ -259,11 +247,11 @@ func (e *Engine) newSession(ctx context.Context) (*session, error) {
 		s.rules = append(s.rules, identify.Rule{ScopeKind: r.ScopeKind, ScopeValue: r.ScopeValue, Action: r.Action, AID: int(r.AnidbAid.Int64), Offset: int(r.EpisodeOffset),
 			HasSeason: r.Season >= 0, Season: int(max(r.Season, 0))})
 	}
-	if _, err := e.setting(ctx, SettingAutoThreshold, &s.opt.AutoThreshold); err != nil {
+	if _, err := e.Store.ReadSetting(ctx, SettingAutoThreshold, &s.opt.AutoThreshold); err != nil {
 		return nil, fmt.Errorf("setting %s: %w", SettingAutoThreshold, err)
 	}
 	var floor float64
-	if found, err := e.setting(ctx, SettingMinBytesPerEpisode, &floor); err != nil {
+	if found, err := e.Store.ReadSetting(ctx, SettingMinBytesPerEpisode, &floor); err != nil {
 		return nil, fmt.Errorf("setting %s: %w", SettingMinBytesPerEpisode, err)
 	} else if found {
 		// The identifier reads 0 as "use the default"; the setting's 0
@@ -274,7 +262,7 @@ func (e *Engine) newSession(ctx context.Context) (*session, error) {
 	}
 	s.folderOpt.AutoThreshold = s.opt.AutoThreshold
 	var minFiles float64
-	if found, err := e.setting(ctx, SettingFolderMinFiles, &minFiles); err != nil {
+	if found, err := e.Store.ReadSetting(ctx, SettingFolderMinFiles, &minFiles); err != nil {
 		return nil, fmt.Errorf("setting %s: %w", SettingFolderMinFiles, err)
 	} else if found {
 		// As with the size floor: the function reads 0 as "the default",
@@ -283,7 +271,7 @@ func (e *Engine) newSession(ctx context.Context) (*session, error) {
 			s.folderOpt.MinFiles = -1
 		}
 	}
-	if _, err := e.setting(ctx, SettingFolderMinAgreement, &s.folderOpt.MinAgreement); err != nil {
+	if _, err := e.Store.ReadSetting(ctx, SettingFolderMinAgreement, &s.folderOpt.MinAgreement); err != nil {
 		return nil, fmt.Errorf("setting %s: %w", SettingFolderMinAgreement, err)
 	}
 	return s, nil
@@ -414,19 +402,15 @@ func (s *session) rememberEpisode(animeID int64, kind domain.EpKind, number, id 
 	s.eps[k][kind] = id
 }
 
-// releaseName returns the path the release parse is made from: the content
+// ReleaseName returns the path the release parse is made from: the content
 // path inside its root, without the root's sentinel directory, which is a
 // fixed part of the mount and not of any release.
-func releaseName(root db.StorageRoot, rel string) string {
+func ReleaseName(root db.StorageRoot, rel string) string {
 	if root.Sentinel != "" && strings.HasPrefix(rel, root.Sentinel+"/") {
 		return rel[len(root.Sentinel)+1:]
 	}
 	return rel
 }
-
-// ReleaseName is the path a release is parsed from: an asset's path inside
-// its mount without the mount's sentinel directory.
-func ReleaseName(root db.StorageRoot, rel string) string { return releaseName(root, rel) }
 
 // ReleaseFolder is the scope value of a "release_folder" match rule for an
 // asset: the directory that holds the file inside its mount. It is empty for
@@ -435,7 +419,7 @@ func ReleaseFolder(root db.StorageRoot, rel string) string {
 	if root.Kind != "mount" {
 		return ""
 	}
-	if d := path.Dir(releaseName(root, rel)); d != "." {
+	if d := path.Dir(ReleaseName(root, rel)); d != "." {
 		return path.Base(d)
 	}
 	return ""
@@ -464,7 +448,7 @@ func (s *session) input(a assetRow, links []string) identify.Input {
 	}
 	if root.Kind == "mount" {
 		in.HasRelease = true
-		in.Release = s.parse(releaseName(root, a.rel))
+		in.Release = s.parse(ReleaseName(root, a.rel))
 		in.ReleaseFolder = ReleaseFolder(root, a.rel)
 	} else if len(in.Sources) == 0 {
 		in.Sources = []identify.Source{{Path: a.rel, Parsed: s.parse(a.rel)}}
@@ -1233,22 +1217,7 @@ func (e *Engine) ConfirmWith(ctx context.Context, assetID int64, refs []domain.E
 	if len(refs) == 0 {
 		return errors.New("importer: confirm needs at least one episode")
 	}
-	s, err := e.newSession(ctx)
-	if err != nil {
-		return err
-	}
-	res := manualResult(refs, note)
-	return e.Store.Tx(ctx, func(q *db.Queries) error {
-		if _, err := q.GetAsset(ctx, assetID); errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("%w: %d", ErrNoAsset, assetID)
-		} else if err != nil {
-			return err
-		}
-		if err := s.persist(ctx, q, assetID, res, res.Hash(), true, nil); err != nil || after == nil {
-			return err
-		}
-		return after(q)
-	})
+	return e.confirm(ctx, []Confirmation{{AssetID: assetID, Refs: refs, Note: note}}, after)
 }
 
 // Confirmation is one asset and the episodes a person gives it.
@@ -1266,6 +1235,12 @@ func (e *Engine) ConfirmMany(ctx context.Context, items []Confirmation) error {
 			return fmt.Errorf("importer: confirm asset %d needs at least one episode", it.AssetID)
 		}
 	}
+	return e.confirm(ctx, items, nil)
+}
+
+// confirm stores the decisions, then runs after unless it is nil, in one
+// transaction.
+func (e *Engine) confirm(ctx context.Context, items []Confirmation, after func(q *db.Queries) error) error {
 	s, err := e.newSession(ctx)
 	if err != nil {
 		return err
@@ -1282,7 +1257,10 @@ func (e *Engine) ConfirmMany(ctx context.Context, items []Confirmation) error {
 				return err
 			}
 		}
-		return nil
+		if after == nil {
+			return nil
+		}
+		return after(q)
 	})
 }
 
@@ -1349,15 +1327,9 @@ func (e *Engine) Reopen(ctx context.Context, assetID int64, note string) error {
 		if !has || !cur.manual || cur.status == identify.StatusReview {
 			return ErrNotADecision
 		}
-		srcs, err := q.ListAssetSourcesOfAsset(ctx, assetID)
+		links, err := presentLinks(ctx, q, assetID)
 		if err != nil {
 			return err
-		}
-		var links []string
-		for _, src := range srcs {
-			if src.Present != 0 {
-				links = append(links, src.LinkPath)
-			}
 		}
 		row := assetRow{id: a.ID, rootID: a.StorageRootID, rel: a.RelPath, size: a.Size, state: a.State, hints: a.IdentHints}
 		s.judged = []assetRow{row}
@@ -1388,15 +1360,27 @@ func (e *Engine) Reopen(ctx context.Context, assetID int64, note string) error {
 	})
 }
 
+// presentLinks returns the library links that point at an asset now.
+func presentLinks(ctx context.Context, q *db.Queries, assetID int64) ([]string, error) {
+	srcs, err := q.ListAssetSourcesOfAsset(ctx, assetID)
+	if err != nil {
+		return nil, err
+	}
+	var links []string
+	for _, src := range srcs {
+		if src.Present != 0 {
+			links = append(links, src.LinkPath)
+		}
+	}
+	return links, nil
+}
+
 // persistReopen stores the result of a reopen over a manual decision.
 func (s *session) persistReopen(ctx context.Context, q *db.Queries, assetID int64, res identify.Result, manual bool) error {
-	if manual {
-		return s.persist(ctx, q, assetID, res, res.Hash(), true, nil)
-	}
 	// The identifier's own review replaces the decision: written as a
 	// manual write so that persist accepts it, then handed back to the
 	// identifier.
-	if err := s.persist(ctx, q, assetID, res, res.Hash(), true, nil); err != nil {
+	if err := s.persist(ctx, q, assetID, res, res.Hash(), true, nil); err != nil || manual {
 		return err
 	}
 	cur := s.idents[assetID]

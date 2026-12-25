@@ -302,20 +302,10 @@ describe("WebhookDeliveries", () => {
   const ALL = [delivery(3, "failed", { attempts: 8, http_status: 500, last_error: "the receiver answered 500", count: 4 }), delivery(2, "delivered"), delivery(1, "delivered")];
 
   it("lists the messages with their state, and filters by status on the server", async () => {
-    const queries: string[] = [];
-    const real = stubApi((c) => {
+    const calls = stubApi((c) => {
       if (!c.path.endsWith("/deliveries")) return undefined;
-      return { status: 200, body: { items: ALL, total: ALL.length, limit: 25, offset: 0 } };
-    });
-    // The stub drops the query; read it from fetch itself.
-    const inner = globalThis.fetch;
-    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
-      const u = new URL(String(input), "http://kura.test");
-      queries.push(u.search);
-      if (u.searchParams.get("status") === "failed") {
-        return Promise.resolve(new Response(JSON.stringify({ items: [ALL[0]], total: 1, limit: 25, offset: 0 }), { status: 200, headers: { "Content-Type": "application/json" } }));
-      }
-      return inner(input, init);
+      const items = c.query.get("status") === "failed" ? [ALL[0]] : ALL;
+      return { status: 200, body: { items, total: items.length, limit: 25, offset: 0 } };
     });
     const user = userEvent.setup();
     renderWithQuery(<WebhookDeliveries webhook={{ id: 1, name: "ops" }} />);
@@ -328,11 +318,11 @@ describe("WebhookDeliveries", () => {
     // The data object as sent, behind a disclosure.
     expect(within(rows[0] as HTMLElement).getByTestId("webhook-delivery-data")).toHaveTextContent('"aid": 239');
     expect(screen.getByText("3 messages")).toBeInTheDocument();
-    expect(real[0]?.path).toBe("/webhooks/1/deliveries");
+    expect(calls[0]?.path).toBe("/webhooks/1/deliveries");
 
     await user.selectOptions(screen.getByRole("combobox", { name: "Delivery status" }), "failed");
     await waitFor(() => expect(screen.getAllByTestId("webhook-delivery")).toHaveLength(1));
-    expect(queries.at(-1)).toContain("status=failed");
+    expect(calls.at(-1)?.query.get("status")).toBe("failed");
     expect(screen.getByRole("button", { name: "Refresh" })).toBeInTheDocument();
   });
 

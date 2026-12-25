@@ -113,13 +113,9 @@ type seen struct {
 func (e *Engine) Reconcile(ctx context.Context) (ReconcileReport, error) {
 	var rep ReconcileReport
 	q := e.Store.Q()
-	roots, err := q.ListStorageRoots(ctx)
+	rootOf, err := rootsByID(ctx, q)
 	if err != nil {
 		return rep, err
-	}
-	rootOf := map[int64]db.StorageRoot{}
-	for _, r := range roots {
-		rootOf[r.ID] = r
 	}
 	healthy := map[int64]bool{}
 	probe := func(id int64) bool {
@@ -271,10 +267,7 @@ func (e *Engine) Reconcile(ctx context.Context) (ReconcileReport, error) {
 			if a.ImportStep == "" {
 				continue // not imported yet: Advance owns it
 			}
-			s, ok := seenOf[a.ID]
-			if !ok {
-				continue
-			}
+			s := seenOf[a.ID]
 			rep.Checked++
 			mountDown, missing, present := s.obs.mountDown, s.obs.missing, s.obs.present
 			held := false

@@ -153,18 +153,6 @@ func (q *Queries) DeleteBlock(ctx context.Context, id int64) (int64, error) {
 	return result.RowsAffected()
 }
 
-const deleteExpiredBlocks = `-- name: DeleteExpiredBlocks :execrows
-DELETE FROM blocklist WHERE expires_at IS NOT NULL AND expires_at <= ?1
-`
-
-func (q *Queries) DeleteExpiredBlocks(ctx context.Context, now sql.NullString) (int64, error) {
-	result, err := q.exec(ctx, q.deleteExpiredBlocksStmt, deleteExpiredBlocks, now)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
 const deleteIndexer = `-- name: DeleteIndexer :execrows
 DELETE FROM indexers WHERE id = ?
 `

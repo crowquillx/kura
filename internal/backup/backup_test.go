@@ -113,7 +113,7 @@ func rebuild(t *testing.T, entries []tar.Header, bodies []string, m *Manifest) *
 }
 
 func TestExtractRefuses(t *testing.T) {
-	good, m := archive(t)
+	good, _ := archive(t)
 	sum := sha256.Sum256([]byte("db"))
 	db := File{Path: DatabaseName, Size: 2, SHA256: hex.EncodeToString(sum[:])}
 	cases := []struct {
@@ -152,7 +152,6 @@ func TestExtractRefuses(t *testing.T) {
 	if _, err := Extract(rebuild(t, []tar.Header{{Name: DatabaseName}}, []string{"db"}, &Manifest{Format: Format, Files: []File{db}}), filepath.Join(t.TempDir(), "stage")); err != nil {
 		t.Errorf("the minimal archive: %v", err)
 	}
-	_ = m
 	for _, p := range []string{"datasets/a/../b", "datasets//a", "datasets/./a", "", "datasets", "images\\x"} {
 		if CheckPath(p) == nil {
 			t.Errorf("CheckPath(%q) accepted", p)

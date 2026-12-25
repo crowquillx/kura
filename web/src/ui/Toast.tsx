@@ -1,11 +1,11 @@
 import { useSyncExternalStore } from "react";
 import { describeError } from "../api/client";
 import { cx } from "../lib/format";
-import { IconAlert, IconCheck, IconInfo, IconX } from "./icons";
+import { IconAlert, IconCheck, IconX } from "./icons";
 
 export interface ToastItem {
   id: number;
-  tone: "ok" | "error" | "info";
+  tone: "ok" | "error";
   message: string;
   detail?: string | undefined;
   /** One thing a person can do about the message, such as undo. Using it dismisses the notification. */
@@ -34,7 +34,7 @@ function dismiss(id: number) {
   emit();
 }
 
-function push(tone: ToastItem["tone"], message: string, detail?: string, action?: ToastAction): number {
+function push(tone: ToastItem["tone"], message: string, detail?: string, action?: ToastAction) {
   const id = nextId++;
   items = [...items.slice(-3), { id, tone, message, detail, action }];
   timers.set(
@@ -43,14 +43,11 @@ function push(tone: ToastItem["tone"], message: string, detail?: string, action?
     setTimeout(() => dismiss(id), tone === "error" ? 9000 : action ? 10_000 : 4500),
   );
   emit();
-  return id;
 }
 
 export const toast = {
   ok: (message: string, detail?: string, action?: ToastAction) => push("ok", message, detail, action),
-  info: (message: string, detail?: string) => push("info", message, detail),
   error: (message: string, cause?: unknown) => push("error", message, cause === undefined ? undefined : describeError(cause)),
-  dismiss,
   /** For tests. */
   clear: () => {
     for (const t of timers.values()) clearTimeout(t);
@@ -60,8 +57,8 @@ export const toast = {
   },
 };
 
-const ICON = { ok: IconCheck, error: IconAlert, info: IconInfo };
-const COLOUR = { ok: "text-ok", error: "text-danger", info: "text-info" };
+const ICON = { ok: IconCheck, error: IconAlert };
+const COLOUR = { ok: "text-ok", error: "text-danger" };
 
 /** The live region. Mounted once, near the root. */
 export function Toaster() {

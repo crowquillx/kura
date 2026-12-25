@@ -167,16 +167,6 @@ func (u *UDP) open(ctx context.Context) error {
 	return nil
 }
 
-// LocalPort returns the bound local port, or 0 before the first command.
-func (u *UDP) LocalPort() int {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	if u.conn == nil {
-		return 0
-	}
-	return u.conn.LocalAddr().(*net.UDPAddr).Port
-}
-
 // LoggedIn reports whether a session is held.
 func (u *UDP) LoggedIn() bool {
 	u.mu.Lock()
@@ -477,20 +467,7 @@ func (u *UDP) Episode(ctx context.Context, eid int) (*EpisodeRecord, error) {
 	if eid <= 0 {
 		return nil, errors.New("anidb: EPISODE needs a positive episode ID")
 	}
-	return u.episode(ctx, []param{{"eid", strconv.Itoa(eid)}})
-}
-
-// EpisodeByNumber looks up an episode by anime and number, "7" or "S2"
-// (EPISODE aid=...&epno=...).
-func (u *UDP) EpisodeByNumber(ctx context.Context, aid int, epno string) (*EpisodeRecord, error) {
-	if _, _, err := ParseEpNo(epno, ""); err != nil || aid <= 0 {
-		return nil, errors.New("anidb: EPISODE needs a positive anime ID and an episode number")
-	}
-	return u.episode(ctx, []param{{"aid", strconv.Itoa(aid)}, {"epno", epno}})
-}
-
-func (u *UDP) episode(ctx context.Context, params []param) (*EpisodeRecord, error) {
-	r, err := u.command(ctx, "EPISODE", params)
+	r, err := u.command(ctx, "EPISODE", []param{{"eid", strconv.Itoa(eid)}})
 	if err != nil {
 		return nil, err
 	}
@@ -505,27 +482,4 @@ func (u *UDP) episode(ctx context.Context, params []param) (*EpisodeRecord, erro
 		return nil, ErrNotFound
 	}
 	return nil, fmt.Errorf("%w: EPISODE answered %d", ErrProtocol, r.Code)
-}
-
-// AnimeMinimal looks up a few fields of an anime (ANIME aid=...&amask=...).
-// The mask is unverified; see animeMaskFields.
-func (u *UDP) AnimeMinimal(ctx context.Context, aid int) (*AnimeRecord, error) {
-	if aid <= 0 {
-		return nil, errors.New("anidb: ANIME needs a positive anime ID")
-	}
-	r, err := u.command(ctx, "ANIME", []param{{"aid", strconv.Itoa(aid)}, {"amask", AnimeAMask}})
-	if err != nil {
-		return nil, err
-	}
-	switch r.Code {
-	case 230:
-		line, err := oneLine("ANIME", r)
-		if err != nil {
-			return nil, err
-		}
-		return decodeAnime(animeOrder, line)
-	case 330:
-		return nil, ErrNotFound
-	}
-	return nil, fmt.Errorf("%w: ANIME answered %d", ErrProtocol, r.Code)
 }

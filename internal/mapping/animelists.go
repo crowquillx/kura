@@ -5,6 +5,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -420,7 +421,7 @@ func alProvider(ds *Dataset, aid int, p alPlacement) {
 		// nothing about TMDB, so inherited absences are not emitted.
 		if kd := p.inherited[kind]; kd != nil {
 			const note = "inherited from tvdbseason row"
-			segs, cov, _ := alPairs(base, kd.pairs, StateDefault, note)
+			segs, _, _ := alPairs(base, kd.pairs, StateDefault, note)
 			var kept []domain.Segment
 			var keptCov []interval
 			for _, s := range segs {
@@ -430,10 +431,9 @@ func alProvider(ds *Dataset, aid int, p alPlacement) {
 				keptCov = append(keptCov, segInterval(&s))
 				kept = append(kept, cutAround(s, covered)...)
 			}
-			_ = cov
 			out = append(out, kept...)
 			covered = covered.union(keptCov)
-			segs, cov = alRanges(quiet(), aid, base, kd.ranges, StateDefault, note, covered)
+			segs, cov := alRanges(quiet(), aid, base, kd.ranges, StateDefault, note, covered)
 			out = append(out, segs...)
 			covered = covered.union(cov)
 		}
@@ -513,14 +513,7 @@ func alPairs(base domain.Segment, pairs map[int][]alTarget, state, note string) 
 			if t.num == 0 {
 				continue
 			}
-			dup := false
-			for _, r := range real {
-				if r == t {
-					dup = true
-					break
-				}
-			}
-			if !dup {
+			if !slices.Contains(real, t) {
 				real = append(real, t)
 			}
 		}
@@ -632,13 +625,7 @@ func alMovies(ds *Dataset, aid int, provider, attr, value string, rec *domain.An
 			ds.warnf("aid %d: %s value %q ignored", aid, attr, id)
 			continue
 		}
-		dup := false
-		for _, x := range ids {
-			if x == id {
-				dup = true
-			}
-		}
-		if !dup {
+		if !slices.Contains(ids, id) {
 			ids = append(ids, id)
 		}
 	}

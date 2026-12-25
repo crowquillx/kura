@@ -52,14 +52,10 @@ var ErrUnavailable = errors.New("extindex: unavailable")
 
 // Torrent is the index's record of one torrent.
 type Torrent struct {
-	ID       int    `json:"id"`
-	Title    string `json:"title"`
-	InfoHash string `json:"info_hash"`
 	// AID is the index's own AniDB anime association for the torrent. It is
 	// the index's claim, on the torrent and not on any file.
-	AID     int                     `json:"anidb_aid"`
-	IsBatch bool                    `json:"is_batch"`
-	Files   []identify.ExternalFile `json:"files"`
+	AID   int                     `json:"anidb_aid"`
+	Files []identify.ExternalFile `json:"files"`
 }
 
 type cached struct {
@@ -103,11 +99,8 @@ type wireFile struct {
 }
 
 type wireTorrent struct {
-	ID       int        `json:"id"`
-	Title    string     `json:"title"`
 	InfoHash string     `json:"info_hash"`
 	AID      *int       `json:"anidb_aid"`
-	IsBatch  bool       `json:"is_batch"`
 	Deleted  bool       `json:"deleted"`
 	Files    []wireFile `json:"files"`
 }
@@ -149,7 +142,7 @@ func (c *Client) Torrent(ctx context.Context, infoHash string) (*Torrent, error)
 		}
 		// Hash casing varies between new and imported entries.
 		if w != nil && !w.Deleted && release.NormalizeInfoHash(w.InfoHash) == hash {
-			out = &Torrent{ID: w.ID, Title: w.Title, InfoHash: hash, IsBatch: w.IsBatch, Files: []identify.ExternalFile{}}
+			out = &Torrent{Files: []identify.ExternalFile{}}
 			if w.AID != nil && *w.AID > 0 {
 				out.AID = *w.AID
 			}

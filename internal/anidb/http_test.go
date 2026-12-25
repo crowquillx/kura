@@ -133,13 +133,11 @@ func TestHTTPCacheAges(t *testing.T) {
 	r.fake.Set(finished)
 	r.fake.Set(airing)
 	c := r.client(nil)
-	get := func(aid int, force bool) FetchInfo {
+	get := func(aid int, force bool) {
 		t.Helper()
-		_, info, err := c.Anime(ctx, aid, force)
-		if err != nil {
+		if _, _, err := c.Anime(ctx, aid, force); err != nil {
 			t.Fatal(err)
 		}
-		return info
 	}
 	get(800001, false)
 	get(800003, false)
@@ -165,11 +163,10 @@ func TestHTTPCacheAges(t *testing.T) {
 	}
 	for _, s := range steps {
 		r.clock.Advance(s.advance)
-		info := get(s.aid, s.force)
+		get(s.aid, s.force)
 		if r.fake.Count() != s.want {
 			t.Fatalf("%s: %d requests, want %d", s.why, r.fake.Count(), s.want)
 		}
-		_ = info
 	}
 	if _, hits, _ := r.m.Snapshot(); len(hits) != 1 || hits[0].N != 6 {
 		t.Errorf("cache hits %+v, want 6", hits)

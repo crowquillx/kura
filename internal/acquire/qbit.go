@@ -111,16 +111,12 @@ func (b *qbit) login(ctx context.Context) error {
 func (b *qbit) call(ctx context.Context, c *netguard.Client, method, path string, body func() (string, []byte)) (netguard.Response, error) {
 	do := func() (netguard.Response, error) {
 		return c.Do(ctx, func(ctx context.Context) (*http.Request, error) {
-			var rd *bytes.Reader
+			var raw []byte
 			ct := ""
 			if body != nil {
-				var raw []byte
 				ct, raw = body()
-				rd = bytes.NewReader(raw)
-			} else {
-				rd = bytes.NewReader(nil)
 			}
-			req, err := http.NewRequestWithContext(ctx, method, b.cfg.BaseURL+path, rd)
+			req, err := http.NewRequestWithContext(ctx, method, b.cfg.BaseURL+path, bytes.NewReader(raw))
 			if err != nil {
 				return nil, errors.New("the backend URL is not valid")
 			}
@@ -153,13 +149,6 @@ func (b *qbit) Ping(ctx context.Context) (string, error) {
 		return version, err
 	}
 	return version, nil
-}
-
-type decypharrError struct {
-	Error     string `json:"error"`
-	Code      string `json:"code"`
-	Retryable bool   `json:"retryable"`
-	Permanent bool   `json:"permanent"`
 }
 
 func (b *qbit) Submit(ctx context.Context, p Payload, category string) (JobID, error) {
@@ -198,7 +187,9 @@ func (b *qbit) Submit(ctx context.Context, p Payload, category string) (JobID, e
 	if err != nil && res.Status == 0 {
 		return "", classify(res, err)
 	}
-	var de decypharrError
+	var de struct {
+		Code string `json:"code"`
+	}
 	_ = json.Unmarshal(res.Body, &de)
 	// Only the code says what a refusal means. A 404 without it is a
 	// wrong base URL or a proxy, not a cache miss, and a 502 without it is

@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -9,10 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/crowquillx/kura/internal/app"
 	"github.com/crowquillx/kura/internal/domain"
 	"github.com/crowquillx/kura/internal/fsmeta"
-	"github.com/crowquillx/kura/internal/testfakes"
 )
 
 // sonarrHarness is a server with the synthetic datasets, a quality profile,
@@ -28,17 +25,7 @@ func sonarrHarness(t *testing.T) (h *harness, key string, profile float64) {
 	if err := mem.Mount(mountRoot, 7); err != nil {
 		t.Fatal(err)
 	}
-	h = newHarness(t, harnessOptions{mem: mem, datasets: func(rt *app.App) error {
-		lists, animap, err := testfakes.WriteDatasets(t.TempDir())
-		if err != nil {
-			return err
-		}
-		if _, err := rt.Datasets().ImportFile(context.Background(), "anime-lists", lists); err != nil {
-			return err
-		}
-		_, err = rt.Datasets().ImportFile(context.Background(), "animap", animap)
-		return err
-	}})
+	h = newHarness(t, harnessOptions{mem: mem, datasets: syntheticDatasets(t)})
 	h.setupAndLogin()
 	ref := h.want(h.do("POST", "/storage/roots", M{"name": "shoko", "kind": "reference", "path": "/shoko"}), 201)
 	h.runJob(fmt.Sprintf("/storage/roots/%v/scan", ref.Body["id"]), nil)

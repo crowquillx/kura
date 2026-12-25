@@ -3,8 +3,9 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Dashboard } from "../api/types";
 import { todayISO } from "../lib/dates";
+import { LIBRARY_ONLY_PREF } from "../lib/prefs";
 import { renderRouted, stubApi } from "../test/server";
-import { DashboardPage, LIBRARY_ONLY_PREF, problemsOf, SetupPrompt, setupGaps } from "./Dashboard";
+import { DashboardPage, problemsOf, SetupPrompt, setupGaps } from "./Dashboard";
 
 const ROOT = { id: 1, name: "library", kind: "library", path: "/library", health: "healthy", healthy: true, reason: "", last_scan_at: null };
 

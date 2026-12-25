@@ -275,7 +275,17 @@ func (s *Store) Emit(ctx context.Context, q *db.Queries, kind string, payload an
 // Setting reads a JSON setting into dst. found is false, and dst untouched,
 // when the key is not set.
 func (s *Store) Setting(ctx context.Context, key string, dst any) (found bool, err error) {
-	v, err := s.q.GetSetting(ctx, key)
+	return readSetting(ctx, s.q, key, dst)
+}
+
+// ReadSetting is Setting through the read pool: it does not wait for the
+// writer.
+func (s *Store) ReadSetting(ctx context.Context, key string, dst any) (found bool, err error) {
+	return readSetting(ctx, s.rq, key, dst)
+}
+
+func readSetting(ctx context.Context, q *db.Queries, key string, dst any) (found bool, err error) {
+	v, err := q.GetSetting(ctx, key)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}

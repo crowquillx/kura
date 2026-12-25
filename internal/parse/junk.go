@@ -82,21 +82,6 @@ func junkSpans(s string) (lead, trail int) {
 	return lead, trail
 }
 
-// StripSiteJunk returns a release name without leading site banners and
-// trailing tracker tags; a file extension after a trailing tag is kept.
-// Parse does the same internally, so this is for showing a name to a person.
-func StripSiteJunk(name string) string {
-	base, ext := name, ""
-	if i := strings.LastIndexByte(name, '.'); i > 0 && i < len(name)-1 && containers[strings.ToLower(name[i+1:])] {
-		base, ext = name[:i], name[i:]
-	}
-	lead, trail := junkSpans(base)
-	if lead == 0 && trail == len(base) {
-		return name
-	}
-	return strings.TrimSpace(base[lead:trail]) + ext
-}
-
 // ruleSiteJunk blanks site banners and tracker tags in the text the
 // tokenizer reads, and records each as an info token. Blanking keeps every
 // byte offset, so the tokens of the rest of the name still index Raw.

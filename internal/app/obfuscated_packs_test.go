@@ -33,10 +33,7 @@ func newNZBRig(t *testing.T) *nzbRig {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Cleanup(func() { slog.SetDefault(old) })
 	r := &nzbRig{acqRig: newAcqRig(t), log: &buf}
-	now := r.a.Store.Now()
-	_, err := r.a.Store.Q().InsertBackend(r.ctx, db.InsertBackendParams{Name: "decypharr-usenet", Kind: acquire.KindDecypharrUsenet, BaseUrl: r.dec.Server.URL,
-		Secret: acqToken, Category: "kura", DownloadDir: "/downloads", Enabled: 1, CreatedAt: now, UpdatedAt: now})
-	r.must(err)
+	r.addUsenetBackend()
 	return r
 }
 
@@ -70,11 +67,7 @@ func (r *nzbRig) candidate(key string, nyaa int, title string, serve, fail bool,
 
 func (r *nzbRig) setPolicy(v string) {
 	r.t.Helper()
-	raw, _ := json.Marshal(v)
-	invalid, err := r.a.SetSettings(r.ctx, map[string]json.RawMessage{SettingObfuscatedPacks: raw})
-	if err != nil || len(invalid) != 0 {
-		r.t.Fatal(invalid, err)
-	}
+	r.must(r.a.SetSettingText(r.ctx, SettingObfuscatedPacks, v))
 }
 
 func (r *nzbRig) grab(action string, cands ...acquire.Candidate) int64 {

@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -193,11 +194,7 @@ type Config struct {
 
 // Validate checks a configuration before it is stored.
 func (c Config) Validate() error {
-	ok := false
-	for _, k := range Kinds {
-		ok = ok || k == c.Kind
-	}
-	if !ok {
+	if !slices.Contains(Kinds, c.Kind) {
 		return errors.New("kind must be one of " + strings.Join(Kinds, ", "))
 	}
 	if strings.TrimSpace(c.Name) == "" {

@@ -255,7 +255,7 @@ func FilesUserAgent(version string) string {
 	return "Kura/" + version + " (anime library manager; file record lookup)"
 }
 
-// NewFiles builds a client. state may be nil in tests of the parser only.
+// NewFiles builds a client.
 func NewFiles(cfg FilesConfig, state FilesState) *Files {
 	if cfg.DailyBudget <= 0 {
 		cfg.DailyBudget = DefaultFilesDailyBudget
@@ -268,18 +268,8 @@ func NewFiles(cfg FilesConfig, state FilesState) *Files {
 // Enabled reports whether the client may send requests.
 func (c *Files) Enabled() bool { return c != nil && c.cfg.BaseURL != "" }
 
-func (c *Files) now() time.Time {
-	if c.HTTP.Now != nil {
-		return c.HTTP.Now()
-	}
-	return time.Now()
-}
-
 func (c *Files) load(ctx context.Context) (filesState, error) {
 	var st filesState
-	if c.state == nil {
-		return st, nil
-	}
 	b, err := c.state.LoadFilesState(ctx)
 	if err != nil {
 		return st, fmt.Errorf("ani.zip: read the file API's limiter state: %w", err)
@@ -293,9 +283,6 @@ func (c *Files) load(ctx context.Context) (filesState, error) {
 }
 
 func (c *Files) save(ctx context.Context, st filesState) error {
-	if c.state == nil {
-		return nil
-	}
 	b, err := json.Marshal(st)
 	if err != nil {
 		return err
@@ -315,7 +302,7 @@ func (c *Files) Status(ctx context.Context) (FilesStatus, error) {
 	if err != nil {
 		return FilesStatus{}, err
 	}
-	now := c.now()
+	now := c.HTTP.Clock()
 	out := FilesStatus{MinIntervalSecs: FilesInterval.Seconds(), DailyBudget: c.cfg.DailyBudget, Day: now.UTC().Format("2006-01-02")}
 	if st.Day == out.Day {
 		out.UsedToday = st.Used
@@ -329,21 +316,6 @@ func (c *Files) Status(ctx context.Context) (FilesStatus, error) {
 		out.BackoffUntil, out.BackoffReason = &t, st.BackoffReason
 	}
 	return out, nil
-}
-
-// retryAfter reads a Retry-After header: seconds, or an HTTP date.
-func retryAfter(h http.Header, now time.Time) (time.Duration, bool) {
-	v := strings.TrimSpace(h.Get("Retry-After"))
-	if v == "" {
-		return 0, false
-	}
-	if n, err := strconv.Atoi(v); err == nil && n >= 0 {
-		return time.Duration(n) * time.Second, true
-	}
-	if t, err := http.ParseTime(v); err == nil {
-		return t.Sub(now), true
-	}
-	return 0, false
 }
 
 // ByED2K returns the file record for an ED2K hash. The errors a caller
@@ -365,7 +337,7 @@ func (c *Files) ByED2K(ctx context.Context, ed2k string) (*FileRecord, error) {
 	if err != nil {
 		return nil, err
 	}
-	now := c.now()
+	now := c.HTTP.Clock()
 	if st.BackoffUntil.After(now) {
 		return nil, &FilesBackoffError{Until: st.BackoffUntil, Reason: st.BackoffReason}
 	}
@@ -395,7 +367,7 @@ func (c *Files) ByED2K(ctx context.Context, ed2k string) (*FileRecord, error) {
 		}
 		wait = max(filesBackoffMin, min(wait, filesBackoffCap))
 		st.Failures++
-		st.BackoffUntil, st.BackoffReason = c.now().Add(wait), reason
+		st.BackoffUntil, st.BackoffReason = c.HTTP.Clock().Add(wait), reason
 		if err := c.save(ctx, st); err != nil {
 			return nil, err
 		}
@@ -417,7 +389,7 @@ func (c *Files) ByED2K(ctx context.Context, ed2k string) (*FileRecord, error) {
 	case res.Status != http.StatusOK && res.Status != http.StatusNotFound:
 		// 429 and 5xx, and equally a 401 or a 403: an API its author calls
 		// semi-private may close, and asking again at once would not help.
-		wait, ok := retryAfter(res.Header, c.now())
+		wait, ok := netguard.RetryAfter(res.Header, c.HTTP.Clock())
 		return fail(fmt.Sprintf("HTTP %d", res.Status), wait, ok)
 	}
 	if st.Failures > 0 {

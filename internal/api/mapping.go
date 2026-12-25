@@ -243,10 +243,7 @@ func (s *Server) handleListOverrides(w http.ResponseWriter, r *http.Request) err
 
 var overrideProviders = map[string]bool{"tvdb": true, "tmdb": true, "anilist": true, "mal": true, "imdb": true}
 
-// handleCreateOverride stores a mapping override, rebuilds the in-memory
-// index with it and queues a re-identification.
-// overrideInput is the body of an override. The pointers are the fields a
-// PATCH may leave out.
+// overrideInput is the body of an override.
 type overrideInput struct {
 	Action   string           `json:"action"`
 	AID      int              `json:"aid"`
@@ -288,6 +285,9 @@ func (in *overrideInput) validate() map[string]string {
 	}
 	if len(in.Segments) > 100 {
 		fields["segments"] = "at most 100 segments"
+	}
+	if in.Segments == nil {
+		in.Segments = []domain.Segment{} // stored as [], not null
 	}
 	for n := range in.Segments {
 		seg := &in.Segments[n]
@@ -339,6 +339,8 @@ func (in *overrideInput) validate() map[string]string {
 	return fields
 }
 
+// handleCreateOverride stores a mapping override, rebuilds the in-memory
+// index with it and queues a re-identification.
 func (s *Server) handleCreateOverride(w http.ResponseWriter, r *http.Request) error {
 	var in overrideInput
 	if err := decode(r, &in); err != nil {
@@ -347,11 +349,7 @@ func (s *Server) handleCreateOverride(w http.ResponseWriter, r *http.Request) er
 	if fields := in.validate(); len(fields) > 0 {
 		return errInvalid(fields)
 	}
-	segs := in.Segments
-	if segs == nil {
-		segs = []domain.Segment{}
-	}
-	b, err := json.Marshal(segs)
+	b, err := json.Marshal(in.Segments)
 	if err != nil {
 		return err
 	}
@@ -472,11 +470,7 @@ func (s *Server) handleUpdateOverride(w http.ResponseWriter, r *http.Request) er
 	if patch.Enabled != nil {
 		enabled = store.Bool(*patch.Enabled)
 	}
-	segs := in.Segments
-	if segs == nil {
-		segs = []domain.Segment{}
-	}
-	b, err := json.Marshal(segs)
+	b, err := json.Marshal(in.Segments)
 	if err != nil {
 		return err
 	}

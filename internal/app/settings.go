@@ -5,7 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/crowquillx/kura/internal/fsmeta"
@@ -112,12 +113,8 @@ func (d SettingDef) normalise(raw json.RawMessage) (any, error) {
 		return v, nil
 	case "enum":
 		var v string
-		if err := json.Unmarshal(raw, &v); err == nil {
-			for _, o := range d.Options {
-				if o == v {
-					return v, nil
-				}
-			}
+		if err := json.Unmarshal(raw, &v); err == nil && slices.Contains(d.Options, v) {
+			return v, nil
 		}
 		return nil, fmt.Errorf("must be one of %s, in quotes", strings.Join(d.Options, ", "))
 	case "url":
@@ -274,11 +271,7 @@ func (a *App) SetSettings(ctx context.Context, values map[string]json.RawMessage
 	if len(invalid) > 0 {
 		return invalid, nil
 	}
-	keys := make([]string, 0, len(typed))
-	for k := range typed {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
+	keys := slices.Sorted(maps.Keys(typed))
 	for _, k := range keys {
 		if err := a.Store.SetSetting(ctx, k, typed[k]); err != nil {
 			return nil, err

@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import type { Page } from "@playwright/test";
+import type { APIRequestContext, Page } from "@playwright/test";
 import { allowLoopback, expect, signInByApi, test } from "./fixtures";
 import { realSeedAvailable, SCREENSHOTS } from "./harness";
 import { FAKE_KEY } from "./torznab-fake";
@@ -19,6 +19,37 @@ async function noHorizontalScroll(page: Page, what: string): Promise<void> {
   expect(overflow, `${what}: the page must not scroll sideways`).toBeLessThanOrEqual(0);
 }
 
+/** Reads and writes the API with the session of `request`; a write must succeed. */
+function apiClient(request: APIRequestContext, baseURL: string) {
+  const get = async <T>(path: string) => (await (await request.get(`/api/v1${path}`)).json()) as T;
+  const post = async <T>(path: string, data: unknown) => {
+    const res = await request.post(`/api/v1${path}`, { data, headers: { Origin: baseURL } });
+    expect(res.ok(), `${path}: ${await res.text()}`).toBe(true);
+    return (await res.json()) as T;
+  };
+  return { get, post };
+}
+
+async function narutoId(request: APIRequestContext): Promise<number> {
+  const anime = (await (await request.get("/api/v1/anime?q=Naruto&sort=title")).json()) as { items: { id: number; title: string }[] };
+  return (anime.items.find((a) => a.title === "Naruto") ?? anime.items[0])?.id ?? 1;
+}
+
+/** Collects Content-Security-Policy violations and page errors in `violations`. */
+function watchViolations(page: Page, violations: string[]): void {
+  page.on("console", (m) => {
+    if (/content security policy|refused to (load|execute|apply|connect)/i.test(m.text())) violations.push(m.text());
+  });
+  page.on("pageerror", (e) => violations.push(`pageerror: ${e.message}`));
+}
+
+function darkShot(page: Page, device: string) {
+  return async (name: string, fullPage = true) => {
+    await noHorizontalScroll(page, `${name} dark ${device}`);
+    await page.screenshot({ path: join(SCREENSHOTS, `${name}-dark-${device}.png`), fullPage, animations: "disabled" });
+  };
+}
+
 test("screenshots @screenshots", async ({ browser, server, seedName }) => {
   test.skip(seedName === "synthetic" && realSeedAvailable(), "taken from the real seed instead");
   test.setTimeout(180_000);
@@ -34,8 +65,7 @@ test("screenshots @screenshots", async ({ browser, server, seedName }) => {
     const made = await first.request.post("/api/v1/presentations", { data: { name: "anidb", root_path: server.seeded.presentationDir }, headers });
     expect(made.status()).toBe(201);
   }
-  const anime = (await (await first.request.get("/api/v1/anime?q=Naruto&sort=title")).json()) as { items: { id: number; title: string }[] };
-  const animeId = (anime.items.find((a) => a.title === "Naruto") ?? anime.items[0])?.id ?? 1;
+  const animeId = await narutoId(first.request);
   const storageState = await setup.storageState();
   await setup.close();
 
@@ -115,19 +145,12 @@ test("acquisition screenshots @screenshots", async ({ browser, server, indexer, 
   test.setTimeout(180_000);
   mkdirSync(SCREENSHOTS, { recursive: true });
   const baseURL = server.baseURL;
-  const headers = { Origin: baseURL };
 
   const setup = await browser.newContext({ baseURL });
   const first = await setup.newPage();
   await signInByApi(first, baseURL);
   await allowLoopback(first, baseURL);
-  const api = first.request;
-  const get = async <T>(path: string) => (await (await api.get(`/api/v1${path}`)).json()) as T;
-  const post = async <T>(path: string, data: unknown) => {
-    const res = await api.post(`/api/v1${path}`, { data, headers });
-    expect(res.ok(), `${path}: ${await res.text()}`).toBe(true);
-    return (await res.json()) as T;
-  };
+  const { get, post } = apiClient(first.request, baseURL);
 
   // The earlier journey may have made all of this already; make only what is missing.
   if ((await get<{ total: number }>("/indexers")).total === 0) await post("/indexers", { name: "Fake indexer", kind: "torznab", base_url: indexer.url, api_key: FAKE_KEY });
@@ -149,8 +172,7 @@ test("acquisition screenshots @screenshots", async ({ browser, server, indexer, 
     acquisitions = (await get<{ items: { id: number }[] }>("/acquisitions?limit=1")).items;
   }
   const acquisitionId = acquisitions[0]?.id ?? 1;
-  const anime = await get<{ items: { id: number; title: string }[] }>("/anime?q=Naruto&sort=title");
-  const animeId = (anime.items.find((a) => a.title === "Naruto") ?? anime.items[0])?.id ?? 1;
+  const animeId = await narutoId(first.request);
   const storageState = await setup.storageState();
   await setup.close();
 
@@ -158,14 +180,8 @@ test("acquisition screenshots @screenshots", async ({ browser, server, indexer, 
   for (const [device, viewport] of Object.entries(VIEWPORTS)) {
     const context = await browser.newContext({ baseURL, viewport, colorScheme: "dark", storageState, deviceScaleFactor: 1 });
     const page = await context.newPage();
-    page.on("console", (m) => {
-      if (/content security policy|refused to (load|execute|apply|connect)/i.test(m.text())) violations.push(m.text());
-    });
-    page.on("pageerror", (e) => violations.push(`pageerror: ${e.message}`));
-    const shot = async (name: string, fullPage = true) => {
-      await noHorizontalScroll(page, `${name} dark ${device}`);
-      await page.screenshot({ path: join(SCREENSHOTS, `${name}-dark-${device}.png`), fullPage, animations: "disabled" });
-    };
+    watchViolations(page, violations);
+    const shot = darkShot(page, device);
 
     await page.goto(`/settings/quality?profile=${profileId}`);
     await expect(page.getByTestId("profile-editor")).toBeVisible();
@@ -239,18 +255,11 @@ test("screens of 2026-12-01 @screenshots", async ({ browser, server, seedName })
   test.setTimeout(240_000);
   mkdirSync(SCREENSHOTS, { recursive: true });
   const baseURL = server.baseURL;
-  const headers = { Origin: baseURL };
 
   const setup = await browser.newContext({ baseURL });
   const first = await setup.newPage();
   await signInByApi(first, baseURL);
-  const api = first.request;
-  const get = async <T>(path: string) => (await (await api.get(`/api/v1${path}`)).json()) as T;
-  const post = async <T>(path: string, data: unknown) => {
-    const res = await api.post(`/api/v1${path}`, { data, headers });
-    expect(res.ok(), `${path}: ${await res.text()}`).toBe(true);
-    return (await res.json()) as T;
-  };
+  const { get, post } = apiClient(first.request, baseURL);
   const settled = async (jobId: number) => {
     await expect.poll(async () => (await get<{ state: string }>(`/jobs/${jobId}`)).state, { timeout: 90_000 }).toMatch(/succeeded|failed|cancelled/);
   };
@@ -275,8 +284,7 @@ test("screens of 2026-12-01 @screenshots", async ({ browser, server, seedName })
     expect(item, "the seed leaves a review item with a candidate").toBeTruthy();
     await post(`/identifications/${item?.id}/confirm`, { episodes: item?.candidates[0]?.refs });
   }
-  const anime = await get<{ items: { id: number; title: string }[] }>("/anime?q=Naruto&sort=title");
-  const animeId = (anime.items.find((a) => a.title === "Naruto") ?? anime.items[0])?.id ?? 1;
+  const animeId = await narutoId(first.request);
   const storageState = await setup.storageState();
   await setup.close();
 
@@ -284,14 +292,8 @@ test("screens of 2026-12-01 @screenshots", async ({ browser, server, seedName })
   for (const [device, viewport] of Object.entries(VIEWPORTS)) {
     const context = await browser.newContext({ baseURL, viewport, colorScheme: "dark", storageState, deviceScaleFactor: 1 });
     const page = await context.newPage();
-    page.on("console", (m) => {
-      if (/content security policy|refused to (load|execute|apply|connect)/i.test(m.text())) violations.push(m.text());
-    });
-    page.on("pageerror", (e) => violations.push(`pageerror: ${e.message}`));
-    const shot = async (name: string, fullPage = true) => {
-      await noHorizontalScroll(page, `${name} dark ${device}`);
-      await page.screenshot({ path: join(SCREENSHOTS, `${name}-dark-${device}.png`), fullPage, animations: "disabled" });
-    };
+    watchViolations(page, violations);
+    const shot = darkShot(page, device);
 
     await page.goto("/settings/metadata");
     await expect(page.getByTestId("metadata-status")).toBeVisible();

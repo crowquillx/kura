@@ -181,10 +181,7 @@ func ntfySplit(raw string) (root, topic string, err error) {
 // library-relative paths and a footer. It carries nothing a generic
 // message does not.
 func Plain(m Message) (title, body string) {
-	title = titleOf(m.Kind)
-	if m.Count > 1 {
-		title = fmt.Sprintf("%s (%d)", title, m.Count)
-	}
+	title = headline(m)
 	var lines []string
 	if t, _ := m.Data["title"].(string); t != "" {
 		lines = append(lines, clip(t, 200))
@@ -192,19 +189,8 @@ func Plain(m Message) (title, body string) {
 	if t, _ := m.Data["message"].(string); t != "" && m.Kind == KindTest {
 		lines = append(lines, clip(t, 200))
 	}
-	n := 0
-	for _, f := range fieldLabels {
-		v, ok := m.Data[f.key]
-		if !ok || n >= 8 {
-			continue
-		}
-		if x, isNum := v.(float64); isNum && x == 0 {
-			continue
-		}
-		if s := show(v); s != "" {
-			lines = append(lines, f.label+": "+clip(s, 200))
-			n++
-		}
+	for _, f := range shortFields(m) {
+		lines = append(lines, f.label+": "+f.value)
 	}
 	if ps := toStrings(m.Data["paths"]); len(ps) > 0 {
 		sort.Strings(ps)

@@ -1,6 +1,7 @@
 package mapping
 
 import (
+	"slices"
 	"sort"
 	"strconv"
 
@@ -182,7 +183,7 @@ func (ix *Index) ResolveEpisode(ref domain.EpisodeRef, provider string) Resoluti
 			sharers := ix.sharers(ref, ix.FromProvider(provider, ep.ExternalID, ep.Season, ep.Number))
 			if len(sharers) > 1 {
 				res.Shape, res.PartCount = ShapeManyToOne, len(sharers)
-				res.PartIndex = indexOfRef(sharers, ref) + 1
+				res.PartIndex = slices.Index(sharers, ref) + 1
 			} else {
 				res.Shape, res.Series, res.Episodes = ShapeOneToOne, &ep, nil
 			}
@@ -195,7 +196,7 @@ func (ix *Index) ResolveEpisode(ref domain.EpisodeRef, provider string) Resoluti
 		sharers := ix.sharers(ref, ix.FromEntry(provider, ObjMovie, res.MovieID, 0))
 		if len(sharers) > 1 {
 			res.Shape, res.PartCount = ShapeManyToOne, len(sharers)
-			res.PartIndex = indexOfRef(sharers, ref) + 1
+			res.PartIndex = slices.Index(sharers, ref) + 1
 		} else {
 			res.Shape = ShapeOneToOne
 		}
@@ -237,15 +238,6 @@ func (ix *Index) sharers(ref domain.EpisodeRef, matches []Match) []domain.Episod
 		return a.Number < b.Number
 	})
 	return out
-}
-
-func indexOfRef(refs []domain.EpisodeRef, ref domain.EpisodeRef) int {
-	for i, r := range refs {
-		if r == ref {
-			return i
-		}
-	}
-	return -1
 }
 
 // TMDBSeries returns the TMDB series an anime is tied to by its links, ""

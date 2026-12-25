@@ -151,6 +151,6 @@ A manual decision never reaches `Identify`: the importer does not identify an as
 
 `Result.Coverage` holds, per episode, the part of it the file covers. AniDB gives a percentage and no position, so a partial file is recorded from 0 to the percentage. The summary and the evidence detail say "hash from index" (`LabelHashFromIndex`); a deprecated record is noted in both. A record that reached Kura through a relay carries `ExternalMatch.Label` (`LabelRecordFromAniZip` for ani.zip's file API) and its own `Provider`; the label replaces the default wording in the summary, the candidate and the evidence, and the evidence note says that AniDB was not asked. The decision is the same whoever supplied the record.
 
-`NewTitleIndexWith(records, extra)` adds AniDB's own titles of an anime (main, official, synonym; not short) to the dataset titles.
+`NewTitleIndexMeta` adds AniDB's own titles of an anime (main, official, synonym; not short) to the dataset titles.
 
 Tests: `TestAniDBFileRecord`, `TestRicherTitles`.

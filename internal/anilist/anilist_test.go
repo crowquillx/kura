@@ -32,38 +32,11 @@ func (c *memCache) Put(_ context.Context, e Entry) error {
 	return nil
 }
 
-// clock is a fake clock: Sleep advances it and records the wait.
-type clock struct {
-	mu    sync.Mutex
-	now   time.Time
-	slept []time.Duration
-}
-
-func (c *clock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.now
-}
-
-func (c *clock) Sleep(_ context.Context, d time.Duration) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.now = c.now.Add(d)
-	c.slept = append(c.slept, d)
-	return nil
-}
-
-func (c *clock) advance(d time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.now = c.now.Add(d)
-}
-
-func setup(t *testing.T) (*testfakes.AniList, *Client, *clock) {
+func setup(t *testing.T) (*testfakes.AniList, *Client, *testfakes.FakeClock) {
 	t.Helper()
 	fake := testfakes.NewAniList()
 	t.Cleanup(fake.Close)
-	ck := &clock{now: time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)}
+	ck := testfakes.NewFakeClock()
 	c := New(Config{Endpoint: fake.URL, AllowPrivate: true}, &memCache{m: map[int]Entry{}})
 	c.HTTP.Now, c.HTTP.Sleep = ck.Now, ck.Sleep
 	return fake, c, ck
@@ -113,13 +86,13 @@ func TestMediaParseAndCache(t *testing.T) {
 		t.Errorf("second call: %v, %d requests", err, fake.Requests())
 	}
 	// Forcing does nothing inside twelve hours.
-	ck.advance(11 * time.Hour)
+	ck.Advance(11 * time.Hour)
 	if _, err := c.Media(ctx, []int{20}, true); err != nil || fake.Requests() != 1 {
 		t.Errorf("forced inside 12 h: %d requests", fake.Requests())
 	}
 	// After a day the airing record is asked for again, the finished one
 	// and the unknown one are not.
-	ck.advance(14 * time.Hour)
+	ck.Advance(14 * time.Hour)
 	if _, err := c.Media(ctx, []int{20, 97938, 555}, false); err != nil || fake.Requests() != 2 || !reflect.DeepEqual(fake.Batches[1], []int{97938}) {
 		t.Errorf("after a day: %v", fake.Batches)
 	}
@@ -127,7 +100,7 @@ func TestMediaParseAndCache(t *testing.T) {
 	if _, err := c.Media(ctx, []int{20}, true); err != nil || fake.Requests() != 3 {
 		t.Errorf("forced after a day: %d requests", fake.Requests())
 	}
-	ck.advance(8 * 24 * time.Hour)
+	ck.Advance(8 * 24 * time.Hour)
 	if _, err := c.Media(ctx, []int{20}, false); err != nil || fake.Requests() != 4 {
 		t.Errorf("after a week: %d requests", fake.Requests())
 	}
@@ -147,7 +120,7 @@ func TestBatchesAndPerMinuteLimit(t *testing.T) {
 		t.Errorf("batches: %d", fake.Requests())
 	}
 	// 3 requests so far. 30 more single requests: never more than
-	// PerMinute in any minute.
+	// DefaultPerMinute in any minute.
 	start := ck.Now()
 	for i := 0; i < 30; i++ {
 		fake.Media[1000+i] = testfakes.AniListMedia(1000+i, "", "T", [3]int{2000, 1, 1}, "FINISHED")
@@ -163,12 +136,6 @@ func TestBatchesAndPerMinuteLimit(t *testing.T) {
 	if elapsed < time.Minute {
 		t.Errorf("33 requests took %s on the fake clock; the per-minute limit did not hold", elapsed)
 	}
-	// And every pair of consecutive requests was spaced.
-	for _, d := range ck.slept {
-		if d < 0 {
-			t.Errorf("negative wait %s", d)
-		}
-	}
 }
 
 func TestTooManyRequestsWaitsOnce(t *testing.T) {
@@ -179,11 +146,11 @@ func TestTooManyRequestsWaitsOnce(t *testing.T) {
 		t.Fatalf("after one 429: %v %v", got, err)
 	}
 	waited := false
-	for _, d := range ck.slept {
+	for _, d := range ck.Sleeps {
 		waited = waited || d == time.Second // Retry-After: 1
 	}
 	if !waited {
-		t.Errorf("Retry-After was not honoured: %v", ck.slept)
+		t.Errorf("Retry-After was not honoured: %v", ck.Sleeps)
 	}
 	// Two in a row: the request fails; nothing is hammered.
 	fake.Media[2] = testfakes.AniListMedia(2, "B", "B", [3]int{2000, 1, 1}, "FINISHED")
@@ -202,7 +169,7 @@ func TestStaleCacheServesWhenAniListIsDown(t *testing.T) {
 	if _, err := c.Media(context.Background(), []int{1}, false); err != nil {
 		t.Fatal(err)
 	}
-	ck.advance(48 * time.Hour)
+	ck.Advance(48 * time.Hour)
 	fake.Broken = true
 	got, err := c.Media(context.Background(), []int{1}, false)
 	if err == nil || got[1] == nil || got[1].Title.English != "A" {

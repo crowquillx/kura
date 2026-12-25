@@ -2,6 +2,7 @@ package library
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -81,15 +82,9 @@ func MergeOrdered(base *Meta, order []string, before, after []Facts) *Meta {
 		}
 	}
 	posterURL := func(u string) {
-		if u == "" {
-			return
+		if u != "" && !slices.Contains(m.PosterURLs, u) {
+			m.PosterURLs = append(m.PosterURLs, u)
 		}
-		for _, have := range m.PosterURLs {
-			if have == u {
-				return
-			}
-		}
-		m.PosterURLs = append(m.PosterURLs, u)
 	}
 	apply := func(l Facts) {
 		if l.Source == "" {

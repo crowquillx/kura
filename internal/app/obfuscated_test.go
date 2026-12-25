@@ -19,6 +19,15 @@ import (
 // upload delivers it inside a folder named after the release.
 func obfuscatedName(n int) string { return fmt.Sprintf("%032x.mkv", 0x7a1c+n) }
 
+// addUsenetBackend adds a Decypharr usenet backend.
+func (r *acqRig) addUsenetBackend() {
+	r.t.Helper()
+	now := r.a.Store.Now()
+	_, err := r.a.Store.Q().InsertBackend(r.ctx, db.InsertBackendParams{Name: "decypharr-usenet", Kind: acquire.KindDecypharrUsenet, BaseUrl: r.dec.Server.URL, Secret: acqToken,
+		Category: "kura", DownloadDir: "/downloads", Enabled: 1, CreatedAt: now, UpdatedAt: now})
+	r.must(err)
+}
+
 // usenetGrab adds a Decypharr usenet backend and grabs one NZB whose files
 // are given, for the episodes of Kura no Shiro listed, and drives it to the
 // end. It returns the acquisition.
@@ -26,10 +35,7 @@ func (r *acqRig) usenetGrab(title string, nums []int, files ...testfakes.FakeFil
 	r.t.Helper()
 	ctx := r.ctx
 	q := r.a.Store.Q()
-	now := r.a.Store.Now()
-	_, err := q.InsertBackend(ctx, db.InsertBackendParams{Name: "decypharr-usenet", Kind: acquire.KindDecypharrUsenet, BaseUrl: r.dec.Server.URL, Secret: acqToken,
-		Category: "kura", DownloadDir: "/downloads", Enabled: 1, CreatedAt: now, UpdatedAt: now})
-	r.must(err)
+	r.addUsenetBackend()
 	var size int64
 	for _, f := range files {
 		size += f.Size

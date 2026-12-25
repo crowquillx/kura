@@ -11,9 +11,7 @@ import (
 	"github.com/crowquillx/kura/internal/mapping"
 )
 
-// TitleSource supplies the titles an anime is searched by. The dataset
-// titles are the only source today; a richer one (AniDB's title dump) can
-// be plugged in here without touching the planner.
+// TitleSource supplies the titles an anime is searched by.
 type TitleSource interface {
 	Titles(aid int) []domain.Title
 }
@@ -234,16 +232,13 @@ func Plan(aid int, titles TitleSource, wanted []domain.EpisodeRef, ix *mapping.I
 	}
 	// A title that ends in its season is searched the way releases write
 	// it, right after the titles: "Stem S2" and "Stem S02".
-	if stem, n, ok := SeasonStem(main); ok {
-		forms := []Query{{Text: fmt.Sprintf("%s S%d", stem, n), Type: "search", Why: "season_title"},
-			{Text: fmt.Sprintf("%s S%02d", stem, n), Type: "search", Why: "season_title"}}
-		batch = append(batch[:len(names):len(names)], forms...)
-		if season == 0 {
-			season = n
-		}
+	stem, n, numbered := SeasonStem(main)
+	if numbered {
+		batch = append(batch, Query{Text: fmt.Sprintf("%s S%d", stem, n), Type: "search", Why: "season_title"},
+			Query{Text: fmt.Sprintf("%s S%02d", stem, n), Type: "search", Why: "season_title"})
 	}
 	batch = append(batch, Query{Text: main + " Batch", Type: "search", Why: "batch"}, Query{Text: main + " BD", Type: "search", Why: "batch"})
-	if _, _, ok := SeasonStem(main); season > 0 && !ok {
+	if season > 0 && !numbered {
 		batch = append(batch, Query{Text: fmt.Sprintf("%s S%02d", main, season), Type: "search", Why: "batch"})
 	}
 	var ordered []Query

@@ -1,7 +1,8 @@
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { applyTheme, getTheme, setTheme, THEME_KEY, useTheme } from "./theme";
+import { readPref } from "./prefs";
+import { applyTheme, setTheme, THEME_KEY, useTheme } from "./theme";
 
 function Probe() {
   const [theme, set] = useTheme();
@@ -23,7 +24,6 @@ describe("theme", () => {
     setTheme("light");
     expect(window.localStorage.getItem(THEME_KEY)).toBe("light");
     expect(document.documentElement.getAttribute("data-theme")).toBe("light");
-    expect(getTheme()).toBe("light");
   });
 
   it("system removes both the attribute and the stored value", () => {
@@ -31,12 +31,6 @@ describe("theme", () => {
     setTheme("system");
     expect(window.localStorage.getItem(THEME_KEY)).toBeNull();
     expect(document.documentElement.hasAttribute("data-theme")).toBe(false);
-    expect(getTheme()).toBe("system");
-  });
-
-  it("ignores a stored value it does not know", () => {
-    window.localStorage.setItem(THEME_KEY, "sepia");
-    expect(getTheme()).toBe("system");
   });
 
   it("keeps working when storage throws", () => {
@@ -48,7 +42,7 @@ describe("theme", () => {
     });
     expect(() => setTheme("dark")).not.toThrow();
     expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
-    expect(getTheme()).toBe("system");
+    expect(readPref(THEME_KEY)).toBeNull();
   });
 
   it("the hook follows changes", async () => {

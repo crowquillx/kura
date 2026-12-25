@@ -1,7 +1,6 @@
 package api
 
 import (
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -76,11 +75,10 @@ func (s *Server) handleDownloadBackup(w http.ResponseWriter, r *http.Request) er
 				return nil // the client went away
 			}
 		}
-		if rerr == io.EOF {
-			return nil
-		}
 		if rerr != nil {
-			return nil // headers are sent; the short body tells the client
+			// The end of the file, or an error after the headers are sent:
+			// then the short body tells the client.
+			return nil
 		}
 	}
 }
