@@ -80,6 +80,7 @@ jobs:
               - '**/testdata/**'
               - 'api/**'
               - 'scripts/check-openapi.py'
+              - 'scripts/go-test-shard.sh'
               - '.golangci.yml'
               - '.github/workflows/ci.yml'
             web:

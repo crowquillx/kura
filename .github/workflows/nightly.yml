@@ -122,6 +122,8 @@ jobs:
         with:
           images: ${{ env.IMAGE }}
           flavor: latest=false
+          # Only names the version in the annotations; the build pushes no tag.
+          tags: type=raw,value=nightly
           labels: |
             org.opencontainers.image.title=Kura
             org.opencontainers.image.description=Anime-only acquisition and library manager for remotely mounted media
