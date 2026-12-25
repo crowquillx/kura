@@ -4641,6 +4641,7 @@ export interface paths {
                         "application/json": components["schemas"]["MediaServer"];
                     };
                 };
+                409: components["responses"]["Error"];
                 422: components["responses"]["Error"];
             };
         };
@@ -4763,6 +4764,7 @@ export interface paths {
                         "application/json": components["schemas"]["AniDBSettings"];
                     };
                 };
+                409: components["responses"]["Error"];
                 422: components["responses"]["Error"];
             };
         };
@@ -5365,6 +5367,7 @@ export interface paths {
                         "application/json": components["schemas"]["TMDBSettings"];
                     };
                 };
+                409: components["responses"]["Error"];
                 422: components["responses"]["Error"];
             };
         };

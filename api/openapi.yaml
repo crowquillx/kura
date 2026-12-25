@@ -3365,6 +3365,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/MediaServer"
+        "409":
+          $ref: "#/components/responses/Error"
         "422":
           $ref: "#/components/responses/Error"
   /settings/media-server/test:
@@ -3436,6 +3438,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AniDBSettings"
+        "409":
+          $ref: "#/components/responses/Error"
         "422":
           $ref: "#/components/responses/Error"
   /settings/anidb/test:
@@ -3843,6 +3847,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/TMDBSettings"
+        "409":
+          $ref: "#/components/responses/Error"
         "422":
           $ref: "#/components/responses/Error"
   /settings/seadex/test:

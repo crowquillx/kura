@@ -533,3 +533,25 @@ func TestManualDirectoryName(t *testing.T) {
 		}
 	}
 }
+
+// TestSettingsWithLockedSecrets: a secret that cannot be sealed because the
+// key file is not this database's is a conflict, in every settings route.
+func TestSettingsWithLockedSecrets(t *testing.T) {
+	first := newHarness(t, harnessOptions{})
+	first.setupAndLogin()
+	first.want(first.do("PUT", "/settings/tmdb", M{"enabled": false, "api_key": "k"}), 200)
+	first.close()
+	first.must(os.Remove(filepath.Join(first.dir, "secret.key")))
+
+	h := newHarness(t, harnessOptions{dir: first.dir})
+	h.want(h.do("POST", "/auth/login", M{"username": adminUser, "password": adminPass}), 200)
+	for name, body := range map[string]M{
+		"media-server": {"enabled": true, "kind": "silo", "base_url": "http://silo.invalid", "api_key": "k"},
+		"tmdb":         {"enabled": false, "api_key": "k"},
+		"anidb":        {"password": "p"},
+	} {
+		if r := h.do("PUT", "/settings/"+name, body); r.Status != 409 || r.errCode() != "secrets_locked" {
+			t.Errorf("%s: %d %s", name, r.Status, r.Raw)
+		}
+	}
+}

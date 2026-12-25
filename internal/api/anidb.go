@@ -118,6 +118,9 @@ func (s *Server) handlePutAniDB(w http.ResponseWriter, r *http.Request) error {
 	if errors.As(err, &bad) {
 		return errInvalid(bad.Fields)
 	}
+	if errors.Is(err, app.ErrSecretsLocked) {
+		return errConflict("secrets_locked", err.Error())
+	}
 	if err != nil {
 		return err
 	}
