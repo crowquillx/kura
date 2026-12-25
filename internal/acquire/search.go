@@ -75,20 +75,17 @@ func assetNames(relPath string) []string {
 // library reads what the library holds for an anime and scores it under a
 // profile. listing may be the zero value.
 func (e *Engine) library(ctx context.Context, aid int, p quality.Profile, listing seadex.Listing) (Library, error) {
+	return readLibrary(ctx, e.Store.Q(), aid, p, listing)
+}
+
+// readLibrary is library on any connection. It runs once per monitor, so
+// every query in it is limited to the anime or answered from an index.
+func readLibrary(ctx context.Context, q *db.Queries, aid int, p quality.Profile, listing seadex.Listing) (Library, error) {
 	lib := Library{Have: map[domain.EpisodeRef]quality.Existing{}, State: map[domain.EpisodeRef]monitor.Have{},
 		AcquisitionOf: map[domain.EpisodeRef]int64{}, InFlight: map[domain.EpisodeRef]bool{}, Hashes: map[string]bool{}, MissingHashes: map[string]bool{}, ByAsset: map[int64]quality.Existing{}}
-	q := e.Store.Q()
 	rows, err := q.ListEpisodeAssets(ctx, sql.NullInt64{Int64: int64(aid), Valid: true})
 	if err != nil {
 		return lib, err
-	}
-	hints, err := q.ListAssetHints(ctx)
-	if err != nil {
-		return lib, err
-	}
-	hintOf := map[int64]string{}
-	for _, h := range hints {
-		hintOf[h.ID] = h.IdentHints
 	}
 	roots, err := q.ListStorageRoots(ctx)
 	if err != nil {
@@ -133,7 +130,7 @@ func (e *Engine) library(ctx context.Context, aid int, p quality.Profile, listin
 			lib.Hashes[r.InfoHash] = true
 		}
 		ref := domain.EpisodeRef{AID: aid, Kind: domain.EpKind(r.Kind), Number: int(r.Number)}
-		attrs, mark := attrsOfAsset(r.Release, hintOf[r.AssetID])
+		attrs, mark := attrsOfAsset(r.Release, r.IdentHints)
 		if mark == "" && listed {
 			mark = listing.Mark(r.InfoHash, []seadex.File{{Name: path.Base(r.RelPath), Length: r.Size}})
 		}
@@ -150,11 +147,18 @@ func (e *Engine) library(ctx context.Context, aid int, p quality.Profile, listin
 		} else {
 			delete(lib.AcquisitionOf, ref)
 		}
-		links, err := q.CountPublishedLinksTo(ctx, importer.MediaPath(rootOf[r.StorageRootID], r.RelPath))
-		if err != nil {
-			return lib, err
+		published := r.Published
+		// The row's answer is for the two paths as stored. Where cleaning
+		// changes the joined path, the link is looked up by the clean one.
+		root := rootOf[r.StorageRootID]
+		if target := importer.MediaPath(root, r.RelPath); target != root.MediaPath+"/"+r.RelPath {
+			links, err := q.CountPublishedLinksTo(ctx, target)
+			if err != nil {
+				return lib, err
+			}
+			published = links > 0
 		}
-		lib.State[ref] = monitor.Have{Identified: true, Published: links > 0, MeetsCutoff: ex.MeetsCutoff, Manual: ex.Manual}
+		lib.State[ref] = monitor.Have{Identified: true, Published: published, MeetsCutoff: ex.MeetsCutoff, Manual: ex.Manual}
 	}
 	for ref, id := range brokenOf {
 		if _, had := lib.Have[ref]; !had {
