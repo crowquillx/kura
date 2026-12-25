@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"path"
 	"sort"
+	"unicode/utf8"
 
 	"github.com/crowquillx/kura/internal/acquire"
 	"github.com/crowquillx/kura/internal/domain"
@@ -364,7 +365,7 @@ func (s *Server) handlePostAssignment(w http.ResponseWriter, r *http.Request) er
 	case len(in.Assignments) > 500:
 		fields["assignments"] = "at most 500 files"
 	}
-	if len(in.Note) > 2000 {
+	if utf8.RuneCountInString(in.Note) > 2000 {
 		fields["note"] = "at most 2000 characters"
 	}
 	if len(fields) > 0 {

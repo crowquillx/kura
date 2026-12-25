@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/crowquillx/kura/internal/domain"
 	"github.com/crowquillx/kura/internal/mapping"
@@ -274,7 +275,7 @@ func (in *overrideInput) validate() map[string]string {
 	if !overrideProviders[in.Provider] {
 		fields["provider"] = "one of tvdb, tmdb, anilist, mal, imdb"
 	}
-	if len(in.Reason) > 2000 {
+	if utf8.RuneCountInString(in.Reason) > 2000 {
 		fields["reason"] = "at most 2000 characters"
 	}
 	if in.Action == "suppress" && len(in.Segments) > 0 {

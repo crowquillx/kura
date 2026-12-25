@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/crowquillx/kura/internal/store/db"
 )
@@ -107,7 +108,7 @@ func ParseAPIKeyScopes(raw string) []string {
 // The event it writes holds the name and the scopes, never the key.
 func (s *Store) CreateAPIKey(ctx context.Context, userID int64, name string, scopes []string) (APIKey, string, error) {
 	name = strings.TrimSpace(name)
-	if name == "" || len(name) > 100 {
+	if name == "" || utf8.RuneCountInString(name) > 100 {
 		return APIKey{}, "", ErrAPIKeyName
 	}
 	held := []string{}

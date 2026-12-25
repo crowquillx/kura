@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/crowquillx/kura/internal/netguard"
 	"github.com/crowquillx/kura/internal/notify"
@@ -175,7 +176,7 @@ func (a *App) SaveWebhook(ctx context.Context, id int64, in WebhookInput) (Webho
 	if in.Name != nil {
 		cur.Name = strings.TrimSpace(*in.Name)
 	}
-	if cur.Name == "" || len(cur.Name) > 100 {
+	if cur.Name == "" || utf8.RuneCountInString(cur.Name) > 100 {
 		bad["name"] = "1 to 100 characters"
 	}
 	if in.Format != nil && *in.Format != cur.Format {

@@ -61,6 +61,7 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 - **One file can no longer hold up the AniDB file lookups.** A file record that names an episode AniDB does not know ended every run, so no newer file was asked about. It is now kept and tried again after 1 hour, 6 hours, 1 day, 3 days and then every week, and the run goes on. Lookups of files that are gone or were decided by hand no longer fill the batch or count as remaining.
 - **An episode AniDB moved to another anime is no longer lost.** When the new anime was refreshed before the old one, the episode was dropped from both. The newer document wins now.
 - **A quality profile saved during a Sonarr sync keeps the change.** The sync wrote back the name and fields it had read before it asked Sonarr.
+- **Length limits count characters, not bytes.** A Japanese title of 67 characters was refused as longer than 200. This applies to show and season titles, names, notes, reasons and searches.
 
 ## [0.2.1] - 2026-12-11
 

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/crowquillx/kura/internal/anilist"
 	"github.com/crowquillx/kura/internal/anizip"
@@ -610,6 +611,18 @@ func TestLayoutActions(t *testing.T) {
 	m.must(err)
 	if own.ID == show.ID || len(own.Seasons) != 1 || own.Seasons[0].Season != 1 || !own.Seasons[0].Manual || own.Folder != "Castle of the Storehouse_ Part 2 (2021) [anidb-800002]" {
 		t.Errorf("own show: %+v", own)
+	}
+	// The limit is 200 characters, whatever their size in bytes.
+	long, tooLong := strings.Repeat("蔵", 200), strings.Repeat("蔵", 201)
+	for title, want := range map[string]error{long: nil, tooLong: ErrInvalidLayout} {
+		if _, err := m.a.PreviewPlaceSeason(m.ctx, m.pres, zoku.ID, PlaceInput{Title: &title}); !errors.Is(err, want) {
+			t.Errorf("a season title of %d characters: %v", utf8.RuneCountInString(title), err)
+		}
+		for _, in := range []RenameInput{{Title: &title}, {Title: ptr("Zoku"), SeasonTitles: map[int64]string{zoku.ID: title}}} {
+			if _, err := m.a.PreviewRenameShow(m.ctx, m.pres, own.ID, in); !errors.Is(err, want) {
+				t.Errorf("a rename to %d characters: %v", utf8.RuneCountInString(title), err)
+			}
+		}
 	}
 	title := "Storehouse: One"
 	five := 5

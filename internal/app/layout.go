@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/crowquillx/kura/internal/library"
 	"github.com/crowquillx/kura/internal/publish"
@@ -556,7 +557,7 @@ func (a *App) renameEdit(ctx context.Context, pres db.Presentation, showID int64
 		title, year = library.ShowNaming(anime)
 	}
 	if in.Title != nil {
-		if title = strings.TrimSpace(*in.Title); title == "" || len(title) > 200 {
+		if title = strings.TrimSpace(*in.Title); title == "" || utf8.RuneCountInString(title) > 200 {
 			return nil, fmt.Errorf("%w: the title must have 1 to 200 characters", ErrInvalidLayout)
 		}
 	}
@@ -585,7 +586,7 @@ func (a *App) renameEdit(ctx context.Context, pres db.Presentation, showID int64
 		if !found {
 			return nil, ErrNoSuchSeason
 		}
-		if strings.TrimSpace(t) == "" || len(t) > 200 {
+		if strings.TrimSpace(t) == "" || utf8.RuneCountInString(t) > 200 {
 			return nil, fmt.Errorf("%w: a season title must have 1 to 200 characters", ErrInvalidLayout)
 		}
 		titles[id] = library.FileTitle(t)
@@ -668,7 +669,7 @@ func (a *App) placeEdit(ctx context.Context, pres db.Presentation, animeID int64
 	}
 	row.Manual, row.UpdatedAt = 1, now
 	if in.Title != nil {
-		if strings.TrimSpace(*in.Title) == "" || len(*in.Title) > 200 {
+		if strings.TrimSpace(*in.Title) == "" || utf8.RuneCountInString(*in.Title) > 200 {
 			return nil, fmt.Errorf("%w: the title must have 1 to 200 characters", ErrInvalidLayout)
 		}
 		row.Title = library.FileTitle(*in.Title)

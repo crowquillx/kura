@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/crowquillx/kura/internal/acquire"
 	"github.com/crowquillx/kura/internal/domain"
@@ -178,7 +179,7 @@ func (s *Server) handleListAnime(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	if len(q) > 200 {
+	if utf8.RuneCountInString(q) > 200 {
 		return errField("q", "at most 200 characters")
 	}
 	lf, err := readLibraryFilter(r)
@@ -642,7 +643,7 @@ func (s *Server) handleListAssets(w http.ResponseWriter, r *http.Request) error 
 		where, args = append(where, "a.storage_root_id = ?"), append(args, n)
 	}
 	if v := strings.TrimSpace(q.Get("q")); v != "" {
-		if len(v) > 200 {
+		if utf8.RuneCountInString(v) > 200 {
 			return errField("q", "at most 200 characters")
 		}
 		where, args = append(where, `a.rel_path LIKE ? ESCAPE '\'`), append(args, "%"+likeEscape(v)+"%")

@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/crowquillx/kura/internal/app"
 	"github.com/crowquillx/kura/internal/datasets"
@@ -146,7 +147,7 @@ func tagLabel(r *http.Request) (string, error) {
 		return "", err
 	}
 	label := strings.TrimSpace(in.Label)
-	if label == "" || len(label) > 100 {
+	if label == "" || utf8.RuneCountInString(label) > 100 {
 		return "", sonarrError(http.StatusBadRequest, "Label", "a tag needs a label of 1 to 100 characters", nil)
 	}
 	return label, nil

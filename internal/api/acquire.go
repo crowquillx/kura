@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/crowquillx/kura/internal/acquire"
 	"github.com/crowquillx/kura/internal/app"
@@ -735,7 +736,7 @@ func (s *Server) handleExplainRelease(w http.ResponseWriter, r *http.Request) er
 		return err
 	}
 	fields := map[string]string{}
-	if strings.TrimSpace(in.Title) == "" || len(in.Title) > 1024 {
+	if strings.TrimSpace(in.Title) == "" || utf8.RuneCountInString(in.Title) > 1024 {
 		fields["title"] = "1 to 1024 characters"
 	}
 	if in.Episodes < 0 || in.Episodes > 2000 || in.Size < 0 {
@@ -1345,7 +1346,7 @@ func (s *Server) acquisitionAction(w http.ResponseWriter, r *http.Request, statu
 	if err := decodeOptional(r, &in); err != nil {
 		return err
 	}
-	if len(in.Reason) > 500 {
+	if utf8.RuneCountInString(in.Reason) > 500 {
 		return errField("reason", "at most 500 characters")
 	}
 	e, err := s.app.AcquireEngine(ctx)
@@ -1406,7 +1407,7 @@ func (s *Server) handleRemoveAcquisition(w http.ResponseWriter, r *http.Request)
 	if err := decodeOptional(r, &in); err != nil {
 		return err
 	}
-	if len(in.Reason) > 500 {
+	if utf8.RuneCountInString(in.Reason) > 500 {
 		return errField("reason", "at most 500 characters")
 	}
 	res, err := s.app.RemoveAcquisition(ctx, a.ID, acquire.RemoveOptions{Blocklist: in.Blocklist, Reason: in.Reason})

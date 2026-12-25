@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"unicode/utf8"
 
 	"github.com/crowquillx/kura/internal/app"
 	"github.com/crowquillx/kura/internal/domain"
@@ -294,7 +295,7 @@ func (s *Server) handlePutFranchise(w http.ResponseWriter, r *http.Request) erro
 	if in.FranchiseID <= 0 || in.FranchiseID > 100_000_000 {
 		return errField("franchise_id", "must be a positive AniDB anime ID")
 	}
-	if len(in.Note) > 500 {
+	if utf8.RuneCountInString(in.Note) > 500 {
 		return errField("note", "at most 500 characters")
 	}
 	aid, err := s.animeAID(r)

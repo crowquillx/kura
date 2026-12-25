@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/crowquillx/kura/internal/datasets"
 	"github.com/crowquillx/kura/internal/domain"
@@ -117,7 +118,7 @@ func (s *Server) handleListIdentifications(w http.ResponseWriter, r *http.Reques
 		where, args = append(where, "i.status = ?"), append(args, v)
 	}
 	if v := q.Get("reason"); v != "" {
-		if len(v) > 100 {
+		if utf8.RuneCountInString(v) > 100 {
 			return errField("reason", "at most 100 characters")
 		}
 		where, args = append(where, "i.reason = ?"), append(args, v)
@@ -480,7 +481,7 @@ func (s *Server) releaseFolderOf(ctx context.Context, assetID int64) (string, db
 func provisionalEpisodes(p provisionalInput, eps []episodeInput, release parse.Result) (importer.Provisional, []importer.ProvisionalEpisode, error) {
 	fields := map[string]string{}
 	spec := importer.Provisional{Title: strings.TrimSpace(p.Title), Type: p.Type}
-	if spec.Title == "" || len(spec.Title) > 300 || parse.NormalizeTitle(spec.Title) == "" {
+	if spec.Title == "" || utf8.RuneCountInString(spec.Title) > 300 || parse.NormalizeTitle(spec.Title) == "" {
 		fields["provisional.title"] = "required, at most 300 characters"
 	}
 	if !slices.Contains(importer.AnimeTypes, p.Type) {
@@ -571,7 +572,7 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) error {
 	if err := decode(r, &in); err != nil {
 		return err
 	}
-	if len(in.Note) > 2000 {
+	if utf8.RuneCountInString(in.Note) > 2000 {
 		return errField("note", "at most 2000 characters")
 	}
 	ident, err := s.currentIdentification(r, true)
@@ -727,7 +728,7 @@ func (s *Server) setStatus(w http.ResponseWriter, r *http.Request, status string
 	if err := decodeOptional(r, &in); err != nil {
 		return err
 	}
-	if len(in.Note) > 2000 {
+	if utf8.RuneCountInString(in.Note) > 2000 {
 		return errField("note", "at most 2000 characters")
 	}
 	ident, err := s.currentIdentification(r, true)
@@ -757,7 +758,7 @@ func (s *Server) handleReopen(w http.ResponseWriter, r *http.Request) error {
 	if err := decodeOptional(r, &in); err != nil {
 		return err
 	}
-	if len(in.Note) > 2000 {
+	if utf8.RuneCountInString(in.Note) > 2000 {
 		return errField("note", "at most 2000 characters")
 	}
 	ident, err := s.currentIdentification(r, true)
@@ -825,7 +826,7 @@ func (s *Server) handleBulkIdentify(w http.ResponseWriter, r *http.Request) erro
 	if in.Offset < -100_000 || in.Offset > 100_000 {
 		fields["offset"] = "out of range"
 	}
-	if len(in.Note) > 2000 {
+	if utf8.RuneCountInString(in.Note) > 2000 {
 		fields["note"] = "at most 2000 characters"
 	}
 	if len(fields) > 0 {
@@ -978,7 +979,7 @@ func (s *Server) handleCandidates(w http.ResponseWriter, r *http.Request) error 
 		return err
 	}
 	query := strings.TrimSpace(r.URL.Query().Get("q"))
-	if len(query) > 200 {
+	if utf8.RuneCountInString(query) > 200 {
 		return errField("q", "at most 200 characters")
 	}
 	var aids []int
