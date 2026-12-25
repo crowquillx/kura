@@ -275,7 +275,7 @@ func TestPosterFallsBackAndFollowsTheOrder(t *testing.T) {
 	}
 	merged, err := m.a.MergedMeta(m.ctx)
 	m.must(err)
-	cached, err := m.a.CachedImages(m.ctx)
+	cached, err := m.a.CachedPosters(m.ctx, merged)
 	m.must(err)
 	if got := FirstCachedPoster(merged[testfakes.AIDShiro], cached); !strings.HasSuffix(got, "/poster/zip.jpg") {
 		t.Errorf("first cached poster %q", got)

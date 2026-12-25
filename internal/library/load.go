@@ -37,12 +37,34 @@ func TitleOrder(ctx context.Context, st *store.Store) ([]string, error) {
 // with titles chosen by the language preference. Posters are not read
 // here: the caller adds them from its image cache.
 func LoadMeta(ctx context.Context, st *store.Store) (map[int]*Meta, error) {
+	q := st.Q()
+	return loadMeta(ctx, st, q.ListAniDBAnime, q.ListAniDBTitles, q.ListAniDBEpisodeTitles, q.ListAniDBEpisodes)
+}
+
+// LoadMetaOf is LoadMeta for some anime: it reads their rows only.
+func LoadMetaOf(ctx context.Context, st *store.Store, aids []int) (map[int]*Meta, error) {
+	q, list := st.R(), store.JSONList(aids)
+	return loadMeta(ctx, st,
+		func(ctx context.Context) ([]db.AnidbAnime, error) { return q.ListAniDBAnimeIn(ctx, list) },
+		func(ctx context.Context) ([]db.AnidbTitle, error) { return q.ListAniDBTitlesIn(ctx, list) },
+		func(ctx context.Context) ([]db.ListAniDBEpisodeTitlesRow, error) {
+			rows, err := q.ListAniDBEpisodeTitlesIn(ctx, list)
+			out := make([]db.ListAniDBEpisodeTitlesRow, len(rows))
+			for i, r := range rows {
+				out[i] = db.ListAniDBEpisodeTitlesRow(r)
+			}
+			return out, err
+		},
+		func(ctx context.Context) ([]db.AnidbEpisode, error) { return q.ListAniDBEpisodesIn(ctx, list) })
+}
+
+func loadMeta(ctx context.Context, st *store.Store, listAnime func(context.Context) ([]db.AnidbAnime, error), listTitles func(context.Context) ([]db.AnidbTitle, error),
+	listEpisodeTitles func(context.Context) ([]db.ListAniDBEpisodeTitlesRow, error), listEpisodes func(context.Context) ([]db.AnidbEpisode, error)) (map[int]*Meta, error) {
 	order, err := TitleOrder(ctx, st)
 	if err != nil {
 		return nil, err
 	}
-	q := st.Q()
-	rows, err := q.ListAniDBAnime(ctx)
+	rows, err := listAnime(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -51,7 +73,7 @@ func LoadMeta(ctx context.Context, st *store.Store) (map[int]*Meta, error) {
 		return out, nil
 	}
 	titles := map[int][]domain.Title{}
-	trs, err := q.ListAniDBTitles(ctx)
+	trs, err := listTitles(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -59,7 +81,7 @@ func LoadMeta(ctx context.Context, st *store.Store) (map[int]*Meta, error) {
 		titles[int(t.Aid)] = append(titles[int(t.Aid)], domain.Title{Lang: t.Lang, Type: t.Type, Value: t.Value})
 	}
 	epTitles := map[int64]map[string]string{}
-	ets, err := q.ListAniDBEpisodeTitles(ctx)
+	ets, err := listEpisodeTitles(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +112,7 @@ func LoadMeta(ctx context.Context, st *store.Store) (map[int]*Meta, error) {
 		}
 		out[int(r.Aid)] = m
 	}
-	eps, err := q.ListAniDBEpisodes(ctx)
+	eps, err := listEpisodes(ctx)
 	if err != nil {
 		return nil, err
 	}

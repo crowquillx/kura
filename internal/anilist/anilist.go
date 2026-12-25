@@ -145,11 +145,34 @@ func (m *Media) Finished() bool { return m.Status == "FINISHED" || m.Status == "
 
 // Related returns the IDs of the anime this one is tied to by a relation
 // type in include, in ascending order. Manga and novels are left out.
-func (m *Media) Related(include map[string]bool) []int {
-	var out []int
+func (m *Media) Related(include map[string]bool) []int { return RelatedOf(m.Ties(), include) }
+
+// Tie is a relation of an anime to another anime.
+type Tie struct {
+	ID int
+	// Type is the relation type in capitals.
+	Type string
+}
+
+// Ties returns the relations to other anime, in the record's order. Manga
+// and novels are left out.
+func (m *Media) Ties() []Tie {
+	var out []Tie
 	for _, e := range m.Relations.Edges {
-		if e.Node.Type == "ANIME" && e.Node.ID > 0 && include[strings.ToUpper(e.RelationType)] {
-			out = append(out, e.Node.ID)
+		if e.Node.Type == "ANIME" && e.Node.ID > 0 {
+			out = append(out, Tie{ID: e.Node.ID, Type: strings.ToUpper(e.RelationType)})
+		}
+	}
+	return out
+}
+
+// RelatedOf returns the IDs of the ties whose type is in include, in
+// ascending order.
+func RelatedOf(ties []Tie, include map[string]bool) []int {
+	var out []int
+	for _, t := range ties {
+		if include[t.Type] {
+			out = append(out, t.ID)
 		}
 	}
 	sort.Ints(out)

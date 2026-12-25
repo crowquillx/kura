@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/crowquillx/kura/internal/domain"
@@ -18,54 +19,66 @@ import (
 // (a setting, AniDB metadata).
 const imageIndexTTL = 15 * time.Second
 
-// imageIndex says which image URL belongs to which anime and episode. It
-// is what the image routes need from the merged metadata, kept so that a
-// page of fifty stills does not merge the whole library fifty times.
+// imageIndex says which image URL belongs to which anime and episode, for
+// the anime whose images were asked for since at. It is what the image
+// routes need from the merged metadata, kept so that a page of fifty stills
+// does not merge the anime fifty times.
 type imageIndex struct {
-	at time.Time
-	// posters are an anime's poster URLs, preferred first.
-	posters map[int][]string
-	thumbs  map[int]map[library.EpisodeKey]string
-	// seasons and specials are an anime's TMDB season poster and the
-	// poster of its series' specials.
-	seasons, specials map[int]string
+	at    time.Time
+	mu    sync.Mutex
+	anime map[int]*animeImages
 }
 
-func (a *App) imageIndex(ctx context.Context) (*imageIndex, error) {
-	if idx := a.imgIdx.Load(); idx != nil && time.Since(idx.at) < imageIndexTTL {
-		return idx, nil
+// animeImages are the image URLs of one anime. It is not changed once it
+// is in the index.
+type animeImages struct {
+	// posters are the poster URLs, preferred first.
+	posters []string
+	thumbs  map[library.EpisodeKey]string
+	// season and specials are the TMDB season poster and the poster of the
+	// series' specials.
+	season, specials string
+}
+
+func imagesOfMeta(m *library.Meta) *animeImages {
+	im := &animeImages{thumbs: map[library.EpisodeKey]string{}}
+	if m == nil {
+		return im
 	}
-	meta, err := a.MergedMeta(ctx)
+	im.posters, im.season, im.specials = posterURLs(m), m.SeasonPosterURL, m.SpecialsPosterURL
+	for k, e := range m.Episodes {
+		if e.ThumbURL != "" {
+			im.thumbs[k] = e.ThumbURL
+		}
+	}
+	return im
+}
+
+// imagesOf returns the image URLs of one anime, from the index or from the
+// stored metadata. The index is in place before the metadata is read: a
+// refresh that ends in between drops the index, and what was read before it
+// goes with it.
+func (a *App) imagesOf(ctx context.Context, aid int) (*animeImages, error) {
+	idx := a.imgIdx.Load()
+	if idx == nil || time.Since(idx.at) >= imageIndexTTL {
+		idx = &imageIndex{at: time.Now(), anime: map[int]*animeImages{}}
+		a.imgIdx.Store(idx)
+	}
+	idx.mu.Lock()
+	im := idx.anime[aid]
+	idx.mu.Unlock()
+	if im != nil {
+		return im, nil
+	}
+	merged, err := a.MergedMetaOf(ctx, []int{aid})
 	if err != nil {
 		return nil, err
 	}
-	idx := &imageIndex{at: time.Now(), posters: map[int][]string{}, thumbs: map[int]map[library.EpisodeKey]string{},
-		seasons: map[int]string{}, specials: map[int]string{}}
-	for aid, m := range meta {
-		if m == nil {
-			continue
-		}
-		if m.SeasonPosterURL != "" {
-			idx.seasons[aid] = m.SeasonPosterURL
-		}
-		if m.SpecialsPosterURL != "" {
-			idx.specials[aid] = m.SpecialsPosterURL
-		}
-		if urls := posterURLs(m); len(urls) > 0 {
-			idx.posters[aid] = urls
-		}
-		for k, e := range m.Episodes {
-			if e.ThumbURL == "" {
-				continue
-			}
-			if idx.thumbs[aid] == nil {
-				idx.thumbs[aid] = map[library.EpisodeKey]string{}
-			}
-			idx.thumbs[aid][k] = e.ThumbURL
-		}
-	}
-	a.imgIdx.Store(idx)
-	return idx, nil
+	im = imagesOfMeta(merged[aid])
+	idx.mu.Lock()
+	idx.anime[aid] = im
+	idx.mu.Unlock()
+	return im, nil
 }
 
 // posterURLs lists an anime's poster URLs, preferred first.
@@ -128,11 +141,11 @@ func (a *App) StillOf(ctx context.Context, episodeID int64) (data []byte, ext st
 	if !aid.Valid {
 		return nil, "", false, nil
 	}
-	idx, err := a.imageIndex(ctx)
+	im, err := a.imagesOf(ctx, int(aid.Int64))
 	if err != nil {
 		return nil, "", false, err
 	}
-	data, ext, ok = a.cachedImage(ctx, idx.thumbs[int(aid.Int64)][library.EpisodeKey{Kind: domain.EpKind(kind), Number: int(number)}])
+	data, ext, ok = a.cachedImage(ctx, im.thumbs[library.EpisodeKey{Kind: domain.EpKind(kind), Number: int(number)}])
 	return data, ext, ok, nil
 }
 
@@ -140,15 +153,20 @@ func (a *App) StillOf(ctx context.Context, episodeID int64) (data []byte, ext st
 // the episode list.
 func (a *App) StillsOf(ctx context.Context, aid int) map[library.EpisodeKey]bool {
 	out := map[library.EpisodeKey]bool{}
-	idx, err := a.imageIndex(ctx)
-	if err != nil || len(idx.thumbs[aid]) == 0 {
-		return out
-	}
-	cached, err := a.CachedImages(ctx)
+	merged, err := a.MergedMetaOf(ctx, []int{aid})
 	if err != nil {
 		return out
 	}
-	for k, url := range idx.thumbs[aid] {
+	im := imagesOfMeta(merged[aid])
+	urls := make([]string, 0, len(im.thumbs))
+	for _, url := range im.thumbs {
+		urls = append(urls, url)
+	}
+	cached, err := a.cachedImages(ctx, urls)
+	if err != nil {
+		return out
+	}
+	for k, url := range im.thumbs {
 		if cached[url] {
 			out[k] = true
 		}
@@ -197,10 +215,10 @@ func (a *App) SeasonPosterOf(ctx context.Context, pres db.Presentation, showID i
 	if !aid.Valid {
 		return nil, "", false, nil
 	}
-	if idx, err := a.imageIndex(ctx); err == nil {
-		u := idx.seasons[int(aid.Int64)]
+	if im, err := a.imagesOf(ctx, int(aid.Int64)); err == nil {
+		u := im.season
 		if season == 0 {
-			u = idx.specials[int(aid.Int64)]
+			u = im.specials
 		}
 		if data, ext, ok = a.cachedImage(ctx, u); ok {
 			return data, ext, true, nil

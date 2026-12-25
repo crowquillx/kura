@@ -39,7 +39,15 @@ func (s *Server) handleCatalogSearch(w http.ResponseWriter, r *http.Request) err
 	if err != nil {
 		return err
 	}
-	meta, _, err := s.animeMetaIndex(ctx)
+	aids := make([]int, len(res.Hits))
+	for i, h := range res.Hits {
+		aids[i] = h.AID
+	}
+	merged, err := s.app.MergedMetaOf(ctx, aids)
+	if err != nil {
+		return err
+	}
+	meta, err := s.animeMetaOf(ctx, aids, merged)
 	if err != nil {
 		return err
 	}

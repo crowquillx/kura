@@ -452,7 +452,7 @@ func TestFranchiseGroups(t *testing.T) {
 		m.must(err)
 		data, _, err := m.a.Data(m.ctx)
 		m.must(err)
-		g, err := m.a.franchiseGroups(m.ctx, ext, data)
+		g, err := m.a.franchiseGroups(m.ctx, ext.relations(), data)
 		m.must(err)
 		return g
 	}

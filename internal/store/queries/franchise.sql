@@ -63,6 +63,10 @@ SELECT * FROM anilist_media WHERE id = ?;
 -- name: ListAniListMedia :many
 SELECT * FROM anilist_media WHERE not_found = 0 ORDER BY id;
 
+-- name: ListAniListMediaIn :many
+-- The records of some anime; ids is a JSON list.
+SELECT * FROM anilist_media WHERE not_found = 0 AND id IN (SELECT value FROM json_each(CAST(sqlc.arg(ids) AS TEXT))) ORDER BY id;
+
 -- name: UpsertAniListMedia :exec
 INSERT INTO anilist_media (id, fetched_at, not_found, body) VALUES (?, ?, ?, ?)
 ON CONFLICT (id) DO UPDATE SET fetched_at = excluded.fetched_at, not_found = excluded.not_found, body = excluded.body;
@@ -73,6 +77,13 @@ SELECT * FROM anizip_cache WHERE aid = ?;
 -- name: ListAniZipCache :many
 SELECT * FROM anizip_cache WHERE not_found = 0 ORDER BY aid;
 
+-- name: ListAniZipAIDs :many
+SELECT aid FROM anizip_cache WHERE not_found = 0 ORDER BY aid;
+
+-- name: ListAniZipCacheIn :many
+-- The replies for some anime; aids is a JSON list.
+SELECT * FROM anizip_cache WHERE not_found = 0 AND aid IN (SELECT value FROM json_each(CAST(sqlc.arg(aids) AS TEXT))) ORDER BY aid;
+
 -- name: UpsertAniZipCache :exec
 INSERT INTO anizip_cache (aid, fetched_at, not_found, finished, body) VALUES (?, ?, ?, ?, ?)
 ON CONFLICT (aid) DO UPDATE SET fetched_at = excluded.fetched_at, not_found = excluded.not_found, finished = excluded.finished, body = excluded.body;
@@ -82,6 +93,10 @@ SELECT * FROM metadata_state WHERE aid = ?;
 
 -- name: ListMetadataState :many
 SELECT * FROM metadata_state ORDER BY aid;
+
+-- name: ListMetadataStateIn :many
+-- The state of some anime; aids is a JSON list.
+SELECT * FROM metadata_state WHERE aid IN (SELECT value FROM json_each(CAST(sqlc.arg(aids) AS TEXT))) ORDER BY aid;
 
 -- name: UpsertMetadataState :exec
 INSERT INTO metadata_state (aid, anilist_ids, link_source, airing, refreshed_at, next_at, content_hash, changed_at, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -94,6 +109,10 @@ SELECT * FROM metadata_images WHERE url = ?;
 
 -- name: ListMetadataImages :many
 SELECT * FROM metadata_images ORDER BY url;
+
+-- name: ListCachedImageURLsIn :many
+-- Which of some URLs are in the image cache; urls is a JSON list.
+SELECT url FROM metadata_images WHERE state = 'ok' AND url IN (SELECT value FROM json_each(CAST(sqlc.arg(urls) AS TEXT)));
 
 -- name: ListPendingMetadataImages :many
 SELECT * FROM metadata_images WHERE state = 'pending' ORDER BY CASE kind WHEN 'thumb' THEN 1 ELSE 0 END, aid, url LIMIT ?;
@@ -156,6 +175,10 @@ SELECT * FROM tmdb_series WHERE id = ?;
 
 -- name: ListTMDBSeries :many
 SELECT * FROM tmdb_series WHERE not_found = 0 ORDER BY id;
+
+-- name: ListTMDBSeriesIn :many
+-- Some series; ids is a JSON list.
+SELECT * FROM tmdb_series WHERE not_found = 0 AND id IN (SELECT value FROM json_each(CAST(sqlc.arg(ids) AS TEXT))) ORDER BY id;
 
 -- name: UpsertTMDBSeries :exec
 INSERT INTO tmdb_series (id, fetched_at, not_found, body) VALUES (?, ?, ?, ?)

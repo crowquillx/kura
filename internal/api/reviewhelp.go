@@ -257,7 +257,7 @@ func evidenceAnime(evidence []db.IdentificationEvidence) []int {
 // candidates apart: `refs` (one entry per episode a candidate or a
 // suggestion names), `anime` (one per anime of those) and `suggestions`.
 func (s *Server) reviewHelp(ctx context.Context, out M, ident db.Identification, evidence []db.IdentificationEvidence, named []int,
-	data *datasets.Loaded, meta map[int]*library.Meta, have map[domain.EpisodeRef]bool) error {
+	data *datasets.Loaded, have map[domain.EpisodeRef]bool) error {
 	q := s.app.Store.R()
 	asset, err := q.GetAsset(ctx, ident.AssetID)
 	if err != nil {
@@ -307,6 +307,17 @@ func (s *Server) reviewHelp(ctx context.Context, out M, ident db.Identification,
 		}
 	}
 	cands := candidatesOf(evidence)
+	// The anime below are the pool's and the candidates'.
+	asked := append([]int(nil), pool...)
+	for _, c := range cands {
+		for _, r := range c.Refs {
+			asked = append(asked, r.AID)
+		}
+	}
+	meta, err := s.app.MergedMetaOf(ctx, asked)
+	if err != nil {
+		return err
+	}
 	suggestions := suggestEpisodes(suggestInput{name: base, rel: rel, pool: pool, index: data.Index, meta: meta, taken: cands})
 
 	var refs []domain.EpisodeRef
@@ -354,7 +365,7 @@ func (s *Server) reviewHelp(ctx context.Context, out M, ident db.Identification,
 		}
 		refItems = append(refItems, item)
 	}
-	cached, err := s.app.CachedImages(ctx)
+	cached, err := s.app.CachedPosters(ctx, meta)
 	if err != nil {
 		return err
 	}

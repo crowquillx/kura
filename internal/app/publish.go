@@ -174,7 +174,7 @@ func (a *App) libraryInputsFor(ctx context.Context, pres db.Presentation, images
 			return in, err
 		}
 	}
-	groups, err := a.franchiseGroups(ctx, ext, data)
+	groups, err := a.franchiseGroups(ctx, ext.relations(), data)
 	if err != nil {
 		return in, err
 	}
@@ -362,14 +362,11 @@ func (a *App) queueLinkedImages(ctx context.Context, aids []int) {
 	if len(aids) == 0 || !a.SettingBool(ctx, SettingMetadataImages) {
 		return
 	}
-	ext, err := a.loadExternal(ctx)
+	data := a.dataOrNil(ctx)
+	ext, err := a.loadExternalOf(ctx, data, aids)
 	if err != nil {
 		a.Log.Warn("images of new episodes not queued", "error", err)
 		return
-	}
-	var data *datasets.Loaded
-	if d, _, derr := a.Data(ctx); derr == nil {
-		data = d
 	}
 	n, err := a.queueStoredImages(ctx, ext, data, aids)
 	if err != nil {

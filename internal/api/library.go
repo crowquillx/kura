@@ -207,7 +207,7 @@ func (s *Server) handleListAnime(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	extras, err := s.loadLibraryExtras(ctx)
+	extras, err := s.loadLibraryExtras(ctx, lf)
 	if err != nil {
 		return err
 	}
@@ -264,7 +264,21 @@ func (s *Server) handleListAnime(w http.ResponseWriter, r *http.Request) error {
 		}
 		return less(kept[i], kept[j])
 	})
-	meta, franchises, err := s.animeMetaIndex(ctx)
+	shown := slicePage(kept, p)
+	var aids []int
+	for _, a := range shown {
+		if a.row.AnidbAid.Valid {
+			aids = append(aids, int(a.row.AnidbAid.Int64))
+		}
+	}
+	if extras.merged, err = s.app.MergedMetaOf(ctx, aids); err != nil {
+		return err
+	}
+	meta, err := s.animeMetaOf(ctx, aids, extras.merged)
+	if err != nil {
+		return err
+	}
+	franchises, err := s.app.FranchiseIDs(ctx)
 	if err != nil {
 		return err
 	}
@@ -273,7 +287,7 @@ func (s *Server) handleListAnime(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	items := []M{}
-	for _, a := range slicePage(kept, p) {
+	for _, a := range shown {
 		item := a.dto()
 		addAnimeMeta(item, a.row.AnidbAid.Int64, a.row.AnidbAid.Valid, meta, franchises)
 		item["owned_elsewhere"] = ownedDTO(owned.Of(int(a.row.AnidbAid.Int64)))
@@ -540,7 +554,19 @@ func (s *Server) writeAnime(w http.ResponseWriter, r *http.Request, id int64) er
 	}
 	rd := s.app.Store.ReadDB()
 	out := a.dto()
-	meta, franchises, err := s.animeMetaIndex(ctx)
+	var aids []int
+	if a.row.AnidbAid.Valid {
+		aids = []int{int(a.row.AnidbAid.Int64)}
+	}
+	merged, err := s.app.MergedMetaOf(ctx, aids)
+	if err != nil {
+		return err
+	}
+	meta, err := s.animeMetaOf(ctx, aids, merged)
+	if err != nil {
+		return err
+	}
+	franchises, err := s.app.FranchiseIDs(ctx)
 	if err != nil {
 		return err
 	}

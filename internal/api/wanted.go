@@ -9,6 +9,7 @@ import (
 	"github.com/crowquillx/kura/internal/domain"
 	"github.com/crowquillx/kura/internal/library"
 	"github.com/crowquillx/kura/internal/monitor"
+	"github.com/crowquillx/kura/internal/store/db"
 )
 
 // libraryAnimeByAID maps AniDB IDs to library anime row IDs.
@@ -26,25 +27,33 @@ func (s *Server) libraryAnimeByAID(ctx context.Context) (map[int64]int64, error)
 	return out, nil
 }
 
-// metaView is the stored metadata of every anime that has any, with the
-// images in the cache: what a list across anime shows (title, poster, air
-// dates) without asking anything.
+// metaView is the stored metadata of some anime, with those of their
+// posters that are in the cache: what a list across anime shows (title,
+// poster, air dates) without asking anything.
 type metaView struct {
 	merged map[int]*library.Meta
 	cached map[string]bool
 	inLib  map[int64]int64
 }
 
-func (s *Server) loadMetaView(ctx context.Context) (metaView, error) {
+// loadMetaView loads the view of the anime given, and with library of every
+// library anime besides.
+func (s *Server) loadMetaView(ctx context.Context, aids []int, library bool) (metaView, error) {
 	var v metaView
 	var err error
-	if v.merged, err = s.app.MergedMeta(ctx); err != nil {
+	if v.inLib, err = s.libraryAnimeByAID(ctx); err != nil {
 		return v, err
 	}
-	if v.cached, err = s.app.CachedImages(ctx); err != nil {
+	if library {
+		aids = append([]int(nil), aids...)
+		for aid := range v.inLib {
+			aids = append(aids, int(aid))
+		}
+	}
+	if v.merged, err = s.app.MergedMetaOf(ctx, aids); err != nil {
 		return v, err
 	}
-	v.inLib, err = s.libraryAnimeByAID(ctx)
+	v.cached, err = s.app.CachedPosters(ctx, v.merged)
 	return v, err
 }
 
@@ -68,6 +77,14 @@ func (v metaView) poster(aid int) any {
 		return Prefix + "/anime/" + strconv.FormatInt(id, 10) + "/poster"
 	}
 	return Prefix + "/catalog/" + strconv.Itoa(aid) + "/poster"
+}
+
+func monitoredAIDs(monitors []db.Monitor) []int {
+	aids := make([]int, len(monitors))
+	for i, m := range monitors {
+		aids[i] = int(m.AnidbAid)
+	}
+	return aids
 }
 
 func (v metaView) animeID(aid int) any {
@@ -130,7 +147,7 @@ func (s *Server) handleWanted(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	view, err := s.loadMetaView(ctx)
+	view, err := s.loadMetaView(ctx, monitoredAIDs(monitors), false)
 	if err != nil {
 		return err
 	}

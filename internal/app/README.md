@@ -161,6 +161,8 @@ Limits: the session is per process; a lookup whose files were all decided by a p
 
 `metadata.go` wires `internal/anilist`, `internal/anizip` and `internal/artwork`: their SQL caches (`anilist_media`, `anizip_cache`), the per-anime state (`metadata_state`), the image queue (`metadata_images`), and the conversion of their answers into `library.Facts`, which `library.MergeOrdered` combines with AniDB's metadata in the order of `metadata.source_order` (`sourceOrder`, `orderLayers`; ani.zip, AniList, AniDB by default). `libraryInputsFor` is the one place the planner's inputs are assembled: `library.Load`, AniDB posters, the merge, the cached images, and for a franchise presentation the stored layout and the group of every anime.
 
+**A request reads what it shows.** `MergedMetaOf(aids)` reads and decodes the stored records of the anime given and of no others; there is no reader of the whole library for a request to call. `MergedShows` answers for every anime without decoding ani.zip's replies, for the `airing` filter. Only jobs and `GET /metadata/status` use `loadExternal`, which decodes everything. A franchise can run through any stored AniList record, so `loadRelations` (`relations.go`) reads all their bodies on each call, decodes those whose hash changed, and keeps nothing but their relations. `TestScopedMetadataIsTheWholeLibrarys` compares all of it with a reading of the whole library after random changes.
+
 `Options.Metadata` names the three services. **Its zero value disables them**, whatever the settings say, so a test that does not set it reaches no network. The command line passes `DefaultMetadataServices()`.
 
 | Function | What it does |
@@ -208,7 +210,7 @@ Not done: the per-minute AniList limit is per process; stills are held in memory
 
 ## Image routes and previews (added 2026-12-01)
 
-`images.go`: `imageIndex` maps anime to poster URL and episode to still URL, from the merged metadata, cached for 15 s and dropped by a refresh and by an image download, so a page of stills does not merge the library once per image. `layout.go`: each layout action is worked out as a `layoutEdit` (the layout before and after, and the writes); `applyLayoutEdit` stores it, `previewLayoutEdit` plans a publish against the layout after it (`PublishOptions.Layout`, dry run only) and stores nothing.
+`images.go`: `imageIndex` holds the poster and still URLs of the anime whose images were asked for, each from its merged metadata, for 15 s and dropped by a refresh and by an image download, so a page of stills does not merge its anime once per image. `layout.go`: each layout action is worked out as a `layoutEdit` (the layout before and after, and the writes); `applyLayoutEdit` stores it, `previewLayoutEdit` plans a publish against the layout after it (`PublishOptions.Layout`, dry run only) and stores nothing.
 
 ## Air dates, air-time searches and the wanted sweep (added 2026-12-03)
 

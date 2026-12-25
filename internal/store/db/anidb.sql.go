@@ -508,6 +508,49 @@ func (q *Queries) ListAniDBAnime(ctx context.Context) ([]AnidbAnime, error) {
 	return items, nil
 }
 
+const listAniDBAnimeIn = `-- name: ListAniDBAnimeIn :many
+SELECT aid, type, episode_count, start_date, end_date, description, picture, restricted, ratings, tags, source, fetched_at, content_hash, changed_at FROM anidb_anime WHERE aid IN (SELECT value FROM json_each(CAST(?1 AS TEXT))) ORDER BY aid
+`
+
+// The metadata of some anime; aids is a JSON list.
+func (q *Queries) ListAniDBAnimeIn(ctx context.Context, aids string) ([]AnidbAnime, error) {
+	rows, err := q.query(ctx, q.listAniDBAnimeInStmt, listAniDBAnimeIn, aids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AnidbAnime{}
+	for rows.Next() {
+		var i AnidbAnime
+		if err := rows.Scan(
+			&i.Aid,
+			&i.Type,
+			&i.EpisodeCount,
+			&i.StartDate,
+			&i.EndDate,
+			&i.Description,
+			&i.Picture,
+			&i.Restricted,
+			&i.Ratings,
+			&i.Tags,
+			&i.Source,
+			&i.FetchedAt,
+			&i.ContentHash,
+			&i.ChangedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAniDBEpisodeTitles = `-- name: ListAniDBEpisodeTitles :many
 SELECT t.eid, t.lang, t.value, e.aid FROM anidb_episode_titles t JOIN anidb_episodes e ON e.eid = t.eid ORDER BY t.eid, t.lang, t.value
 `
@@ -528,6 +571,47 @@ func (q *Queries) ListAniDBEpisodeTitles(ctx context.Context) ([]ListAniDBEpisod
 	items := []ListAniDBEpisodeTitlesRow{}
 	for rows.Next() {
 		var i ListAniDBEpisodeTitlesRow
+		if err := rows.Scan(
+			&i.Eid,
+			&i.Lang,
+			&i.Value,
+			&i.Aid,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAniDBEpisodeTitlesIn = `-- name: ListAniDBEpisodeTitlesIn :many
+SELECT t.eid, t.lang, t.value, e.aid FROM anidb_episode_titles t JOIN anidb_episodes e ON e.eid = t.eid
+WHERE e.aid IN (SELECT value FROM json_each(CAST(?1 AS TEXT))) ORDER BY t.eid, t.lang, t.value
+`
+
+type ListAniDBEpisodeTitlesInRow struct {
+	Eid   int64
+	Lang  string
+	Value string
+	Aid   int64
+}
+
+// The episode titles of some anime; aids is a JSON list.
+func (q *Queries) ListAniDBEpisodeTitlesIn(ctx context.Context, aids string) ([]ListAniDBEpisodeTitlesInRow, error) {
+	rows, err := q.query(ctx, q.listAniDBEpisodeTitlesInStmt, listAniDBEpisodeTitlesIn, aids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAniDBEpisodeTitlesInRow{}
+	for rows.Next() {
+		var i ListAniDBEpisodeTitlesInRow
 		if err := rows.Scan(
 			&i.Eid,
 			&i.Lang,
@@ -580,6 +664,44 @@ SELECT eid, aid, kind, number, length_minutes, air_date, summary, source, fetche
 
 func (q *Queries) ListAniDBEpisodes(ctx context.Context) ([]AnidbEpisode, error) {
 	rows, err := q.query(ctx, q.listAniDBEpisodesStmt, listAniDBEpisodes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AnidbEpisode{}
+	for rows.Next() {
+		var i AnidbEpisode
+		if err := rows.Scan(
+			&i.Eid,
+			&i.Aid,
+			&i.Kind,
+			&i.Number,
+			&i.LengthMinutes,
+			&i.AirDate,
+			&i.Summary,
+			&i.Source,
+			&i.FetchedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAniDBEpisodesIn = `-- name: ListAniDBEpisodesIn :many
+SELECT eid, aid, kind, number, length_minutes, air_date, summary, source, fetched_at FROM anidb_episodes WHERE aid IN (SELECT value FROM json_each(CAST(?1 AS TEXT))) ORDER BY aid, kind, number
+`
+
+// The episodes of some anime; aids is a JSON list.
+func (q *Queries) ListAniDBEpisodesIn(ctx context.Context, aids string) ([]AnidbEpisode, error) {
+	rows, err := q.query(ctx, q.listAniDBEpisodesInStmt, listAniDBEpisodesIn, aids)
 	if err != nil {
 		return nil, err
 	}
@@ -730,6 +852,39 @@ SELECT aid, lang, type, value FROM anidb_titles ORDER BY aid, type, lang, value
 
 func (q *Queries) ListAniDBTitles(ctx context.Context) ([]AnidbTitle, error) {
 	rows, err := q.query(ctx, q.listAniDBTitlesStmt, listAniDBTitles)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AnidbTitle{}
+	for rows.Next() {
+		var i AnidbTitle
+		if err := rows.Scan(
+			&i.Aid,
+			&i.Lang,
+			&i.Type,
+			&i.Value,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAniDBTitlesIn = `-- name: ListAniDBTitlesIn :many
+SELECT aid, lang, type, value FROM anidb_titles WHERE aid IN (SELECT value FROM json_each(CAST(?1 AS TEXT))) ORDER BY aid, type, lang, value
+`
+
+// The titles of some anime; aids is a JSON list.
+func (q *Queries) ListAniDBTitlesIn(ctx context.Context, aids string) ([]AnidbTitle, error) {
+	rows, err := q.query(ctx, q.listAniDBTitlesInStmt, listAniDBTitlesIn, aids)
 	if err != nil {
 		return nil, err
 	}

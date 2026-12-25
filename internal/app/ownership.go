@@ -6,7 +6,6 @@ import (
 	"sort"
 	"time"
 
-	"github.com/crowquillx/kura/internal/datasets"
 	"github.com/crowquillx/kura/internal/importer"
 	"github.com/crowquillx/kura/internal/library"
 	"github.com/crowquillx/kura/internal/store"
@@ -70,15 +69,11 @@ func (a *App) OwnershipIndex(ctx context.Context) (*library.OwnershipIndex, erro
 	if len(entries) == 0 {
 		return library.NewOwnershipIndex(nil, nil), nil
 	}
-	ext, err := a.loadExternal(ctx)
+	rel, err := a.loadRelations(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var data *datasets.Loaded
-	if d, _, derr := a.Data(ctx); derr == nil {
-		data = d
-	}
-	groups, err := a.franchiseGroups(ctx, ext, data)
+	groups, err := a.franchiseGroups(ctx, rel, a.dataOrNil(ctx))
 	if err != nil {
 		return nil, err
 	}

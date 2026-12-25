@@ -294,6 +294,19 @@ func (s *Store) SetSetting(ctx context.Context, key string, value any) error {
 	return s.q.UpsertSetting(ctx, db.UpsertSettingParams{Key: key, Value: string(b), UpdatedAt: s.Now()})
 }
 
+// JSONList renders values as the JSON list the queries named ...In take, so
+// that a query over any number of rows has one parameter.
+func JSONList[T int | string](values []T) string {
+	if len(values) == 0 {
+		return "[]"
+	}
+	b, err := json.Marshal(values)
+	if err != nil { // a list of numbers or strings always marshals
+		return "[]"
+	}
+	return string(b)
+}
+
 // NullString converts "" to NULL.
 func NullString(v string) sql.NullString { return sql.NullString{String: v, Valid: v != ""} }
 

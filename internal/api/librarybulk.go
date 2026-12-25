@@ -18,11 +18,14 @@ import (
 // of it is stored; nothing asks a service.
 type libraryExtras struct {
 	monitors map[int64]db.Monitor
-	merged   map[int]*library.Meta
-	today    string
+	// merged is the metadata the answers are read from. Loading fills it
+	// only for a filter that asks every anime whether it airs, and then
+	// without episodes; the caller sets it for the page it shows.
+	merged map[int]*library.Meta
+	today  string
 }
 
-func (s *Server) loadLibraryExtras(ctx context.Context) (libraryExtras, error) {
+func (s *Server) loadLibraryExtras(ctx context.Context, lf libraryFilter) (libraryExtras, error) {
 	x := libraryExtras{monitors: map[int64]db.Monitor{}, today: s.today().Format(dateLayout)}
 	ms, err := s.app.Store.R().ListMonitors(ctx)
 	if err != nil {
@@ -31,7 +34,9 @@ func (s *Server) loadLibraryExtras(ctx context.Context) (libraryExtras, error) {
 	for _, m := range ms {
 		x.monitors[m.AnidbAid] = m
 	}
-	x.merged, err = s.app.MergedMeta(ctx)
+	if lf.airing != "" {
+		x.merged, err = s.app.MergedShows(ctx)
+	}
 	return x, err
 }
 

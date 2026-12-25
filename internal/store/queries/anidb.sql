@@ -21,6 +21,10 @@ SELECT * FROM anidb_anime WHERE aid = ?;
 -- name: ListAniDBAnime :many
 SELECT * FROM anidb_anime ORDER BY aid;
 
+-- name: ListAniDBAnimeIn :many
+-- The metadata of some anime; aids is a JSON list.
+SELECT * FROM anidb_anime WHERE aid IN (SELECT value FROM json_each(CAST(sqlc.arg(aids) AS TEXT))) ORDER BY aid;
+
 -- name: UpsertAniDBAnime :exec
 INSERT INTO anidb_anime (aid, type, episode_count, start_date, end_date, description, picture, restricted, ratings, tags, source, fetched_at, content_hash, changed_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -40,6 +44,10 @@ INSERT INTO anidb_titles (aid, lang, type, value) VALUES (?, ?, ?, ?) ON CONFLIC
 
 -- name: ListAniDBTitles :many
 SELECT * FROM anidb_titles ORDER BY aid, type, lang, value;
+
+-- name: ListAniDBTitlesIn :many
+-- The titles of some anime; aids is a JSON list.
+SELECT * FROM anidb_titles WHERE aid IN (SELECT value FROM json_each(CAST(sqlc.arg(aids) AS TEXT))) ORDER BY aid, type, lang, value;
 
 -- name: ListAniDBTitlesOf :many
 SELECT * FROM anidb_titles WHERE aid = ? ORDER BY type, lang, value;
@@ -66,6 +74,10 @@ SELECT * FROM anidb_episodes WHERE aid = ? ORDER BY kind, number;
 -- name: ListAniDBEpisodes :many
 SELECT * FROM anidb_episodes ORDER BY aid, kind, number;
 
+-- name: ListAniDBEpisodesIn :many
+-- The episodes of some anime; aids is a JSON list.
+SELECT * FROM anidb_episodes WHERE aid IN (SELECT value FROM json_each(CAST(sqlc.arg(aids) AS TEXT))) ORDER BY aid, kind, number;
+
 -- name: GetAniDBEpisode :one
 SELECT * FROM anidb_episodes WHERE eid = ?;
 
@@ -74,6 +86,11 @@ INSERT INTO anidb_episode_titles (eid, lang, value) VALUES (?, ?, ?) ON CONFLICT
 
 -- name: ListAniDBEpisodeTitles :many
 SELECT t.eid, t.lang, t.value, e.aid FROM anidb_episode_titles t JOIN anidb_episodes e ON e.eid = t.eid ORDER BY t.eid, t.lang, t.value;
+
+-- name: ListAniDBEpisodeTitlesIn :many
+-- The episode titles of some anime; aids is a JSON list.
+SELECT t.eid, t.lang, t.value, e.aid FROM anidb_episode_titles t JOIN anidb_episodes e ON e.eid = t.eid
+WHERE e.aid IN (SELECT value FROM json_each(CAST(sqlc.arg(aids) AS TEXT))) ORDER BY t.eid, t.lang, t.value;
 
 -- name: ListAniDBEpisodeTitlesOf :many
 SELECT t.eid, t.lang, t.value FROM anidb_episode_titles t JOIN anidb_episodes e ON e.eid = t.eid WHERE e.aid = ? ORDER BY t.eid, t.lang, t.value;

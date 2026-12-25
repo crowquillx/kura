@@ -10,6 +10,7 @@ import (
 	"github.com/crowquillx/kura/internal/domain"
 	"github.com/crowquillx/kura/internal/identify"
 	"github.com/crowquillx/kura/internal/library"
+	"github.com/crowquillx/kura/internal/store"
 )
 
 // tierLabel is the fixed wording a tier is shown with. A "verified" claim
@@ -319,24 +320,24 @@ type animeMeta struct {
 	anidb bool
 }
 
-// animeMetaIndex loads the anime-level metadata of every anime, with the
-// title chosen by the language preference.
-func (s *Server) animeMetaIndex(ctx context.Context) (map[int64]animeMeta, map[int]int, error) {
-	q := s.app.Store.R()
-	rows, err := q.ListAniDBAnime(ctx)
+// animeMetaOf builds the anime-level metadata of the anime given, with the
+// title chosen by the language preference. merged is their MergedMetaOf.
+func (s *Server) animeMetaOf(ctx context.Context, aids []int, merged map[int]*library.Meta) (map[int64]animeMeta, error) {
+	q, list := s.app.Store.R(), store.JSONList(aids)
+	rows, err := q.ListAniDBAnimeIn(ctx, list)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	out := map[int64]animeMeta{}
 	if len(rows) > 0 {
 		order, err := library.TitleOrder(ctx, s.app.Store)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		titles := map[int64][]domain.Title{}
-		trs, err := q.ListAniDBTitles(ctx)
+		trs, err := q.ListAniDBTitlesIn(ctx, list)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		for _, t := range trs {
 			titles[t.Aid] = append(titles[t.Aid], domain.Title{Lang: t.Lang, Type: t.Type, Value: t.Value})
@@ -348,13 +349,9 @@ func (s *Server) animeMetaIndex(ctx context.Context) (map[int64]animeMeta, map[i
 	}
 	// What AniList and ani.zip supplied fills what AniDB did not: the
 	// merge rule is the planner's own.
-	merged, err := s.app.MergedMeta(ctx)
+	cached, err := s.app.CachedPosters(ctx, merged)
 	if err != nil {
-		return nil, nil, err
-	}
-	cached, err := s.app.CachedImages(ctx)
-	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	for aid, m := range merged {
 		am := out[int64(aid)]
@@ -373,11 +370,7 @@ func (s *Server) animeMetaIndex(ctx context.Context) (map[int64]animeMeta, map[i
 		am.poster, am.sources = app.FirstCachedPoster(m, cached) != "", m.Sources
 		out[int64(aid)] = am
 	}
-	franchises, err := s.app.FranchiseIDs(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	return out, franchises, nil
+	return out, nil
 }
 
 func optStr(v string) any {

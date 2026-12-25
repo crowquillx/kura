@@ -983,7 +983,7 @@ func (s *Server) handleCandidates(w http.ResponseWriter, r *http.Request) error 
 	if err != nil {
 		return err
 	}
-	meta, err := s.app.MergedMeta(ctx)
+	meta, err := s.app.MergedMetaOf(ctx, aids)
 	if err != nil {
 		return err
 	}
@@ -1019,7 +1019,7 @@ func (s *Server) handleCandidates(w http.ResponseWriter, r *http.Request) error 
 	}
 	out := M{"items": items, "total": len(items), "query": query, "refs": []M{}, "anime": []M{}, "suggestions": []suggestion{}}
 	if query == "" {
-		if err := s.reviewHelp(ctx, out, ident, evidence, aids, data, meta, have); err != nil {
+		if err := s.reviewHelp(ctx, out, ident, evidence, aids, data, have); err != nil {
 			return err
 		}
 	}

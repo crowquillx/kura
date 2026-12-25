@@ -101,7 +101,7 @@ func (s *Server) calendar(ctx context.Context, start, end, today time.Time, moni
 	if err != nil {
 		return nil, err
 	}
-	view, err := s.loadMetaView(ctx)
+	view, err := s.loadMetaView(ctx, monitoredAIDs(monitors), !monitoredOnly)
 	if err != nil {
 		return nil, err
 	}

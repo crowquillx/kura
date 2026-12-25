@@ -221,13 +221,17 @@ func (a *App) loadTMDB(ctx context.Context) (map[int]*tmdb.Series, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseTMDB(rows), nil
+}
+
+func parseTMDB(rows []db.TmdbSeries) map[int]*tmdb.Series {
 	out := make(map[int]*tmdb.Series, len(rows))
 	for _, r := range rows {
 		if s, err := tmdb.Parse([]byte(r.Body)); err == nil {
 			out[int(r.ID)] = s
 		}
 	}
-	return out, nil
+	return out
 }
 
 // tmdbFacts is what TMDB says about one anime: the poster of its own TMDB

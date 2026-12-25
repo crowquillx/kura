@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 
+	"github.com/crowquillx/kura/internal/anilist"
 	"github.com/crowquillx/kura/internal/datasets"
 	"github.com/crowquillx/kura/internal/store/db"
 )
@@ -50,15 +51,11 @@ type Franchise struct {
 // for: the connected components over the franchise relations, read in both
 // directions, with the manual overrides applied last.
 func (a *App) franchiseIndex(ctx context.Context) (ids map[int]int, overridden map[int]bool, err error) {
-	ext, err := a.loadExternal(ctx)
+	rel, err := a.loadRelations(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	var data *datasets.Loaded
-	if d, _, derr := a.Data(ctx); derr == nil {
-		data = d
-	}
-	ids, overrides, err := a.franchiseRoots(ctx, ext, data)
+	ids, overrides, err := a.franchiseRoots(ctx, rel, a.dataOrNil(ctx))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -81,7 +78,7 @@ func (a *App) franchiseIndex(ctx context.Context) (ids map[int]int, overridden m
 // AniList graph is walked over every stored record, including anime the
 // library does not hold, so two library anime are joined through a
 // missing one between them.
-func (a *App) franchiseRoots(ctx context.Context, ext *externalMeta, data *datasets.Loaded) (roots map[int]int, overrides map[int]int, err error) {
+func (a *App) franchiseRoots(ctx context.Context, rel relations, data *datasets.Loaded) (roots map[int]int, overrides map[int]int, err error) {
 	q := a.Store.Q()
 	rels, err := q.ListAniDBRelations(ctx)
 	if err != nil {
@@ -119,7 +116,7 @@ func (a *App) franchiseRoots(ctx context.Context, ext *externalMeta, data *datas
 			union(int(r.Aid), int(r.RelatedAid))
 		}
 	}
-	if ext != nil && len(ext.media) > 0 {
+	if len(rel.ties) > 0 {
 		hasAniDB := map[int]bool{}
 		rows, err := q.ListAniDBAnime(ctx)
 		if err != nil {
@@ -142,9 +139,9 @@ func (a *App) franchiseRoots(ctx context.Context, ext *externalMeta, data *datas
 			return root
 		}
 		include := a.franchiseRelations(ctx)
-		for id, m := range ext.media {
+		for id, ties := range rel.ties {
 			mfind(id)
-			for _, other := range m.Related(include) {
+			for _, other := range anilist.RelatedOf(ties, include) {
 				if x, y := mfind(id), mfind(other); x != y {
 					mp[max(x, y)] = min(x, y)
 				}
@@ -153,7 +150,7 @@ func (a *App) franchiseRoots(ctx context.Context, ext *externalMeta, data *datas
 		// The AniDB anime of each AniList record: what a refresh resolved,
 		// and what the mapping datasets say.
 		aidsOf := map[int][]int{}
-		for aid, ids := range ext.links {
+		for aid, ids := range rel.links {
 			for _, id := range ids {
 				aidsOf[id] = append(aidsOf[id], aid)
 			}
@@ -200,8 +197,8 @@ func (a *App) franchiseRoots(ctx context.Context, ext *externalMeta, data *datas
 // that names the anime itself makes it its own show (a negative group no
 // other anime shares, unless another override names it); an override that
 // names another anime puts it into that anime's group.
-func (a *App) franchiseGroups(ctx context.Context, ext *externalMeta, data *datasets.Loaded) (map[int]int, error) {
-	roots, overrides, err := a.franchiseRoots(ctx, ext, data)
+func (a *App) franchiseGroups(ctx context.Context, rel relations, data *datasets.Loaded) (map[int]int, error) {
+	roots, overrides, err := a.franchiseRoots(ctx, rel, data)
 	if err != nil {
 		return nil, err
 	}

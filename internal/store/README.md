@@ -49,7 +49,7 @@ st.Tx(ctx, func(q *db.Queries) error { … }) // one write transaction
 
 `0003_auth.sql` adds `users` (argon2id PHC string), `sessions` and `api_keys`. A session token and an API key are stored as the SHA-256 of a 256-bit random value; the value itself is never stored.
 
-`ReadDB()` exposes the read pool for hand-written list queries whose filters and ordering are chosen per request. It cannot write (`query_only`).
+`ReadDB()` exposes the read pool for hand-written list queries whose filters and ordering are chosen per request. It cannot write (`query_only`). A query named `...In` takes its keys as one JSON list (`store.JSONList`), so it has one parameter however many rows are asked for.
 
 ## Events
 

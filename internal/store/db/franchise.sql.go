@@ -358,6 +358,66 @@ func (q *Queries) ListAniListMedia(ctx context.Context) ([]AnilistMedium, error)
 	return items, nil
 }
 
+const listAniListMediaIn = `-- name: ListAniListMediaIn :many
+SELECT id, fetched_at, not_found, body FROM anilist_media WHERE not_found = 0 AND id IN (SELECT value FROM json_each(CAST(?1 AS TEXT))) ORDER BY id
+`
+
+// The records of some anime; ids is a JSON list.
+func (q *Queries) ListAniListMediaIn(ctx context.Context, ids string) ([]AnilistMedium, error) {
+	rows, err := q.query(ctx, q.listAniListMediaInStmt, listAniListMediaIn, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AnilistMedium{}
+	for rows.Next() {
+		var i AnilistMedium
+		if err := rows.Scan(
+			&i.ID,
+			&i.FetchedAt,
+			&i.NotFound,
+			&i.Body,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAniZipAIDs = `-- name: ListAniZipAIDs :many
+SELECT aid FROM anizip_cache WHERE not_found = 0 ORDER BY aid
+`
+
+func (q *Queries) ListAniZipAIDs(ctx context.Context) ([]int64, error) {
+	rows, err := q.query(ctx, q.listAniZipAIDsStmt, listAniZipAIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int64{}
+	for rows.Next() {
+		var aid int64
+		if err := rows.Scan(&aid); err != nil {
+			return nil, err
+		}
+		items = append(items, aid)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAniZipCache = `-- name: ListAniZipCache :many
 SELECT aid, fetched_at, not_found, finished, body FROM anizip_cache WHERE not_found = 0 ORDER BY aid
 `
@@ -381,6 +441,68 @@ func (q *Queries) ListAniZipCache(ctx context.Context) ([]AnizipCache, error) {
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAniZipCacheIn = `-- name: ListAniZipCacheIn :many
+SELECT aid, fetched_at, not_found, finished, body FROM anizip_cache WHERE not_found = 0 AND aid IN (SELECT value FROM json_each(CAST(?1 AS TEXT))) ORDER BY aid
+`
+
+// The replies for some anime; aids is a JSON list.
+func (q *Queries) ListAniZipCacheIn(ctx context.Context, aids string) ([]AnizipCache, error) {
+	rows, err := q.query(ctx, q.listAniZipCacheInStmt, listAniZipCacheIn, aids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AnizipCache{}
+	for rows.Next() {
+		var i AnizipCache
+		if err := rows.Scan(
+			&i.Aid,
+			&i.FetchedAt,
+			&i.NotFound,
+			&i.Finished,
+			&i.Body,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCachedImageURLsIn = `-- name: ListCachedImageURLsIn :many
+SELECT url FROM metadata_images WHERE state = 'ok' AND url IN (SELECT value FROM json_each(CAST(?1 AS TEXT)))
+`
+
+// Which of some URLs are in the image cache; urls is a JSON list.
+func (q *Queries) ListCachedImageURLsIn(ctx context.Context, urls string) ([]string, error) {
+	rows, err := q.query(ctx, q.listCachedImageURLsInStmt, listCachedImageURLsIn, urls)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var url string
+		if err := rows.Scan(&url); err != nil {
+			return nil, err
+		}
+		items = append(items, url)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -474,6 +596,44 @@ SELECT aid, anilist_ids, link_source, airing, refreshed_at, next_at, content_has
 
 func (q *Queries) ListMetadataState(ctx context.Context) ([]MetadataState, error) {
 	rows, err := q.query(ctx, q.listMetadataStateStmt, listMetadataState)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MetadataState{}
+	for rows.Next() {
+		var i MetadataState
+		if err := rows.Scan(
+			&i.Aid,
+			&i.AnilistIds,
+			&i.LinkSource,
+			&i.Airing,
+			&i.RefreshedAt,
+			&i.NextAt,
+			&i.ContentHash,
+			&i.ChangedAt,
+			&i.Error,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMetadataStateIn = `-- name: ListMetadataStateIn :many
+SELECT aid, anilist_ids, link_source, airing, refreshed_at, next_at, content_hash, changed_at, error FROM metadata_state WHERE aid IN (SELECT value FROM json_each(CAST(?1 AS TEXT))) ORDER BY aid
+`
+
+// The state of some anime; aids is a JSON list.
+func (q *Queries) ListMetadataStateIn(ctx context.Context, aids string) ([]MetadataState, error) {
+	rows, err := q.query(ctx, q.listMetadataStateInStmt, listMetadataStateIn, aids)
 	if err != nil {
 		return nil, err
 	}
@@ -699,6 +859,39 @@ SELECT id, fetched_at, not_found, body FROM tmdb_series WHERE not_found = 0 ORDE
 
 func (q *Queries) ListTMDBSeries(ctx context.Context) ([]TmdbSeries, error) {
 	rows, err := q.query(ctx, q.listTMDBSeriesStmt, listTMDBSeries)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TmdbSeries{}
+	for rows.Next() {
+		var i TmdbSeries
+		if err := rows.Scan(
+			&i.ID,
+			&i.FetchedAt,
+			&i.NotFound,
+			&i.Body,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTMDBSeriesIn = `-- name: ListTMDBSeriesIn :many
+SELECT id, fetched_at, not_found, body FROM tmdb_series WHERE not_found = 0 AND id IN (SELECT value FROM json_each(CAST(?1 AS TEXT))) ORDER BY id
+`
+
+// Some series; ids is a JSON list.
+func (q *Queries) ListTMDBSeriesIn(ctx context.Context, ids string) ([]TmdbSeries, error) {
+	rows, err := q.query(ctx, q.listTMDBSeriesInStmt, listTMDBSeriesIn, ids)
 	if err != nil {
 		return nil, err
 	}

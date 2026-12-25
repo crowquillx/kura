@@ -114,7 +114,9 @@ type App struct {
 	tmdb         tmdbState
 	// imgIdx caches which image belongs to which anime and episode for
 	// the routes that serve images (imageIndex).
-	imgIdx  atomic.Pointer[imageIndex]
+	imgIdx atomic.Pointer[imageIndex]
+	// ties holds the relations of the stored AniList records (loadRelations).
+	ties    atomic.Pointer[tieIndex]
 	meta    metaState
 	secrets secretsState
 	catalog catalogMemo

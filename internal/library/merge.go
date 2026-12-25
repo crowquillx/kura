@@ -231,21 +231,35 @@ var (
 	htmlTag    = regexp.MustCompile(`</?[a-zA-Z][^>]*>`)
 	blankLines = regexp.MustCompile(`\n{3,}`)
 	sourceNote = regexp.MustCompile(`(?is)\n*\s*\(?(source|written by)\s*:[^\n]*$`)
+	entities   = strings.NewReplacer("&amp;", "&", "&lt;", "<", "&gt;", ">", "&quot;", "\"", "&#39;", "'", "&#039;", "'", "&apos;", "'", "&nbsp;", " ", "&mdash;", "—", "&ndash;", "–", "&hellip;", "…")
 )
 
 // StripHTML turns a description with HTML markup into plain text: <br>
 // becomes a line break, every other tag is dropped, the five named
 // entities are decoded, and a trailing "(Source: …)" line is removed.
+//
+// It runs on the overview of every episode, and most have no markup: each
+// expression runs only on a text that holds a character it cannot match
+// without.
 func StripHTML(s string) string {
 	s = strings.ReplaceAll(s, "\r\n", "\n")
-	s = htmlBreak.ReplaceAllString(s, "\n")
-	s = htmlTag.ReplaceAllString(s, "")
-	s = strings.NewReplacer("&amp;", "&", "&lt;", "<", "&gt;", ">", "&quot;", "\"", "&#39;", "'", "&#039;", "'", "&apos;", "'", "&nbsp;", " ", "&mdash;", "—", "&ndash;", "–", "&hellip;", "…").Replace(s)
+	if strings.Contains(s, "<") {
+		s = htmlBreak.ReplaceAllString(s, "\n")
+		s = htmlTag.ReplaceAllString(s, "")
+	}
+	s = entities.Replace(s)
 	lines := strings.Split(s, "\n")
 	for i := range lines {
 		lines[i] = strings.TrimSpace(lines[i])
 	}
-	s = blankLines.ReplaceAllString(strings.Join(lines, "\n"), "\n\n")
-	s = sourceNote.ReplaceAllString(s, "")
+	s = strings.Join(lines, "\n")
+	if strings.Contains(s, "\n\n\n") {
+		s = blankLines.ReplaceAllString(s, "\n\n")
+	}
+	// The colon of the note is on the last line: nothing but the rest of
+	// that line follows it.
+	if strings.Contains(s[strings.LastIndex(s, "\n")+1:], ":") {
+		s = sourceNote.ReplaceAllString(s, "")
+	}
 	return strings.TrimSpace(s)
 }

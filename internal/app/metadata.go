@@ -359,20 +359,12 @@ func (a *App) loadExternal(ctx context.Context) (*externalMeta, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, r := range rows {
-		if m, err := anilist.Decode([]byte(r.Body)); err == nil && m.ID > 0 {
-			ext.media[m.ID] = m
-		}
-	}
+	ext.addAniList(rows)
 	zrows, err := q.ListAniZipCache(ctx)
 	if err != nil {
 		return nil, err
 	}
-	for _, r := range zrows {
-		if m, err := anizip.Parse([]byte(r.Body)); err == nil {
-			ext.zip[int(r.Aid)] = m
-		}
-	}
+	ext.addAniZip(zrows)
 	if ext.tmdb, err = a.loadTMDB(ctx); err != nil {
 		return nil, err
 	}
@@ -383,13 +375,72 @@ func (a *App) loadExternal(ctx context.Context) (*externalMeta, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, s := range states {
+	ext.addStates(states)
+	return ext, nil
+}
+
+// loadExternalOf is loadExternal for some anime: it reads and decodes only
+// what the sources have stored for them. A page that shows one anime, or
+// fifty, does not pay for the whole library. layers answers for these
+// anime as it does after loadExternal.
+func (a *App) loadExternalOf(ctx context.Context, data *datasets.Loaded, aids []int) (*externalMeta, error) {
+	q, list := a.Store.R(), store.JSONList(aids)
+	ext := &externalMeta{media: map[int]*anilist.Media{}, zip: map[int]*anizip.Mapping{}, links: map[int][]int{}, states: map[int]db.MetadataState{}}
+	states, err := q.ListMetadataStateIn(ctx, list)
+	if err != nil {
+		return nil, err
+	}
+	ext.addStates(states)
+	zrows, err := q.ListAniZipCacheIn(ctx, list)
+	if err != nil {
+		return nil, err
+	}
+	ext.addAniZip(zrows)
+	var media, series []int
+	for _, aid := range aids {
+		media = append(media, ext.linksOf(data, aid)...)
+		if id, _ := tmdbTarget(data, aid); id > 0 {
+			series = append(series, id)
+		}
+	}
+	rows, err := q.ListAniListMediaIn(ctx, store.JSONList(media))
+	if err != nil {
+		return nil, err
+	}
+	ext.addAniList(rows)
+	srows, err := q.ListTMDBSeriesIn(ctx, store.JSONList(series))
+	if err != nil {
+		return nil, err
+	}
+	if ext.tmdb = parseTMDB(srows); len(ext.tmdb) > 0 {
+		ext.tmdbc = a.tmdbClient(ctx)
+	}
+	return ext, nil
+}
+
+func (ext *externalMeta) addAniList(rows []db.AnilistMedium) {
+	for _, r := range rows {
+		if m, err := anilist.Decode([]byte(r.Body)); err == nil && m.ID > 0 {
+			ext.media[m.ID] = m
+		}
+	}
+}
+
+func (ext *externalMeta) addAniZip(rows []db.AnizipCache) {
+	for _, r := range rows {
+		if m, err := anizip.Parse([]byte(r.Body)); err == nil {
+			ext.zip[int(r.Aid)] = m
+		}
+	}
+}
+
+func (ext *externalMeta) addStates(rows []db.MetadataState) {
+	for _, s := range rows {
 		ext.states[int(s.Aid)] = s
 		if ids := decodeIDs(s.AnilistIds); len(ids) > 0 {
 			ext.links[int(s.Aid)] = ids
 		}
 	}
-	return ext, nil
 }
 
 // linksOf returns the AniList IDs of an anime: the stored resolution, else
@@ -523,25 +574,82 @@ func (a *App) mergeExternal(ctx context.Context, in *library.Inputs, data *datas
 	return ext, nil
 }
 
-// MergedMeta returns the merged metadata of every anime that has any, by
-// AniDB ID, without images. It reads the stored AniDB, AniList and ani.zip
-// data and sends nothing.
-func (a *App) MergedMeta(ctx context.Context) (map[int]*library.Meta, error) {
+// MergedShows returns the merged metadata of every anime, by AniDB ID,
+// without what ani.zip and TMDB say. For the plot, the dates, the status,
+// the genres and the studios that is no loss: neither states any of them,
+// and an anime only they describe is not in the result. ani.zip's replies
+// hold every episode, and decoding them all takes a second or more on a
+// large library. Only the reply of an anime nothing else is stored for is
+// read, because an AniList record counts only for an anime Kura asked about.
+func (a *App) MergedShows(ctx context.Context) (map[int]*library.Meta, error) {
 	base, err := library.LoadMeta(ctx, a.Store)
 	if err != nil {
 		return nil, err
 	}
-	ext, err := a.loadExternal(ctx)
+	q := a.Store.R()
+	ext := &externalMeta{media: map[int]*anilist.Media{}, zip: map[int]*anizip.Mapping{}, links: map[int][]int{}, states: map[int]db.MetadataState{}}
+	rows, err := q.ListAniListMedia(ctx)
 	if err != nil {
 		return nil, err
 	}
+	ext.addAniList(rows)
+	states, err := q.ListMetadataState(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ext.addStates(states)
+	zipped, err := q.ListAniZipAIDs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var only []int
+	for _, aid := range zipped {
+		if _, ok := ext.states[int(aid)]; !ok && base[int(aid)] == nil {
+			only = append(only, int(aid))
+		}
+	}
+	if len(only) > 0 {
+		zrows, err := q.ListAniZipCacheIn(ctx, store.JSONList(only))
+		if err != nil {
+			return nil, err
+		}
+		ext.addAniZip(zrows)
+	}
+	return a.mergeAll(ctx, base, ext, a.dataOrNil(ctx))
+}
+
+// MergedMetaOf returns the merged metadata of the anime given, by AniDB ID,
+// without images; an anime nothing is stored for is not in the result. It
+// reads the stored AniDB, AniList, ani.zip and TMDB data of these anime and
+// no others, and sends nothing. There is no function for the whole library
+// on purpose: a request pays for what it shows.
+func (a *App) MergedMetaOf(ctx context.Context, aids []int) (map[int]*library.Meta, error) {
+	base, err := library.LoadMetaOf(ctx, a.Store, aids)
+	if err != nil {
+		return nil, err
+	}
+	data := a.dataOrNil(ctx)
+	ext, err := a.loadExternalOf(ctx, data, aids)
+	if err != nil {
+		return nil, err
+	}
+	return a.mergeAll(ctx, base, ext, data)
+}
+
+// dataOrNil returns the loaded mapping datasets, nil when there are none.
+func (a *App) dataOrNil(ctx context.Context) *datasets.Loaded {
+	if d, _, err := a.Data(ctx); err == nil {
+		return d
+	}
+	return nil
+}
+
+// mergeAll merges what was loaded, for every anime that has AniDB
+// metadata, a metadata state or a reply of ani.zip.
+func (a *App) mergeAll(ctx context.Context, base map[int]*library.Meta, ext *externalMeta, data *datasets.Loaded) (map[int]*library.Meta, error) {
 	order, err := library.TitleOrder(ctx, a.Store)
 	if err != nil {
 		return nil, err
-	}
-	var data *datasets.Loaded
-	if d, _, derr := a.Data(ctx); derr == nil {
-		data = d
 	}
 	aids := map[int]bool{}
 	for aid := range base {
@@ -564,19 +672,32 @@ func (a *App) MergedMeta(ctx context.Context) (map[int]*library.Meta, error) {
 	return out, nil
 }
 
-// CachedImages returns the URLs of the images that are in the cache.
-func (a *App) CachedImages(ctx context.Context) (map[string]bool, error) {
-	rows, err := a.Store.Q().ListMetadataImages(ctx)
+// cachedImages returns which of the URLs given are in the image cache.
+func (a *App) cachedImages(ctx context.Context, urls []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	if len(urls) == 0 {
+		return out, nil
+	}
+	rows, err := a.Store.R().ListCachedImageURLsIn(ctx, store.JSONList(urls))
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]bool{}
-	for _, r := range rows {
-		if r.State == "ok" {
-			out[r.Url] = true
-		}
+	for _, u := range rows {
+		out[u] = true
 	}
 	return out, nil
+}
+
+// CachedPosters returns which poster URLs of the anime given are in the
+// image cache, for FirstCachedPoster.
+func (a *App) CachedPosters(ctx context.Context, merged map[int]*library.Meta) (map[string]bool, error) {
+	var urls []string
+	for _, m := range merged {
+		if m != nil {
+			urls = append(urls, posterURLs(m)...)
+		}
+	}
+	return a.cachedImages(ctx, urls)
 }
 
 // addImages fills the images of the planner's inputs from the cache. Only
@@ -647,11 +768,11 @@ func (a *App) addImages(ctx context.Context, in *library.Inputs) {
 // PosterOf returns the cached poster of an anime: the preferred source's
 // when it is downloaded, else the first other source's that is.
 func (a *App) PosterOf(ctx context.Context, aid int) (data []byte, ext string, ok bool) {
-	idx, err := a.imageIndex(ctx)
+	im, err := a.imagesOf(ctx, aid)
 	if err != nil {
 		return nil, "", false
 	}
-	for _, u := range idx.posters[aid] {
+	for _, u := range im.posters {
 		if data, ext, ok = a.cachedImage(ctx, u); ok {
 			return data, ext, true
 		}
@@ -1101,16 +1222,13 @@ func (a *App) DownloadImages(ctx context.Context, limit, maxThumbs int, beat fun
 			list = append(list, aid)
 		}
 		sort.Ints(list)
-		if ext, err := a.loadExternal(ctx); err != nil {
+		data := a.dataOrNil(ctx)
+		ext, err := a.loadExternalOf(ctx, data, list)
+		if err != nil {
 			return res, err
-		} else {
-			var data *datasets.Loaded
-			if d, _, derr := a.Data(ctx); derr == nil {
-				data = d
-			}
-			if _, err := a.queueStoredImages(ctx, ext, data, list); err != nil {
-				return res, err
-			}
+		}
+		if _, err := a.queueStoredImages(ctx, ext, data, list); err != nil {
+			return res, err
 		}
 	}
 	n, err := q.CountPendingMetadataImages(ctx)

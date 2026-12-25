@@ -624,14 +624,23 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listAniDBAnimeStmt, err = db.PrepareContext(ctx, listAniDBAnime); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAniDBAnime: %w", err)
 	}
+	if q.listAniDBAnimeInStmt, err = db.PrepareContext(ctx, listAniDBAnimeIn); err != nil {
+		return nil, fmt.Errorf("error preparing query ListAniDBAnimeIn: %w", err)
+	}
 	if q.listAniDBEpisodeTitlesStmt, err = db.PrepareContext(ctx, listAniDBEpisodeTitles); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAniDBEpisodeTitles: %w", err)
+	}
+	if q.listAniDBEpisodeTitlesInStmt, err = db.PrepareContext(ctx, listAniDBEpisodeTitlesIn); err != nil {
+		return nil, fmt.Errorf("error preparing query ListAniDBEpisodeTitlesIn: %w", err)
 	}
 	if q.listAniDBEpisodeTitlesOfStmt, err = db.PrepareContext(ctx, listAniDBEpisodeTitlesOf); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAniDBEpisodeTitlesOf: %w", err)
 	}
 	if q.listAniDBEpisodesStmt, err = db.PrepareContext(ctx, listAniDBEpisodes); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAniDBEpisodes: %w", err)
+	}
+	if q.listAniDBEpisodesInStmt, err = db.PrepareContext(ctx, listAniDBEpisodesIn); err != nil {
+		return nil, fmt.Errorf("error preparing query ListAniDBEpisodesIn: %w", err)
 	}
 	if q.listAniDBEpisodesOfStmt, err = db.PrepareContext(ctx, listAniDBEpisodesOf); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAniDBEpisodesOf: %w", err)
@@ -645,6 +654,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listAniDBTitlesStmt, err = db.PrepareContext(ctx, listAniDBTitles); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAniDBTitles: %w", err)
 	}
+	if q.listAniDBTitlesInStmt, err = db.PrepareContext(ctx, listAniDBTitlesIn); err != nil {
+		return nil, fmt.Errorf("error preparing query ListAniDBTitlesIn: %w", err)
+	}
 	if q.listAniDBTitlesOfStmt, err = db.PrepareContext(ctx, listAniDBTitlesOf); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAniDBTitlesOf: %w", err)
 	}
@@ -654,11 +666,20 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listAniListMediaStmt, err = db.PrepareContext(ctx, listAniListMedia); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAniListMedia: %w", err)
 	}
+	if q.listAniListMediaInStmt, err = db.PrepareContext(ctx, listAniListMediaIn); err != nil {
+		return nil, fmt.Errorf("error preparing query ListAniListMediaIn: %w", err)
+	}
 	if q.listAniListRuleMonitorsStmt, err = db.PrepareContext(ctx, listAniListRuleMonitors); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAniListRuleMonitors: %w", err)
 	}
+	if q.listAniZipAIDsStmt, err = db.PrepareContext(ctx, listAniZipAIDs); err != nil {
+		return nil, fmt.Errorf("error preparing query ListAniZipAIDs: %w", err)
+	}
 	if q.listAniZipCacheStmt, err = db.PrepareContext(ctx, listAniZipCache); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAniZipCache: %w", err)
+	}
+	if q.listAniZipCacheInStmt, err = db.PrepareContext(ctx, listAniZipCacheIn); err != nil {
+		return nil, fmt.Errorf("error preparing query ListAniZipCacheIn: %w", err)
 	}
 	if q.listAnimeStmt, err = db.PrepareContext(ctx, listAnime); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAnime: %w", err)
@@ -720,6 +741,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listBrokenReplacedAssetsStmt, err = db.PrepareContext(ctx, listBrokenReplacedAssets); err != nil {
 		return nil, fmt.Errorf("error preparing query ListBrokenReplacedAssets: %w", err)
 	}
+	if q.listCachedImageURLsInStmt, err = db.PrepareContext(ctx, listCachedImageURLsIn); err != nil {
+		return nil, fmt.Errorf("error preparing query ListCachedImageURLsIn: %w", err)
+	}
 	if q.listCurrentIdentificationsStmt, err = db.PrepareContext(ctx, listCurrentIdentifications); err != nil {
 		return nil, fmt.Errorf("error preparing query ListCurrentIdentifications: %w", err)
 	}
@@ -779,6 +803,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listMetadataStateStmt, err = db.PrepareContext(ctx, listMetadataState); err != nil {
 		return nil, fmt.Errorf("error preparing query ListMetadataState: %w", err)
+	}
+	if q.listMetadataStateInStmt, err = db.PrepareContext(ctx, listMetadataStateIn); err != nil {
+		return nil, fmt.Errorf("error preparing query ListMetadataStateIn: %w", err)
 	}
 	if q.listMonitoredAIDsOutsideLibraryStmt, err = db.PrepareContext(ctx, listMonitoredAIDsOutsideLibrary); err != nil {
 		return nil, fmt.Errorf("error preparing query ListMonitoredAIDsOutsideLibrary: %w", err)
@@ -872,6 +899,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listTMDBSeriesStmt, err = db.PrepareContext(ctx, listTMDBSeries); err != nil {
 		return nil, fmt.Errorf("error preparing query ListTMDBSeries: %w", err)
+	}
+	if q.listTMDBSeriesInStmt, err = db.PrepareContext(ctx, listTMDBSeriesIn); err != nil {
+		return nil, fmt.Errorf("error preparing query ListTMDBSeriesIn: %w", err)
 	}
 	if q.listWebhooksStmt, err = db.PrepareContext(ctx, listWebhooks); err != nil {
 		return nil, fmt.Errorf("error preparing query ListWebhooks: %w", err)
@@ -2202,9 +2232,19 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listAniDBAnimeStmt: %w", cerr)
 		}
 	}
+	if q.listAniDBAnimeInStmt != nil {
+		if cerr := q.listAniDBAnimeInStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listAniDBAnimeInStmt: %w", cerr)
+		}
+	}
 	if q.listAniDBEpisodeTitlesStmt != nil {
 		if cerr := q.listAniDBEpisodeTitlesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listAniDBEpisodeTitlesStmt: %w", cerr)
+		}
+	}
+	if q.listAniDBEpisodeTitlesInStmt != nil {
+		if cerr := q.listAniDBEpisodeTitlesInStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listAniDBEpisodeTitlesInStmt: %w", cerr)
 		}
 	}
 	if q.listAniDBEpisodeTitlesOfStmt != nil {
@@ -2215,6 +2255,11 @@ func (q *Queries) Close() error {
 	if q.listAniDBEpisodesStmt != nil {
 		if cerr := q.listAniDBEpisodesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listAniDBEpisodesStmt: %w", cerr)
+		}
+	}
+	if q.listAniDBEpisodesInStmt != nil {
+		if cerr := q.listAniDBEpisodesInStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listAniDBEpisodesInStmt: %w", cerr)
 		}
 	}
 	if q.listAniDBEpisodesOfStmt != nil {
@@ -2237,6 +2282,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listAniDBTitlesStmt: %w", cerr)
 		}
 	}
+	if q.listAniDBTitlesInStmt != nil {
+		if cerr := q.listAniDBTitlesInStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listAniDBTitlesInStmt: %w", cerr)
+		}
+	}
 	if q.listAniDBTitlesOfStmt != nil {
 		if cerr := q.listAniDBTitlesOfStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listAniDBTitlesOfStmt: %w", cerr)
@@ -2252,14 +2302,29 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listAniListMediaStmt: %w", cerr)
 		}
 	}
+	if q.listAniListMediaInStmt != nil {
+		if cerr := q.listAniListMediaInStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listAniListMediaInStmt: %w", cerr)
+		}
+	}
 	if q.listAniListRuleMonitorsStmt != nil {
 		if cerr := q.listAniListRuleMonitorsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listAniListRuleMonitorsStmt: %w", cerr)
 		}
 	}
+	if q.listAniZipAIDsStmt != nil {
+		if cerr := q.listAniZipAIDsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listAniZipAIDsStmt: %w", cerr)
+		}
+	}
 	if q.listAniZipCacheStmt != nil {
 		if cerr := q.listAniZipCacheStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listAniZipCacheStmt: %w", cerr)
+		}
+	}
+	if q.listAniZipCacheInStmt != nil {
+		if cerr := q.listAniZipCacheInStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listAniZipCacheInStmt: %w", cerr)
 		}
 	}
 	if q.listAnimeStmt != nil {
@@ -2362,6 +2427,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listBrokenReplacedAssetsStmt: %w", cerr)
 		}
 	}
+	if q.listCachedImageURLsInStmt != nil {
+		if cerr := q.listCachedImageURLsInStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listCachedImageURLsInStmt: %w", cerr)
+		}
+	}
 	if q.listCurrentIdentificationsStmt != nil {
 		if cerr := q.listCurrentIdentificationsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listCurrentIdentificationsStmt: %w", cerr)
@@ -2460,6 +2530,11 @@ func (q *Queries) Close() error {
 	if q.listMetadataStateStmt != nil {
 		if cerr := q.listMetadataStateStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listMetadataStateStmt: %w", cerr)
+		}
+	}
+	if q.listMetadataStateInStmt != nil {
+		if cerr := q.listMetadataStateInStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listMetadataStateInStmt: %w", cerr)
 		}
 	}
 	if q.listMonitoredAIDsOutsideLibraryStmt != nil {
@@ -2615,6 +2690,11 @@ func (q *Queries) Close() error {
 	if q.listTMDBSeriesStmt != nil {
 		if cerr := q.listTMDBSeriesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listTMDBSeriesStmt: %w", cerr)
+		}
+	}
+	if q.listTMDBSeriesInStmt != nil {
+		if cerr := q.listTMDBSeriesInStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listTMDBSeriesInStmt: %w", cerr)
 		}
 	}
 	if q.listWebhooksStmt != nil {
@@ -3396,18 +3476,25 @@ type Queries struct {
 	listAllMappingOverridesStmt            *sql.Stmt
 	listAllMatchRulesStmt                  *sql.Stmt
 	listAniDBAnimeStmt                     *sql.Stmt
+	listAniDBAnimeInStmt                   *sql.Stmt
 	listAniDBEpisodeTitlesStmt             *sql.Stmt
+	listAniDBEpisodeTitlesInStmt           *sql.Stmt
 	listAniDBEpisodeTitlesOfStmt           *sql.Stmt
 	listAniDBEpisodesStmt                  *sql.Stmt
+	listAniDBEpisodesInStmt                *sql.Stmt
 	listAniDBEpisodesOfStmt                *sql.Stmt
 	listAniDBMetadataCandidatesStmt        *sql.Stmt
 	listAniDBRelationsStmt                 *sql.Stmt
 	listAniDBTitlesStmt                    *sql.Stmt
+	listAniDBTitlesInStmt                  *sql.Stmt
 	listAniDBTitlesOfStmt                  *sql.Stmt
 	listAniListEntriesStmt                 *sql.Stmt
 	listAniListMediaStmt                   *sql.Stmt
+	listAniListMediaInStmt                 *sql.Stmt
 	listAniListRuleMonitorsStmt            *sql.Stmt
+	listAniZipAIDsStmt                     *sql.Stmt
 	listAniZipCacheStmt                    *sql.Stmt
+	listAniZipCacheInStmt                  *sql.Stmt
 	listAnimeStmt                          *sql.Stmt
 	listAnimeTitlesStmt                    *sql.Stmt
 	listArrLinksStmt                       *sql.Stmt
@@ -3428,6 +3515,7 @@ type Queries struct {
 	listBackendsStmt                       *sql.Stmt
 	listBlocklistStmt                      *sql.Stmt
 	listBrokenReplacedAssetsStmt           *sql.Stmt
+	listCachedImageURLsInStmt              *sql.Stmt
 	listCurrentIdentificationsStmt         *sql.Stmt
 	listDatasetImportsStmt                 *sql.Stmt
 	listDueAniDBFileLookupsStmt            *sql.Stmt
@@ -3448,6 +3536,7 @@ type Queries struct {
 	listMatchRulesStmt                     *sql.Stmt
 	listMetadataImagesStmt                 *sql.Stmt
 	listMetadataStateStmt                  *sql.Stmt
+	listMetadataStateInStmt                *sql.Stmt
 	listMonitoredAIDsOutsideLibraryStmt    *sql.Stmt
 	listMonitorsStmt                       *sql.Stmt
 	listMonitorsByOriginStmt               *sql.Stmt
@@ -3479,6 +3568,7 @@ type Queries struct {
 	listSonarrCompatTagsStmt               *sql.Stmt
 	listStorageRootsStmt                   *sql.Stmt
 	listTMDBSeriesStmt                     *sql.Stmt
+	listTMDBSeriesInStmt                   *sql.Stmt
 	listWebhooksStmt                       *sql.Stmt
 	markShowReorderedStmt                  *sql.Stmt
 	maxEpisodeNumbersStmt                  *sql.Stmt
@@ -3793,18 +3883,25 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listAllMappingOverridesStmt:            q.listAllMappingOverridesStmt,
 		listAllMatchRulesStmt:                  q.listAllMatchRulesStmt,
 		listAniDBAnimeStmt:                     q.listAniDBAnimeStmt,
+		listAniDBAnimeInStmt:                   q.listAniDBAnimeInStmt,
 		listAniDBEpisodeTitlesStmt:             q.listAniDBEpisodeTitlesStmt,
+		listAniDBEpisodeTitlesInStmt:           q.listAniDBEpisodeTitlesInStmt,
 		listAniDBEpisodeTitlesOfStmt:           q.listAniDBEpisodeTitlesOfStmt,
 		listAniDBEpisodesStmt:                  q.listAniDBEpisodesStmt,
+		listAniDBEpisodesInStmt:                q.listAniDBEpisodesInStmt,
 		listAniDBEpisodesOfStmt:                q.listAniDBEpisodesOfStmt,
 		listAniDBMetadataCandidatesStmt:        q.listAniDBMetadataCandidatesStmt,
 		listAniDBRelationsStmt:                 q.listAniDBRelationsStmt,
 		listAniDBTitlesStmt:                    q.listAniDBTitlesStmt,
+		listAniDBTitlesInStmt:                  q.listAniDBTitlesInStmt,
 		listAniDBTitlesOfStmt:                  q.listAniDBTitlesOfStmt,
 		listAniListEntriesStmt:                 q.listAniListEntriesStmt,
 		listAniListMediaStmt:                   q.listAniListMediaStmt,
+		listAniListMediaInStmt:                 q.listAniListMediaInStmt,
 		listAniListRuleMonitorsStmt:            q.listAniListRuleMonitorsStmt,
+		listAniZipAIDsStmt:                     q.listAniZipAIDsStmt,
 		listAniZipCacheStmt:                    q.listAniZipCacheStmt,
+		listAniZipCacheInStmt:                  q.listAniZipCacheInStmt,
 		listAnimeStmt:                          q.listAnimeStmt,
 		listAnimeTitlesStmt:                    q.listAnimeTitlesStmt,
 		listArrLinksStmt:                       q.listArrLinksStmt,
@@ -3825,6 +3922,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listBackendsStmt:                       q.listBackendsStmt,
 		listBlocklistStmt:                      q.listBlocklistStmt,
 		listBrokenReplacedAssetsStmt:           q.listBrokenReplacedAssetsStmt,
+		listCachedImageURLsInStmt:              q.listCachedImageURLsInStmt,
 		listCurrentIdentificationsStmt:         q.listCurrentIdentificationsStmt,
 		listDatasetImportsStmt:                 q.listDatasetImportsStmt,
 		listDueAniDBFileLookupsStmt:            q.listDueAniDBFileLookupsStmt,
@@ -3845,6 +3943,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listMatchRulesStmt:                     q.listMatchRulesStmt,
 		listMetadataImagesStmt:                 q.listMetadataImagesStmt,
 		listMetadataStateStmt:                  q.listMetadataStateStmt,
+		listMetadataStateInStmt:                q.listMetadataStateInStmt,
 		listMonitoredAIDsOutsideLibraryStmt:    q.listMonitoredAIDsOutsideLibraryStmt,
 		listMonitorsStmt:                       q.listMonitorsStmt,
 		listMonitorsByOriginStmt:               q.listMonitorsByOriginStmt,
@@ -3876,6 +3975,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listSonarrCompatTagsStmt:               q.listSonarrCompatTagsStmt,
 		listStorageRootsStmt:                   q.listStorageRootsStmt,
 		listTMDBSeriesStmt:                     q.listTMDBSeriesStmt,
+		listTMDBSeriesInStmt:                   q.listTMDBSeriesInStmt,
 		listWebhooksStmt:                       q.listWebhooksStmt,
 		markShowReorderedStmt:                  q.markShowReorderedStmt,
 		maxEpisodeNumbersStmt:                  q.maxEpisodeNumbersStmt,
