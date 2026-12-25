@@ -296,7 +296,11 @@ func (l Listing) Mark(infoHash string, files []File) string {
 	best := ""
 	for _, e := range l.Entries {
 		for _, t := range e.Torrents {
-			if (infoHash != "" && t.InfoHash == infoHash) || sameFiles(files, t.Files) {
+			match := t.InfoHash == infoHash
+			if infoHash == "" || t.InfoHash == "" {
+				match = sameFiles(files, t.Files)
+			}
+			if match {
 				if m := mark(t); m == MarkBest {
 					return MarkBest
 				} else {

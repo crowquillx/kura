@@ -54,6 +54,7 @@ func TestEntryAndMarks(t *testing.T) {
 		{"alternative by info hash", strings.ToUpper(hash('a')), nil, MarkAlt},
 		{"unknown hash and no files", hash('9'), nil, ""},
 		{"a redacted record matches by the exact file list", "", []File{{"[Kulot] Kura no Shiro - 02 [BD 1080p].mkv", 1002}, {"[Kulot] Kura no Shiro - 01 [BD 1080p].mkv", 1001}}, MarkBest},
+		{"a redacted record matches by the file list whatever the release's hash", hash('9'), []File{{"[Kulot] Kura no Shiro - 01 [BD 1080p].mkv", 1001}, {"[Kulot] Kura no Shiro - 02 [BD 1080p].mkv", 1002}}, MarkBest},
 		{"one byte off is not a match", "", []File{{"[Kulot] Kura no Shiro - 01 [BD 1080p].mkv", 1001}, {"[Kulot] Kura no Shiro - 02 [BD 1080p].mkv", 1003}}, ""},
 		{"a subset of the file list is not a match", "", []File{{"[Kulot] Kura no Shiro - 01 [BD 1080p].mkv", 1001}}, ""},
 	}
@@ -65,6 +66,10 @@ func TestEntryAndMarks(t *testing.T) {
 	single := release.Release{Title: "[SubsPlease] Kura no Shiro - 03 (1080p).mkv", Size: 3003, Files: 1}
 	if l.MarkRelease(&single) != MarkAlt {
 		t.Error("a single-file release whose title is its file name matches by name and size")
+	}
+	single.InfoHash = hash('9')
+	if got := l.MarkRelease(&single); got != "" {
+		t.Errorf("the same file under another known info hash is marked %q", got)
 	}
 	// Manifest evidence: exact base name and size, under the anime.
 	m := l.Manifest("", "/downloads/kura/x/[Kulot] Kura no Shiro - 01 [BD 1080p].mkv", 1001)
