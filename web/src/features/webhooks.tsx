@@ -133,6 +133,9 @@ export function WebhookForm({ webhook, onSaved, onCancel }: WebhookFormProps) {
   const [enabled, setEnabled] = useState(webhook?.enabled ?? true);
   const [every, setEvery] = useState((webhook?.kinds.length ?? 0) === 0);
   const [kinds, setKinds] = useState<string[]>(webhook?.kinds ?? []);
+  // An empty list is stored as every kind, so it is not sent for a choice of none.
+  const noKinds = !every && kinds.length === 0;
+  const [refusedKinds, setRefusedKinds] = useState(false);
   // A stored secret is kept unless asked otherwise; without one, the server generates it.
   const [choice, setChoice] = useState<SecretChoice>(webhook?.secret_set ? "keep" : "generate");
   const [secret, setSecret] = useState("");
@@ -178,7 +181,8 @@ export function WebhookForm({ webhook, onSaved, onCancel }: WebhookFormProps) {
 
   function submit(e: FormEvent) {
     e.preventDefault();
-    save.mutate();
+    setRefusedKinds(noKinds);
+    if (!noKinds) save.mutate();
   }
   const toggle = (kind: string, on: boolean) => setKinds((prev) => (on ? [...new Set([...prev, kind])] : prev.filter((k) => k !== kind)));
 
@@ -310,9 +314,9 @@ export function WebhookForm({ webhook, onSaved, onCancel }: WebhookFormProps) {
             </div>
           )
         ) : null}
-        {fields.kinds ? (
+        {(refusedKinds && noKinds) || fields.kinds ? (
           <p role="alert" className="text-xs text-danger">
-            {fields.kinds}
+            {refusedKinds && noKinds ? "Choose at least one kind, or tick Every kind." : fields.kinds}
           </p>
         ) : null}
       </fieldset>

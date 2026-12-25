@@ -216,6 +216,23 @@ describe("WebhookManager", () => {
     expect(screen.queryByTestId("webhook-secret-once")).not.toBeInTheDocument();
   });
 
+  it("does not save an empty choice of kinds, which would mean every kind", async () => {
+    const calls = server({ items: [hook({ kinds: ["episode.imported"] })] });
+    const user = userEvent.setup();
+    renderWithQuery(<WebhookManager />);
+    await user.click(await screen.findByRole("button", { name: "Edit ops" }));
+    const form = screen.getByRole("form", { name: "Edit webhook ops" });
+    await user.click(await within(form).findByRole("checkbox", { name: "Episode imported" }));
+    await user.click(within(form).getByRole("button", { name: "Save" }));
+    expect(within(form).getByRole("alert")).toHaveTextContent("Choose at least one kind, or tick Every kind.");
+    expect(writes(calls)).toHaveLength(0);
+    await user.click(within(form).getByRole("checkbox", { name: "Acquisition failed" }));
+    expect(within(form).queryByRole("alert")).not.toBeInTheDocument();
+    await user.click(within(form).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(writes(calls)).toHaveLength(1));
+    expect(writes(calls)[0]?.body).toMatchObject({ kinds: ["acquisition.failed"] });
+  });
+
   it("shows the server's field errors at the fields and keeps the form open", async () => {
     server({ create: () => refusal(422, "validation_failed", "the webhook is not valid", { url: "http or https, no credentials, no fragment", name: "another webhook has this name" }) });
     const user = userEvent.setup();

@@ -88,6 +88,7 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 - **The per-minute size bounds of a quality profile work.** They could be set and were never applied. They now use the episode length of the stored AniDB or ani.zip metadata, and replace the per-episode bounds when it is known. A profile without them is judged as before.
 - **The search boxes of Library and Add follow the address.** With a text in the box, the Library link in the sidebar or a choice in the global search was undone a quarter of a second later: the page put its old text back.
 - **The event log keeps every row while many events arrive.** With Activity, Events open, more than 200 new events left a hole in the list that nothing showed. The log is now read again before that happens.
+- **A webhook with no kind chosen is not saved.** Unticking "Every kind" without choosing one stored an empty list, which means every kind. The form now asks for a choice.
 
 ## [0.2.1] - 2026-12-11
 
