@@ -57,6 +57,9 @@ SELECT * FROM anidb_relations ORDER BY aid, related_aid;
 -- name: DeleteAniDBEpisodes :exec
 DELETE FROM anidb_episodes WHERE aid = ?;
 
+-- name: DeleteAniDBEpisode :exec
+DELETE FROM anidb_episodes WHERE eid = ?;
+
 -- name: InsertAniDBEpisode :exec
 INSERT INTO anidb_episodes (eid, aid, kind, number, length_minutes, air_date, summary, source, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
 

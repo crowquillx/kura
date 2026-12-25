@@ -180,6 +180,15 @@ func (q *Queries) CountFoundAniDBFileLookupsBySource(ctx context.Context) ([]Cou
 	return items, nil
 }
 
+const deleteAniDBEpisode = `-- name: DeleteAniDBEpisode :exec
+DELETE FROM anidb_episodes WHERE eid = ?
+`
+
+func (q *Queries) DeleteAniDBEpisode(ctx context.Context, eid int64) error {
+	_, err := q.exec(ctx, q.deleteAniDBEpisodeStmt, deleteAniDBEpisode, eid)
+	return err
+}
+
 const deleteAniDBEpisodes = `-- name: DeleteAniDBEpisodes :exec
 DELETE FROM anidb_episodes WHERE aid = ?
 `

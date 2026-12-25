@@ -138,6 +138,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.countUsersStmt, err = db.PrepareContext(ctx, countUsers); err != nil {
 		return nil, fmt.Errorf("error preparing query CountUsers: %w", err)
 	}
+	if q.deleteAniDBEpisodeStmt, err = db.PrepareContext(ctx, deleteAniDBEpisode); err != nil {
+		return nil, fmt.Errorf("error preparing query DeleteAniDBEpisode: %w", err)
+	}
 	if q.deleteAniDBEpisodesStmt, err = db.PrepareContext(ctx, deleteAniDBEpisodes); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteAniDBEpisodes: %w", err)
 	}
@@ -1375,6 +1378,11 @@ func (q *Queries) Close() error {
 	if q.countUsersStmt != nil {
 		if cerr := q.countUsersStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing countUsersStmt: %w", cerr)
+		}
+	}
+	if q.deleteAniDBEpisodeStmt != nil {
+		if cerr := q.deleteAniDBEpisodeStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing deleteAniDBEpisodeStmt: %w", cerr)
 		}
 	}
 	if q.deleteAniDBEpisodesStmt != nil {
@@ -3194,6 +3202,7 @@ type Queries struct {
 	countReviewReasonsStmt                 *sql.Stmt
 	countUnreferencedAssetsStmt            *sql.Stmt
 	countUsersStmt                         *sql.Stmt
+	deleteAniDBEpisodeStmt                 *sql.Stmt
 	deleteAniDBEpisodesStmt                *sql.Stmt
 	deleteAniDBRelationsStmt               *sql.Stmt
 	deleteAniDBTitlesStmt                  *sql.Stmt
@@ -3586,6 +3595,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		countReviewReasonsStmt:                 q.countReviewReasonsStmt,
 		countUnreferencedAssetsStmt:            q.countUnreferencedAssetsStmt,
 		countUsersStmt:                         q.countUsersStmt,
+		deleteAniDBEpisodeStmt:                 q.deleteAniDBEpisodeStmt,
 		deleteAniDBEpisodesStmt:                q.deleteAniDBEpisodesStmt,
 		deleteAniDBRelationsStmt:               q.deleteAniDBRelationsStmt,
 		deleteAniDBTitlesStmt:                  q.deleteAniDBTitlesStmt,

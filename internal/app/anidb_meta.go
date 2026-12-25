@@ -248,8 +248,17 @@ func (a *App) storeAnimeMetadata(ctx context.Context, an *anidb.Anime, fetchedAt
 			for _, e := range an.Episodes {
 				// An episode ID that moved to this anime from another one
 				// stored earlier: the newer document wins.
-				if old, err := q.GetAniDBEpisode(ctx, int64(e.EID)); err == nil && old.Aid != int64(an.AID) {
-					continue
+				old, err := q.GetAniDBEpisode(ctx, int64(e.EID))
+				if err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return err
+				}
+				if err == nil && old.Aid != int64(an.AID) {
+					if old.FetchedAt > at {
+						continue
+					}
+					if err := q.DeleteAniDBEpisode(ctx, old.Eid); err != nil {
+						return err
+					}
 				}
 				if err := q.InsertAniDBEpisode(ctx, db.InsertAniDBEpisodeParams{Eid: int64(e.EID), Aid: int64(an.AID), Kind: string(e.Kind), Number: int64(e.Number),
 					LengthMinutes: int64(e.Length), AirDate: e.AirDate, Summary: e.Summary, Source: ProvenanceAniDBHTTP, FetchedAt: at}); err != nil {

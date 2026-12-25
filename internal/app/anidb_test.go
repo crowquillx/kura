@@ -1218,3 +1218,43 @@ func TestLookupsOfGoneFilesDoNotFillTheBatch(t *testing.T) {
 		t.Fatalf("AniDB alone: %+v", res)
 	}
 }
+
+// TestMovedEpisodeFollowsTheNewerDocument: an episode AniDB moved to another
+// anime is stored under it, whichever of the two is refreshed first; an
+// older document does not take it back.
+func TestMovedEpisodeFollowsTheNewerDocument(t *testing.T) {
+	r := newAniDBRig(t)
+	const from, to, eid = 800001, 800002, 8100009
+	doc := func(aid int, eps ...int) *anidb.Anime {
+		an := &anidb.Anime{AID: aid, Type: "TV Series"}
+		for n, e := range eps {
+			an.Episodes = append(an.Episodes, anidb.Episode{EID: e, Kind: "R", Number: n + 1, Titles: []anidb.EpisodeTitle{{Lang: "en", Value: "Moved"}}})
+		}
+		return an
+	}
+	put := func(an *anidb.Anime, at time.Time) {
+		t.Helper()
+		_, _, err := r.a.storeAnimeMetadata(r.ctx, an, at)
+		r.must(err)
+	}
+	under := func() int64 {
+		t.Helper()
+		e, err := r.a.Store.Q().GetAniDBEpisode(r.ctx, eid)
+		r.must(err)
+		return e.Aid
+	}
+	t0 := r.clock.Now()
+	put(doc(from, eid), t0)
+	put(doc(to, eid), t0.Add(time.Hour))
+	if got := under(); got != to {
+		t.Fatalf("after the new anime's refresh the episode is under %d", got)
+	}
+	put(doc(from), t0.Add(2*time.Hour))
+	if got := under(); got != to {
+		t.Fatalf("after the old anime's refresh the episode is under %d", got)
+	}
+	put(doc(from, eid), t0)
+	if got := under(); got != to {
+		t.Fatalf("an older document took the episode back to %d", got)
+	}
+}
