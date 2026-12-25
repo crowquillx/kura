@@ -1384,6 +1384,29 @@ func TestRecoverRollsForwardAndFails(t *testing.T) {
 	}
 }
 
+// TestRecoverParentReplacedByFile: a pending op beneath a path that is now a
+// file did not happen, and does not stay pending.
+func TestRecoverParentReplacedByFile(t *testing.T) {
+	for _, op := range []Op{
+		{Kind: OpMkdir, RelPath: "Show/Season 01"},
+		{Kind: OpWriteFile, RelPath: "Show/tvshow.nfo", Size: 1},
+	} {
+		t.Run(string(op.Kind), func(t *testing.T) {
+			e := newEnv(t)
+			must(t, os.WriteFile(filepath.Join(e.root, "Show"), []byte("x"), 0o644))
+			op.Root = e.root
+			_, err := e.j.Begin([]Op{op})
+			must(t, err)
+			rep, err := e.pub.Recover(bg, e.j)
+			must(t, err)
+			if pending, _ := e.j.Pending(); len(pending) != 0 || len(rep.Failed) != 1 {
+				t.Errorf("pending %v, report %+v", pending, rep)
+			}
+			diffSnap(t, snapshot(t, e.root), map[string]string{"Show": "F:x"})
+		})
+	}
+}
+
 func TestMissingRoot(t *testing.T) {
 	e := newEnv(t)
 	must(t, os.Remove(e.root))

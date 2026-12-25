@@ -74,6 +74,7 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 - **A finished show is no longer called "Continuing" for want of a full end date.** When AniDB gives only a year, or a year and a month, `tvshow.nfo`, the library list and the airing schedule count the show as finished once that whole period is past, and not before.
 - **The media server test no longer passes for any web server.** A base URL that answers every path with a page and status 200 was reported as working. The answer must now be Silo's scan capabilities document.
 - **Webhook retries honour a `Retry-After` that is a date**, as they did one in seconds. The message no longer runs out of attempts before the time the receiver named.
+- **A publish recovers when a folder was replaced by a file.** After a crash with a directory or sidecar still to be made beneath such a path, every later publish failed until the path was repaired by hand.
 
 ## [0.2.1] - 2026-12-11
 
