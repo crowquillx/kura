@@ -1,8 +1,10 @@
 # Development status
 
-Last updated: 2026-12-14 (Radarr-compatible API, batched publish journal, weakness pass).
+Last updated: 2026-12-25 (lookup, settings and sync fixes).
 
 This file is the hand-over between sessions. It is updated in the same commit as any behaviour change. If you are starting cold, read [invariants.md](invariants.md), then this file, then go to "Next steps for a cold start" at the bottom.
+
+**Lookup, settings and sync fixes, 2026-12-25.** An AniDB file record whose episodes do not resolve waits on the retry schedule instead of ending every lookup run, and lookups of files that are gone or decided by hand no longer fill the batch. An episode moved between anime follows the newer AniDB document. Saving settings while the secrets are locked keeps the sealed secrets. A Sonarr sync keeps a profile edit or an unlink made while it was fetching. The oldest kept search is dropped first, and text limits count characters. Tested against the fakes only.
 
 **Radarr-compatible API, 2026-12-14.** Seerr sends films to a Radarr server, and Kura answered only as a Sonarr, so anime films still went to a Radarr. Kura now serves the part of Radarr's API that Seerr calls under the URL base `/radarr` (`/radarr/api/v3`, 18 operations, [ADR 0034](adr/0034-radarr-compatible-request-api.md), [sonarr-compat.md](sonarr-compat.md#films-the-radarr-compatible-api)). A movie is one TMDB movie, tied to AniDB episodes by the datasets (`app.MovieOfTMDB`); a request makes monitors of origin `sonarr_compat` with reference `tmdb_movie:<id>`, and `hasFile` is true when every episode of the movie is in the library. Same key scope as the Sonarr facade. No migration. Details under "Radarr-compatible API, added on 2026-12-14".
 
