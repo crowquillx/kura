@@ -112,6 +112,15 @@ func TestServe(t *testing.T) {
 		t.Errorf("healthcheck with a wildcard address: exit %d", code)
 	}
 
+	// Global flags may come before the command, and no database is opened.
+	absent := filepath.Join(t.TempDir(), "absent")
+	if out := (cli{t, []string{"--data-dir", absent}}).run(0, "healthcheck", "--addr", addr); out != "" {
+		t.Errorf("healthcheck after a global flag printed %q", out)
+	}
+	if _, err := os.Stat(absent); !os.IsNotExist(err) {
+		t.Errorf("healthcheck created the data directory: %v", err)
+	}
+
 	get := func(path string) (int, string, http.Header) {
 		res, err := http.Get("http://" + addr + path)
 		if err != nil {

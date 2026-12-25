@@ -128,10 +128,6 @@ type env struct {
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	// healthcheck talks to a running server; it must not open the database.
-	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
-		os.Exit(healthcheck(os.Args[2:], os.Stderr))
-	}
 	os.Exit(run(ctx, os.Args[1:], os.Stdout, os.Stderr))
 }
 
@@ -189,9 +185,13 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		"profile":      a.cmdProfile,
 		"serve":        a.cmdServe,
 	}
-	// restore replaces the database: it runs before anything opens it.
-	if rest[0] == "restore" {
+	switch rest[0] {
+	case "restore":
+		// It replaces the database: it runs before anything opens it.
 		return restore(ctx, a.dataDir, rest[1:], out, errOut)
+	case "healthcheck":
+		// It talks to a running server; it must not open the database.
+		return healthcheck(rest[1:], errOut)
 	}
 	cmd, ok := cmds[rest[0]]
 	if !ok {
