@@ -281,6 +281,16 @@ The five heaviest after the pass: the plan, the two list requests over `auto` id
 
 `GET /identifications?status=auto&limit=100` was measured at 64 ms before the tree was published and at 92 to 103 ms after, with and without the new indexes. In the `sqlite3` shell its query takes 23 to 25 ms with the old index and with the new one, so the index is not the cause; the cause was not found. A page cache of 16 MiB a connection was tried and changed nothing that could be measured, and was not kept.
 
+Since 2026-12-24 the two `auto` requests above no longer sort every match (`internal/api/identpage.go`): a page of a reason that many files share is read along `(storage_root_id, rel_path)`, merged over the storage roots. The walk is bounded: when it has read half as many files as the reason has matches and the page is not full, the matches are sorted as before. Medians of five interleaved pairs of runs, three requests each, on a synthetic library of 204,000 files (42,000 in review), on a machine with other load:
+
+| Route | Before | After |
+|---|---|---|
+| `status=auto&limit=100` | 340 ms | 51 ms |
+| The same, `offset=60000` | 582 ms | 178 ms |
+| The same, `offset=120000` (sorted) | 691 ms | 368 ms |
+| `status=review&limit=100` | 55 ms | 24 ms |
+| `status=review&limit=100`, every review at the end of the path order (the walk gives up) | 244 ms | 180 ms |
+
 What `EXPLAIN QUERY PLAN` showed, and what was done (migration `0015`, and three queries):
 
 | Query | Before | Change |

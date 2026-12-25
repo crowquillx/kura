@@ -18,6 +18,7 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 - **The list of anime a reference library already holds loads faster.** `GET /ownership/conflicts` counted the files of the whole library on every request, also with no conflict to show. It now counts them for the anime on the page. On a synthetic library of 204,000 files: 0.4 ms instead of 270 ms without conflicts, 16 ms instead of 180 ms for a page of 50 with 3,162 conflicts.
 - **The asset list counts faster.** The total of `GET /assets` no longer joins tables it does not need: a page of 100 took 7.5 ms instead of 119 ms on a synthetic library of 204,000 files.
 - **`/metrics` answers faster.** The identifications by status and tier are counted in the order of their index: 38 ms instead of 152 ms on a synthetic library of 204,000 files.
+- **The identification list pages faster.** `GET /identifications` joined and sorted every match for each page. It now counts from an index, and reads a page of a common reason along the file paths. On a synthetic library of 204,000 files the first 100 `auto` identifications took 51 ms instead of 340 ms, and 100 from offset 60,000 took 178 ms instead of 582 ms. Pages, order, totals and cursors are unchanged. Lists filtered by storage root, release folder or asset are read as before.
 
 ### Fixed
 

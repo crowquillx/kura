@@ -2,7 +2,10 @@ package api
 
 import (
 	"database/sql"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"net/url"
 	"os"
@@ -338,5 +341,233 @@ func TestIdentificationCounts(t *testing.T) {
 	inner, _, _ := strings.Cut(queryPlan(t, d, namedQuery(t, "core.sql", "CountIdentificationsByStatusTier")), "SCAN (subquery")
 	if !strings.Contains(inner, "USING COVERING INDEX identifications_status") || strings.Contains(inner, "TEMP B-TREE") {
 		t.Errorf("CountIdentificationsByStatusTier sorts the files:\n%s", inner)
+	}
+}
+
+// identListBefore is the rule the identification list is held to: one
+// query that joins, filters, sorts and cuts.
+func identListBefore(t testing.TB, d *sql.DB, cond string, args []any, after *identCursor, skip, limit int) []int64 {
+	t.Helper()
+	query := `SELECT i.id FROM identifications i JOIN media_assets a ON a.id = i.asset_id JOIN storage_roots r ON r.id = a.storage_root_id WHERE ` + cond
+	args = append([]any(nil), args...)
+	if after != nil {
+		query, skip = query+` AND (i.reason, a.rel_path, i.id) > (?, ?, ?)`, 0
+		args = append(args, after.Reason, after.RelPath, after.ID)
+	}
+	return scanIDs(t, d, query+` ORDER BY i.reason, a.rel_path, i.id LIMIT ? OFFSET ?`, append(args, limit, skip)...)
+}
+
+func identCursorAt(t testing.TB, d *sql.DB, id int64) *identCursor {
+	t.Helper()
+	c := identCursor{ID: id}
+	if err := d.QueryRow(`SELECT i.reason, a.rel_path FROM identifications i JOIN media_assets a ON a.id = i.asset_id WHERE i.id = ?`, id).Scan(&c.Reason, &c.RelPath); err != nil {
+		t.Fatal(err)
+	}
+	return &c
+}
+
+func encodeCursor(c *identCursor) string {
+	b, _ := json.Marshal(c)
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+// TestIdentificationListPages: total, items, order and next_cursor of GET
+// /identifications are those of the one-query rule, for every combination
+// of filters, by offset and by cursor.
+func TestIdentificationListPages(t *testing.T) {
+	h := newHarness(t, harnessOptions{noStart: true})
+	h.setupAndLogin()
+	d := h.rawDB()
+	check := func(name string, v url.Values, cond string, args []any, after *identCursor, skip, limit int) *identCursor {
+		t.Helper()
+		v = maps.Clone(v)
+		v.Set("limit", fmt.Sprint(limit))
+		if skip > 0 {
+			v.Set("offset", fmt.Sprint(skip))
+		}
+		if after != nil {
+			v.Set("cursor", encodeCursor(after))
+		}
+		want := identListBefore(t, d, cond, args, after, skip, limit+1)
+		var next *identCursor
+		var wantNext any
+		if len(want) > limit {
+			want = want[:limit]
+			next = identCursorAt(t, d, want[limit-1])
+			wantNext = encodeCursor(next)
+		}
+		total := len(identListBefore(t, d, cond, args, nil, 0, -1))
+		r := h.want(h.do("GET", "/identifications?"+v.Encode(), nil), 200)
+		if got := itemIDs(r); !slices.Equal(got, want) || r.Body["total"] != float64(total) || r.Body["next_cursor"] != wantNext {
+			t.Errorf("%s: /identifications?%s:\n got %v total %v next %v\nwant %v total %d next %v", name, v.Encode(), got, r.Body["total"], r.Body["next_cursor"], want, total, wantNext)
+		}
+		return next
+	}
+	check("empty library", url.Values{}, "i.current = 1", nil, nil, 0, 5)
+	check("empty library, by offset", url.Values{}, "i.current = 1", nil, nil, 7, 5)
+	listFixture(t, d, 11, 360)
+
+	nonEmpty := 0
+	for _, status := range []string{"", "auto", "review", "confirmed", "rejected", "ignored"} {
+		for _, reason := range []string{"", "ambiguous_episode", "late", "none"} {
+			for _, tier := range []string{"", "matched", "weak"} {
+				for _, root := range []string{"", "1", "4"} {
+					for _, folder := range []string{"", "rel 1"} {
+						if root != "" && folder != "" && status != "" {
+							continue // the two keep the query they had
+						}
+						v, cond, args := url.Values{}, "i.current = 1", []any(nil)
+						for _, f := range []struct{ key, cond, value string }{{"status", "i.status = ?", status}, {"reason", "i.reason = ?", reason}, {"tier", "i.tier = ?", tier},
+							{"root_id", "a.storage_root_id = CAST(? AS INTEGER)", root},
+							{"release_folder", `r.kind = 'mount' AND (rtrim(a.rel_path, replace(a.rel_path, '/', '')) LIKE '%' || ? || '/')`, folder}} {
+							if f.value != "" {
+								v.Set(f.key, f.value)
+								cond, args = cond+" AND "+f.cond, append(args, f.value)
+							}
+						}
+						n := len(identListBefore(t, d, cond, args, nil, 0, -1))
+						if n > 0 {
+							nonEmpty++
+						}
+						for _, skip := range []int{0, 1, n / 2, n - 3, n - 1, n, n + 1, 10_000_000} {
+							if skip >= 0 {
+								check("offset", v, cond, args, nil, skip, 3)
+							}
+						}
+						// By cursor from the start to the end.
+						limit := n/6 + 1
+						for after, pages := check("first", v, cond, args, nil, 0, limit), 0; after != nil && pages < 20; pages++ {
+							after = check("cursor", v, cond, args, after, 0, limit)
+						}
+					}
+				}
+			}
+		}
+	}
+	if nonEmpty < 40 {
+		t.Errorf("only %d combinations matched anything", nonEmpty)
+	}
+	// A cursor names a place, not a row: between two reasons, at a path no
+	// file has, after the last item, and together with an offset.
+	for _, c := range []*identCursor{{"", "", 1}, {"", "a/f1", 1}, {"b", "x", 5}, {"ambiguous_episode", "~", 1}, {"late", "z/rel 1/f007.mkv", 1}, {"é", "zz", 9}, {"zz", "", 1}} {
+		check("place", url.Values{}, "i.current = 1", nil, c, 0, 5)
+		check("place and offset", url.Values{"status": {"auto"}}, "i.current = 1 AND i.status = 'auto'", nil, c, 4, 5)
+	}
+
+	// Rows that change between two pages: the page after the cursor is what
+	// the rule gives for the library as it is then.
+	rng := rand.New(rand.NewPCG(4, 4))
+	auto, cond := url.Values{"status": {"auto"}}, "i.current = 1 AND i.status = 'auto'"
+	after := check("changing", auto, cond, nil, nil, 0, 9)
+	for pages := 0; after != nil && pages < 40; pages++ {
+		mustExec(t, d, `UPDATE identifications SET status = 'confirmed' WHERE id = ?`, after.ID) // the row of the cursor leaves
+		for range 3 {
+			mustExec(t, d, `UPDATE identifications SET status = 'auto', tier = 'matched', reason = ? WHERE current = 1 AND asset_id = ?`, []string{"", "late"}[rng.IntN(2)], 1+rng.IntN(360))
+			mustExec(t, d, `UPDATE media_assets SET state = 'retired', missing_since = NULL WHERE id = ?`, 1+rng.IntN(360))
+			mustExec(t, d, `UPDATE media_assets SET rel_path = 'b/' || rel_path WHERE id = ?`, 1+rng.IntN(360))
+		}
+		after = check("changing", auto, cond, nil, after, 0, 9)
+	}
+}
+
+// TestIdentPagerWays: a page read along the paths and a page that was
+// sorted are the same page, and a walk never answers with one it is not
+// sure of. This is where the two ways are compared directly: which one a
+// request takes depends on how many files share its reason.
+func TestIdentPagerWays(t *testing.T) {
+	h := newHarness(t, harnessOptions{noStart: true})
+	d := h.rawDB()
+	listFixture(t, d, 23, 360)
+	tx, err := h.rt.Store.ReadDB().BeginTx(h.ctx, &sql.TxOptions{ReadOnly: true})
+	h.must(err)
+	defer func() { _ = tx.Rollback() }()
+	roots, err := queryIDs(h.ctx, tx, identRootsSQL)
+	h.must(err)
+	if !slices.Equal(roots, []int64{1, 2, 3}) {
+		t.Fatalf("roots that hold files: %v", roots)
+	}
+	walked, unsure := 0, 0
+	for _, status := range []string{"", "auto", "review"} {
+		l := identPager{tx: tx, cond: "i.current = 1"}
+		if status != "" {
+			l.cond, l.args = l.cond+" AND i.status = ?", []any{status}
+		}
+		for _, reason := range []string{"", "late", "Z", "none"} {
+			cond, args := l.cond+" AND i.reason = ?", append(slices.Clone(l.args), reason)
+			all := identListBefore(t, d, cond, args, nil, 0, -1)
+			var cursors []*identCursor
+			for i := 0; i < len(all); i += 5 {
+				cursors = append(cursors, identCursorAt(t, d, all[i]))
+			}
+			for _, from := range append(cursors, nil) {
+				for _, skip := range []int{0, 1, len(all) / 2, len(all)} {
+					if from != nil && skip > 0 {
+						continue
+					}
+					for _, want := range []int{1, 7, 500} {
+						rule := identListBefore(t, d, cond, args, from, skip, want)
+						got, err := l.sorted(h.ctx, reason, from, skip, want)
+						h.must(err)
+						if !slices.Equal(got, rule) {
+							t.Fatalf("sorted %q %q %v skip %d want %d: %v, want %v", status, reason, from, skip, want, got, rule)
+						}
+						for _, budget := range []int{0, 1, 2, 3, 20, 100, 1000} {
+							got, done, err := l.walk(h.ctx, roots, reason, from, skip, want, budget)
+							h.must(err)
+							switch {
+							case done && !slices.Equal(got, rule):
+								t.Fatalf("walk %q %q %v skip %d want %d budget %d: %v, want %v", status, reason, from, skip, want, budget, got, rule)
+							case done:
+								walked++
+							case budget == 1000:
+								t.Fatalf("a walk of every file is not done")
+							default:
+								unsure++
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	if walked < 500 || unsure < 500 {
+		t.Errorf("%d walks done, %d not: the test does not cover both", walked, unsure)
+	}
+}
+
+// TestIdentPagerPlans: the queries of the pager use the indexes they were
+// written for. A walk that sorts, or that reads identifications by status,
+// costs more than the query it replaced.
+func TestIdentPagerPlans(t *testing.T) {
+	h := newHarness(t, harnessOptions{noStart: true})
+	d := h.rawDB()
+	listFixture(t, d, 29, 300)
+	from, end := &identCursor{Reason: "", RelPath: "a", ID: 1}, "z"
+	for _, status := range []string{"", "auto"} {
+		l := identPager{cond: "i.current = 1"}
+		if status != "" {
+			l.cond, l.args = l.cond+" AND i.status = ?", []any{status}
+		}
+		groups := queryPlan(t, d, strings.Replace(identGroupsSQL, "%cond", l.cond, 1), l.args...)
+		if inner, _, _ := strings.Cut(groups, "SCAN (subquery"); !strings.Contains(inner, "USING COVERING INDEX identifications_status") || strings.Contains(inner, "TEMP B-TREE") ||
+			strings.Contains(groups, "media_assets") {
+			t.Errorf("reasons with status %q:\n%s", status, groups)
+		}
+		for _, roots := range [][]int64{{1}, {1, 2, 3}} {
+			for _, c := range []*identCursor{nil, from} {
+				query, args := walkEndSQL(roots, c)
+				if plan := queryPlan(t, d, query, append(args, 10)...); strings.Contains(plan, "TEMP B-TREE") || strings.Count(plan, "SEARCH a USING COVERING INDEX") != len(roots) {
+					t.Errorf("end of the walk over %v from %v:\n%s", roots, c, plan)
+				}
+				for _, e := range []*string{nil, &end} {
+					query, args := l.walkSQL(roots, "", c, e)
+					if plan := queryPlan(t, d, query, append(args, 10, 0)...); strings.Contains(plan, "TEMP B-TREE") || strings.Contains(plan, "SCAN") ||
+						strings.Count(plan, "SEARCH a USING COVERING INDEX sqlite_autoindex_media_assets_1") != len(roots) ||
+						strings.Count(plan, "SEARCH i USING INDEX identifications_current (asset_id=?)") != len(roots) {
+						t.Errorf("walk over %v with status %q from %v to %v:\n%s", roots, status, c, e, plan)
+					}
+				}
+			}
+		}
 	}
 }
