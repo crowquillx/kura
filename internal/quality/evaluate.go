@@ -12,10 +12,10 @@ import (
 // Score bands. A band's step is larger than everything the bands below it
 // can add up to, so a small preference never outvotes a large one.
 const (
-	pointsSeaDexBest = 10_000_000
-	pointsSeaDexAlt  = 5_000_000
+	pointsSeaDexBest = 20_000_000
+	pointsSeaDexAlt  = 10_000_000
 	stepSource       = 1_000_000 // per rung of the source ladder
-	pointsResolution = 100_000   // the preferred height; half for another allowed one
+	pointsResolution = 100_000   // the preferred height; half for another allowed one; see resolutionPoints
 	stepGroup        = 10_000    // per group tier
 	pointsPreference = 1_000     // one satisfied preference
 	stepVersion      = 100       // per release version
@@ -182,6 +182,18 @@ func meetsCutoff(p Profile, a release.Attrs, seadex string, listed bool) bool {
 	return true
 }
 
+// resolutionPoints is what the preferred height scores. It doubles for a
+// profile with so many group tiers that the first one would make up for
+// another height.
+func resolutionPoints(g GroupRule) int {
+	for _, tiers := range g.Tiers {
+		if len(tiers)*stepGroup >= pointsResolution/2 {
+			return 2 * pointsResolution
+		}
+	}
+	return pointsResolution
+}
+
 // native is the part of Kura's own model that an arr section replaces: the
 // source ladder, the resolution bounds, the group tiers and the video
 // preferences.
@@ -205,6 +217,7 @@ func (e *eval) native(c Candidate) {
 
 	// Resolution.
 	res, rp := a.Resolution.Value, a.Resolution.Provenance
+	points := resolutionPoints(p.Groups)
 	bounded := p.Resolution.Min > 0 || p.Resolution.Max > 0
 	switch {
 	case !rp.Known() || res == 0:
@@ -218,9 +231,9 @@ func (e *eval) native(c Candidate) {
 	case p.Resolution.Max > 0 && res > p.Resolution.Max:
 		e.reject("resolution_too_high", "resolution", rp, "%dp is above the maximum %dp", res, p.Resolution.Max)
 	case p.Resolution.Preferred == 0 || res == p.Resolution.Preferred:
-		e.add(BandResolution, "resolution_preferred", "resolution", rp, pointsResolution, "")
+		e.add(BandResolution, "resolution_preferred", "resolution", rp, points, "")
 	default:
-		e.add(BandResolution, "resolution_allowed", "resolution", rp, pointsResolution/2, fmt.Sprintf("%dp is allowed; %dp is preferred", res, p.Resolution.Preferred))
+		e.add(BandResolution, "resolution_allowed", "resolution", rp, points/2, fmt.Sprintf("%dp is allowed; %dp is preferred", res, p.Resolution.Preferred))
 	}
 
 	// Release group.

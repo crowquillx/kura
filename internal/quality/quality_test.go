@@ -222,6 +222,37 @@ func TestCompare(t *testing.T) {
 	}
 }
 
+// TestBandsOutweighTheOnesBelow: the least step of a band is larger than the
+// most the lower bands add, up to the nine group tiers a profile may have.
+func TestBandsOutweighTheOnesBelow(t *testing.T) {
+	for n := 1; n <= 9; n++ {
+		p := Default()
+		p.SeaDex = SeaDexPrefer
+		tiers := [][]string{{"Top"}}
+		for len(tiers) < n {
+			tiers = append(tiers, []string{"Tier" + string(rune('1'+len(tiers)))})
+		}
+		p.Groups.Tiers = map[string][][]string{"bd": tiers, "other": tiers}
+		if bad := p.Validate(); len(bad) > 0 {
+			t.Fatal(bad)
+		}
+		score := func(title, mark string) int {
+			return Evaluate(p, cand(title, eps(3), func(c *Candidate) { c.SeaDex = mark })).Score
+		}
+		perks := " [HEVC 10bit FLAC] [Dual Audio] [ASS] [Uncensored]"
+		for _, c := range []struct{ name, high, highMark, low, lowMark string }{
+			{"preferred height over allowed", "[Nobody] Show - 03 [BD 1080p]", "", "[Top] Show - 03v2 [BD 720p]" + perks, ""},
+			{"allowed height over unknown", "[Nobody] Show - 03 [BD 720p]", "", "[Top] Show - 03v2 [BD]" + perks, ""},
+			{"SeaDex alternative over no pick", "[Nobody] Show - 03", SeaDexAlt, "[Top] Show - 03v2 [BD Remux 1080p]" + perks, ""},
+			{"SeaDex best over alternative", "[Nobody] Show - 03", SeaDexBest, "[Top] Show - 03v2 [BD Remux 1080p]" + perks, SeaDexAlt},
+		} {
+			if high, low := score(c.high, c.highMark), score(c.low, c.lowMark); high <= low {
+				t.Errorf("%d tiers, %s: %d against %d", n, c.name, high, low)
+			}
+		}
+	}
+}
+
 // TestSeaDexModes: the SeaDex best pick is a WEB release; a BD release from
 // a listed group scores higher without the curated band.
 func TestSeaDexModes(t *testing.T) {

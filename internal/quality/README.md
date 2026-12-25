@@ -36,9 +36,9 @@ A band's step is larger than everything below it can add up to.
 
 | Band | Points |
 |---|---|
-| curated | SeaDex best 10,000,000; alternative 5,000,000 |
+| curated | SeaDex best 20,000,000; alternative 10,000,000 |
 | source | 1,000,000 per rung of the profile's ladder |
-| resolution | 100,000 for the preferred height, 50,000 for another allowed one |
+| resolution | 100,000 for the preferred height, 50,000 for another allowed one; twice that in a profile with five or more group tiers for a source class |
 | group | 10,000 per group tier, looked up per source class |
 | preference | 1,000 per satisfied preference (500 when inferred; 100 less per rank for codecs) |
 | tie-break | 100 per release version, 50 for the batch preference, up to 30 for a preferred indexer |

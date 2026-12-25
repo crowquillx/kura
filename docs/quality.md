@@ -93,9 +93,9 @@ Additive, in bands. A band's step is larger than everything below it can add up 
 
 | Band | Points | What |
 |---|---|---|
-| curated | 10,000,000 / 5,000,000 | SeaDex best / alternative, when the profile uses SeaDex |
+| curated | 20,000,000 / 10,000,000 | SeaDex best / alternative, when the profile uses SeaDex |
 | source | 1,000,000 per rung | Position in the profile's ladder, best first: `bd_remux`, `bd`, `web_dl`, `webrip`, `dvd`, `tv`, `other` |
-| resolution | 100,000 / 50,000 | The preferred height / another allowed one |
+| resolution | 100,000 / 50,000 | The preferred height / another allowed one. Twice that in a profile with five or more group tiers for a source class, so that a tier never outweighs the height |
 | group | 10,000 per tier | The group's tier for the release's source class (`bd`, `web`, `other`) |
 | preference | 1,000 each | Preferred codec, 10-bit, HDR, audio codec, satisfied language rules, dual audio wanted, ASS preferred, uncensored |
 | tie-break | under 1,000 | 100 per version (`v2` is 200), 50 for the batch preference, up to 30 for a preferred indexer |

@@ -75,6 +75,7 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 - **The media server test no longer passes for any web server.** A base URL that answers every path with a page and status 200 was reported as working. The answer must now be Silo's scan capabilities document.
 - **Webhook retries honour a `Retry-After` that is a date**, as they did one in seconds. The message no longer runs out of attempts before the time the receiver named.
 - **A publish recovers when a folder was replaced by a file.** After a crash with a directory or sidecar still to be made beneath such a path, every later publish failed until the path was repaired by hand.
+- **A smaller preference no longer outvotes a larger one.** In a profile with five or more group tiers, a 720p release of a top group could rank above a 1080p one. And a remux could rank above a SeaDex pick from a lower source. The resolution points double for such a profile, and the SeaDex points are now 20,000,000 and 10,000,000.
 
 ## [0.2.1] - 2026-12-11
 
