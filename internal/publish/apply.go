@@ -797,7 +797,7 @@ func (p *Publisher) linkAt(ctx context.Context, rel string) (int, string, error)
 	switch {
 	case err == nil:
 		return atLink, target, nil
-	case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
+	case isAbsent(err):
 		return atAbsent, "", nil
 	case errors.Is(err, syscall.EINVAL):
 		return atOther, "", nil
@@ -953,7 +953,7 @@ func (a *applier) exec(op Op) (OpResult, error) {
 	case OpRemoveFile:
 		in, err := p.fs.Lstat(ctx, p.abs(op.RelPath))
 		switch {
-		case errors.Is(err, fs.ErrNotExist):
+		case isAbsent(err):
 			return a.journaled(op, "already absent", nil)
 		case err != nil:
 			return failed(op, err), nil
@@ -967,7 +967,7 @@ func (a *applier) exec(op Op) (OpResult, error) {
 	case OpRmdirEmpty:
 		in, err := p.fs.Lstat(ctx, p.abs(op.RelPath))
 		switch {
-		case errors.Is(err, fs.ErrNotExist):
+		case isAbsent(err):
 			return a.journaled(op, "already absent", nil)
 		case err != nil:
 			return failed(op, err), nil

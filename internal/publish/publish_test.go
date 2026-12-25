@@ -1407,6 +1407,23 @@ func TestRecoverParentReplacedByFile(t *testing.T) {
 	}
 }
 
+// TestRemoveBeneathReplacedParent: a tracked file or directory beneath a path
+// that is now a file is gone, so its removal is settled and not a failure.
+func TestRemoveBeneathReplacedParent(t *testing.T) {
+	e := newEnv(t)
+	must(t, os.WriteFile(filepath.Join(e.root, "Show"), []byte("x"), 0o644))
+	plan := Plan{Root: e.root, Ops: []Op{
+		{Kind: OpRemoveFile, Root: e.root, RelPath: "Show/tvshow.nfo", Size: 1},
+		{Kind: OpRmdirEmpty, Root: e.root, RelPath: "Show/Season 01"},
+	}}
+	res, err := e.pub.Apply(bg, plan, e.j, Options{})
+	must(t, err)
+	if res.Counts.Failed != 0 || len(e.j.Committed()) != 2 {
+		t.Errorf("counts %+v, committed %v", res.Counts, e.j.Committed())
+	}
+	diffSnap(t, snapshot(t, e.root), map[string]string{"Show": "F:x"})
+}
+
 // failOnce is a journal whose first Commit fails.
 type failOnce struct {
 	*MemJournal
