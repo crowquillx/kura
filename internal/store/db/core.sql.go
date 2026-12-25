@@ -2451,6 +2451,21 @@ func (q *Queries) SetIdentificationSuperseded(ctx context.Context, arg SetIdenti
 	return err
 }
 
+const setProvisionalEpisodeCount = `-- name: SetProvisionalEpisodeCount :exec
+UPDATE anime SET episode_count = ?, updated_at = ? WHERE id = ? AND provisional = 1
+`
+
+type SetProvisionalEpisodeCountParams struct {
+	EpisodeCount sql.NullInt64
+	UpdatedAt    string
+	ID           int64
+}
+
+func (q *Queries) SetProvisionalEpisodeCount(ctx context.Context, arg SetProvisionalEpisodeCountParams) error {
+	_, err := q.exec(ctx, q.setProvisionalEpisodeCountStmt, setProvisionalEpisodeCount, arg.EpisodeCount, arg.UpdatedAt, arg.ID)
+	return err
+}
+
 const setStorageRootScanned = `-- name: SetStorageRootScanned :exec
 UPDATE storage_roots SET last_scan_at = ? WHERE id = ?
 `

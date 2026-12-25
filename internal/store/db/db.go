@@ -1062,6 +1062,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.setPresentationShowIDModeStmt, err = db.PrepareContext(ctx, setPresentationShowIDMode); err != nil {
 		return nil, fmt.Errorf("error preparing query SetPresentationShowIDMode: %w", err)
 	}
+	if q.setProvisionalEpisodeCountStmt, err = db.PrepareContext(ctx, setProvisionalEpisodeCount); err != nil {
+		return nil, fmt.Errorf("error preparing query SetProvisionalEpisodeCount: %w", err)
+	}
 	if q.setRunningJobPayloadStmt, err = db.PrepareContext(ctx, setRunningJobPayload); err != nil {
 		return nil, fmt.Errorf("error preparing query SetRunningJobPayload: %w", err)
 	}
@@ -2920,6 +2923,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing setPresentationShowIDModeStmt: %w", cerr)
 		}
 	}
+	if q.setProvisionalEpisodeCountStmt != nil {
+		if cerr := q.setProvisionalEpisodeCountStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setProvisionalEpisodeCountStmt: %w", cerr)
+		}
+	}
 	if q.setRunningJobPayloadStmt != nil {
 		if cerr := q.setRunningJobPayloadStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing setRunningJobPayloadStmt: %w", cerr)
@@ -3510,6 +3518,7 @@ type Queries struct {
 	setPresentationSeasonOrderStmt         *sql.Stmt
 	setPresentationSeasonTitleStmt         *sql.Stmt
 	setPresentationShowIDModeStmt          *sql.Stmt
+	setProvisionalEpisodeCountStmt         *sql.Stmt
 	setRunningJobPayloadStmt               *sql.Stmt
 	setShowIDModeOfShowStmt                *sql.Stmt
 	setShowSeasonOrderStmt                 *sql.Stmt
@@ -3903,6 +3912,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		setPresentationSeasonOrderStmt:         q.setPresentationSeasonOrderStmt,
 		setPresentationSeasonTitleStmt:         q.setPresentationSeasonTitleStmt,
 		setPresentationShowIDModeStmt:          q.setPresentationShowIDModeStmt,
+		setProvisionalEpisodeCountStmt:         q.setProvisionalEpisodeCountStmt,
 		setRunningJobPayloadStmt:               q.setRunningJobPayloadStmt,
 		setShowIDModeOfShowStmt:                q.setShowIDModeOfShowStmt,
 		setShowSeasonOrderStmt:                 q.setShowSeasonOrderStmt,
