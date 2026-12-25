@@ -1,7 +1,8 @@
 # Nightly image: `ghcr.io/crowquillx/kura:nightly` from `main`, on every
 # push to main (a change to documents alone starts nothing), once a week and
-# on request. It runs the whole of CI first and publishes nothing when that
-# fails; it is also main's CI, since ci.yml does not run on a push. There is
+# on request. It runs the whole of CI beside the image build, and the tag moves
+# only when both pass: until then the image is in the registry by digest, with
+# no tag. It is also main's CI, since ci.yml does not run on a push. There is
 # no GitHub release and no binary for a nightly.
 #
 # A schedule runs the copy of this file on the default branch.
@@ -68,9 +69,11 @@ jobs:
   image:
     # Keep in step with PLATFORMS above; a job name cannot read env.
     name: Image (${{ inputs.platforms || (github.event_name == 'schedule' && 'linux/amd64,linux/arm64') || 'linux/amd64' }})
-    needs: ci
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
     permissions:
       contents: read
       packages: write
@@ -119,20 +122,22 @@ jobs:
         with:
           images: ${{ env.IMAGE }}
           flavor: latest=false
+          # Only names the version in the annotations; the build pushes no tag.
           tags: type=raw,value=nightly
           labels: |
             org.opencontainers.image.title=Kura
             org.opencontainers.image.description=Anime-only acquisition and library manager for remotely mounted media
             org.opencontainers.image.licenses=AGPL-3.0-only
             org.opencontainers.image.version=${{ steps.v.outputs.version }}
+      # Pushed without a tag; the publish job tags this digest.
       - uses: docker/build-push-action@v7
+        id: build
         env:
           SOURCE_DATE_EPOCH: ${{ steps.v.outputs.epoch }}
         with:
           context: .
           platforms: ${{ env.PLATFORMS }}
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           labels: ${{ steps.meta.outputs.labels }}
           annotations: ${{ steps.meta.outputs.annotations }}
           build-args: |
@@ -143,3 +148,26 @@ jobs:
           provenance: mode=max
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  publish:
+    name: Tag the image as nightly
+    needs: [ci, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      packages: write
+    steps:
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Point nightly at the tested commit's image
+        env:
+          DIGEST: ${{ needs.image.outputs.digest }}
+        run: |
+          test -n "$DIGEST"
+          docker buildx imagetools create --tag "$IMAGE:nightly" "$IMAGE@$DIGEST"
+          tagged=$(docker buildx imagetools inspect "$IMAGE:nightly" --format '{{.Manifest.Digest}}')
+          echo "nightly is $tagged"
+          test "$tagged" = "$DIGEST"
