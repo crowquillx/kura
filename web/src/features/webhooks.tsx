@@ -144,6 +144,8 @@ export function WebhookForm({ webhook, onSaved, onCancel }: WebhookFormProps) {
   const push = format !== "generic" && format !== "discord";
   // A changed format forgets the stored secret and recipient on the server.
   const formatChanged = webhook !== undefined && webhook.format !== format;
+  // Unless one is entered, a changed format with a public address takes that address.
+  const keepsUrl = !!webhook?.url_set && !(formatChanged && service.url === "defaulted");
   // A stored secret is kept unless asked otherwise; without one, the server generates it.
   const canKeep = !!webhook?.secret_set && !formatChanged;
   const choice = picked === "keep" && !canKeep ? "generate" : picked;
@@ -229,8 +231,8 @@ export function WebhookForm({ webhook, onSaved, onCancel }: WebhookFormProps) {
         label={push ? service.url_label : "URL"}
         hint={
           <span data-testid="webhook-url-state">
-            {webhook?.url_set
-              ? `A URL on ${webhook.url_host || "an unnamed host"} is set. Leave empty to keep it.`
+            {keepsUrl
+              ? `A URL on ${webhook?.url_host || "an unnamed host"} is set. Leave empty to keep it.`
               : service.url === "defaulted"
                 ? `Leave empty for ${service.default_url ?? "the service's public address"}.`
                 : "The address messages are sent to: http or https, without credentials."}{" "}
@@ -248,7 +250,7 @@ export function WebhookForm({ webhook, onSaved, onCancel }: WebhookFormProps) {
             autoComplete="off"
             spellCheck={false}
             className="font-mono"
-            placeholder={webhook?.url_set ? "••••••••" : (service.default_url ?? "https://")}
+            placeholder={keepsUrl ? "••••••••" : (service.default_url ?? "https://")}
           />
         )}
       </Field>

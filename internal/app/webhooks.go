@@ -192,12 +192,13 @@ func (a *App) SaveWebhook(ctx context.Context, id int64, in WebhookInput) (Webho
 	if cur.Name == "" || utf8.RuneCountInString(cur.Name) > 100 {
 		bad["name"] = "1 to 100 characters"
 	}
-	if in.Format != nil && *in.Format != cur.Format {
+	formatChanged := id != 0 && in.Format != nil && *in.Format != cur.Format
+	if formatChanged {
 		// A secret or a recipient means something else to another
 		// service; neither is carried over.
-		if id != 0 {
-			secret, recipient, opts.Priority = "", "", nil
-		}
+		secret, recipient, opts.Priority = "", "", nil
+	}
+	if in.Format != nil {
 		cur.Format = *in.Format
 	}
 	spec, known := notify.SpecOf(cur.Format)
@@ -206,7 +207,7 @@ func (a *App) SaveWebhook(ctx context.Context, id int64, in WebhookInput) (Webho
 	}
 	if in.URL != nil && *in.URL != "" {
 		url = strings.TrimSpace(*in.URL)
-	} else if spec.URL == notify.Defaulted && (url == "" || (in.Format != nil && id != 0 && in.URL == nil)) {
+	} else if spec.URL == notify.Defaulted && (url == "" || (formatChanged && in.URL == nil)) {
 		url = spec.DefaultURL
 	}
 	host, err := notify.CheckURL(url)

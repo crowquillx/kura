@@ -91,6 +91,7 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 - **A webhook with no kind chosen is not saved.** Unticking "Every kind" without choosing one stored an empty list, which means every kind. The form now asks for a choice.
 - **A webhook's priority can go back to the service's default.** Choosing "Default" for a stored priority reported success and kept the old one. In the API, `priority: null` in `PATCH /webhooks/{id}` now does this; an absent `priority` still keeps what is stored.
 - **The secret choices of a webhook say what will happen.** After a change of format to Generic the form offered to keep the stored secret, which the server forgets; it now offers a new one, and the priority of the former format is not carried over either. "Enter my own" with an empty field is refused instead of being saved without effect.
+- **An edit keeps the own API address of a Pushover or Telegram service.** Saving the form with the URL left empty, which says it is kept, put the public address back. Only a change of format does so now, and the form says it.
 
 ## [0.2.1] - 2026-12-11
 

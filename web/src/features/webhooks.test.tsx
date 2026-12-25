@@ -282,7 +282,9 @@ describe("WebhookManager", () => {
     const format = within(form).getByLabelText("Format");
     await user.selectOptions(format, "pushover");
     expect(within(form).getByLabelText("Priority")).toHaveValue("");
+    expect(within(form).getByTestId("webhook-url-state")).toHaveTextContent("Leave empty for https://api.pushover.net");
     await user.selectOptions(format, "ntfy");
+    expect(within(form).getByTestId("webhook-url-state")).toHaveTextContent("A URL on hooks.example is set. Leave empty to keep it.");
     expect(within(form).getByLabelText("Priority")).toHaveValue("5");
     await user.selectOptions(format, "generic");
     expect(within(form).queryByRole("radio", { name: "Keep the stored secret" })).not.toBeInTheDocument();

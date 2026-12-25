@@ -204,6 +204,20 @@ func TestNotificationServicesThroughTheAPI(t *testing.T) {
 			t.Errorf("priority after null: %s", r.Raw)
 		}
 	}
+	// Naming the format a webhook already has, as the form does, keeps its
+	// own URL; only a changed format takes the public address.
+	for _, it := range items(h.want(h.do("GET", "/webhooks", nil), 200)) {
+		if it["name"] != "pushover" {
+			continue
+		}
+		path := fmt.Sprintf("/webhooks/%v", it["id"])
+		if r := h.want(h.do("PATCH", path, M{"format": "pushover"}), 200); r.Body["url_host"] != it["url_host"] {
+			t.Errorf("URL after an update with the same format: %s", r.Raw)
+		}
+		if r := h.want(h.do("PATCH", path, M{"format": "telegram", "secret": fake.TelegramToken, "recipient": fake.TelegramChat}), 200); r.Body["url_host"] != "api.telegram.org" {
+			t.Errorf("URL after a change of format: %s", r.Raw)
+		}
+	}
 	// A changed format forgets the secret: a Gotify token is no Pushover
 	// token.
 	list := h.want(h.do("GET", "/webhooks", nil), 200)
