@@ -74,7 +74,8 @@ func (a *App) markPending(ctx context.Context, in *library.Inputs, ext *external
 // have started a new show while their relations are unknown) are placed
 // soon: it queues a metadata refresh of them that ends in a publish of the
 // presentation, and a publish at the end of the wait, which places them
-// whatever the sources said. It logs and records what waits.
+// whatever the sources said (this publish may itself be that one, so the
+// next follows it). It logs and records what waits.
 func (a *App) followDeferred(ctx context.Context, pres db.Presentation, deferred []library.DeferredAnime) error {
 	if len(deferred) == 0 {
 		return nil
@@ -121,6 +122,6 @@ func (a *App) followDeferred(ctx context.Context, pres db.Presentation, deferred
 	}
 	delay = max(delay, 0) + 5*time.Second
 	_, _, err = a.enqueue(ctx, KindPublish, fmt.Sprintf("%s:%d:deferred", KindPublish, pres.ID), publishPayload{PresentationID: pres.ID},
-		store.EnqueueOptions{Delay: delay})
+		store.EnqueueOptions{Delay: delay, FollowRunning: true})
 	return err
 }

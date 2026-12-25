@@ -115,3 +115,27 @@ func TestNoWait(t *testing.T) {
 		t.Fatalf("deferred %+v, new shows %+v", out.Library.Deferred, out.Library.NewShows)
 	}
 }
+
+// TestStaggeredWaits: two anime that arrive apart, with only AniDB to ask
+// and no answer from it, are each published at the end of their own wait.
+func TestStaggeredWaits(t *testing.T) {
+	m := newMetaRig(t, library.ModeFranchise)
+	m.must(m.a.SetSettingText(m.ctx, SettingAniListEnabled, "false"))
+	m.must(m.a.SetSettingText(m.ctx, SettingAniZipEnabled, "false"))
+	m.configure(nil)
+	m.acquire(nagai1, shiroSize+3, "")
+	m.clock.Advance(30 * time.Minute)
+	m.acquire(zoku1, shiroSize+2, "")
+	if out := m.publishAll(); len(out.Library.Deferred) != 2 {
+		t.Fatalf("not deferred: %+v", out.Library.NewShows)
+	}
+	for i := 1; i <= 2; i++ {
+		m.clock.Advance(31 * time.Minute)
+		m.run(KindPublish)
+		shows, err := m.a.PresentationShows(m.ctx, m.pres)
+		m.must(err)
+		if len(shows) != i {
+			t.Fatalf("%d shows after wait %d: %+v", len(shows), i, shows)
+		}
+	}
+}
