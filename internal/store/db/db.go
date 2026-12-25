@@ -339,6 +339,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.getEpisodeByEIDStmt, err = db.PrepareContext(ctx, getEpisodeByEID); err != nil {
 		return nil, fmt.Errorf("error preparing query GetEpisodeByEID: %w", err)
 	}
+	if q.getEpisodeIDStmt, err = db.PrepareContext(ctx, getEpisodeID); err != nil {
+		return nil, fmt.Errorf("error preparing query GetEpisodeID: %w", err)
+	}
 	if q.getEventsPruneMarkStmt, err = db.PrepareContext(ctx, getEventsPruneMark); err != nil {
 		return nil, fmt.Errorf("error preparing query GetEventsPruneMark: %w", err)
 	}
@@ -696,6 +699,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listAssetsOfAcquisitionStmt, err = db.PrepareContext(ctx, listAssetsOfAcquisition); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAssetsOfAcquisition: %w", err)
 	}
+	if q.listAssetsUnderStmt, err = db.PrepareContext(ctx, listAssetsUnder); err != nil {
+		return nil, fmt.Errorf("error preparing query ListAssetsUnder: %w", err)
+	}
 	if q.listAssetsWithHintsStmt, err = db.PrepareContext(ctx, listAssetsWithHints); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAssetsWithHints: %w", err)
 	}
@@ -786,6 +792,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listOpenSourceFindingsStmt, err = db.PrepareContext(ctx, listOpenSourceFindings); err != nil {
 		return nil, fmt.Errorf("error preparing query ListOpenSourceFindings: %w", err)
 	}
+	if q.listOpenSourceFindingsOfAssetStmt, err = db.PrepareContext(ctx, listOpenSourceFindingsOfAsset); err != nil {
+		return nil, fmt.Errorf("error preparing query ListOpenSourceFindingsOfAsset: %w", err)
+	}
 	if q.listOwnershipConflictsStmt, err = db.PrepareContext(ctx, listOwnershipConflicts); err != nil {
 		return nil, fmt.Errorf("error preparing query ListOwnershipConflicts: %w", err)
 	}
@@ -797,6 +806,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listPendingMetadataImagesStmt, err = db.PrepareContext(ctx, listPendingMetadataImages); err != nil {
 		return nil, fmt.Errorf("error preparing query ListPendingMetadataImages: %w", err)
+	}
+	if q.listPresentLinksUnderStmt, err = db.PrepareContext(ctx, listPresentLinksUnder); err != nil {
+		return nil, fmt.Errorf("error preparing query ListPresentLinksUnder: %w", err)
 	}
 	if q.listPresentationSeasonsStmt, err = db.PrepareContext(ctx, listPresentationSeasons); err != nil {
 		return nil, fmt.Errorf("error preparing query ListPresentationSeasons: %w", err)
@@ -1715,6 +1727,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing getEpisodeByEIDStmt: %w", cerr)
 		}
 	}
+	if q.getEpisodeIDStmt != nil {
+		if cerr := q.getEpisodeIDStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getEpisodeIDStmt: %w", cerr)
+		}
+	}
 	if q.getEventsPruneMarkStmt != nil {
 		if cerr := q.getEventsPruneMarkStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getEventsPruneMarkStmt: %w", cerr)
@@ -2310,6 +2327,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listAssetsOfAcquisitionStmt: %w", cerr)
 		}
 	}
+	if q.listAssetsUnderStmt != nil {
+		if cerr := q.listAssetsUnderStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listAssetsUnderStmt: %w", cerr)
+		}
+	}
 	if q.listAssetsWithHintsStmt != nil {
 		if cerr := q.listAssetsWithHintsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listAssetsWithHintsStmt: %w", cerr)
@@ -2460,6 +2482,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listOpenSourceFindingsStmt: %w", cerr)
 		}
 	}
+	if q.listOpenSourceFindingsOfAssetStmt != nil {
+		if cerr := q.listOpenSourceFindingsOfAssetStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listOpenSourceFindingsOfAssetStmt: %w", cerr)
+		}
+	}
 	if q.listOwnershipConflictsStmt != nil {
 		if cerr := q.listOwnershipConflictsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listOwnershipConflictsStmt: %w", cerr)
@@ -2478,6 +2505,11 @@ func (q *Queries) Close() error {
 	if q.listPendingMetadataImagesStmt != nil {
 		if cerr := q.listPendingMetadataImagesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listPendingMetadataImagesStmt: %w", cerr)
+		}
+	}
+	if q.listPresentLinksUnderStmt != nil {
+		if cerr := q.listPresentLinksUnderStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listPresentLinksUnderStmt: %w", cerr)
 		}
 	}
 	if q.listPresentationSeasonsStmt != nil {
@@ -3269,6 +3301,7 @@ type Queries struct {
 	getBackendStmt                         *sql.Stmt
 	getCurrentIdentificationStmt           *sql.Stmt
 	getEpisodeByEIDStmt                    *sql.Stmt
+	getEpisodeIDStmt                       *sql.Stmt
 	getEventsPruneMarkStmt                 *sql.Stmt
 	getIdentificationStmt                  *sql.Stmt
 	getIndexerStmt                         *sql.Stmt
@@ -3388,6 +3421,7 @@ type Queries struct {
 	listAssetsStmt                         *sql.Stmt
 	listAssetsInRootStmt                   *sql.Stmt
 	listAssetsOfAcquisitionStmt            *sql.Stmt
+	listAssetsUnderStmt                    *sql.Stmt
 	listAssetsWithHintsStmt                *sql.Stmt
 	listBackendAuditStmt                   *sql.Stmt
 	listBackendAuditOfAcquisitionStmt      *sql.Stmt
@@ -3418,10 +3452,12 @@ type Queries struct {
 	listMonitorsStmt                       *sql.Stmt
 	listMonitorsByOriginStmt               *sql.Stmt
 	listOpenSourceFindingsStmt             *sql.Stmt
+	listOpenSourceFindingsOfAssetStmt      *sql.Stmt
 	listOwnershipConflictsStmt             *sql.Stmt
 	listPendingBackendAuditStmt            *sql.Stmt
 	listPendingJournalOpsStmt              *sql.Stmt
 	listPendingMetadataImagesStmt          *sql.Stmt
+	listPresentLinksUnderStmt              *sql.Stmt
 	listPresentationSeasonsStmt            *sql.Stmt
 	listPresentationShowsStmt              *sql.Stmt
 	listPresentationsStmt                  *sql.Stmt
@@ -3662,6 +3698,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		getBackendStmt:                         q.getBackendStmt,
 		getCurrentIdentificationStmt:           q.getCurrentIdentificationStmt,
 		getEpisodeByEIDStmt:                    q.getEpisodeByEIDStmt,
+		getEpisodeIDStmt:                       q.getEpisodeIDStmt,
 		getEventsPruneMarkStmt:                 q.getEventsPruneMarkStmt,
 		getIdentificationStmt:                  q.getIdentificationStmt,
 		getIndexerStmt:                         q.getIndexerStmt,
@@ -3781,6 +3818,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listAssetsStmt:                         q.listAssetsStmt,
 		listAssetsInRootStmt:                   q.listAssetsInRootStmt,
 		listAssetsOfAcquisitionStmt:            q.listAssetsOfAcquisitionStmt,
+		listAssetsUnderStmt:                    q.listAssetsUnderStmt,
 		listAssetsWithHintsStmt:                q.listAssetsWithHintsStmt,
 		listBackendAuditStmt:                   q.listBackendAuditStmt,
 		listBackendAuditOfAcquisitionStmt:      q.listBackendAuditOfAcquisitionStmt,
@@ -3811,10 +3849,12 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listMonitorsStmt:                       q.listMonitorsStmt,
 		listMonitorsByOriginStmt:               q.listMonitorsByOriginStmt,
 		listOpenSourceFindingsStmt:             q.listOpenSourceFindingsStmt,
+		listOpenSourceFindingsOfAssetStmt:      q.listOpenSourceFindingsOfAssetStmt,
 		listOwnershipConflictsStmt:             q.listOwnershipConflictsStmt,
 		listPendingBackendAuditStmt:            q.listPendingBackendAuditStmt,
 		listPendingJournalOpsStmt:              q.listPendingJournalOpsStmt,
 		listPendingMetadataImagesStmt:          q.listPendingMetadataImagesStmt,
+		listPresentLinksUnderStmt:              q.listPresentLinksUnderStmt,
 		listPresentationSeasonsStmt:            q.listPresentationSeasonsStmt,
 		listPresentationShowsStmt:              q.listPresentationShowsStmt,
 		listPresentationsStmt:                  q.listPresentationsStmt,
