@@ -70,7 +70,7 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 - **The setup token cannot be skipped with a made-up address.** Behind a reverse proxy that is not listed in `--trusted-proxy`, first-run setup judged a visitor by the first address in `X-Forwarded-For`, which the visitor chooses. Now every address in it, and the one in `X-Real-IP`, must be local, and a request with a `Forwarded` header needs the token.
 - **A decision in Review or on the assignment page no longer fails when its publish cannot be queued.** The decision was already stored. The failure is now logged as a warning.
 - **"Only monitored anime" on the calendar leaves out switched-off monitors**, in the iCal address too.
-- **Server errors are reported as such.** A database error was answered as "no mapping dataset is loaded" on the wanted list, and as a bad value when saving the SeaDex, media-server or TMDB settings. A secret that cannot be stored because the secrets are locked is now `409 secrets_locked` there and in the AniDB settings.
+- **Server errors are reported as such.** A database error was answered as a bad value when saving the SeaDex, media-server or TMDB settings. A secret that cannot be stored because the secrets are locked is now `409 secrets_locked` there and in the AniDB settings.
 - **A manual directory whose name holds an ellipsis is accepted**, and two links to one file no longer count as a file left out of a manual import.
 - **A recent interactive search is no longer forgotten before older ones.** With 32 searches kept, a new one pushed out any of them, so a release could be refused with "the search has expired" seconds after it was found. The oldest goes now.
 - **Saving settings while the secrets are locked no longer erases them.** With a `secret.key` that does not fit the database, saving the AniDB, TMDB, AniList or media-server settings without a new secret replaced the stored one with nothing, and putting the original key back did not recover it. The sealed value is now kept. Clearing a secret still removes it.
@@ -92,6 +92,16 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 - **A webhook's priority can go back to the service's default.** Choosing "Default" for a stored priority reported success and kept the old one. In the API, `priority: null` in `PATCH /webhooks/{id}` now does this; an absent `priority` still keeps what is stored.
 - **The secret choices of a webhook say what will happen.** After a change of format to Generic the form offered to keep the stored secret, which the server forgets; it now offers a new one, and the priority of the former format is not carried over either. "Enter my own" with an empty field is refused instead of being saved without effect.
 - **An edit keeps the own API address of a Pushover or Telegram service.** Saving the form with the URL left empty, which says it is kept, put the public address back. Only a change of format does so now, and the form says it.
+- **A damaged dataset file repairs itself.** The next `kura datasets update`, or the scheduled one, asked only whether the dataset had changed, so a damaged or missing file stayed as it was. It is now downloaded again, and a running server loads it.
+- **Large backups can be restored.** A backup whose list of files was larger than 16 MiB was refused as invalid.
+- **Follow-up jobs are no longer lost.** A sweep of the wanted list that waits for the hourly limit of an indexer goes on afterwards, a publish that holds back a new show publishes it at the end of its wait, and a scan during the scheduled metadata refresh is still followed by a publish.
+- **Images behind 50 failing ones are downloaded**, and a run that ends early still has the images it saved copied beside their shows.
+- **`kura secrets reset` refuses while the secrets can be read.** It removed them all the same.
+- **SeaDex marks only the release it lists.** A release with the same file list but another info hash was marked as its pick.
+- **Mapping overrides are saved as entered.** The form sent segments without the kind of object they point at, dropped what it does not show when an override was edited, and read text that is no number as 0. An override can also be changed to Suppress.
+- **A hand-over sends the release that is on screen.** It could still send the one before while a new file or name was being read.
+- **Forms show the right error.** A failed request for the quality profiles was shown as "no profiles", the error of an earlier save or test stayed beside the result of the next one, and an anime that cannot be monitored gave no reason.
+- **Pages follow live events from the first view**, and a tooltip stays open while it is pointed at or focused.
 
 ## [0.2.1] - 2026-12-11
 

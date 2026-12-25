@@ -1,8 +1,10 @@
 # Development status
 
-Last updated: 2026-12-25 (lookup, settings and sync fixes).
+Last updated: 2026-12-25 (fixes across the server, command line and interface).
 
 This file is the hand-over between sessions. It is updated in the same commit as any behaviour change. If you are starting cold, read [invariants.md](invariants.md), then this file, then go to "Next steps for a cold start" at the bottom.
+
+**Fixes across the server, command line and interface, 2026-12-25.** The user-visible ones are listed under Unreleased, Fixed in [CHANGELOG.md](../CHANGELOG.md). What changes how the code behaves for a caller: only a missing dataset is answered with `no_datasets`, any other failure is an internal error; a dry-run publish creates no presentation; failed operations exit 1 with `--json` too; a decision in Review queues its publish, and is kept when that fails; `quality` scores use wider bands, and stored scores are not recalculated in bulk but when a release for the episode is imported; paged lists of the interface go back when the page shown is gone. No migration. Tested against the fakes only.
 
 **Lookup, settings and sync fixes, 2026-12-25.** An AniDB file record whose episodes do not resolve waits on the retry schedule instead of ending every lookup run, and lookups of files that are gone or decided by hand no longer fill the batch. An episode moved between anime follows the newer AniDB document. Saving settings while the secrets are locked keeps the sealed secrets. A Sonarr sync keeps a profile edit or an unlink made while it was fetching. The oldest kept search is dropped first, and text limits count characters. Tested against the fakes only.
 
