@@ -45,6 +45,15 @@ The release name is parsed from the content path inside its mount without the ro
 
 `TestPerformanceSynthetic` (skipped under `-short` and under the race detector) imports 1,000 anime, 25,000 episodes and 50,000 assets on a `MemFS`.
 
+## What a session reads
+
+Every operation works through a `session`. `newSession` reads the storage roots, the match rules and the settings, nothing of the library.
+
+- `Run` and `ReidentifyScope` call `loadAll`: every current identification, open finding, anime and episode, once, because they look at most of them.
+- Everything a person or an acquisition triggers (`Confirm`, `ConfirmMany`, `SetStatus`, `Reopen`, `ConfirmProvisional`, `ImportAcquired`, `ImportManual`, `Preview`) looks its rows up by key instead, inside the transaction that writes them (`Preview` writes nothing and has none), so its cost does not grow with the library. `TestDecisionsDoNotReadTheLibrary` and `TestPointLookupsUseAnIndex` guard that; `TestPointSessionSeesWhatARunSees` compares the lookups with `loadAll`.
+- A positional conflict in such a session reads the release folders of the files in `session.judged`, all at the first conflict, as a range over `(storage_root_id, rel_path)`: from `dir/` to `dir0`, because `0` follows `/`. A new operation that identifies files must set `judged` and call `loadLookups`.
+- What comes before the transaction is read through the read pool: the writer connection may be busy with a scan's batches, and each statement on it would wait for one.
+
 ## Acquired files
 
 `Engine.ImportAcquired` (added 2026-11-30) records the files of one acquisition. The caller has resolved them (`acquire.ResolveFolder`); this function makes no filesystem call.

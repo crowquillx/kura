@@ -92,7 +92,9 @@ type assetRow struct {
 }
 
 // session holds what one run needs in memory: the rows it compares against
-// and the anime and episode IDs it has created.
+// and the anime and episode IDs it has created. A run over the library loads
+// all of them first (loadAll); a session for a few files reads the rows of
+// those files only, inside the transaction that writes them.
 type session struct {
 	e      *Engine
 	roots  map[int64]db.StorageRoot
@@ -102,6 +104,9 @@ type session struct {
 	anime  map[int]int64
 	eps    map[[2]int64]map[domain.EpKind]int64 // (anime id, number) -> kind -> episode id
 	stats  IdentifyStats
+	// whole says that loadAll ran: idents, anime, eps and findings then hold
+	// every row, and one that is not there does not exist.
+	whole bool
 	// parsed memoises parse.ParsePath within one batch; a name is needed
 	// for the stored JSON and again for identification.
 	parsed map[string]parse.Result
@@ -124,6 +129,10 @@ type session struct {
 	folderMemos map[string]*folderMemo
 	// folderEvals counts the evaluations of the consensus; tests read it.
 	folderEvals int
+	// judged are the assets a session without loadAll identifies. Their
+	// release folders are all read when the first is needed, so that every
+	// one of them is judged by the folders as they were at that moment.
+	judged []assetRow
 	// deferFolder is set by a scan and by a re-identification, which end
 	// with consensusPass. deferred holds the positional conflicts of this
 	// run that the pass decides.
@@ -215,10 +224,26 @@ type IdentifyStats struct {
 	ByStatus   map[string]int `json:"by_status,omitempty"` // of those created
 }
 
+// setting reads a JSON setting as Store.Setting does, through the read pool.
+func (e *Engine) setting(ctx context.Context, key string, dst any) (found bool, err error) {
+	v, err := e.Store.R().GetSetting(ctx, key)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, json.Unmarshal([]byte(v), dst)
+}
+
+// newSession returns a session with the storage roots, the match rules and
+// the settings, and nothing of the library.
 func (e *Engine) newSession(ctx context.Context) (*session, error) {
 	s := &session{e: e, roots: map[int64]db.StorageRoot{}, idents: map[int64]currentIdent{}, anime: map[int]int64{},
 		eps: map[[2]int64]map[domain.EpKind]int64{}, stats: IdentifyStats{ByStatus: map[string]int{}}, findings: map[int64][]openFinding{}}
-	q := e.Store.Q()
+	// The read pool: the single writer connection may be busy with the
+	// batches of a scan, and every statement on it would wait for one.
+	q := e.Store.R()
 	roots, err := q.ListStorageRoots(ctx)
 	if err != nil {
 		return nil, err
@@ -234,11 +259,11 @@ func (e *Engine) newSession(ctx context.Context) (*session, error) {
 		s.rules = append(s.rules, identify.Rule{ScopeKind: r.ScopeKind, ScopeValue: r.ScopeValue, Action: r.Action, AID: int(r.AnidbAid.Int64), Offset: int(r.EpisodeOffset),
 			HasSeason: r.Season >= 0, Season: int(max(r.Season, 0))})
 	}
-	if _, err := e.Store.Setting(ctx, SettingAutoThreshold, &s.opt.AutoThreshold); err != nil {
+	if _, err := e.setting(ctx, SettingAutoThreshold, &s.opt.AutoThreshold); err != nil {
 		return nil, fmt.Errorf("setting %s: %w", SettingAutoThreshold, err)
 	}
 	var floor float64
-	if found, err := e.Store.Setting(ctx, SettingMinBytesPerEpisode, &floor); err != nil {
+	if found, err := e.setting(ctx, SettingMinBytesPerEpisode, &floor); err != nil {
 		return nil, fmt.Errorf("setting %s: %w", SettingMinBytesPerEpisode, err)
 	} else if found {
 		// The identifier reads 0 as "use the default"; the setting's 0
@@ -249,7 +274,7 @@ func (e *Engine) newSession(ctx context.Context) (*session, error) {
 	}
 	s.folderOpt.AutoThreshold = s.opt.AutoThreshold
 	var minFiles float64
-	if found, err := e.Store.Setting(ctx, SettingFolderMinFiles, &minFiles); err != nil {
+	if found, err := e.setting(ctx, SettingFolderMinFiles, &minFiles); err != nil {
 		return nil, fmt.Errorf("setting %s: %w", SettingFolderMinFiles, err)
 	} else if found {
 		// As with the size floor: the function reads 0 as "the default",
@@ -258,26 +283,34 @@ func (e *Engine) newSession(ctx context.Context) (*session, error) {
 			s.folderOpt.MinFiles = -1
 		}
 	}
-	if _, err := e.Store.Setting(ctx, SettingFolderMinAgreement, &s.folderOpt.MinAgreement); err != nil {
+	if _, err := e.setting(ctx, SettingFolderMinAgreement, &s.folderOpt.MinAgreement); err != nil {
 		return nil, fmt.Errorf("setting %s: %w", SettingFolderMinAgreement, err)
 	}
+	return s, nil
+}
+
+// loadAll reads every open finding, current identification, anime and
+// episode, and the file lookups, for a run over the whole library. A session
+// without it asks the database for the rows of an asset when it gets there.
+func (s *session) loadAll(ctx context.Context) error {
+	q := s.e.Store.R()
 	open, err := q.ListOpenSourceFindings(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	for _, f := range open {
-		s.findings[f.AssetID] = append(s.findings[f.AssetID], openFinding{id: f.ID, sourceID: f.AssetSourceID, kind: f.Kind, claimed: f.Claimed, actual: f.Actual})
+		s.findings[f.AssetID] = append(s.findings[f.AssetID], findingOf(f))
 	}
 	idents, err := q.ListCurrentIdentifications(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	for _, i := range idents {
 		s.idents[i.AssetID] = currentIdent{id: i.ID, status: i.Status, manual: i.Manual != 0, hash: i.ResultHash, reason: i.Reason}
 	}
 	anime, err := q.ListAnime(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	for _, a := range anime {
 		if a.AnidbAid.Valid {
@@ -286,14 +319,22 @@ func (e *Engine) newSession(ctx context.Context) (*session, error) {
 	}
 	eps, err := q.ListEpisodes(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	for _, ep := range eps {
 		s.rememberEpisode(ep.AnimeID, domain.EpKind(ep.Kind), ep.Number, ep.ID)
 	}
-	found, err := q.ListFoundAniDBFileLookups(ctx)
+	s.whole = true
+	return s.loadLookups(ctx)
+}
+
+// loadLookups reads the AniDB file records found. Every session that
+// identifies files needs them; one that only stores a person's decision does
+// not.
+func (s *session) loadLookups(ctx context.Context) error {
+	found, err := s.e.Store.R().ListFoundAniDBFileLookups(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	for _, f := range found {
 		var m identify.ExternalMatch
@@ -305,7 +346,64 @@ func (e *Engine) newSession(ctx context.Context) (*session, error) {
 		}
 		s.anidb[ExternalKey(f.Ed2k, f.Size)] = &m
 	}
-	return s, nil
+	return nil
+}
+
+func findingOf(f db.AssetSourceFinding) openFinding {
+	return openFinding{id: f.ID, sourceID: f.AssetSourceID, kind: f.Kind, claimed: f.Claimed, actual: f.Actual}
+}
+
+// ident returns the current identification of an asset; false when it has
+// none.
+func (s *session) ident(ctx context.Context, q *db.Queries, assetID int64) (currentIdent, bool, error) {
+	if s.whole {
+		cur, has := s.idents[assetID]
+		return cur, has, nil
+	}
+	return readIdent(ctx, q, assetID)
+}
+
+func readIdent(ctx context.Context, q *db.Queries, assetID int64) (currentIdent, bool, error) {
+	row, err := q.GetCurrentIdentification(ctx, assetID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return currentIdent{}, false, nil
+	}
+	if err != nil {
+		return currentIdent{}, false, err
+	}
+	return currentIdent{id: row.ID, status: row.Status, manual: row.Manual != 0, hash: row.ResultHash, reason: row.Reason}, true, nil
+}
+
+// openFindings returns the open source findings of an asset, oldest first.
+func (s *session) openFindings(ctx context.Context, q *db.Queries, assetID int64) ([]openFinding, error) {
+	if s.whole {
+		return s.findings[assetID], nil
+	}
+	rows, err := q.ListOpenSourceFindingsOfAsset(ctx, assetID)
+	if err != nil {
+		return nil, err
+	}
+	var out []openFinding
+	for _, f := range rows {
+		out = append(out, findingOf(f))
+	}
+	return out, nil
+}
+
+// episodeID returns the row of an episode, if there is one.
+func (s *session) episodeID(ctx context.Context, q *db.Queries, animeID int64, kind domain.EpKind, number int64) (int64, bool, error) {
+	if id, ok := s.eps[[2]int64{animeID, number}][kind]; ok || s.whole {
+		return id, ok, nil
+	}
+	id, err := q.GetEpisodeID(ctx, db.GetEpisodeIDParams{AnimeID: animeID, Kind: string(kind), Number: number})
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	s.rememberEpisode(animeID, kind, number, id)
+	return id, true, nil
 }
 
 func (s *session) rememberEpisode(animeID int64, kind domain.EpKind, number, id int64) {
@@ -428,7 +526,10 @@ func ExpandProvenance(prov, origins string) string {
 // current identification. A manual identification is never replaced.
 func (s *session) decide(ctx context.Context, q *db.Queries, a assetRow, links []string) error {
 	s.stats.Considered++
-	cur, has := s.idents[a.id]
+	cur, has, err := s.ident(ctx, q, a.id)
+	if err != nil {
+		return err
+	}
 	if has && cur.manual {
 		s.stats.ManualKept++
 		return nil
@@ -437,7 +538,6 @@ func (s *session) decide(ctx context.Context, q *db.Queries, a assetRow, links [
 	if s.folderCandidate(a, res) && !s.deferFolder {
 		// Outside a scan or a re-identification the folder is judged as it
 		// is recorded now.
-		var err error
 		if res, err = s.withFolder(ctx, q, folderAsset{row: a, links: links}, res); err != nil {
 			return err
 		}
@@ -483,10 +583,14 @@ func (s *session) folderCandidate(a assetRow, res identify.Result) bool {
 }
 
 // loadFolders reads every asset that is not retired, with its present
-// links, and groups the ones in a release folder.
+// links, and groups the ones in a release folder. A session without loadAll
+// reads the release folders of its own assets only.
 func (s *session) loadFolders(ctx context.Context, q *db.Queries) error {
 	if s.folders != nil {
 		return nil
+	}
+	if !s.whole {
+		return s.loadJudgedFolders(ctx, q)
 	}
 	assets, err := q.ListAssets(ctx)
 	if err != nil {
@@ -512,6 +616,46 @@ func (s *session) loadFolders(ctx context.Context, q *db.Queries) error {
 		if k := s.folderKey(fa.row); k != "" {
 			s.folders[k] = append(s.folders[k], fa)
 		}
+	}
+	return nil
+}
+
+// loadJudgedFolders is loadFolders for the release folders of s.judged.
+func (s *session) loadJudgedFolders(ctx context.Context, q *db.Queries) error {
+	if len(s.judged) == 0 {
+		return errors.New("importer: a session that did not load the library does not say which assets it identifies")
+	}
+	s.folders, s.byAsset, s.folderMemos = map[string][]folderAsset{}, map[int64]folderAsset{}, map[string]*folderMemo{}
+	for _, a := range s.judged {
+		key := s.folderKey(a)
+		if _, done := s.folders[key]; done || key == "" {
+			continue
+		}
+		// Paths compare byte by byte, and "0" follows "/": the range holds
+		// what is below the folder and no sibling, whatever its name.
+		dir := path.Dir(a.rel)
+		assets, err := q.ListAssetsUnder(ctx, db.ListAssetsUnderParams{StorageRootID: a.rootID, After: dir + "/", Before: dir + "0"})
+		if err != nil {
+			return err
+		}
+		srcs, err := q.ListPresentLinksUnder(ctx, db.ListPresentLinksUnderParams{StorageRootID: a.rootID, After: dir + "/", Before: dir + "0"})
+		if err != nil {
+			return err
+		}
+		links := map[int64][]string{}
+		for _, src := range srcs {
+			links[src.AssetID] = append(links[src.AssetID], src.LinkPath)
+		}
+		members := []folderAsset{}
+		for _, m := range assets {
+			fa := folderAsset{row: assetRow{id: m.ID, rootID: a.rootID, rel: m.RelPath, size: m.Size, state: m.State, hints: m.IdentHints}, links: links[m.ID]}
+			if s.folderKey(fa.row) != key {
+				continue // in a folder below this one
+			}
+			s.byAsset[m.ID] = fa
+			members = append(members, fa)
+		}
+		s.folders[key] = members
 	}
 	return nil
 }
@@ -678,15 +822,14 @@ func (s *session) consensusPass(ctx context.Context) error {
 // replace that decision.
 func (s *session) persist(ctx context.Context, q *db.Queries, assetID int64, res identify.Result, hash string, manual bool, episodeIDs []int64) error {
 	now := s.e.Store.Now()
-	cur, has := currentIdent{}, false
-	switch row, err := q.GetCurrentIdentification(ctx, assetID); {
-	case err == nil:
-		cur, has = currentIdent{id: row.ID, status: row.Status, manual: row.Manual != 0, hash: row.ResultHash, reason: row.Reason}, true
-		s.idents[assetID] = cur
-	case errors.Is(err, sql.ErrNoRows):
-		delete(s.idents, assetID)
-	default:
+	cur, has, err := readIdent(ctx, q, assetID)
+	if err != nil {
 		return err
+	}
+	if has {
+		s.idents[assetID] = cur
+	} else {
+		delete(s.idents, assetID)
 	}
 	if has && cur.manual && !manual {
 		s.stats.ManualKept++
@@ -806,7 +949,10 @@ func refAt(refs []domain.EpisodeRef, i int) domain.EpisodeRef {
 // findings (a review, a manual decision) therefore closes them: they were
 // derived from an automatic claim that no longer stands.
 func (s *session) syncFindings(ctx context.Context, q *db.Queries, assetID int64, want []identify.SourceFinding) error {
-	open := s.findings[assetID]
+	open, err := s.openFindings(ctx, q, assetID)
+	if err != nil {
+		return err
+	}
 	if len(open) == 0 && len(want) == 0 {
 		return nil
 	}
@@ -912,6 +1058,16 @@ func (s *session) ensureAnime(ctx context.Context, q *db.Queries, aid int) (int6
 	if id, ok := s.anime[aid]; ok {
 		return id, nil
 	}
+	if !s.whole {
+		row, err := q.GetAnimeByAID(ctx, sql.NullInt64{Int64: int64(aid), Valid: true})
+		if err == nil {
+			s.anime[aid] = row.ID
+			return row.ID, nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return 0, err
+		}
+	}
 	rec, _ := s.e.Data.Index.Anime(aid)
 	title := ""
 	for _, t := range rec.Titles {
@@ -956,8 +1112,8 @@ func (s *session) ensureEpisode(ctx context.Context, q *db.Queries, ref domain.E
 	if err != nil {
 		return 0, err
 	}
-	if id, ok := s.eps[[2]int64{animeID, int64(ref.Number)}][ref.Kind]; ok {
-		return id, nil
+	if id, ok, err := s.episodeID(ctx, q, animeID, ref.Kind, int64(ref.Number)); ok || err != nil {
+		return id, err
 	}
 	id, err := q.InsertEpisode(ctx, db.InsertEpisodeParams{AnimeID: animeID, Kind: string(ref.Kind), Number: int64(ref.Number),
 		AnidbEid: store.NullInt(int64(s.e.Data.EIDs[ref]))})
@@ -992,6 +1148,9 @@ func (e *Engine) ReidentifyScope(ctx context.Context, sc Scope) (IdentifyStats, 
 	s, err := e.newSession(ctx)
 	if err != nil {
 		return IdentifyStats{}, err
+	}
+	if err := s.loadAll(ctx); err != nil {
+		return s.stats, err
 	}
 	s.deferFolder = true
 	if err := s.capEvents(ctx); err != nil {
@@ -1078,13 +1237,13 @@ func (e *Engine) ConfirmWith(ctx context.Context, assetID int64, refs []domain.E
 	if err != nil {
 		return err
 	}
-	if _, err := e.Store.Q().GetAsset(ctx, assetID); errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("%w: %d", ErrNoAsset, assetID)
-	} else if err != nil {
-		return err
-	}
 	res := manualResult(refs, note)
 	return e.Store.Tx(ctx, func(q *db.Queries) error {
+		if _, err := q.GetAsset(ctx, assetID); errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: %d", ErrNoAsset, assetID)
+		} else if err != nil {
+			return err
+		}
 		if err := s.persist(ctx, q, assetID, res, res.Hash(), true, nil); err != nil || after == nil {
 			return err
 		}
@@ -1138,15 +1297,15 @@ func (e *Engine) SetStatus(ctx context.Context, assetID int64, status, note stri
 	if err != nil {
 		return err
 	}
-	if _, err := e.Store.Q().GetAsset(ctx, assetID); errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("%w: %d", ErrNoAsset, assetID)
-	} else if err != nil {
-		return err
-	}
 	res := identify.Result{Status: status, Tier: domain.TierWeak, Reason: "manual_" + status, Summary: status + " by a person",
 		Evidence: []identify.Evidence{{Kind: "manual", Provenance: "user", Verdict: identify.VerdictNeutral, Weight: 1,
 			Detail: map[string]any{"note": note}}}}
 	return e.Store.Tx(ctx, func(q *db.Queries) error {
+		if _, err := q.GetAsset(ctx, assetID); errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: %d", ErrNoAsset, assetID)
+		} else if err != nil {
+			return err
+		}
 		return s.persist(ctx, q, assetID, res, res.Hash(), true, nil)
 	})
 }
@@ -1173,30 +1332,37 @@ func (e *Engine) Reopen(ctx context.Context, assetID int64, note string) error {
 	if err != nil {
 		return err
 	}
-	a, err := e.Store.Q().GetAsset(ctx, assetID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("%w: %d", ErrNoAsset, assetID)
-	} else if err != nil {
+	if err := s.loadLookups(ctx); err != nil {
 		return err
 	}
-	cur, has := s.idents[assetID]
-	if !has || !cur.manual || cur.status == identify.StatusReview {
-		return ErrNotADecision
-	}
-	srcs, err := e.Store.Q().ListAssetSourcesOfAsset(ctx, assetID)
-	if err != nil {
-		return err
-	}
-	var links []string
-	for _, src := range srcs {
-		if src.Present != 0 {
-			links = append(links, src.LinkPath)
-		}
-	}
-	row := assetRow{id: a.ID, rootID: a.StorageRootID, rel: a.RelPath, size: a.Size, state: a.State, hints: a.IdentHints}
 	return e.Store.Tx(ctx, func(q *db.Queries) error {
+		a, err := q.GetAsset(ctx, assetID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: %d", ErrNoAsset, assetID)
+		} else if err != nil {
+			return err
+		}
+		cur, has, err := s.ident(ctx, q, assetID)
+		if err != nil {
+			return err
+		}
+		if !has || !cur.manual || cur.status == identify.StatusReview {
+			return ErrNotADecision
+		}
+		srcs, err := q.ListAssetSourcesOfAsset(ctx, assetID)
+		if err != nil {
+			return err
+		}
+		var links []string
+		for _, src := range srcs {
+			if src.Present != 0 {
+				links = append(links, src.LinkPath)
+			}
+		}
+		row := assetRow{id: a.ID, rootID: a.StorageRootID, rel: a.RelPath, size: a.Size, state: a.State, hints: a.IdentHints}
+		s.judged = []assetRow{row}
 		res := identify.Identify(s.input(row, links), e.Data.Index, e.Titles, s.opt)
-		res, err := s.withFolder(ctx, q, folderAsset{row: row, links: links}, res)
+		res, err = s.withFolder(ctx, q, folderAsset{row: row, links: links}, res)
 		if err != nil {
 			return err
 		}
