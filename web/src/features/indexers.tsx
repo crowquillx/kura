@@ -192,7 +192,7 @@ export function IndexerForm({ indexer, onSaved, onCancel }: IndexerFormProps) {
       </Field>
       <div className="grid gap-3 sm:grid-cols-3">
         <Field label="Categories" hint={kind === "newznab" ? "Newznab category numbers, for example 5070 for anime. Empty asks for all." : "Torznab category numbers, for example 5070 for anime. Empty asks for all."} error={cats === null ? "Positive numbers separated by commas." : fields.categories} className="sm:col-span-1">
-          {(a) => <Input {...a} value={categories} onChange={(e) => setCategories(e.target.value)} inputMode="numeric" placeholder="5070" className="tnum" />}
+          {(a) => <Input {...a} value={categories} onChange={(e) => setCategories(e.target.value)} placeholder="5070" className="tnum" />}
         </Field>
         <Field label="Requests per minute" hint="1 to 600. Kura never asks faster." error={fields.rate_per_minute}>
           {(a) => <Input {...a} type="number" min={1} max={600} step={1} value={rate} onChange={(e) => setRate(e.target.value)} className="tnum" />}

@@ -150,7 +150,7 @@ function ProvisionalForm({ onSubmit, formId, setError }: { onSubmit: (body: Conf
           )}
         </Field>
         <Field label="Episode numbers" hint="Leave empty to use the number written in the release name.">
-          {(a) => <Input {...a} value={numbers} onChange={(e) => setNumbers(e.target.value)} placeholder="1, 2" inputMode="numeric" />}
+          {(a) => <Input {...a} value={numbers} onChange={(e) => setNumbers(e.target.value)} placeholder="1, 2" />}
         </Field>
       </div>
     </form>
