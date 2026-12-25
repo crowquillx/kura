@@ -392,7 +392,11 @@ func (e *Engine) Judge(ctx context.Context, aid int, results []indexer.Result, w
 		// only as far as the title index knew the year (an RSS item is
 		// resolved with no search context). A SeaDex pick is the anime.
 		if mark == "" && !res.OffTarget && (res.AID == 0 || res.AID == aid) {
-			indexer.Recheck(&res, &rel, year)
+			seriesYear := 0
+			if e.Facts != nil && res.SeriesAID != 0 && rel.Parsed.Year > 0 {
+				seriesYear, _ = e.Facts(ctx, res.SeriesAID)
+			}
+			indexer.Recheck(&res, &rel, year, seriesYear)
 			// A web release taken to be the whole run on the strength of
 			// its title needs somebody to vouch for it.
 			indexer.WebBatchPolicy(&res, &rel, p.Groups.Known(rel.Attrs.Group.Value), false)

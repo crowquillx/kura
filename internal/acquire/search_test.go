@@ -2,6 +2,8 @@ package acquire
 
 import (
 	"context"
+	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -10,6 +12,7 @@ import (
 	"github.com/crowquillx/kura/internal/domain"
 	"github.com/crowquillx/kura/internal/identify"
 	"github.com/crowquillx/kura/internal/indexer"
+	"github.com/crowquillx/kura/internal/mapping"
 	"github.com/crowquillx/kura/internal/quality"
 	"github.com/crowquillx/kura/internal/release"
 	"github.com/crowquillx/kura/internal/seadex"
@@ -376,6 +379,60 @@ func TestInFlightFlag(t *testing.T) {
 	for i, want := range []struct{ inLibrary, inFlight bool }{{true, true}, {true, false}, {false, false}} {
 		if got := flags[hashes[i]]; slices.Contains(got, "in_library") != want.inLibrary || slices.Contains(got, "in_flight") != want.inFlight {
 			t.Errorf("release %d: flags %v, want in_library %v in_flight %v", i, got, want.inLibrary, want.inFlight)
+		}
+	}
+}
+
+// TestJudgeKnowsTheYearTheSeriesBegan: a pack of a second season that
+// carries the first season's year is kept when only the stored facts know
+// the years.
+func TestJudgeKnowsTheYearTheSeriesBegan(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, storetest.Path(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	link := []domain.AnimeLink{{Provider: "tvdb", ObjKind: mapping.ObjSeries, ExternalID: "500"}}
+	seg := func(aid, season int) mapping.EffectiveSegment {
+		return mapping.EffectiveSegment{Confidence: mapping.ConfAgreed, Segment: domain.Segment{AID: aid, Kind: domain.KindRegular, SrcStart: 1, SrcEnd: 12,
+			Provider: "tvdb", ObjKind: mapping.ObjSeries, ExternalID: "500", Ordering: mapping.OrderingAired, Season: season, HasSeason: true,
+			TgtStart: 1, TgtEnd: 12, SrcPerStep: 1, TgtPerStep: 1, State: mapping.StateMapped, Source: "test"}}
+	}
+	eff := &mapping.Effective{
+		Anime: []domain.AnimeRecord{
+			{AID: 71, Type: "TV", Titles: []domain.Title{{Type: "main", Value: "Quiet Harbour"}}, Last: map[domain.EpKind]int{"R": 12}, Links: link},
+			{AID: 72, Type: "TV", Titles: []domain.Title{{Type: "main", Value: "Quiet Harbour: Returns"}}, Last: map[domain.EpKind]int{"R": 12}, Links: link},
+		},
+		Segments: []mapping.EffectiveSegment{seg(71, 1), seg(72, 2)},
+	}
+	ix, titles := mapping.NewIndex(eff), identify.NewTitleIndex(eff.Anime)
+	e := &Engine{Store: st, Data: func(context.Context) (*datasets.Loaded, *identify.TitleIndex, error) {
+		return &datasets.Loaded{Index: ix}, titles, nil
+	}, Facts: func(_ context.Context, aid int) (int, int) {
+		return map[int]int{71: 2013, 72: 2017}[aid], 12
+	}}
+	byKey := map[string]*indexer.Result{}
+	var order []string
+	want := map[string]int{"Quiet Harbour (2013) S02 1080p BluRay x264-GRP": 12, "Quiet Harbour (2021) S02 1080p BluRay x264-GRP": 0}
+	for _, title := range slices.Sorted(maps.Keys(want)) {
+		rel := release.Release{Title: title, Size: 24 << 30, InfoHash: fmt.Sprintf("%040d", len(order)+1), Indexer: "Comet", IndexerID: "1:4", Protocol: release.Torrent, Leechers: -1}
+		rel.Normalize()
+		indexer.Merge(byKey, &order, rel, "rss")
+	}
+	lib := Library{Have: map[domain.EpisodeRef]quality.Existing{}, Hashes: map[string]bool{}, AcquisitionOf: map[domain.EpisodeRef]int64{}}
+	p := quality.Default()
+	p.SeaDex = quality.SeaDexIgnore
+	res, err := e.Judge(ctx, 72, indexer.Finish(byKey, order, nil, ix, titles), nil, p, lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Candidates) != len(want) {
+		t.Fatalf("%d candidates", len(res.Candidates))
+	}
+	for _, f := range res.Candidates {
+		if n := want[f.Release.Title]; len(f.Resolution.Coverage) != n {
+			t.Errorf("%q: %d episodes, want %d (%s)", f.Release.Title, len(f.Resolution.Coverage), n, f.Resolution.Summary)
 		}
 	}
 }
