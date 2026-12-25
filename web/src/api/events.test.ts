@@ -179,6 +179,25 @@ describe("EventStream", () => {
     expect(stream.getSnapshot().recent.map((e) => e.id)).toEqual([9]);
   });
 
+  it("reads the event log again before the short list of recent events leaves a hole in it", () => {
+    let id = 0;
+    const send = (n: number) => {
+      for (let i = 0; i < n; i++) es.message({ id: ++id, ts: "2026-12-01T10:00:00Z", kind: "asset.imported", payload: null });
+      vi.advanceTimersByTime(300);
+    };
+    const reads = () => invalidated.filter((k) => JSON.stringify(k) === JSON.stringify(qk.eventLog)).length;
+    send(200);
+    expect(reads()).toBe(0);
+    send(100);
+    expect(stream.getSnapshot().recent).toHaveLength(200);
+    expect(reads()).toBe(1);
+    // Up to 300 were read with the log, so nothing is lost until event 301 is dropped.
+    send(200);
+    expect(reads()).toBe(1);
+    send(1);
+    expect(reads()).toBe(2);
+  });
+
   it("ignores what is not an event", () => {
     es.message("not json");
     es.message({ id: 1 });

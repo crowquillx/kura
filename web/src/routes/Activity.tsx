@@ -191,8 +191,7 @@ function Events({ kind }: { kind: string | undefined }) {
   const navigate = route.useNavigate();
   const stream = useEventStream();
   const q = useInfiniteQuery({
-    // Outside the "events" family on purpose: see staleTime below.
-    queryKey: ["event-log", kind ?? null],
+    queryKey: [...qk.eventLog, kind ?? null],
     queryFn: ({ pageParam, signal }) =>
       api.get<Page<EventRow>>("/events", { query: { kind, before: pageParam, limit: EVENTS_PAGE, order: "desc" }, signal }),
     initialPageParam: undefined as number | undefined,
@@ -225,7 +224,7 @@ function Events({ kind }: { kind: string | undefined }) {
       )}
       {q.hasNextPage ? (
         <div>
-          <Button busy={q.isFetchingNextPage} onClick={() => void q.fetchNextPage()}>
+          <Button busy={q.isFetchingNextPage} disabled={q.isFetching} onClick={() => void q.fetchNextPage()}>
             Load older events
           </Button>
         </div>
