@@ -586,6 +586,31 @@ func (a *App) AnimeFacts(ctx context.Context, aid int) (year, episodes int) {
 	return year, episodes
 }
 
+// EpisodeRuntimes returns the length in minutes of the episodes of an anime
+// from the stored AniDB record, and from ani.zip where that has none. It
+// sends nothing.
+func (a *App) EpisodeRuntimes(ctx context.Context, aid int) map[domain.EpisodeRef]int {
+	out := map[domain.EpisodeRef]int{}
+	q := a.Store.Q()
+	if row, err := q.GetAniZipCache(ctx, int64(aid)); err == nil && row.NotFound == 0 {
+		if z, err := anizip.Parse([]byte(row.Body)); err == nil {
+			for _, e := range z.Episodes {
+				if e.Runtime > 0 {
+					out[domain.EpisodeRef{AID: aid, Kind: domain.EpKind(e.Kind), Number: e.Number}] = e.Runtime
+				}
+			}
+		}
+	}
+	if eps, err := q.ListAniDBEpisodesOf(ctx, int64(aid)); err == nil {
+		for _, e := range eps {
+			if e.LengthMinutes > 0 {
+				out[domain.EpisodeRef{AID: aid, Kind: domain.EpKind(e.Kind), Number: int(e.Number)}] = int(e.LengthMinutes)
+			}
+		}
+	}
+	return out
+}
+
 // singleRecords returns the AniList record of each AniDB anime that counts
 // for it: only the anime's single record does. A record shared by several
 // AniDB anime (one AniList entry for what AniDB splits) would give them all

@@ -87,6 +87,8 @@ func TestEvaluateRejections(t *testing.T) {
 			cand("[G] Kura no Shiro (01-04) [BD 1080p]", span(1, 4), func(c *Candidate) { c.Size = 40 << 20 }), []string{"size_too_small"}},
 		{"per-minute bounds apply when the runtime is known", func(p *Profile) { p.Size.MaxMBPerMinute = 20 },
 			cand("[G] Kura no Shiro - 03 [BD 1080p]", eps(3), func(c *Candidate) { c.RuntimeMinutes = 24 }), []string{"size_too_large"}},
+		{"per-episode bounds stay when no per-minute bound is set", func(p *Profile) { p.Size.MaxMBPerEpisode = 100 },
+			cand("[G] Kura no Shiro - 03 [BD 1080p]", eps(3), func(c *Candidate) { c.RuntimeMinutes = 24 }), []string{"size_too_large"}},
 		{"off target, blocklisted and uncovered are typed", nil,
 			cand("[G] Other Show - 03 [BD 1080p]", nil, func(c *Candidate) { c.OffTarget, c.Blocklisted, c.BlockReason = true, true, "not_cached" }),
 			[]string{"blocklisted", "off_target", "no_coverage"}},

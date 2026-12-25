@@ -144,6 +144,28 @@ func TestAiringSchedule(t *testing.T) {
 	}
 }
 
+// TestEpisodeRuntimes: AniDB's length, ani.zip's (24 in the fake) where AniDB
+// has none, and nothing for an episode neither knows.
+func TestEpisodeRuntimes(t *testing.T) {
+	ctx := context.Background()
+	const aid = 900001
+	a := open(t)
+	putAniZip(t, a, aid, false, testfakes.AniZipEpisode{Label: "1"}, testfakes.AniZipEpisode{Label: "2"})
+	q, now := a.Store.Q(), a.Store.Now()
+	if err := q.UpsertAniDBAnime(ctx, db.UpsertAniDBAnimeParams{Aid: aid, Type: "TV Series", Ratings: "{}", Tags: "[]", Source: "http", FetchedAt: now, ChangedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	for n, length := range map[int64]int64{1: 50, 2: 0, 3: 0} {
+		if err := q.InsertAniDBEpisode(ctx, db.InsertAniDBEpisodeParams{Eid: n, Aid: aid, Kind: "R", Number: n, LengthMinutes: length, Source: "http", FetchedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ref := func(n int) domain.EpisodeRef { return domain.EpisodeRef{AID: aid, Kind: domain.KindRegular, Number: n} }
+	if got, want := a.EpisodeRuntimes(ctx, aid), (map[domain.EpisodeRef]int{ref(1): 50, ref(2): 24}); !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
 // TestWantedFollowsAirDates: the engine's wanted set reads the stored air
 // dates and the clock, with the delay of monitor.air_delay_hours; an RSS
 // sync's does not wait for the delay.

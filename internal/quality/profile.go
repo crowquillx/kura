@@ -184,15 +184,18 @@ type GroupRule struct {
 	Rejected []string              `json:"rejected"`
 }
 
-// SizeRule bounds the size of a release per episode. The per-minute bounds
-// apply when the episode runtime is known; otherwise the per-episode bounds
-// do. 0 means no bound.
+// SizeRule bounds the size of a release per episode. The per-minute bounds,
+// when one is set, apply when the episode runtime is known; otherwise the
+// per-episode bounds do. 0 means no bound.
 type SizeRule struct {
 	MinMBPerMinute  float64 `json:"min_mb_per_minute"`
 	MaxMBPerMinute  float64 `json:"max_mb_per_minute"`
 	MinMBPerEpisode float64 `json:"min_mb_per_episode"`
 	MaxMBPerEpisode float64 `json:"max_mb_per_episode"`
 }
+
+// PerMinute reports whether a per-minute bound is set.
+func (s SizeRule) PerMinute() bool { return s.MinMBPerMinute > 0 || s.MaxMBPerMinute > 0 }
 
 // Cutoff is the predicate "good enough": an episode that meets it is not
 // upgraded. Source is a tier of the ladder; empty means the top one.

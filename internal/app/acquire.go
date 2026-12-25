@@ -403,6 +403,7 @@ func (a *App) AcquireEngine(ctx context.Context) (*acquire.Engine, error) {
 	// Download links are sealed where they are stored and opened where
 	// they are submitted.
 	e.Facts = a.AnimeFacts
+	e.Runtimes = a.EpisodeRuntimes
 	e.Airing = a.AiringSchedule
 	e.SealPayload = func(v string) (string, error) { return a.SealSecret(UseAcquisitionPayload, v) }
 	e.OpenPayload = func(v string) string { return a.OpenSecret(UseAcquisitionPayload, v) }

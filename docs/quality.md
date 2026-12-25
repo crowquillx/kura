@@ -84,7 +84,7 @@ Each has a code, a sentence, and the attribute and provenance that caused it.
 | `foreign_release` | The name is written in another audience's script and the required languages are not stated ([Languages a name states](#languages-a-name-states)) |
 | `subtitle_format_not_ass`, `unconfirmed_subtitle_format` | ASS required |
 | `signs_only` | Subtitles are signs and songs only |
-| `size_too_small`, `size_too_large` | Per episode, or per minute when the runtime is known (it never is today) |
+| `size_too_small`, `size_too_large` | Per episode; per minute instead when the profile sets a per-minute bound and the stored AniDB or ani.zip record knows the length of an episode the release covers (the average, for several) |
 | `quality_not_allowed`, `format_rejected`, `format_score_too_low`, `format_timeout` | Only under a profile that takes its scoring from Sonarr ([below](#scoring-from-a-sonarr-profile)) |
 
 ## The score
@@ -297,6 +297,6 @@ Stored in `quality_profiles` as JSON with `schema_version` 1. `GET /api/v1/quali
 - Nothing confirms an attribute. A probe of the file, or an AniDB match, would; Kura does neither.
 - No per-anime overrides.
 - Custom formats cannot be edited in Kura, and an Arr instance cannot be registered in the web interface (command line and API only). Nothing of the Sonarr sync has run against a live Sonarr.
-- Runtime is unknown, so the per-minute size bounds never apply.
+- `explain` judges a title without an anime, so it does not apply the per-minute size bounds.
 - A library file imported by a scan is scored from its stored name parse, which no longer tells WEBRip from WEB-DL.
 - The interface does not show any of this yet; the API returns it.

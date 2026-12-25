@@ -58,5 +58,4 @@ Greedy set cover is not always the optimum. It is deterministic, and `Plan.Expla
 - Per-anime overrides (a pinned group or release).
 - A minimum provenance per requirement beyond strict or not strict.
 - Group consistency as a preference of its own; it is a tie-break only.
-- Runtime is never known (the datasets carry none), so the per-minute size bounds are tested and unused.
 - Hardsub, upscale and lossless-audio attributes.

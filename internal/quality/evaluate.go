@@ -97,7 +97,8 @@ type Candidate struct {
 	OffTarget    bool
 	Blocklisted  bool
 	BlockReason  string
-	// RuntimeMinutes is the episode runtime; 0 when it is not known.
+	// RuntimeMinutes is the average runtime of the covered episodes; 0
+	// when it is not known.
 	RuntimeMinutes int
 	// NotGrabbable, when not empty, says why the release cannot be acquired
 	// at all whatever the profile: it is in the library already, it has no
@@ -406,7 +407,7 @@ func Evaluate(p Profile, c Candidate) Decision {
 	if n := int64(len(c.Coverage)); n > 0 && c.Size > 0 {
 		perEpisode := float64(c.Size) / float64(n) / (1 << 20)
 		lo, hi, unit, v := p.Size.MinMBPerEpisode, p.Size.MaxMBPerEpisode, "MB per episode", perEpisode
-		if c.RuntimeMinutes > 0 {
+		if c.RuntimeMinutes > 0 && p.Size.PerMinute() {
 			lo, hi, unit, v = p.Size.MinMBPerMinute, p.Size.MaxMBPerMinute, "MB per minute", perEpisode/float64(c.RuntimeMinutes)
 		}
 		switch {

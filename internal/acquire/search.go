@@ -336,6 +336,21 @@ type SeaDexStatus struct {
 	Listed bool `json:"listed"`
 }
 
+// averageRuntime is the average length of the episodes of a coverage whose
+// length is known, rounded to the minute; 0 when none is.
+func averageRuntime(runtimes map[domain.EpisodeRef]int, coverage []domain.EpisodeRef) int {
+	sum, n := 0, 0
+	for _, ref := range coverage {
+		if m := runtimes[ref]; m > 0 {
+			sum, n = sum+m, n+1
+		}
+	}
+	if n == 0 {
+		return 0
+	}
+	return max((sum+n/2)/n, 1)
+}
+
 // Judge evaluates search results for one anime against a profile and the
 // library, and plans which to take. It is the one admission path: the
 // scheduled search, the RSS sync and the interactive search all use it.
@@ -359,6 +374,10 @@ func (e *Engine) Judge(ctx context.Context, aid int, results []indexer.Result, w
 	year := 0
 	if e.Facts != nil {
 		year, _ = e.Facts(ctx, aid)
+	}
+	var runtimes map[domain.EpisodeRef]int
+	if e.Runtimes != nil && p.Size.PerMinute() {
+		runtimes = e.Runtimes(ctx, aid)
 	}
 	// Ownership of every anime a result resolves to, asked once each.
 	ownedOf := map[int]*library.Ownership{aid: out.OwnedElsewhere}
@@ -420,7 +439,7 @@ func (e *Engine) Judge(ctx context.Context, aid int, results []indexer.Result, w
 			matchTitles = append(matchTitles, rel.FileName)
 		}
 		qc := quality.Candidate{Key: f.Key, Title: shown, MatchTitles: matchTitles, Attrs: rel.Attrs, Size: rel.Size, Indexer: rel.Indexer,
-			Coverage: res.Coverage, SeaDex: mark, SeaDexListed: out.SeaDex.Listed}
+			Coverage: res.Coverage, SeaDex: mark, SeaDexListed: out.SeaDex.Listed, RuntimeMinutes: averageRuntime(runtimes, res.Coverage)}
 		switch mark {
 		case seadex.MarkBest:
 			f.Flags = append(f.Flags, "seadex_best")

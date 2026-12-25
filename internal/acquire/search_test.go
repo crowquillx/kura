@@ -195,6 +195,40 @@ func TestSeaDexOverlay(t *testing.T) {
 	}
 }
 
+// TestPerMinuteBounds: a per-minute size bound is applied with the stored
+// episode lengths, and the lengths are read only for a profile that has one.
+func TestPerMinuteBounds(t *testing.T) {
+	r := newLiveRig(t, nil, nil)
+	asked := 0
+	r.e.Runtimes = func(_ context.Context, aid int) map[domain.EpisodeRef]int {
+		asked++
+		out := map[domain.EpisodeRef]int{}
+		for _, ref := range r.wanted {
+			out[ref] = 24
+		}
+		return out
+	}
+	tooLarge := func(p quality.Profile) int {
+		n := 0
+		for _, f := range r.judge(p).Candidates {
+			for _, rej := range f.Decision.Rejections {
+				if rej.Code == "size_too_large" && strings.Contains(rej.Detail, "MB per minute") {
+					n++
+				}
+			}
+		}
+		return n
+	}
+	p := quality.Default()
+	if n := tooLarge(p); n != 0 || asked != 0 {
+		t.Errorf("no per-minute bound: %d rejected, lengths read %d times", n, asked)
+	}
+	p.Size.MaxMBPerMinute = 1
+	if n := tooLarge(p); n == 0 || asked != 1 {
+		t.Errorf("at most 1 MB per minute: %d rejected, lengths read %d times", n, asked)
+	}
+}
+
 // TestLivePlanIsOneRelease: with all 26 regular episodes wanted the plan is
 // one complete release, not the patchwork of parts and single episodes the
 // first live search produced.
