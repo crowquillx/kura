@@ -117,7 +117,7 @@ const PAGE = 50;
 export type Relation = "same" | "franchise";
 
 /** Library anime that a reference library already holds, itself or through its franchise. */
-export function ConflictList({ relation, offset, onRelation, onOffset }: { relation: Relation | undefined; offset: number; onRelation: (r: Relation | undefined) => void; onOffset: (o: number) => void }) {
+export function ConflictList({ relation, offset, onRelation, onOffset }: { relation: Relation | undefined; offset: number; onRelation: (r: Relation | undefined) => void; onOffset: (o: number, replace?: boolean) => void }) {
   const q = useQuery(ownershipConflictsQuery(relation, PAGE, offset));
   if (q.isPending) return <Loading />;
   if (q.isError) return <ErrorState error={q.error} retry={() => void q.refetch()} />;
@@ -191,7 +191,7 @@ export function ConflictList({ relation, offset, onRelation, onOffset }: { relat
           </table>
         </Card>
       )}
-      <Pagination total={d.total} limit={PAGE} offset={offset} onChange={onOffset} label="Conflict pages" />
+      <Pagination total={d.total} limit={PAGE} offset={offset} stale={q.isPlaceholderData} onChange={onOffset} label="Conflict pages" />
     </div>
   );
 }

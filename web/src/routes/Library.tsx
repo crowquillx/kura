@@ -460,7 +460,7 @@ export function LibraryView({ search, onSearch }: { search: LibrarySearch; onSea
         </Card>
       )}
       {q.data ? (
-        <Pagination total={q.data.total} limit={PAGE} offset={(page - 1) * PAGE} onChange={(o) => onSearch({ ...search, page: o / PAGE + 1 > 1 ? o / PAGE + 1 : undefined })} label="Library pages" />
+        <Pagination total={q.data.total} limit={PAGE} offset={(page - 1) * PAGE} stale={q.isPlaceholderData} onChange={(o, replace) => onSearch({ ...search, page: o / PAGE + 1 > 1 ? o / PAGE + 1 : undefined }, replace)} label="Library pages" />
       ) : null}
     </>
   );
