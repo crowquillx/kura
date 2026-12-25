@@ -4,9 +4,11 @@ import (
 	"database/sql"
 	"fmt"
 	"math/rand/v2"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -161,5 +163,146 @@ func TestOwnershipConflictAssetCounts(t *testing.T) {
 	// The count looks up the anime it is given and reads nothing else.
 	if plan := queryPlan(t, d, namedQuery(t, "ownership.sql", "CountLibraryAssets"), 1); strings.Contains(plan, "SCAN") || !strings.Contains(plan, "SEARCH a USING") {
 		t.Errorf("CountLibraryAssets:\n%s", plan)
+	}
+}
+
+// listFixture fills the database for the list routes: files in several
+// storage roots, the same paths in different roots, every asset state,
+// superseded identifications, files without a current one, a root without
+// files, and reasons that are common, rare and gathered at the end of the
+// path order.
+func listFixture(t *testing.T, d *sql.DB, seed uint64, assets int) {
+	t.Helper()
+	rng := rand.New(rand.NewPCG(seed, 7))
+	tx, err := d.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for id, kind := range []string{"mount", "mount", "library", "mount", "reference"} {
+		sentinel := ""
+		if id == 1 {
+			sentinel = "__all__"
+		}
+		mustExec(t, tx, `INSERT INTO storage_roots (id, name, kind, path, media_path, sentinel, created_at) VALUES (?1, ?2, ?3, '/' || ?2, '/' || ?2, ?4, ?5)`,
+			id+1, fmt.Sprintf("root%d", id+1), kind, sentinel, rawTime)
+	}
+	states := []string{"available", "available", "available", "missing", "mount_unavailable", "retired"}
+	statuses := []string{"auto", "auto", "auto", "review", "review", "confirmed", "rejected", "ignored"}
+	reasons := []string{"", "", "", "ambiguous_episode", "positional_conflict", "Z", "é"}
+	dirs := []string{"", "a/", "A/", "__all__/", "__all__/rel 1/", "__all__/rel%1/", "é/", "z/rel 1/"}
+	ident := 0
+	for i := range assets {
+		// Two roots in turn hold the same path; root 4 has no file.
+		root := []int{1, 2, 3}[i%3]
+		rel := fmt.Sprintf("%sf%03d.mkv", dirs[(i/3)%len(dirs)], i/3)
+		state, missing := states[rng.IntN(len(states))], any(nil)
+		if state == "missing" {
+			missing = rawTime
+		}
+		id := (i*7919)%assets + 1 // IDs do not follow the paths
+		if assets%7919 == 0 {
+			t.Fatal("choose another number of assets")
+		}
+		mustExec(t, tx, `INSERT INTO media_assets (id, storage_root_id, rel_path, size, state, missing_since, first_seen_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			id, root, rel, rng.IntN(5), state, missing, rawTime, rawTime)
+		for n := rng.IntN(3); n >= 0; n-- {
+			current := n == 0 && rng.IntN(10) > 0
+			status, reason := statuses[rng.IntN(len(statuses))], reasons[rng.IntN(len(reasons))]
+			if strings.HasPrefix(rel, "z/") {
+				status, reason = "auto", "late"
+			}
+			tier := []string{"verified", "matched", "inferred"}[rng.IntN(3)]
+			if status == "review" {
+				tier = "weak"
+			}
+			ident++
+			mustExec(t, tx, `INSERT INTO identifications (id, asset_id, status, tier, confidence, reason, current, created_at) VALUES (?, ?, ?, ?, 0.5, ?, ?, ?)`,
+				(ident*7907)%104729+1, id, status, tier, reason, current, rawTime)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func scanIDs(t testing.TB, d *sql.DB, query string, args ...any) []int64 {
+	t.Helper()
+	rows, err := d.Query(query, args...)
+	if err != nil {
+		t.Fatalf("%s: %v", query, err)
+	}
+	defer rows.Close()
+	ids := []int64{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return ids
+}
+
+func itemIDs(r response) []int64 {
+	ids := []int64{}
+	for _, it := range items(r) {
+		ids = append(ids, int64(it["id"].(float64)))
+	}
+	return ids
+}
+
+// TestAssetListTotals: the total of the asset list is what the count over
+// all three tables gave, for every combination of filters.
+func TestAssetListTotals(t *testing.T) {
+	h := newHarness(t, harnessOptions{noStart: true})
+	h.setupAndLogin()
+	d := h.rawDB()
+	listFixture(t, d, 3, 300)
+	matched := 0
+	for _, state := range []string{"", "available", "missing", "mount_unavailable", "retired"} {
+		for _, status := range []string{"", "auto", "review", "confirmed", "rejected", "ignored"} {
+			for _, root := range []string{"", "1", "3", "4", "99"} {
+				for _, q := range []string{"", "f0", "rel%", "nothing"} {
+					// The rule before: count over the joins of the page query.
+					want := scanIDs(t, d, `SELECT a.id FROM media_assets a JOIN storage_roots r ON r.id = a.storage_root_id
+						LEFT JOIN identifications i ON i.asset_id = a.id AND i.current = 1
+						WHERE (?1 = '' OR a.state = ?1) AND (?2 = '' OR i.status = ?2) AND (?3 = '' OR a.storage_root_id = CAST(?3 AS INTEGER))
+						AND (?4 = '' OR a.rel_path LIKE ?5 ESCAPE '\') ORDER BY a.id`, state, status, root, q, "%"+likeEscape(q)+"%")
+					v := url.Values{"limit": {"500"}}
+					for k, s := range map[string]string{"state": state, "status": status, "root_id": root, "q": q} {
+						if s != "" {
+							v.Set(k, s)
+						}
+					}
+					r := h.want(h.do("GET", "/assets?"+v.Encode(), nil), 200)
+					if r.Body["total"] != float64(len(want)) || !slices.Equal(itemIDs(r), want) {
+						t.Errorf("/assets?%s: total %v and %d items, want %d", v.Encode(), r.Body["total"], len(items(r)), len(want))
+					}
+					if len(want) > 0 && len(want) < 300 {
+						matched++
+					}
+				}
+			}
+		}
+	}
+	if matched < 100 {
+		t.Errorf("only %d combinations matched some files", matched)
+	}
+
+	// Without a status filter the count reads one index of one table.
+	for _, cond := range []string{"1=1", "1=1 AND a.state = 'available'", "1=1 AND a.storage_root_id = 1", `1=1 AND a.rel_path LIKE '%f0%' ESCAPE '\'`} {
+		if plan := queryPlan(t, d, assetCount(false, true)+cond); strings.Contains(plan, "\n") || !strings.Contains(plan, "a USING COVERING INDEX") {
+			t.Errorf("count of assets where %s:\n%s", cond, plan)
+		}
+	}
+	if plan := queryPlan(t, d, assetCount(true, false)+"1=1 AND i.status = 'review'"); strings.Contains(plan, "\n") || !strings.Contains(plan, "SEARCH i USING COVERING INDEX") {
+		t.Errorf("count of assets by status:\n%s", plan)
+	}
+	if plan := queryPlan(t, d, assetCount(true, true)+"1=1 AND i.status = 'review' AND a.state = 'available'"); strings.Contains(plan, "SCAN") {
+		t.Errorf("count of assets by status and state:\n%s", plan)
 	}
 }
