@@ -1199,7 +1199,8 @@ func (a *App) EnqueueMetadata(ctx context.Context, aid int, force bool) (int64, 
 // metadataBeforePublish queues a refresh of the library anime that have no
 // metadata yet, to be followed by an automatic publish, and reports whether
 // it did. It does nothing when no source may be asked or nothing is new:
-// the caller then publishes at once.
+// the caller then publishes at once. The job has a key of its own: the
+// scheduled refresh ends without a publish.
 func (a *App) metadataBeforePublish(ctx context.Context) (bool, error) {
 	if al, az := a.MetadataSources(ctx); !al && !az {
 		return false, nil
@@ -1208,7 +1209,7 @@ func (a *App) metadataBeforePublish(ctx context.Context) (bool, error) {
 	if err != nil || len(due) == 0 {
 		return false, err
 	}
-	_, _, err = a.enqueue(ctx, KindMetadataRefresh, KindMetadataRefresh, metadataPayload{Publish: true}, store.EnqueueOptions{MaxAttempts: 1})
+	_, _, err = a.enqueue(ctx, KindMetadataRefresh, KindMetadataRefresh+":publish", metadataPayload{Publish: true}, store.EnqueueOptions{MaxAttempts: 1, FollowRunning: true})
 	return err == nil, err
 }
 

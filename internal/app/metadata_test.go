@@ -816,3 +816,22 @@ func TestLaterEpisodeGetsItsStill(t *testing.T) {
 		t.Errorf("the clear logo was not published (%d downloads of %s): %q", m.img.Hits["/logo/shiro.png"], host.Host, keys(files))
 	}
 }
+
+// TestScanPublishesBesideAScheduledRefresh: a scan that asks for metadata
+// and a publish while the scheduled refresh is queued or running still gets
+// its publish.
+func TestScanPublishesBesideAScheduledRefresh(t *testing.T) {
+	m := newMetaRig(t, library.ModeFranchise)
+	m.must(m.a.SetSettingText(m.ctx, SettingPublishAuto, "true"))
+	m.acquire(shiro1, shiroSize+1, "")
+	_, _, err := m.a.enqueue(m.ctx, KindMetadataRefresh, KindMetadataRefresh, metadataPayload{}, store.EnqueueOptions{MaxAttempts: 1})
+	m.must(err)
+	if queued, err := m.a.metadataBeforePublish(m.ctx); err != nil || !queued {
+		t.Fatalf("the refresh before the publish: %v %v", queued, err)
+	}
+	m.run(KindMetadataRefresh)
+	m.run(KindPublish)
+	if links, _ := m.tree(); len(links) != 1 {
+		t.Fatalf("published: %v", keys(links))
+	}
+}
