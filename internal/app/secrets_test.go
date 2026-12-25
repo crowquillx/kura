@@ -130,3 +130,80 @@ func TestSecretKeyFileElsewhere(t *testing.T) {
 		t.Error("a damaged key file was accepted")
 	}
 }
+
+// TestLockedSecretsSurviveASave: with another key file in place, saving
+// settings without a new secret keeps the sealed one, so that the original
+// key file still opens it; clearing a secret removes it all the same.
+func TestLockedSecretsSurviveASave(t *testing.T) {
+	r := newAcqRig(t)
+	ctx := r.ctx
+	const secret = "a-secret-0123456789"
+	keyFile := filepath.Join(r.dir, "secret.key")
+	save := func(value string) {
+		t.Helper()
+		ad := DefaultAniDBSettings()
+		ad.Username, ad.Password = "someone", value
+		r.must(r.a.SetAniDBSettings(ctx, ad, false))
+		r.must(r.a.SetTMDBSettings(ctx, TMDBSettings{APIKey: value}, false))
+		r.must(r.a.SetMediaServer(ctx, mediaserver.Config{Kind: "silo", BaseURL: "http://silo.invalid", APIKey: value}))
+		_, err := r.a.SetAniListSettings(ctx, AniListInput{ClientID: ptr("4242"), ClientSecret: value})
+		r.must(err)
+	}
+	read := func() [5]string {
+		t.Helper()
+		ad, err := r.a.AniDBSettings(ctx)
+		r.must(err)
+		tm, err := r.a.TMDBSettings(ctx)
+		r.must(err)
+		ms, err := r.a.MediaServer(ctx)
+		r.must(err)
+		al, err := r.a.AniListSettings(ctx)
+		r.must(err)
+		return [5]string{ad.Password, tm.APIKey, ms.APIKey, al.ClientSecret, al.Token}
+	}
+	save(secret)
+	al, err := r.a.AniListSettings(ctx)
+	r.must(err)
+	al.Token, al.UserID = secret, 4242
+	r.must(r.a.storeAniList(ctx, al))
+	all := [5]string{secret, secret, secret, secret, secret}
+	if read() != all {
+		t.Fatal("the secrets were not stored")
+	}
+	key, err := os.ReadFile(keyFile)
+	r.must(err)
+	lock := func() {
+		t.Helper()
+		r.must(r.a.Close())
+		r.must(os.Remove(keyFile))
+		r.open()
+		if st := r.a.SecretsStatus(); st.State != "locked" || read() != [5]string{} {
+			t.Fatalf("with another key file: %+v", st)
+		}
+	}
+	unlock := func() {
+		t.Helper()
+		r.must(r.a.Close())
+		r.must(os.WriteFile(keyFile, key, 0o600))
+		r.open()
+	}
+
+	lock()
+	save("")
+	unlock()
+	if got := read(); got != all {
+		t.Fatalf("after a save while locked and the original key file: %q", got)
+	}
+
+	lock()
+	r.must(r.a.SetAniDBSettings(ctx, DefaultAniDBSettings(), true))
+	r.must(r.a.SetTMDBSettings(ctx, TMDBSettings{}, true))
+	r.must(r.a.ClearMediaServerKey(ctx))
+	_, err = r.a.SetAniListSettings(ctx, AniListInput{ClearClientSecret: true})
+	r.must(err)
+	r.must(r.a.DisconnectAniList(ctx))
+	unlock()
+	if got := read(); got != [5]string{} {
+		t.Fatalf("secrets cleared while locked came back: %q", got)
+	}
+}

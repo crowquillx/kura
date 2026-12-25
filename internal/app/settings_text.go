@@ -291,7 +291,11 @@ func (a *App) ClearMediaServerKey(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if cfg.APIKey == "" {
+	var stored mediaserver.Config
+	if _, err := a.Store.Setting(ctx, mediaserver.SettingKey, &stored); err != nil {
+		return err
+	}
+	if stored.APIKey == "" {
 		return nil
 	}
 	cfg.APIKey, cfg.Enabled = "", false

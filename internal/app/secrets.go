@@ -141,6 +141,17 @@ func (a *App) SealSecret(use, plain string) (string, error) {
 	return a.secrets.box.Seal(use, plain)
 }
 
+// resealSecret seals the secret of a configuration that replaces a stored
+// one. An empty value means the stored secret could not be opened (or there
+// is none) and keeps the sealed value as it is, so that the right key file
+// still opens it; only clear removes it.
+func (a *App) resealSecret(use, plain, stored string, clear bool) (string, error) {
+	if plain == "" && !clear && secretbox.IsSealed(stored) {
+		return stored, nil
+	}
+	return a.SealSecret(use, plain)
+}
+
 // OpenSecret decrypts a stored secret. A value that cannot be opened (the
 // key file is another one, or the value is damaged) is returned empty, and
 // the failure is logged once per use: the integration then behaves as if no

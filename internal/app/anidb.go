@@ -158,8 +158,12 @@ func (a *App) SetAniDBSettings(ctx context.Context, cfg AniDBSettings, clearPass
 	if bad := cfg.Validate(); len(bad) > 0 {
 		return &ErrInvalidAniDBSettings{Fields: bad}
 	}
+	var old AniDBSettings
+	if _, err := a.Store.Setting(ctx, SettingKeyAniDB, &old); err != nil {
+		return err
+	}
 	stored := cfg
-	if stored.Password, err = a.SealSecret(UseAniDBPassword, cfg.Password); err != nil {
+	if stored.Password, err = a.resealSecret(UseAniDBPassword, cfg.Password, old.Password, clearPassword); err != nil {
 		return err
 	}
 	if err := a.Store.SetSetting(ctx, SettingKeyAniDB, stored); err != nil {
