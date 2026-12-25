@@ -108,7 +108,10 @@ SELECT * FROM acquisitions WHERE anidb_aid = ? ORDER BY id;
 SELECT * FROM acquisitions WHERE info_hash = ? ORDER BY id;
 
 -- name: GetLiveAcquisitionByHash :one
-SELECT * FROM acquisitions WHERE info_hash = ? AND state NOT IN ('failed', 'retired', 'permanently_removed');
+-- No row for an empty hash. The condition that says so repeats the one of
+-- the partial index acquisitions_live_hash: SQLite uses the index only when
+-- the query implies it, and reads every acquisition otherwise.
+SELECT * FROM acquisitions WHERE info_hash = ? AND info_hash <> '' AND state NOT IN ('failed', 'retired', 'permanently_removed');
 
 -- name: CasAcquisitionState :execrows
 -- A transition that is not a failure starts the error count again: the

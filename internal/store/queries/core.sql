@@ -68,6 +68,9 @@ ON CONFLICT DO NOTHING;
 INSERT INTO episodes (anime_id, kind, number, anidb_eid) VALUES (?, ?, ?, ?)
 RETURNING id;
 
+-- name: GetEpisodeID :one
+SELECT id FROM episodes WHERE anime_id = ? AND kind = ? AND number = ?;
+
 -- name: ListEpisodes :many
 SELECT id, anime_id, kind, number, anidb_eid FROM episodes ORDER BY id;
 
@@ -287,8 +290,26 @@ DELETE FROM settings WHERE key = ?;
 -- name: MaxEventID :one
 SELECT CAST(COALESCE(MAX(id), 0) AS INTEGER) FROM events;
 
+-- name: ListAssetsUnder :many
+-- The assets that are not retired whose path lies in a range: "dir/" to
+-- "dir0" is everything below dir, because "0" follows "/".
+SELECT id, rel_path, size, state, ident_hints FROM media_assets
+WHERE storage_root_id = sqlc.arg(storage_root_id) AND rel_path > sqlc.arg(after) AND rel_path < sqlc.arg(before) AND state <> 'retired'
+ORDER BY id;
+
+-- name: ListPresentLinksUnder :many
+-- The present library links of the assets in such a range. CROSS JOIN keeps
+-- the range as the outer loop.
+SELECT s.asset_id, s.link_path
+FROM media_assets a CROSS JOIN asset_sources s ON s.asset_id = a.id
+WHERE a.storage_root_id = sqlc.arg(storage_root_id) AND a.rel_path > sqlc.arg(after) AND a.rel_path < sqlc.arg(before) AND s.present = 1
+ORDER BY s.id;
+
 -- name: ListAssetSourcesOfAsset :many
 SELECT id, link_path, present FROM asset_sources WHERE asset_id = ? ORDER BY id;
+
+-- name: ListOpenSourceFindingsOfAsset :many
+SELECT * FROM asset_source_findings WHERE asset_id = ? AND resolved_at IS NULL ORDER BY id;
 
 -- name: ListOpenSourceFindings :many
 SELECT * FROM asset_source_findings WHERE resolved_at IS NULL ORDER BY id;

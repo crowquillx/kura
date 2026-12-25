@@ -62,6 +62,7 @@ func TestStaleSessionNeverReplacesAManualDecision(t *testing.T) {
 	// The run starts: it believes the asset has an automatic claim.
 	stale, err := v.e.newSession(v.ctx)
 	v.must(err)
+	v.must(stale.loadAll(v.ctx))
 	stale.opt.AutoThreshold = 0.99 // its result will differ from the stored one
 	// Meanwhile a person decides.
 	v.must(v.e.Confirm(v.ctx, a.ID, []domain.EpisodeRef{{AID: 239, Kind: domain.KindRegular, Number: 2}}, "it is episode 2"))

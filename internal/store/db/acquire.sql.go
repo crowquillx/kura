@@ -395,9 +395,12 @@ func (q *Queries) GetIndexer(ctx context.Context, id int64) (Indexer, error) {
 }
 
 const getLiveAcquisitionByHash = `-- name: GetLiveAcquisitionByHash :one
-SELECT id, anidb_aid, monitor_id, profile_id, backend_id, ownership, state, resume_state, import_step, protocol, info_hash, job_id, title, candidates, candidate_index, uncached_tried, score, "action", content_path, missing_checks, errors, last_error, created_at, updated_at, progress, progress_at, complete_at, broken_step, broken_step_at, nzb_files, nzb_obfuscated, last_resort, content_dirs, gone_at FROM acquisitions WHERE info_hash = ? AND state NOT IN ('failed', 'retired', 'permanently_removed')
+SELECT id, anidb_aid, monitor_id, profile_id, backend_id, ownership, state, resume_state, import_step, protocol, info_hash, job_id, title, candidates, candidate_index, uncached_tried, score, "action", content_path, missing_checks, errors, last_error, created_at, updated_at, progress, progress_at, complete_at, broken_step, broken_step_at, nzb_files, nzb_obfuscated, last_resort, content_dirs, gone_at FROM acquisitions WHERE info_hash = ? AND info_hash <> '' AND state NOT IN ('failed', 'retired', 'permanently_removed')
 `
 
+// No row for an empty hash. The condition that says so repeats the one of
+// the partial index acquisitions_live_hash: SQLite uses the index only when
+// the query implies it, and reads every acquisition otherwise.
 func (q *Queries) GetLiveAcquisitionByHash(ctx context.Context, infoHash string) (Acquisition, error) {
 	row := q.queryRow(ctx, q.getLiveAcquisitionByHashStmt, getLiveAcquisitionByHash, infoHash)
 	var i Acquisition

@@ -94,6 +94,7 @@ func TestFolderMemoEqualsPerFile(t *testing.T) {
 			v.run()
 			s, err := v.e.newSession(v.ctx)
 			v.must(err)
+			v.must(s.loadAll(v.ctx))
 			q := v.st.Q()
 			v.must(s.loadFolders(v.ctx, q))
 			var ids []int64
@@ -167,6 +168,7 @@ func TestFolderMemoAcrossRuns(t *testing.T) {
 				}
 				s, err := v.e.newSession(v.ctx)
 				v.must(err)
+				v.must(s.loadAll(v.ctx))
 				v.must(s.loadFolders(v.ctx, v.st.Q()))
 				for id, fa := range s.byAsset {
 					first := s.firstPass(fa)
@@ -214,6 +216,7 @@ func TestFolderEvaluatedOnce(t *testing.T) {
 	}
 	s, err := v.e.newSession(v.ctx)
 	v.must(err)
+	v.must(s.loadAll(v.ctx))
 	v.must(s.consensusPass(v.ctx)) // as a scan with nothing new
 	if s.folderEvals != 2 {
 		t.Errorf("conflicts on record: %d evaluations for 2 folders", s.folderEvals)
@@ -221,6 +224,7 @@ func TestFolderEvaluatedOnce(t *testing.T) {
 
 	s, err = v.e.newSession(v.ctx)
 	v.must(err)
+	v.must(s.loadAll(v.ctx))
 	s.deferFolder = true
 	v.must(s.loadFolders(v.ctx, v.st.Q()))
 	assets := s.byAsset
@@ -278,6 +282,7 @@ func TestFolderMemoErrors(t *testing.T) {
 	v.run()
 	s, err := v.e.newSession(v.ctx)
 	v.must(err)
+	v.must(s.loadAll(v.ctx))
 	a := v.asset("Naruto.103.v4.480p.DVD.Dual-Audio.FLAC2.0.Hi10P.x264-JySzE.mkv")
 	srcs, err := v.st.Q().ListAssetSourcesOfAsset(v.ctx, a.ID)
 	v.must(err)
@@ -302,6 +307,7 @@ func TestConsensusPassReadsFoldersAgain(t *testing.T) {
 	a := v.asset("Naruto.103.v4.480p.DVD.Dual-Audio.FLAC2.0.Hi10P.x264-JySzE.mkv")
 	s, err := v.e.newSession(v.ctx)
 	v.must(err)
+	v.must(s.loadAll(v.ctx))
 	v.must(s.loadFolders(v.ctx, v.st.Q()))
 	fa := s.byAsset[a.ID]
 	if res, err := s.withFolder(v.ctx, v.st.Q(), fa, s.firstPass(fa)); err != nil || res.Reason != identify.ReasonFolderConsensus {
