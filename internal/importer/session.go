@@ -519,9 +519,11 @@ func (s *session) decide(ctx context.Context, q *db.Queries, a assetRow, links [
 		return nil
 	}
 	res := identify.Identify(s.input(a, links), s.e.Data.Index, s.e.Titles, s.opt)
-	if s.folderCandidate(a, res) && !s.deferFolder {
+	if s.folderCandidate(a, res) && (!s.deferFolder || has && !folderDependent(cur)) {
 		// Outside a scan or a re-identification the folder is judged as it
-		// is recorded now.
+		// is recorded now. So is, inside one, an asset whose current
+		// identification the next run would not look at again if this one
+		// stopped before the consensus pass, which judges it once more.
 		if res, err = s.withFolder(ctx, q, folderAsset{row: a, links: links}, res); err != nil {
 			return err
 		}
@@ -564,6 +566,12 @@ func (s *session) folderKey(a assetRow) string {
 // release-folder consensus may settle.
 func (s *session) folderCandidate(a assetRow, res identify.Result) bool {
 	return s.folderOn() && res.Status == identify.StatusReview && res.Reason == identify.ReasonPositionalConflict && s.folderKey(a) != ""
+}
+
+// folderDependent reports whether an identification rests on the other files
+// of the release folder: the consensus pass of every run looks at it again.
+func folderDependent(cur currentIdent) bool {
+	return (cur.status == identify.StatusReview && cur.reason == identify.ReasonPositionalConflict) || cur.reason == identify.ReasonFolderConsensus
 }
 
 // loadFolders reads every asset that is not retired, with its present
@@ -737,7 +745,7 @@ func (s *session) consensusPass(ctx context.Context) error {
 		if cur.manual || s.isDeferred[id] {
 			continue
 		}
-		if (cur.status == identify.StatusReview && cur.reason == identify.ReasonPositionalConflict) || cur.reason == identify.ReasonFolderConsensus {
+		if folderDependent(cur) {
 			extra = append(extra, id)
 		}
 	}

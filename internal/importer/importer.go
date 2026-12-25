@@ -91,6 +91,8 @@ type Report struct {
 	Events              int64                   `json:"events_written"`
 	Duration            time.Duration           `json:"duration_ns"`
 	IO                  map[string]fsmeta.Stats `json:"io"`
+
+	emptyRoot bool // the root was listed and holds nothing
 }
 
 // Changed reports whether the run wrote anything about the library.
@@ -140,6 +142,9 @@ func walk(ctx context.Context, fsys fsmeta.FS, root string, rep *Report) ([]walk
 			}
 			rep.WalkErrors = append(rep.WalkErrors, fmt.Sprintf("%s: %v", rel, err))
 			return nil
+		}
+		if rel == "" {
+			rep.emptyRoot = len(entries) == 0
 		}
 		for _, e := range entries {
 			child := path.Join(rel, e.Name)
@@ -334,6 +339,7 @@ func (e *Engine) Run(ctx context.Context, rootName string, jobID int64) (Report,
 	}
 	sources := map[string]sourceRow{}
 	linksOf := map[int64][]string{} // present links per asset, all library roots
+	recorded := false               // a link of this root is on record as present
 	srcRows, err := q.ListAssetSources(ctx)
 	if err != nil {
 		return rep, err
@@ -341,14 +347,52 @@ func (e *Engine) Run(ctx context.Context, rootName string, jobID int64) (Report,
 	for _, r := range srcRows {
 		if r.StorageRootID == lib.ID {
 			sources[r.LinkPath] = sourceRow{id: r.ID, assetID: r.AssetID, target: r.LinkTarget, present: r.Present != 0}
+			recorded = recorded || r.Present != 0
 		} else if r.Present != 0 {
 			linksOf[r.AssetID] = append(linksOf[r.AssetID], r.LinkPath)
 		}
 	}
+	// A root that is empty while links are on record is what a library on a
+	// mount that is down looks like: not a complete walk.
+	if rep.emptyRoot && recorded {
+		rep.WalkErrors = append(rep.WalkErrors, "the library root is empty; the links on record are kept")
+	}
 
 	seen := map[string]bool{}
-	reidentify := map[int64]bool{}
 	obsLinks := map[int64][]string{} // links seen in this walk, per asset
+	for _, key := range order {
+		for _, src := range observed[key].sources {
+			seen[src.linkPath] = true
+			if row, ok := existing[key]; ok {
+				obsLinks[row.id] = append(obsLinks[row.id], src.linkPath)
+			}
+		}
+	}
+	if len(rep.WalkErrors) > 0 {
+		// A link the walk did not reach still counts for its asset.
+		for _, r := range srcRows {
+			if r.StorageRootID == lib.ID && r.Present != 0 && !seen[r.LinkPath] {
+				linksOf[r.AssetID] = append(linksOf[r.AssetID], r.LinkPath)
+			}
+		}
+	}
+	decided := map[int64]bool{}
+	// reidentify identifies assets that lost a link again, from the links
+	// that remain. An asset with no link left keeps its identification.
+	reidentify := func(q *db.Queries, lost map[int64]bool) error {
+		for _, id := range slices.Sorted(maps.Keys(lost)) {
+			links := append(append([]string(nil), linksOf[id]...), obsLinks[id]...)
+			row, ok := byID[id]
+			if !ok || len(links) == 0 || decided[id] {
+				continue
+			}
+			if err := s.decide(ctx, q, row, links); err != nil {
+				return err
+			}
+			decided[id] = true
+		}
+		return nil
+	}
 	for start := 0; start < len(order); start += batchSize {
 		if e.Beat != nil {
 			if err := e.Beat(ctx); err != nil {
@@ -357,6 +401,7 @@ func (e *Engine) Run(ctx context.Context, rootName string, jobID int64) (Report,
 		}
 		end := min(start+batchSize, len(order))
 		s.nextBatch()
+		moved := map[int64]bool{} // assets a link of this batch moved away from
 		err := e.Store.Tx(ctx, func(q *db.Queries) error {
 			for _, key := range order[start:end] {
 				oa := observed[key]
@@ -369,8 +414,6 @@ func (e *Engine) Run(ctx context.Context, rootName string, jobID int64) (Report,
 				// the size_plausibility check.
 				changed := row.id != existing[key].id || row.size != existing[key].size
 				for _, src := range oa.sources {
-					seen[src.linkPath] = true
-					obsLinks[row.id] = append(obsLinks[row.id], src.linkPath)
 					old, had := sources[src.linkPath]
 					// Rendered only when a row is written: most scans change
 					// nothing.
@@ -391,7 +434,7 @@ func (e *Engine) Run(ctx context.Context, rootName string, jobID int64) (Report,
 						rep.SourcesChanged++
 						changed = true
 						if old.assetID != row.id {
-							reidentify[old.assetID] = true // the link moved away from that asset
+							moved[old.assetID] = true
 							if err := s.resolveFindingsOfSource(ctx, q, old.assetID, old.id, src.linkPath); err != nil {
 								return err
 							}
@@ -401,16 +444,24 @@ func (e *Engine) Run(ctx context.Context, rootName string, jobID int64) (Report,
 						}
 					}
 				}
+				if _, known := existing[key]; !known {
+					for _, src := range oa.sources {
+						obsLinks[row.id] = append(obsLinks[row.id], src.linkPath)
+					}
+				}
+				byID[row.id] = row
 				if _, has := s.idents[row.id]; !changed && has {
 					continue
 				}
 				links := append(append([]string(nil), linksOf[row.id]...), obsLinks[row.id]...)
-				delete(reidentify, row.id)
 				if err := s.decide(ctx, q, row, links); err != nil {
 					return err
 				}
+				decided[row.id] = true
 			}
-			return nil
+			// In the transaction that moved the links: the next scan sees them
+			// as unchanged.
+			return reidentify(q, moved)
 		})
 		if err != nil {
 			return rep, err
@@ -427,7 +478,8 @@ func (e *Engine) Run(ctx context.Context, rootName string, jobID int64) (Report,
 			}
 		}
 		sort.Strings(gone)
-		if len(gone) > 0 || len(reidentify) > 0 {
+		if len(gone) > 0 {
+			lost := map[int64]bool{}
 			err := e.Store.Tx(ctx, func(q *db.Queries) error {
 				for _, linkPath := range gone {
 					r := sources[linkPath]
@@ -435,7 +487,7 @@ func (e *Engine) Run(ctx context.Context, rootName string, jobID int64) (Report,
 						return err
 					}
 					rep.SourcesGone++
-					reidentify[r.assetID] = true
+					lost[r.assetID] = true
 					if err := s.resolveFindingsOfSource(ctx, q, r.assetID, r.id, linkPath); err != nil {
 						return err
 					}
@@ -443,19 +495,7 @@ func (e *Engine) Run(ctx context.Context, rootName string, jobID int64) (Report,
 						return err
 					}
 				}
-				for _, id := range slices.Sorted(maps.Keys(reidentify)) {
-					// Identify again from the links that remain. An asset with
-					// no link left keeps its identification.
-					links := append(append([]string(nil), linksOf[id]...), obsLinks[id]...)
-					row, ok := byID[id]
-					if !ok || len(links) == 0 {
-						continue
-					}
-					if err := s.decide(ctx, q, row, links); err != nil {
-						return err
-					}
-				}
-				return nil
+				return reidentify(q, lost)
 			})
 			if err != nil {
 				return rep, err

@@ -555,3 +555,110 @@ func TestConfirmManyIsAllOrNothing(t *testing.T) {
 		t.Fatalf("batch confirm: %+v eps %v", after.Ident, after.Eps)
 	}
 }
+
+// A link that moves to another file while part of the library cannot be read
+// still has the file it left identified again; the links the walk did not
+// reach keep counting.
+func TestMovedLinkDuringAnIncompleteWalk(t *testing.T) {
+	v := newEnv(t)
+	v.seed()
+	v.run()
+	const file = "Naruto.104.v4.480p.DVD.Dual-Audio.FLAC2.0.Hi10P.x264-JySzE.mkv"
+	if a := v.asset(file); a.Ident.Reason != "source_link_conflict" {
+		t.Fatalf("before: %+v", a.Ident)
+	}
+	wrong := libRoot + "/" + show + "/Season 01/Naruto (2002) - S01E04 - 004 - Pass or Fail Survival Test [DVD v4]-JySzE.mkv"
+	right := release + "/Naruto.004.v4.480p.DVD.Dual-Audio.FLAC2.0.Hi10P.x264-JySzE.mkv"
+	v.must(v.mem.Remove(wrong))
+	v.must(v.mem.AddFile(right, 1004))
+	v.must(v.mem.AddSymlink(wrong, right))
+	v.e.FS = failDir{v.mem, libRoot + "/" + show + "/Season 03"}
+	rep := v.run()
+	if len(rep.WalkErrors) != 1 || rep.SourcesGone != 0 {
+		t.Fatalf("report: %+v", rep)
+	}
+	check := func(when string) {
+		t.Helper()
+		if a := v.asset(file); a.Ident.Status != "auto" || a.Ident.Reason != "" || a.Ident.Confidence != 0.95 {
+			t.Errorf("%s: %+v", when, a.Ident)
+		}
+	}
+	check("after the incomplete walk")
+	v.e.FS = v.mem
+	if rep := v.run(); rep.Changed() {
+		t.Errorf("the clean scan changed something: %+v", rep)
+	}
+	check("after the clean walk")
+}
+
+// failDir fails the listing of one directory.
+type failDir struct {
+	fsmeta.FS
+	dir string
+}
+
+func (f failDir) ReadDir(ctx context.Context, p string) ([]fsmeta.Entry, error) {
+	if p == f.dir {
+		return nil, errors.New("input/output error")
+	}
+	return f.FS.ReadDir(ctx, p)
+}
+
+// An empty root is what a library on a mount that is down looks like.
+func TestEmptyLibraryRootKeepsTheLinks(t *testing.T) {
+	v := newEnv(t)
+	if rep := v.run(); len(rep.WalkErrors) != 0 {
+		t.Fatalf("a new, empty library: %+v", rep.WalkErrors)
+	}
+	v.must(v.mem.Mount(libRoot, 9))
+	v.seed()
+	v.run()
+	before := v.dump()
+	v.mem.SetDown(libRoot, fsmeta.DownVanish)
+	if rep := v.run(); rep.Changed() || len(rep.WalkErrors) != 1 {
+		t.Errorf("report: %+v", rep)
+	}
+	if v.dump() != before {
+		t.Error("the scan of an empty root changed the library state")
+	}
+}
+
+// A run that stops before the release folders are judged still replaces the
+// identification of a file that lost the link it rested on.
+func TestStoppedScanJudgesTheFileALinkLeft(t *testing.T) {
+	v := newEnv(t)
+	v.seed()
+	for i := range batchSize {
+		v.must(v.mem.AddFile(fmt.Sprintf("%s/zz/Filler - %03d.mkv", libRoot, i), 555))
+	}
+	v.run()
+	const file = "Naruto.104.v4.480p.DVD.Dual-Audio.FLAC2.0.Hi10P.x264-JySzE.mkv"
+	if a := v.asset(file); a.Ident.Status != "auto" {
+		t.Fatalf("before: %+v", a.Ident)
+	}
+	right := libRoot + "/" + show + "/Season 03/Naruto (2002) - S03E21 - 104 - Run Idate Run! [DVD v4]-JySzE.mkv"
+	other := release + "/Naruto.104.v5.480p.DVD.Dual-Audio.FLAC2.0.Hi10P.x264-JySzE.mkv"
+	v.must(v.mem.Remove(right))
+	v.must(v.mem.AddFile(other, 1104))
+	v.must(v.mem.AddSymlink(right, other))
+	stop, beats := errors.New("stop"), 0
+	v.e.Beat = func(context.Context) error {
+		if beats++; beats == 2 {
+			return stop
+		}
+		return nil
+	}
+	if _, err := v.e.Run(v.ctx, "reference", 0); !errors.Is(err, stop) {
+		t.Fatalf("the run was not stopped: %v", err)
+	}
+	check := func(when string) {
+		t.Helper()
+		if a := v.asset(file); a.Ident.Status != "review" || a.Ident.Reason != "positional_conflict" {
+			t.Errorf("%s: %+v", when, a.Ident)
+		}
+	}
+	check("after the stopped scan")
+	v.e.Beat = nil
+	v.run()
+	check("after the next scan")
+}
