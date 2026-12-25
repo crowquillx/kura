@@ -70,6 +70,9 @@ func TestSmoke(t *testing.T) {
 		t.Fatalf("datasets status: %s", out)
 	}
 	plain.run(1, "datasets", "import-file", "anime-lists", linksFile) // not XML: rejected
+	if out := plain.run(1, "datasets", "import-file", "--json", "anime-lists", linksFile); !strings.Contains(out, `"rejected"`) {
+		t.Errorf("import-file --json of a rejected file: %s", out)
+	}
 
 	out := k.run(0, "import", "--root", "reference", "--library-path", "/library", "--mount-name", "debrid", "--mount-path", "/mnt/remote/debrid", "--mount-sentinel", "__all__")
 	for _, want := range []string{"4 links", "4 assets (4 new", "auto:3", "review:1", "missing:1", "content_opens=0 content_bytes_read=0", "debrid:healthy"} {
@@ -313,6 +316,29 @@ func TestSmoke(t *testing.T) {
 	// Nothing in the reference library was touched.
 	if target, err := os.Readlink(filepath.Join(shoko, "Naruto [AniDB Anime=239]", "Season 1", "Naruto - 001.mkv")); err != nil || target != "/nowhere/naruto-001.mkv" {
 		t.Errorf("the reference library changed: %q %v", target, err)
+	}
+}
+
+// TestPrintPublishFailed: failed operations are an error in both forms, and
+// the JSON form is still printed in full.
+func TestPrintPublishFailed(t *testing.T) {
+	for _, asJSON := range []bool{false, true} {
+		for failed, want := range map[int]string{0: "", 2: "2 operations failed"} {
+			var buf bytes.Buffer
+			var res app.PublishOutcome
+			res.Result.Counts.Failed = failed
+			got := ""
+			if err := (&env{out: &buf}).printPublish("publish", db.Presentation{Name: "anime"}, res, false, asJSON, nil); err != nil {
+				got = err.Error()
+			}
+			if got != want {
+				t.Errorf("json %v, %d failed: error %q, want %q", asJSON, failed, got, want)
+			}
+			var out publishOutput
+			if asJSON && (json.Unmarshal(buf.Bytes(), &out) != nil || out.Result.Failed != failed) {
+				t.Errorf("%d failed: JSON %s", failed, buf.String())
+			}
+		}
 	}
 }
 

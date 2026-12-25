@@ -98,13 +98,7 @@ func (a *env) cmdPresentation(args []string) error {
 			return err
 		}
 		pres.Mode = *mode
-		if err := a.printPublish("convert", pres, res, *dryRun, *asJSON, a.notifyMediaServer(pres, res, *dryRun)); err != nil {
-			return err
-		}
-		if res.Result.Counts.Failed > 0 {
-			return fmt.Errorf("%d operations failed", res.Result.Counts.Failed)
-		}
-		return nil
+		return a.printPublish("convert", pres, res, *dryRun, *asJSON, a.notifyMediaServer(pres, res, *dryRun))
 	case "show-id":
 		// Which provider ID the tvshow.nfo files carry: for the whole
 		// presentation, or with --show for one show. Only the stored

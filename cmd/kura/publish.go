@@ -115,8 +115,12 @@ func (a *env) printPublish(verb string, pres db.Presentation, res app.PublishOut
 	out := publishOutput{Presentation: pres.Name, Root: pres.RootPath, Mode: pres.Mode, DryRun: dryRun, Library: lrep, Ops: res.OpCounts, Mounts: res.Mounts,
 		Held: len(res.Plan.Held), Conflicts: res.Plan.Conflicts, Drifted: res.Plan.Drifted, Foreign: len(res.Plan.Foreign), Recovered: res.Recovered,
 		Result: res.Result.Counts, Warnings: res.Result.Warnings, ChangedDirs: app.ChangedRel(res.Result), Notified: notified}
+	var failed error
+	if out.Result.Failed > 0 {
+		failed = fmt.Errorf("%d operations failed", out.Result.Failed)
+	}
 	if asJSON {
-		return a.printJSON(out)
+		return errors.Join(a.printJSON(out), failed)
 	}
 	fmt.Fprintf(a.out, "%s %s -> %s (mode %s, dry-run=%v)\n", verb, pres.Name, pres.RootPath, pres.Mode, dryRun)
 	fmt.Fprintf(a.out, "  desired: %d shows, %d links, %d sidecars; new folder names %d\n", lrep.Shows, lrep.Links, lrep.Sidecars, len(lrep.NewFolderNames)+len(lrep.NewShows))
@@ -159,8 +163,5 @@ func (a *env) printPublish(verb string, pres db.Presentation, res app.PublishOut
 	for _, c := range lrep.TitleChanges {
 		fmt.Fprintf(a.out, "  title changed: %s %q is now %q; to rename: kura presentation rename --presentation %s --show %d\n", c.What, c.Stored, c.Current, pres.Name, c.ShowID)
 	}
-	if out.Result.Failed > 0 {
-		return fmt.Errorf("%d operations failed", out.Result.Failed)
-	}
-	return nil
+	return failed
 }

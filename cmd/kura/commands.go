@@ -88,13 +88,12 @@ func (a *env) cmdDatasets(args []string) error {
 	default:
 		return fmt.Errorf("unknown datasets subcommand %q", args[0])
 	}
-	if *asJSON {
-		if err := a.printJSON(results); err != nil {
-			return err
-		}
-		return errors.Join(failed...)
+	if slices.ContainsFunc(results, func(r datasets.Result) bool { return r.Outcome == datasets.OutcomeRejected }) {
+		failed = append(failed, errors.New("a dataset was rejected; the previous import stays active"))
 	}
-	rejected := false
+	if *asJSON {
+		return errors.Join(append(failed, a.printJSON(results))...)
+	}
 	for _, r := range results {
 		fmt.Fprintf(a.out, "%s: %s", r.Source, r.Outcome)
 		if r.SHA256 != "" {
@@ -108,10 +107,6 @@ func (a *env) cmdDatasets(args []string) error {
 			fmt.Fprintf(a.out, " reason=%q", r.Reason)
 		}
 		fmt.Fprintln(a.out)
-		rejected = rejected || r.Outcome == datasets.OutcomeRejected
-	}
-	if rejected {
-		failed = append(failed, errors.New("a dataset was rejected; the previous import stays active"))
 	}
 	return errors.Join(failed...)
 }
