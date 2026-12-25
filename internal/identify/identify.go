@@ -783,9 +783,15 @@ func (d *identifier) alts(ms []mapping.Match) []alt {
 	return out
 }
 
+// maxCombinations bounds the readings combine builds for one anime and kind.
+// Once it is reached, the numbers that follow take their first alternative.
+// A cut list still holds several, so it never looks unambiguous.
+const maxCombinations = 64
+
 // combine turns per-number alternatives into readings. When every number has
-// one alternative the reading is their union. Otherwise one reading is built
-// per (anime, kind) that offers an alternative for every number.
+// one alternative the reading is their union. Otherwise readings are built
+// per (anime, kind) that offers an alternative for every number, one for each
+// way to choose among several episodes behind the same number.
 func combine(via string, per [][]alt) []Reading {
 	if len(per) == 0 {
 		return nil
@@ -806,22 +812,43 @@ func combine(via string, per [][]alt) []Reading {
 			single = false
 		}
 	}
-	build := func(pick func(i int) (alt, bool)) (Reading, bool) {
-		r := Reading{Via: via}
+	build := func(match func(alt) bool) []Reading {
+		sets := []alt{{}}
 		for i := range per {
-			a, ok := pick(i)
-			if !ok {
-				return r, false
+			var opts []alt
+			for _, a := range per[i] {
+				if match(a) {
+					opts = append(opts, a)
+				}
 			}
-			r.Refs = append(r.Refs, a.refs...)
-			r.MappingConfidence = worseConf(r.MappingConfidence, a.conf)
+			if len(opts) == 0 {
+				return nil
+			}
+			if len(opts) == 1 || len(sets) == maxCombinations {
+				for j := range sets {
+					sets[j].refs = append(sets[j].refs, opts[0].refs...)
+					sets[j].conf = worseConf(sets[j].conf, opts[0].conf)
+				}
+				continue
+			}
+			var next []alt
+			for _, s := range sets {
+				for _, a := range opts {
+					next = append(next, alt{refs: slices.Concat(s.refs, a.refs), conf: worseConf(s.conf, a.conf)})
+				}
+			}
+			next = dedupeAlts(next)
+			sets = next[:min(len(next), maxCombinations)]
 		}
-		r.Refs = release.SortRefs(r.Refs)
-		return r, true
+		sets = dedupeAlts(sets)
+		out := make([]Reading, 0, len(sets))
+		for _, s := range sets {
+			out = append(out, Reading{Via: via, Refs: release.SortRefs(s.refs), MappingConfidence: s.conf})
+		}
+		return out
 	}
 	if single {
-		r, _ := build(func(i int) (alt, bool) { return per[i][0], true })
-		return []Reading{r}
+		return build(func(alt) bool { return true })
 	}
 	var out []Reading
 	seen := map[gk]bool{}
@@ -831,16 +858,7 @@ func combine(via string, per [][]alt) []Reading {
 			continue
 		}
 		seen[k] = true
-		if r, ok := build(func(i int) (alt, bool) {
-			for _, a := range per[i] {
-				if a.refs[0].AID == k.aid && a.refs[0].Kind == k.kind {
-					return a, true
-				}
-			}
-			return alt{}, false
-		}); ok {
-			out = append(out, r)
-		}
+		out = append(out, build(func(a alt) bool { return a.refs[0].AID == k.aid && a.refs[0].Kind == k.kind })...)
 	}
 	return out
 }
