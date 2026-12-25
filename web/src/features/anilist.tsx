@@ -561,7 +561,12 @@ export function AniListSync({ settings }: { settings: AniListSettings }) {
   const client = useQueryClient();
   const [jobId, setJobId] = useState<number | null>(null);
   const job = useQuery(jobQuery(jobId));
-  const dry = useMutation({ mutationFn: () => api.post<AniListSyncReport>("/anilist/sync", { body: { dry_run: true } }), onMutate: () => run.reset() });
+  const dry = useMutation({
+    mutationFn: () => api.post<AniListSyncReport>("/anilist/sync", { body: { dry_run: true } }),
+    onMutate: () => {
+      if (run.isError) run.reset();
+    },
+  });
   const run = useMutation({
     mutationFn: () => api.post<Enqueued>("/anilist/sync", { body: {} }),
     onMutate: () => {

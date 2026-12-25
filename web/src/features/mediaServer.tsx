@@ -50,7 +50,7 @@ function MediaServerForm({ initial }: { initial: MediaServer }) {
     mutationFn: () => api.post<MediaServerTest>("/settings/media-server/test", { body: body() }),
     onMutate: () => {
       setResult(null);
-      save.reset();
+      if (save.isError) save.reset();
     },
     onSuccess: setResult,
   });
@@ -74,7 +74,7 @@ function MediaServerForm({ initial }: { initial: MediaServer }) {
 
   function submit(e: FormEvent) {
     e.preventDefault();
-    test.reset();
+    if (test.isError) test.reset();
     save.mutate();
   }
 

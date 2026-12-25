@@ -9,12 +9,12 @@ const STORED = { enabled: true, base_url: "https://seadex.test", cache_hours: 24
 describe("SeaDex settings", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("does not test another entry when the AniList ID is not a number", async () => {
+  it.each(["2O", "0"])("does not test another entry when the AniList ID is %s", async (text) => {
     stubApi(() => ({ status: 200, body: STORED }));
     const user = userEvent.setup();
     renderWithQuery(<SeaDexSettings />);
     const id = await screen.findByLabelText("AniList ID to ask for");
-    await user.type(id, "2O");
+    await user.type(id, text);
     expect(id).toHaveAttribute("aria-invalid", "true");
     expect(screen.getByRole("button", { name: "Test connection" })).toBeDisabled();
   });

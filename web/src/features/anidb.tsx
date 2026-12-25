@@ -249,7 +249,7 @@ export function AniDBForm({ initial }: { initial: AniDBSettings }) {
     mutationFn: () => (dirty ? api.post<AniDBTestResult>("/settings/anidb/test", { body: input() }) : api.post<AniDBTestResult>("/settings/anidb/test")),
     onMutate: () => {
       setResult(null);
-      save.reset();
+      if (save.isError) save.reset();
     },
     onSuccess: (r) => {
       setResult(r);
@@ -273,7 +273,7 @@ export function AniDBForm({ initial }: { initial: AniDBSettings }) {
 
   function submit(e: FormEvent) {
     e.preventDefault();
-    test.reset();
+    if (test.isError) test.reset();
     save.mutate();
   }
 

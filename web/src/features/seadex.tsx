@@ -3,7 +3,6 @@ import { type FormEvent, useState } from "react";
 import { api, ApiError } from "../api/client";
 import { qk, seadexQuery } from "../api/queries";
 import type { SeaDexConfig, SeaDexTest } from "../api/types";
-import { numberError } from "../lib/format";
 import { IconCheck, IconX } from "../ui/icons";
 import { Button, Checkbox, ErrorState, Field, Input, Loading } from "../ui/primitives";
 import { toast } from "../ui/Toast";
@@ -35,18 +34,18 @@ function SeaDexForm({ initial }: { initial: SeaDexConfig }) {
     mutationFn: () => api.post<SeaDexTest>("/settings/seadex/test", { body: anilist.trim() ? { anilist_id: Number(anilist) } : {} }),
     onMutate: () => {
       setResult(null);
-      save.reset();
+      if (save.isError) save.reset();
     },
     onSuccess: setResult,
   });
   const failed = save.error ?? test.error;
   const fields = failed instanceof ApiError ? failed.fields : {};
-  const wrongId = numberError(anilist);
+  const wrongId = /^([1-9]\d*)?$/.test(anilist.trim()) ? undefined : "A whole number, 1 or more.";
   const other = failed && Object.keys(fields).length === 0 ? failed : null;
 
   function submit(e: FormEvent) {
     e.preventDefault();
-    test.reset();
+    if (test.isError) test.reset();
     save.mutate();
   }
 
