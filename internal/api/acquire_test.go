@@ -555,3 +555,22 @@ func TestSettingsWithLockedSecrets(t *testing.T) {
 		}
 	}
 }
+
+// TestDashboardReportsAFailedRead: a read error after the first acquisition
+// states is an error, not a smaller count.
+func TestDashboardReportsAFailedRead(t *testing.T) {
+	h := newHarness(t, harnessOptions{noStart: true})
+	h.setupAndLogin()
+	d := h.rawDB()
+	for i, st := range []string{"available", "failed", "submitted"} {
+		mustExec(t, d, `INSERT INTO acquisitions (anidb_aid, ownership, state, protocol, info_hash, title, created_at, updated_at) VALUES (1, 'external', ?, 'manual', ?, 'x', '', '')`, st, fmt.Sprint(i))
+	}
+	h.want(h.do("GET", "/dashboard", nil), 200)
+	mustExec(t, d, `ALTER TABLE acquisitions RENAME TO acquisitions_stored`)
+	// abs() of the smallest integer is an error; the states are read in order.
+	mustExec(t, d, `CREATE VIEW acquisitions AS SELECT * FROM acquisitions_stored
+		WHERE abs(CASE state WHEN 'submitted' THEN -9223372036854775808 ELSE 1 END) > 0`)
+	if r := h.do("GET", "/dashboard", nil); r.Status != 500 {
+		t.Errorf("dashboard: %d %s", r.Status, r.Raw)
+	}
+}
