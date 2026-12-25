@@ -346,7 +346,7 @@ func (a *App) DeleteWebhook(ctx context.Context, id int64) error {
 
 func (a *App) webhookSender(ctx context.Context) *notify.Sender {
 	c := &netguard.Client{HTTP: netguard.NewHTTPClient(a.SettingBool(ctx, SettingAllowPrivate), webhookTimeout), UserAgent: "Kura-Webhook/1",
-		Retries: -1, MaxBody: 64 << 10}
+		Retries: -1, MaxBody: 64 << 10, Now: a.Store.Clock}
 	if a.opts.TuneWebhooks != nil {
 		a.opts.TuneWebhooks(c)
 	}

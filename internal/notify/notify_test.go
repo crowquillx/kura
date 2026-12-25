@@ -232,7 +232,8 @@ func TestSend(t *testing.T) {
 		w.WriteHeader(status)
 	}))
 	defer srv.Close()
-	s := &Sender{HTTP: &netguard.Client{HTTP: srv.Client(), Retries: -1}}
+	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	s := &Sender{HTTP: &netguard.Client{HTTP: srv.Client(), Retries: -1, Now: func() time.Time { return now }}}
 	msg := Message{ID: 42, Kind: KindAcquisitionFailed, Timestamp: "2026-12-01T10:00:00Z", Count: 1, Data: map[string]any{"aid": 239.0}}
 
 	status = 204
@@ -256,7 +257,8 @@ func TestSend(t *testing.T) {
 		after  string
 		retry  bool
 		wait   time.Duration
-	}{{500, "", true, 0}, {429, "7", true, 7 * time.Second}, {408, "", true, 0}, {404, "", false, 0}, {401, "", false, 0}, {302, "", false, 0}} {
+	}{{500, "", true, 0}, {429, "7", true, 7 * time.Second}, {503, "Fri, 25 Dec 2026 15:00:00 GMT", true, 3 * time.Hour},
+		{408, "", true, 0}, {404, "", false, 0}, {401, "", false, 0}, {302, "", false, 0}} {
 		status, retry = c.status, c.after
 		out := s.Send(context.Background(), Target{Format: FormatGeneric, URL: srv.URL, Secret: secret}, msg, 9)
 		if out.Err == nil || out.Retry != c.retry || out.Status != c.status || out.RetryAfter != c.wait {
