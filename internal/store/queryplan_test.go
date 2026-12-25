@@ -22,6 +22,59 @@ func (r *recorder) QueryRowContext(ctx context.Context, query string, args ...an
 	return r.DBTX.QueryRowContext(ctx, query, args...)
 }
 
+func (r *recorder) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	r.query = query
+	return r.DBTX.QueryContext(ctx, query, args...)
+}
+
+// TestListsOfSomeRowsSearch: the queries that take a JSON list of keys are
+// what a page reads its metadata with. None may read a whole table.
+func TestListsOfSomeRowsSearch(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	for name, list := range map[string]func(*db.Queries) error{
+		"ListAniListMediaIn":       func(q *db.Queries) error { _, err := q.ListAniListMediaIn(ctx, "[1]"); return err },
+		"ListAniZipCacheIn":        func(q *db.Queries) error { _, err := q.ListAniZipCacheIn(ctx, "[1]"); return err },
+		"ListMetadataStateIn":      func(q *db.Queries) error { _, err := q.ListMetadataStateIn(ctx, "[1]"); return err },
+		"ListTMDBSeriesIn":         func(q *db.Queries) error { _, err := q.ListTMDBSeriesIn(ctx, "[1]"); return err },
+		"ListCachedImageURLsIn":    func(q *db.Queries) error { _, err := q.ListCachedImageURLsIn(ctx, "[1]"); return err },
+		"ListAniDBAnimeIn":         func(q *db.Queries) error { _, err := q.ListAniDBAnimeIn(ctx, "[1]"); return err },
+		"ListAniDBTitlesIn":        func(q *db.Queries) error { _, err := q.ListAniDBTitlesIn(ctx, "[1]"); return err },
+		"ListAniDBEpisodesIn":      func(q *db.Queries) error { _, err := q.ListAniDBEpisodesIn(ctx, "[1]"); return err },
+		"ListAniDBEpisodeTitlesIn": func(q *db.Queries) error { _, err := q.ListAniDBEpisodeTitlesIn(ctx, "[1]"); return err },
+	} {
+		rec := &recorder{DBTX: s.w}
+		if err := list(db.New(rec)); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		rows, err := s.w.QueryContext(ctx, "EXPLAIN QUERY PLAN "+rec.query, "[1]")
+		if err != nil {
+			t.Fatal(err)
+		}
+		searches := 0
+		for rows.Next() {
+			var id, parent, unused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+				t.Fatal(err)
+			}
+			if strings.HasPrefix(detail, "SEARCH ") {
+				searches++
+			}
+			if strings.HasPrefix(detail, "SCAN ") && !strings.HasPrefix(detail, "SCAN json_each") {
+				t.Errorf("%s: %s", name, detail)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		rows.Close()
+		if searches == 0 {
+			t.Errorf("%s searches nothing", name)
+		}
+	}
+}
+
 // TestLookupsUsePartialIndexes: SQLite uses a partial index only for a query
 // that implies the index's condition. These lookups are repeated (one per
 // search result, one per playback report), so none may read its whole table.

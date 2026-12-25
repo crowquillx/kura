@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"reflect"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -290,26 +289,6 @@ func TestRelationsFollowTheStoredRecords(t *testing.T) {
 	s.exec(`DELETE FROM anilist_media WHERE id = 11`)
 	if got, idx := ties(), s.a.ties.Load(); len(got) != 1 || len(idx.rows) != 1 {
 		t.Errorf("after a deletion: %v, %d rows kept", got, len(idx.rows))
-	}
-}
-
-// The queries behind one anime's page find their rows by key.
-func TestScopedMetadataQueriesDoNotScan(t *testing.T) {
-	s := newScopeRig(t, 10)
-	for table, key := range map[string]string{"anilist_media": "id", "anizip_cache": "aid", "metadata_state": "aid", "tmdb_series": "id", "metadata_images": "url",
-		"anidb_anime": "aid", "anidb_titles": "aid", "anidb_episodes": "aid"} {
-		rows, err := s.db.QueryContext(s.ctx, `EXPLAIN QUERY PLAN SELECT * FROM `+table+` WHERE `+key+` IN (SELECT value FROM json_each(CAST(? AS TEXT)))`, "[1]")
-		s.must(err)
-		for rows.Next() {
-			var id, parent, x int
-			var detail string
-			s.must(rows.Scan(&id, &parent, &x, &detail))
-			if strings.HasPrefix(detail, "SCAN "+table) {
-				t.Errorf("%s: %s", table, detail)
-			}
-		}
-		s.must(rows.Err())
-		rows.Close()
 	}
 }
 
