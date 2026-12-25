@@ -125,6 +125,19 @@ describe("Queue", () => {
     expect(screen.queryByText("The queue is empty")).not.toBeInTheDocument();
   });
 
+  it("gives the time in a state as a length, however short or long", async () => {
+    const since = (ms: number) => new Date(Date.now() - ms).toISOString();
+    const items = [
+      { ...DOWNLOADING, state_since: since(1000) },
+      { ...FAILED, state_since: since(90 * 86400_000) },
+    ];
+    stubApi((c) => (c.path === "/acquisitions" ? { status: 200, body: page(items) } : c.path === "/backends" ? { status: 200, body: { items: [], total: 0, kinds: [] } } : undefined));
+    renderRouted(<Queue filter="queue" onFilter={() => {}} />);
+    const rows = await screen.findAllByTestId("queue-row");
+    expect(within(rows[0] as HTMLElement).getByText("for 1m")).toBeInTheDocument();
+    expect(within(rows[1] as HTMLElement).getByText("for 2mo")).toBeInTheDocument();
+  });
+
   it("says when the queue is empty", async () => {
     stubApi((c) => (c.path === "/acquisitions" ? { status: 200, body: page([]) } : c.path === "/backends" ? { status: 200, body: { items: [], total: 0, kinds: [] } } : undefined));
     renderRouted(<Queue filter="queue" onFilter={() => {}} />);
