@@ -285,3 +285,35 @@ func TestArrSyncKeepsAnEditMadeDuringTheFetch(t *testing.T) {
 		t.Fatalf("after the sync: name %q, max size %v, SeaDex %+v, min score %d", row.Name, got.Size.MaxMBPerEpisode, got.Arr.SeaDex, got.Arr.MinFormatScore)
 	}
 }
+
+// TestArrSyncDoesNotRelink: a profile unlinked while its sync waits for
+// Sonarr stays unlinked and unchanged.
+func TestArrSyncDoesNotRelink(t *testing.T) {
+	h, fake := arrHarness(t)
+	var during atomic.Pointer[func()]
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if act := during.Swap(nil); act != nil {
+			(*act)()
+		}
+		fake.Server.Config.Handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(slow.Close)
+	h.want(h.do("POST", "/arr-sources", M{"name": "sonarr", "base_url": slow.URL, "api_key": fake.APIKey, "profile": "Anime Remux"}), 201)
+	id := h.want(h.do("POST", "/quality-profiles/from-arr", M{"source": "sonarr"}), 201).Body["profile"].(map[string]any)["id"].(float64)
+
+	fake.SetProfile("minFormatScore", 150)
+	unlink := func() {
+		if err := h.rt.UnlinkArrProfile(h.ctx, int64(id), true); err != nil {
+			t.Error(err)
+		}
+	}
+	during.Store(&unlink)
+	if res := h.do("POST", fmt.Sprintf("/quality-profiles/%.0f/sync-arr", id), nil); res.Status != 409 {
+		t.Errorf("a sync of a profile unlinked under it: %d %v", res.Status, res.Body)
+	}
+	links, err := h.rt.ArrLinks(h.ctx)
+	h.must(err)
+	if len(links) != 0 || storedProfile(h, id).Arr != nil {
+		t.Fatalf("linked again: %+v", links)
+	}
+}

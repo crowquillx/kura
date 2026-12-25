@@ -175,6 +175,10 @@ func (a *env) cmdArr(args []string) error {
 		synced, failures := []app.ArrSyncResult{}, []failure{}
 		for _, l := range links {
 			res, err := a.app.SyncArrProfile(ctx, l.ProfileID, app.ArrSyncOptions{})
+			if errors.Is(err, app.ErrArrLinkChanged) {
+				fmt.Fprintf(a.out, "%s: skipped: %v\n", l.Profile, err)
+				continue
+			}
 			if err != nil {
 				failures = append(failures, failure{l.Profile, err.Error()})
 				if !*asJSON {

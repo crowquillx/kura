@@ -6266,7 +6266,7 @@ export interface paths {
         put?: never;
         /**
          * Sync a quality profile from its Arr source now.
-         * @description Replaces the `arr` section of the profile with the current quality profile and custom formats of the instance. Every typed field of the profile keeps its value. The first sync of a profile names the source (and optionally the instance's profile) and links the two; later syncs need no body. A failure is a 502 with a code `arr_auth`, `arr_unavailable`, `arr_bad_response`, `arr_blocked_address` or `arr_not_found`; the stored section stays as it was.
+         * @description Replaces the `arr` section of the profile with the current quality profile and custom formats of the instance. Every typed field of the profile keeps its value. The first sync of a profile names the source (and optionally the instance's profile) and links the two; later syncs need no body. A failure is a 502 with a code `arr_auth`, `arr_unavailable`, `arr_bad_response`, `arr_blocked_address` or `arr_not_found`; the stored section stays as it was. A 409 `arr_link_changed` means the profile was unlinked or linked to something else during the sync; nothing was stored.
          */
         post: {
             parameters: {
@@ -6293,6 +6293,7 @@ export interface paths {
                     };
                 };
                 404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
                 422: components["responses"]["Error"];
                 502: components["responses"]["Error"];
             };
