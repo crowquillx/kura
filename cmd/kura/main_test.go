@@ -20,6 +20,14 @@ type cli struct {
 	global []string
 }
 
+// runJSON is run for a command that must print one JSON document into v.
+func (c cli) runJSON(v any, args ...string) {
+	c.t.Helper()
+	if out := c.run(0, args...); json.Unmarshal([]byte(out), v) != nil {
+		c.t.Fatalf("kura %s printed no JSON: %s", strings.Join(args, " "), out)
+	}
+}
+
 func (c cli) run(wantCode int, args ...string) string {
 	c.t.Helper()
 	var out, errOut bytes.Buffer
@@ -112,6 +120,14 @@ func TestSmoke(t *testing.T) {
 	if out := k.run(1, "publish", "--presentation", "other", "--root", lib, "--dry-run"); !strings.Contains(out, "already has root") {
 		t.Errorf("dry run on the root of another presentation:\n%s", out)
 	}
+	var listed []struct {
+		Name string `json:"name"`
+		Root string `json:"root_path"`
+	}
+	if k.runJSON(&listed, "presentation", "list", "--json"); len(listed) != 1 || listed[0].Name != "anidb" || listed[0].Root != lib {
+		t.Errorf("presentation list --json: %+v", listed)
+	}
+	k.run(1, "presentation", "list", "--bogus-flag")
 	link := filepath.Join(lib, "Naruto [anidb-239]", "Season 01", "Naruto - S01E104.mkv")
 	if target, err := os.Readlink(link); err != nil || target != rel+"Naruto.104.v4.480p.DVD.Dual-Audio.FLAC2.0.Hi10P.x264-JySzE.mkv" {
 		t.Fatalf("published link: %q %v", target, err)
@@ -151,7 +167,12 @@ func TestSmoke(t *testing.T) {
 		t.Fatalf("review json: %v %+v", err, review)
 	}
 	k.run(1, "review", "confirm", "--asset", "1", "--episode", "nonsense")
-	k.run(0, "review", "confirm", "--asset", jsonInt(review[0].AssetID), "--episode", "239:103", "--note", "file name is right")
+	var confirmed struct {
+		AssetID int64 `json:"asset_id"`
+	}
+	if k.runJSON(&confirmed, "review", "confirm", "--asset", jsonInt(review[0].AssetID), "--episode", "239:103", "--note", "file name is right", "--json"); confirmed.AssetID != review[0].AssetID {
+		t.Errorf("review confirm --json: %+v", confirmed)
+	}
 	if out := k.run(0, "identify", "--rerun"); !strings.Contains(out, "1 manual kept") {
 		t.Errorf("identify after confirm:\n%s", out)
 	}
@@ -380,6 +401,20 @@ func TestSettingsCLI(t *testing.T) {
 	}
 	if out := k.run(0, "settings", "unset", "acquire.owned_elsewhere"); !strings.Contains(out, `"refuse"`) {
 		t.Errorf("unset: %q", out)
+	}
+
+	var unset struct {
+		Key   string `json:"key"`
+		Value int    `json:"value"`
+	}
+	if k.runJSON(&unset, "settings", "unset", "scan.interval_minutes", "--json"); unset.Key != "scan.interval_minutes" || unset.Value != 15 {
+		t.Errorf("unset --json: %+v", unset)
+	}
+	var reset struct {
+		Removed *int `json:"removed"`
+	}
+	if k.runJSON(&reset, "secrets", "reset", "--yes", "--json"); reset.Removed == nil {
+		t.Error("secrets reset --json lacks removed")
 	}
 
 	// The media server: fields, and a write-only key read from a file.

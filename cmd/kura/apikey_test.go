@@ -115,7 +115,7 @@ func TestAPIKeyCLI(t *testing.T) {
 	}
 
 	// Revocation reaches the running server at once.
-	if out, _ := kura(0, "apikey", "revoke", "--id", strconv.FormatInt(listed[0].ID, 10)); !strings.Contains(out, "revoked") {
+	if out, _ := kura(0, "apikey", "revoke", "--id", strconv.FormatInt(listed[0].ID, 10), "--json"); !json.Valid([]byte(out)) || !strings.Contains(out, "revoked") {
 		t.Errorf("revoke: %s", out)
 	}
 	if code, body := call(scoped, "/health"); code != 401 || !strings.Contains(body, "invalid_api_key") {

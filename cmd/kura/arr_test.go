@@ -21,6 +21,11 @@ func TestArrCLI(t *testing.T) {
 	if err := os.WriteFile(keyFile, []byte(fake.APIKey+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	kuraJSON := func(args ...string) {
+		t.Helper()
+		var v map[string]any
+		cli{t, []string{"--data-dir", dataDir}}.runJSON(&v, append(args, "--json")...)
+	}
 	kura := func(wantCode int, args ...string) string {
 		t.Helper()
 		out := cli{t, []string{"--data-dir", dataDir}}.run(wantCode, args...)
@@ -33,6 +38,7 @@ func TestArrCLI(t *testing.T) {
 	if out := kura(0, "arr", "add", "--name", "sonarr", "--url", fake.Server.URL, "--api-key-file", keyFile, "--profile", "Anime Remux"); !strings.Contains(out, "registered") {
 		t.Fatalf("add: %s", out)
 	}
+	kuraJSON("arr", "add", "--name", "sonarr", "--url", fake.Server.URL, "--profile", "Anime Remux")
 	if out := kura(0, "arr", "list"); !strings.Contains(out, "(set)") || !strings.Contains(out, "Anime Remux") {
 		t.Fatalf("list: %s", out)
 	}
@@ -67,12 +73,13 @@ func TestArrCLI(t *testing.T) {
 	if out := kura(0, "arr", "sync"); !strings.Contains(out, "the stored copy is current") {
 		t.Fatalf("arr sync: %s", out)
 	}
+	kuraJSON("arr", "sync")
 	if out := kura(0, "arr", "status"); !strings.Contains(out, "Anime") || !strings.Contains(out, "ok") {
 		t.Fatalf("status: %s", out)
 	}
 	kura(1, "arr", "remove", "--name", "sonarr")
-	kura(0, "profile", "unlink-arr", "--profile", "Anime")
-	kura(0, "arr", "remove", "--name", "sonarr")
+	kuraJSON("profile", "unlink-arr", "--profile", "Anime")
+	kuraJSON("arr", "remove", "--name", "sonarr")
 	if out := kura(0, "settings", "get", "arr.sync_interval_hours"); strings.TrimSpace(out) != "24" {
 		t.Fatalf("setting: %s", out)
 	}
@@ -119,5 +126,9 @@ func TestArrImportCLI(t *testing.T) {
 	}
 	if out := kura(0, "arr", "import", "--name", "sonarr"); !strings.Contains(out, "already_monitored") || strings.Contains(out, "*11:") {
 		t.Fatalf("the preview after the apply: %s", out)
+	}
+	var none struct{ Created *int }
+	if (cli{t, []string{"--data-dir", dataDir}}).runJSON(&none, "arr", "import", "--name", "sonarr", "--apply", "--json"); none.Created == nil || *none.Created != 0 {
+		t.Fatalf("an apply without a suggested row: %+v", none)
 	}
 }

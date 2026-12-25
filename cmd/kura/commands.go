@@ -319,6 +319,9 @@ func (a *env) cmdReview(args []string) error {
 		if err := e.Confirm(a.ctx, *asset, refs, *note); err != nil {
 			return err
 		}
+		if *asJSON {
+			return a.printJSON(map[string]any{"asset_id": *asset, "confirmed": true})
+		}
 		fmt.Fprintf(a.out, "asset %d confirmed\n", *asset)
 		return nil
 	}

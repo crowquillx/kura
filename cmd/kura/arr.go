@@ -15,18 +15,33 @@ import (
 	"github.com/crowquillx/kura/internal/store/db"
 )
 
-const arrUsage = `usage: kura arr add --name NAME --url URL --api-key-file PATH [--profile NAME|ID] [--kind sonarr]
+const arrUsage = `usage: kura arr add --name NAME --url URL --api-key-file PATH [--profile NAME|ID] [--kind sonarr] [--json]
                                    register a Sonarr instance, or change it (PATH - reads standard input;
                                    without --api-key-file the stored key is kept)
        kura arr list [--json]      the registered instances; a key is never printed
-       kura arr test --name NAME   ask the instance who it is and list its quality profiles
-       kura arr remove --name NAME
+       kura arr test --name NAME [--json]
+                                   ask the instance who it is and list its quality profiles
+       kura arr remove --name NAME [--json]
        kura arr status [--json]    the profiles that are synced from an instance, and how the last sync went
-       kura arr sync               sync every linked profile now (what the scheduled job does)
+       kura arr sync [--json]      sync every linked profile now (what the scheduled job does)
        kura arr import --name NAME [--filter anime|all] [--tag LABEL] [--kura-profile ID] [--mode all|missing]
                        [--apply [--select suggested|KEY,KEY…] [--search]] [--json]
                                    propose a monitor per AniDB anime of the instance's series (a dry run);
                                    --apply creates the selected ones (default: the suggested rows)`
+
+// arrSourceJSON is an Arr source without its key.
+type arrSourceJSON struct {
+	ID        int64  `json:"id"`
+	Name      string `json:"name"`
+	Kind      string `json:"kind"`
+	BaseURL   string `json:"base_url"`
+	Profile   string `json:"profile"`
+	APIKeySet bool   `json:"api_key_set"`
+}
+
+func arrSourceOut(r db.ArrSource) arrSourceJSON {
+	return arrSourceJSON{r.ID, r.Name, r.Kind, r.BaseUrl, r.Profile, r.ApiKey != ""}
+}
 
 // cmdArr is "kura arr …": the Arr instances a quality profile can take its
 // scoring from (ADR 0024).
@@ -84,6 +99,9 @@ func (a *env) cmdArr(args []string) error {
 		if err != nil {
 			return err
 		}
+		if *asJSON {
+			return a.printJSON(arrSourceOut(row))
+		}
 		what := "changed"
 		if created {
 			what = "registered"
@@ -96,17 +114,9 @@ func (a *env) cmdArr(args []string) error {
 			return err
 		}
 		if *asJSON {
-			type item struct {
-				ID        int64  `json:"id"`
-				Name      string `json:"name"`
-				Kind      string `json:"kind"`
-				BaseURL   string `json:"base_url"`
-				Profile   string `json:"profile"`
-				APIKeySet bool   `json:"api_key_set"`
-			}
-			out := []item{}
+			out := []arrSourceJSON{}
 			for _, r := range rows {
-				out = append(out, item{r.ID, r.Name, r.Kind, r.BaseUrl, r.Profile, r.ApiKey != ""})
+				out = append(out, arrSourceOut(r))
 			}
 			return a.printJSON(out)
 		}
@@ -134,6 +144,9 @@ func (a *env) cmdArr(args []string) error {
 		if err := a.app.RemoveArrSource(ctx, *name); err != nil {
 			return err
 		}
+		if *asJSON {
+			return a.printJSON(map[string]any{"name": *name, "removed": true})
+		}
 		fmt.Fprintf(a.out, "removed Arr source %q\n", *name)
 		return nil
 	case "status":
@@ -155,18 +168,32 @@ func (a *env) cmdArr(args []string) error {
 		if err != nil {
 			return err
 		}
-		failed := 0
+		type failure struct {
+			Profile string `json:"profile"`
+			Error   string `json:"error"`
+		}
+		synced, failures := []app.ArrSyncResult{}, []failure{}
 		for _, l := range links {
 			res, err := a.app.SyncArrProfile(ctx, l.ProfileID, app.ArrSyncOptions{})
 			if err != nil {
-				failed++
-				fmt.Fprintf(a.out, "%s: failed: %v\n", l.Profile, err)
+				failures = append(failures, failure{l.Profile, err.Error()})
+				if !*asJSON {
+					fmt.Fprintf(a.out, "%s: failed: %v\n", l.Profile, err)
+				}
 				continue
 			}
-			a.printArrSync(res)
+			synced = append(synced, res)
+			if !*asJSON {
+				a.printArrSync(res)
+			}
 		}
-		if failed > 0 {
-			return fmt.Errorf("%d of %d profiles could not be synced; each keeps its last good copy", failed, len(links))
+		if *asJSON {
+			if err := a.printJSON(map[string]any{"synced": synced, "failed": failures}); err != nil {
+				return err
+			}
+		}
+		if n := len(failures); n > 0 {
+			return fmt.Errorf("%d of %d profiles could not be synced; each keeps its last good copy", n, len(links))
 		}
 		return nil
 	}
@@ -202,7 +229,7 @@ func (a *env) arrImport(opt app.SonarrImportOptions, apply bool, sel string, sea
 			}
 		}
 	}
-	if len(keys) == 0 {
+	if len(keys) == 0 && !asJSON {
 		fmt.Fprintln(a.out, "no row selected; nothing was written")
 		return nil
 	}
@@ -293,7 +320,7 @@ const profileUsage = `usage: kura profile list [--json]
                                    custom formats; every typed field of the Kura profile keeps its value
        kura profile from-arr --source NAME [--arr-profile NAME|ID] [--name NAME] [--dry-run] [--json]
                                    create a Kura profile from a Sonarr profile in one step
-       kura profile unlink-arr --profile NAME|ID [--remove]
+       kura profile unlink-arr --profile NAME|ID [--remove] [--json]
                                    stop syncing; --remove also drops the Sonarr section, back to Kura's own model
        kura profile explain --profile NAME|ID --title TITLE [--seadex best|alt] [--json]
                                    evaluate one release title against a profile, without searching`
@@ -414,6 +441,9 @@ func (a *env) cmdProfile(args []string) error {
 		}
 		if err := a.app.UnlinkArrProfile(ctx, row.ID, *remove); err != nil {
 			return err
+		}
+		if *asJSON {
+			return a.printJSON(map[string]any{"profile": row.Name, "unlinked": true})
 		}
 		fmt.Fprintf(a.out, "profile %q is no longer synced\n", row.Name)
 		return nil

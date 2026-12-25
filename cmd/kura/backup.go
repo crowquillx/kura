@@ -150,6 +150,9 @@ func (a *env) cmdSecrets(args []string) error {
 		if err != nil {
 			return err
 		}
+		if *asJSON {
+			return a.printJSON(map[string]any{"removed": n})
+		}
 		fmt.Fprintf(a.out, "secrets reset: %d stored values removed; enter them again (kura settings set …, or the web interface)\n", n)
 		return nil
 	}

@@ -23,18 +23,6 @@ func (a *env) cmdPresentation(args []string) error {
 		return errors.New(presentationUsage)
 	}
 	ctx := a.ctx
-	if args[0] == "list" {
-		rows, err := a.store.Q().ListPresentations(ctx)
-		if err != nil {
-			return err
-		}
-		w := a.table()
-		fmt.Fprintln(w, "ID\tNAME\tMODE\tSHOW IDS\tSEASON ORDER\tROOT")
-		for _, p := range rows {
-			fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\n", p.ID, p.Name, p.Mode, p.ShowIDMode, p.SeasonOrder, p.RootPath)
-		}
-		return w.Flush()
-	}
 	fs := a.flags("presentation " + args[0])
 	name := fs.String("presentation", "", "presentation name (required)")
 	asJSON := fs.Bool("json", false, "print JSON")
@@ -53,6 +41,33 @@ func (a *env) cmdPresentation(args []string) error {
 	fs.Var(&seasonTitles, "season-title", "rename: ANIME_ROW_ID=TITLE, the title in one season's file names (repeatable)")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
+	}
+	if args[0] == "list" {
+		rows, err := a.store.Q().ListPresentations(ctx)
+		if err != nil {
+			return err
+		}
+		if *asJSON {
+			type item struct {
+				ID          int64  `json:"id"`
+				Name        string `json:"name"`
+				RootPath    string `json:"root_path"`
+				Mode        string `json:"mode"`
+				ShowIDMode  string `json:"show_id_mode"`
+				SeasonOrder string `json:"season_order"`
+			}
+			out := []item{}
+			for _, p := range rows {
+				out = append(out, item{p.ID, p.Name, p.RootPath, p.Mode, p.ShowIDMode, p.SeasonOrder})
+			}
+			return a.printJSON(out)
+		}
+		w := a.table()
+		fmt.Fprintln(w, "ID\tNAME\tMODE\tSHOW IDS\tSEASON ORDER\tROOT")
+		for _, p := range rows {
+			fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\n", p.ID, p.Name, p.Mode, p.ShowIDMode, p.SeasonOrder, p.RootPath)
+		}
+		return w.Flush()
 	}
 	if *name == "" {
 		return errors.New("presentation " + args[0] + " needs --presentation NAME")

@@ -128,6 +128,9 @@ func (a *env) cmdAPIKey(args []string) error {
 			}
 			return err
 		}
+		if *asJSON {
+			return a.printJSON(map[string]any{"id": *id, "revoked": true})
+		}
 		fmt.Fprintf(a.out, "API key %d revoked\n", *id)
 		return nil
 	}

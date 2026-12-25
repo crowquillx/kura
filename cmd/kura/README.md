@@ -3,17 +3,17 @@
 ```
 kura [--data-dir DIR] [--log-format text|json] [--manifest links.tsv --sizes sizes.tsv] <command>
 
-kura datasets update [SOURCE...]
-kura datasets import-file SOURCE PATH
+kura datasets update [--json] [SOURCE...]
+kura datasets import-file [--json] SOURCE PATH
 kura datasets status [--json]
 kura import --root NAME [--library-path P] [--library-media-path P]
             [--mount-name N] [--mount-path P] [--mount-media-path P]
             [--mount-sentinel S] [--mount-not-mountpoint] [--map from=to]... [--json]
 kura identify --rerun [--json]
 kura review list [--json]
-kura review confirm --asset N --episode AID:LABEL[,AID:LABEL...] [--note TEXT]
+kura review confirm --asset N --episode AID:LABEL[,AID:LABEL...] [--note TEXT] [--json]
 kura publish --presentation NAME [--root PATH] [--mode franchise|anidb] [--dry-run] [--force] [--json]
-kura presentation list
+kura presentation list [--json]
 kura presentation shows    --presentation NAME [--json]
 kura presentation convert  --presentation NAME --mode franchise|anidb [--dry-run] [--force] [--json]
 kura presentation renumber --presentation NAME --show ID
@@ -39,11 +39,11 @@ The database is `<data dir>/kura.db`; dataset files are under `<data dir>/datase
 
 ## settings
 
-`kura settings list [--modified] [--json]`, `get KEY`, `set KEY VALUE`, `set KEY --value-file PATH` (`-` reads standard input) and `unset KEY` read and write the settings in the data directory's database through the same typed validation the API uses (`app.SetSettings`), so a deployment can be configured before a web account exists. Keys are the typed settings of `GET /api/v1/settings`, plus the fields of the three configuration objects the API has separate routes for: `media_server.FIELD`, `anidb.FIELD`, `seadex.FIELD`, which go through `SetMediaServer`, `SetAniDBSettings` and `SetSeaDexConfig`. A value is JSON, or plain text where the setting holds a string (an enum, a URL, a comma-separated list). `media_server.api_key` and `anidb.password` are write-only: `get` and `list` print `(set)` or `(not set)`, never the value; give them with `--value-file` to keep them out of the shell history. `unset` returns a typed setting to its default, or clears a secret; clearing the media-server key also disables the media server. Indexers and download backends are rows, not settings, and have no command yet. `TestSettingsCLI`.
+`kura settings list [--modified] [--json]`, `get KEY`, `set KEY VALUE`, `set KEY --value-file PATH` (`-` reads standard input) and `unset KEY` (the last three also take `--json`) read and write the settings in the data directory's database through the same typed validation the API uses (`app.SetSettings`), so a deployment can be configured before a web account exists. Keys are the typed settings of `GET /api/v1/settings`, plus the fields of the three configuration objects the API has separate routes for: `media_server.FIELD`, `anidb.FIELD`, `seadex.FIELD`, which go through `SetMediaServer`, `SetAniDBSettings` and `SetSeaDexConfig`. A value is JSON, or plain text where the setting holds a string (an enum, a URL, a comma-separated list). `media_server.api_key` and `anidb.password` are write-only: `get` and `list` print `(set)` or `(not set)`, never the value; give them with `--value-file` to keep them out of the shell history. `unset` returns a typed setting to its default, or clears a secret; clearing the media-server key also disables the media server. Indexers and download backends are rows, not settings, and have no command yet. `TestSettingsCLI`.
 
 ## apikey
 
-`kura apikey create --name NAME [--scope SCOPE ...] [--json]`, `kura apikey list [--json]` and `kura apikey revoke --id N` manage API keys in the data directory's database through `store.CreateAPIKey` and its neighbours, which the HTTP API uses too, so a key can exist before a web account does. `create` prints the key alone on standard output, once, and a line about it on standard error; with `--json` the object and its `key` go to standard output. Nothing logs the key. The key is a system key (`api_keys.user_id` NULL). `--scope` may be repeated or hold a comma-separated list; without it the key has full access. `list` shows every key, of users too, by prefix; `revoke` ends any of them. A running `kura serve` on the same data directory needs no restart for either. `TestAPIKeyCLI`.
+`kura apikey create --name NAME [--scope SCOPE ...] [--json]`, `kura apikey list [--json]` and `kura apikey revoke --id N [--json]` manage API keys in the data directory's database through `store.CreateAPIKey` and its neighbours, which the HTTP API uses too, so a key can exist before a web account does. `create` prints the key alone on standard output, once, and a line about it on standard error; with `--json` the object and its `key` go to standard output. Nothing logs the key. The key is a system key (`api_keys.user_id` NULL). `--scope` may be repeated or hold a comma-separated list; without it the key has full access. `list` shows every key, of users too, by prefix; `revoke` ends any of them. A running `kura serve` on the same data directory needs no restart for either. `TestAPIKeyCLI`.
 
 ## ownership
 
