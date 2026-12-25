@@ -225,12 +225,13 @@ var (
 	htmlBreak  = regexp.MustCompile(`(?i)<br\s*/?>`)
 	htmlTag    = regexp.MustCompile(`</?[a-zA-Z][^>]*>`)
 	blankLines = regexp.MustCompile(`\n{3,}`)
-	sourceNote = regexp.MustCompile(`(?is)\n*\s*\(?(source|written by)\s*:[^\n]*$`)
+	sourceNote = regexp.MustCompile(`(?i)(?:(?:^|\n)\s*[(\[]?(?:source|written by)\s*:[^\n]*|\s*[(\[](?:source|written by)\s*:(?:[^\n()\[\]]|\([^\n()]*\))*[)\]]\.?)$`)
 )
 
 // StripHTML turns a description with HTML markup into plain text: <br>
 // becomes a line break, every other tag is dropped, the five named
-// entities are decoded, and a trailing "(Source: …)" line is removed.
+// entities are decoded, and a trailing "(Source: …)" is removed; without
+// brackets only when it is a line of its own.
 func StripHTML(s string) string {
 	s = strings.ReplaceAll(s, "\r\n", "\n")
 	s = htmlBreak.ReplaceAllString(s, "\n")

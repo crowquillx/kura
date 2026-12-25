@@ -538,6 +538,18 @@ func TestStripHTML(t *testing.T) {
 	if got := StripHTML("a < b and c > d"); got != "a < b and c > d" {
 		t.Errorf("a comparison was taken for a tag: %q", got)
 	}
+	for in, want := range map[string]string{
+		"The town has one power source: a girl who never sleeps.": "The town has one power source: a girl who never sleeps.",
+		"She guards the last resource: water.":                    "She guards the last resource: water.",
+		"He finds it (source: a diary) and leaves (again)":        "He finds it (source: a diary) and leaves (again)",
+		"A girl never sleeps. (Source: Crunchyroll)":              "A girl never sleeps.",
+		"A girl never sleeps.\n\nSource: ANN":                     "A girl never sleeps.",
+		"A girl never sleeps.<br>[Written by: Someone (JP)]":      "A girl never sleeps.",
+	} {
+		if got := StripHTML(in); got != want {
+			t.Errorf("StripHTML(%q) = %q, want %q", in, got, want)
+		}
+	}
 }
 
 // A TMDB season poster stands in for an anime's own poster in its season
