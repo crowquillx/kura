@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"net/http"
 	"os"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/crowquillx/kura/internal/app"
 	"github.com/crowquillx/kura/internal/fsmeta"
+	"github.com/crowquillx/kura/internal/store/db"
 	"github.com/crowquillx/kura/internal/testfakes"
 )
 
@@ -201,6 +203,20 @@ func TestRadarrCompatRequestFlow(t *testing.T) {
 	if got := h.want(h.sonarr("GET", base+"/movie/990301", key, nil), 200); got.Body["hasFile"] != true {
 		t.Errorf("the film has a file: %s", got.Raw)
 	}
+	// Once that file is known to be missing, the film has none.
+	held, err := h.rt.Store.Q().ListEpisodeAssets(h.ctx, sql.NullInt64{Int64: 800004, Valid: true})
+	h.must(err)
+	setState := func(state string) {
+		now := h.rt.Store.Now()
+		for _, a := range held {
+			h.must(h.rt.Store.Q().SetAssetState(h.ctx, db.SetAssetStateParams{State: state, MissingSince: sql.NullString{String: now, Valid: state == "missing"}, LastSeenAt: now, ID: a.AssetID}))
+		}
+	}
+	setState("missing")
+	if got := h.want(h.sonarr("GET", base+"/movie/990301", key, nil), 200); got.Body["hasFile"] != false {
+		t.Errorf("the film's only file is missing: %s", got.Raw)
+	}
+	setState("available")
 
 	// Unmonitoring switches off the monitor this API made; monitoring
 	// again switches it on.

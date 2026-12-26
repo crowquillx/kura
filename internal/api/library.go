@@ -86,11 +86,12 @@ func (s *Server) animeAggsOf(ctx context.Context, only int64) ([]animeAgg, error
 		}
 	}
 	// held is what the library has of one anime: how many distinct regular
-	// episodes, and the highest of their numbers.
+	// episodes, and the highest of their numbers. A file known to be missing
+	// is not held, as in a search; one on a mount that is down still is.
 	type held struct{ n, highest int }
 	const usable = ` FROM asset_episodes ae JOIN episodes e ON e.id = ae.episode_id
 		JOIN identifications i ON i.id = ae.identification_id JOIN media_assets a ON a.id = ae.asset_id
-		WHERE e.kind = 'R' AND i.current = 1 AND i.status IN ('auto', 'confirmed') AND a.state <> 'retired'`
+		WHERE e.kind = 'R' AND i.current = 1 AND i.status IN ('auto', 'confirmed') AND a.state NOT IN ('retired', 'missing')`
 	have := map[int64]held{}
 	hr, err := rd.QueryContext(ctx, `SELECT e.anime_id, COUNT(DISTINCT e.number), MAX(e.number)`+usable+scope+` GROUP BY e.anime_id`, args...)
 	if err != nil {

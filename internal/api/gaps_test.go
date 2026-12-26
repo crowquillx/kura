@@ -3,6 +3,7 @@ package api
 import (
 	"bufio"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -775,6 +776,35 @@ func TestMissingCountsOnlyExpectedNumbers(t *testing.T) {
 	if have2 != have+1 || missing2 != missing || dashMissing2 != missing {
 		t.Errorf("after: have %v (was %v), missing %v and %v on the dashboard, want %v", have2, have, missing2, dashMissing2, missing)
 	}
+}
+
+// TestMissingFilesAreNotHeld: an episode whose only file is missing is not
+// held. A file on a mount that is down still counts.
+func TestMissingFilesAreNotHeld(t *testing.T) {
+	h := newHarness(t, harnessOptions{})
+	h.seed()
+	h.setupAndLogin()
+	libID, _ := h.addRoots()
+	h.runJob(fmt.Sprintf("/storage/roots/%v/scan", libID), nil)
+	held, err := h.rt.Store.Q().ListEpisodeAssets(h.ctx, sql.NullInt64{Int64: 239, Valid: true})
+	h.must(err)
+	check := func(state string, holds bool) {
+		t.Helper()
+		now := h.rt.Store.Now()
+		for _, a := range held {
+			h.must(h.rt.Store.Q().SetAssetState(h.ctx, db.SetAssetStateParams{State: state, MissingSince: sql.NullString{String: now, Valid: state == "missing"}, LastSeenAt: now, ID: a.AssetID}))
+		}
+		a := items(h.want(h.do("GET", "/anime", nil), 200))[0]
+		one := h.want(h.do("GET", fmt.Sprintf("/anime/%v", a["id"]), nil), 200).Body
+		dash := h.want(h.do("GET", "/dashboard", nil), 200).Body["missing_episodes"].(map[string]any)
+		have, expected, missing := a["episodes_have"].(float64), a["episodes_expected"].(float64), a["episodes_missing"].(float64)
+		if (have > 0) != holds || missing != expected-have || dash["missing_episodes"] != missing || one["episodes_have"] != have || one["episodes_missing"] != missing {
+			t.Errorf("%s: have %v of %v, missing %v (anime page %v and %v, dashboard %v)", state, have, expected, missing, one["episodes_have"], one["episodes_missing"], dash["missing_episodes"])
+		}
+	}
+	check("available", true)
+	check("mount_unavailable", true)
+	check("missing", false)
 }
 
 // TestNotifyRetrySendsOnlyWhatIsLeft: a notify job whose attempt the media

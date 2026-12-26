@@ -747,6 +747,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listFranchiseOverridesStmt, err = db.PrepareContext(ctx, listFranchiseOverrides); err != nil {
 		return nil, fmt.Errorf("error preparing query ListFranchiseOverrides: %w", err)
 	}
+	if q.listHeldEpisodesOfAIDStmt, err = db.PrepareContext(ctx, listHeldEpisodesOfAID); err != nil {
+		return nil, fmt.Errorf("error preparing query ListHeldEpisodesOfAID: %w", err)
+	}
 	if q.listInFlightEpisodesStmt, err = db.PrepareContext(ctx, listInFlightEpisodes); err != nil {
 		return nil, fmt.Errorf("error preparing query ListInFlightEpisodes: %w", err)
 	}
@@ -2398,6 +2401,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listFranchiseOverridesStmt: %w", cerr)
 		}
 	}
+	if q.listHeldEpisodesOfAIDStmt != nil {
+		if cerr := q.listHeldEpisodesOfAIDStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listHeldEpisodesOfAIDStmt: %w", cerr)
+		}
+	}
 	if q.listInFlightEpisodesStmt != nil {
 		if cerr := q.listInFlightEpisodesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listInFlightEpisodesStmt: %w", cerr)
@@ -3413,6 +3421,7 @@ type Queries struct {
 	listEvidenceStmt                       *sql.Stmt
 	listFoundAniDBFileLookupsStmt          *sql.Stmt
 	listFranchiseOverridesStmt             *sql.Stmt
+	listHeldEpisodesOfAIDStmt              *sql.Stmt
 	listInFlightEpisodesStmt               *sql.Stmt
 	listIndexersStmt                       *sql.Stmt
 	listLibraryAIDsStmt                    *sql.Stmt
@@ -3807,6 +3816,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listEvidenceStmt:                       q.listEvidenceStmt,
 		listFoundAniDBFileLookupsStmt:          q.listFoundAniDBFileLookupsStmt,
 		listFranchiseOverridesStmt:             q.listFranchiseOverridesStmt,
+		listHeldEpisodesOfAIDStmt:              q.listHeldEpisodesOfAIDStmt,
 		listInFlightEpisodesStmt:               q.listInFlightEpisodesStmt,
 		listIndexersStmt:                       q.listIndexersStmt,
 		listLibraryAIDsStmt:                    q.listLibraryAIDsStmt,

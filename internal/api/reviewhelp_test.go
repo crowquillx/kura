@@ -160,6 +160,13 @@ func TestReviewHelpThroughTheAPI(t *testing.T) {
 	held, err := h.rt.Store.Q().ListEpisodeAssets(ctx, sql.NullInt64{Int64: 239, Valid: true})
 	h.must(err)
 	for _, a := range held {
+		now := h.rt.Store.Now()
+		h.must(h.rt.Store.Q().SetAssetState(ctx, db.SetAssetStateParams{State: "missing", MissingSince: sql.NullString{String: now, Valid: true}, LastSeenAt: now, ID: a.AssetID}))
+	}
+	if inLibrary() != false {
+		t.Error("episode 1 is in the library, though its file is missing")
+	}
+	for _, a := range held {
 		h.must(h.rt.Store.Q().SetAssetState(ctx, db.SetAssetStateParams{State: "retired", LastSeenAt: h.rt.Store.Now(), ID: a.AssetID}))
 	}
 	if inLibrary() != false {
