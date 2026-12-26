@@ -273,7 +273,7 @@ func (s *Server) seriesState(ctx context.Context, data *datasets.Loaded, tvdbID 
 	}
 	for _, aid := range st.series.AIDs {
 		have := map[domain.EpisodeRef]bool{}
-		rows, err := q.ListPublishableEpisodesOfAID(ctx, sql.NullInt64{Int64: int64(aid), Valid: true})
+		rows, err := q.ListHeldEpisodesOfAID(ctx, sql.NullInt64{Int64: int64(aid), Valid: true})
 		if err != nil {
 			return st, err
 		}

@@ -110,7 +110,7 @@ func (s *Server) movieState(ctx context.Context, data *datasets.Loaded, tmdbID i
 		} else if !errors.Is(err, sql.ErrNoRows) {
 			return st, err
 		}
-		rows, err := q.ListPublishableEpisodesOfAID(ctx, sql.NullInt64{Int64: int64(aid), Valid: true})
+		rows, err := q.ListHeldEpisodesOfAID(ctx, sql.NullInt64{Int64: int64(aid), Valid: true})
 		if err != nil {
 			return st, err
 		}

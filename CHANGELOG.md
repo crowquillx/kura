@@ -29,6 +29,7 @@ All notable changes to Kura are recorded here. The format follows [Keep a Change
 
 ### Fixed
 
+- **Shows whose files are gone no longer count as complete.** The library, the dashboard, the episode picker in Review and the answers to Seerr counted a file Kura knew to be missing as one you have, so a show that had lost every file still read as complete and Seerr was told its episodes exist. A missing file no longer counts, as was already so for searches. A file on a mount that is down still does.
 - **A dry run of a new presentation changes nothing.** `kura publish --presentation NAME --root PATH --dry-run` created the directory and stored the presentation, so a later run with another `--root` was refused. It now only plans; the publish that follows needs `--root` again.
 - **`--json` on the command line.** `kura publish` and `kura library rebuild` exited 0 with `--json` when operations failed, and `kura datasets import-file` and `update` when a dataset was rejected; they exit 1 now, as without it. `presentation list`, `settings unset`, `apikey revoke`, `review confirm`, `secrets reset`, `arr add`, `arr remove`, `arr sync` and `profile unlink-arr` took `--json` and printed text; they print JSON now. `arr sync` lists the profiles unlinked or relinked meanwhile under `skipped`.
 - **A second `kura serve` on the same address leaves the first alone.** It replaced the setup token file of the running server, and started its worker, before it failed with "address already in use".

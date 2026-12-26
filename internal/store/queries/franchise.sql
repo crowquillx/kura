@@ -127,6 +127,19 @@ JOIN anime an ON an.id = e.anime_id
 WHERE a.state <> 'retired' AND i.current = 1 AND i.status IN ('auto', 'confirmed') AND an.anidb_aid = ?
 ORDER BY e.kind, e.number;
 
+-- name: ListHeldEpisodesOfAID :many
+-- The episodes of an anime the library has a file of. Unlike the publishable
+-- ones, a file known to be missing does not count: its link is kept for a
+-- grace period, but the episode is wanted again.
+SELECT DISTINCT e.kind, e.number
+FROM asset_episodes ae
+JOIN media_assets a ON a.id = ae.asset_id
+JOIN identifications i ON i.id = ae.identification_id
+JOIN episodes e ON e.id = ae.episode_id
+JOIN anime an ON an.id = e.anime_id
+WHERE a.state NOT IN ('retired', 'missing') AND i.current = 1 AND i.status IN ('auto', 'confirmed') AND an.anidb_aid = ?
+ORDER BY e.kind, e.number;
+
 -- name: SetPresentationSeasonOrder :exec
 UPDATE presentations SET season_order = ? WHERE id = ?;
 

@@ -357,6 +357,48 @@ func (q *Queries) ListAniZipCache(ctx context.Context) ([]AnizipCache, error) {
 	return items, nil
 }
 
+const listHeldEpisodesOfAID = `-- name: ListHeldEpisodesOfAID :many
+SELECT DISTINCT e.kind, e.number
+FROM asset_episodes ae
+JOIN media_assets a ON a.id = ae.asset_id
+JOIN identifications i ON i.id = ae.identification_id
+JOIN episodes e ON e.id = ae.episode_id
+JOIN anime an ON an.id = e.anime_id
+WHERE a.state NOT IN ('retired', 'missing') AND i.current = 1 AND i.status IN ('auto', 'confirmed') AND an.anidb_aid = ?
+ORDER BY e.kind, e.number
+`
+
+type ListHeldEpisodesOfAIDRow struct {
+	Kind   string
+	Number int64
+}
+
+// The episodes of an anime the library has a file of. Unlike the publishable
+// ones, a file known to be missing does not count: its link is kept for a
+// grace period, but the episode is wanted again.
+func (q *Queries) ListHeldEpisodesOfAID(ctx context.Context, anidbAid sql.NullInt64) ([]ListHeldEpisodesOfAIDRow, error) {
+	rows, err := q.query(ctx, q.listHeldEpisodesOfAIDStmt, listHeldEpisodesOfAID, anidbAid)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListHeldEpisodesOfAIDRow{}
+	for rows.Next() {
+		var i ListHeldEpisodesOfAIDRow
+		if err := rows.Scan(&i.Kind, &i.Number); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLibraryAIDs = `-- name: ListLibraryAIDs :many
 SELECT an.anidb_aid
 FROM anime an

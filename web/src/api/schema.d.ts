@@ -10094,7 +10094,7 @@ export interface components {
             episodes_have: number;
             /** @description Null when the datasets do not know the highest episode number. */
             episodes_expected: number | null;
-            /** @description How many of the regular episodes 1 to `episodes_expected` the library does not hold. An episode held under a number above `episodes_expected` counts in `episodes_have` and fills no gap here. Null when `episodes_expected` is. */
+            /** @description How many of the regular episodes 1 to `episodes_expected` the library does not hold. An episode whose only file is missing is not held. An episode held under a number above `episodes_expected` counts in `episodes_have` and fills no gap here. Null when `episodes_expected` is. */
             episodes_missing: number | null;
             review_count: number;
             /** @description The number of regular episodes a person stated for a provisional anime; null otherwise. */
