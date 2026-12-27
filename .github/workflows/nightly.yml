@@ -103,7 +103,7 @@ jobs:
             image-build-
       # The keys are the directories above; the targets are the cache
       # mounts of the Dockerfile, whose IDs default to their targets.
-      - uses: reproducible-containers/buildkit-cache-dance@v3
+      - uses: reproducible-containers/buildkit-cache-dance@5422eac04292c961a382e0f584ea0f03ad9da723 # v3
         with:
           cache-map: |
             {
